@@ -40,14 +40,16 @@ function hides(s: Lattice): Look {
   const m = c.matrixWorldInverse;
   let hidden = 0, grown = 0, gone = 0;
   for (let i = 0, o = 0; i < s.size.length; i++, o += 3) {
-    const a = s.size[i], b = k.size[i];
+    // (the outro's rows come round by two: a seat then stands where the one two rows on stood, and is compared with that)
+    const off = (q: number): number => q * 3 < k.pos.length ? Math.hypot(s.pos[o] - k.pos[q * 3], s.pos[o + 1] - k.pos[q * 3 + 1], s.pos[o + 2] - k.pos[q * 3 + 2]) : 1e9;
+    const was = off(i) > 3 && off(i + 4 * 61) < 1 ? i + 4 * 61 : i, a = s.size[i], b = k.size[was];
     if (a < 0.02 && b < 0.02) continue;
     v.set(s.pos[o], s.pos[o + 1], s.pos[o + 2]).applyMatrix4(m);
     const f = -R / v.z, w = a * 1.4 * f;
     if (v.z > -1 || v.z < 1 - R || Math.abs(v.x * f) > H + w || Math.abs(v.y * f) > H * 0.25 + w * 0.25) continue;
     hidden += Math.min(1, w * w / (H * H));
     const w0 = b * 1.4 * f; grown += Math.abs(Math.min(1, w * w / (H * H)) - Math.min(1, w0 * w0 / (H * H)));
-    if (a > 0.25 && b > 0.25) gone = Math.max(gone, Math.hypot(s.pos[o] - k.pos[o], s.pos[o + 1] - k.pos[o + 1], s.pos[o + 2] - k.pos[o + 2]));
+    if (a > 0.25 && b > 0.25) gone = Math.max(gone, off(was));
   }
   k.size.set(s.size); k.pos.set(s.pos); k.grown += grown; k.gone += gone;
   sums.set(s, k);
@@ -117,6 +119,9 @@ for (const [name, make, look, most, away] of SCENES) {
 // A groove and a peak that are long, on cdj.ts's own grid (its player looks its beats up there)
 const LONG = madeUp([['drums', 8], ['full', 36], ['pads', 4], ['rise', 8], ['full', 32], ['drums', 8]], { bpm: BASE.bpm, firstMs: BASE.beats[0].ms, phrases: [['Intro', 8], ['Chorus', 36], ['Down', 4], ['Up', 8], ['Chorus', 32], ['Outro', 8]] });
 const LONG_MAP = buildMap(LONG).chapters;
+// A long breakdown and a long outro, on the same grid
+const SLOW = madeUp([['drums', 8], ['full', 8], ['pads', 24], ['rise', 8], ['full', 16], ['drums', 20]], { bpm: BASE.bpm, firstMs: BASE.beats[0].ms, phrases: [['Intro', 8], ['Chorus', 8], ['Down', 24], ['Up', 8], ['Chorus', 16], ['Outro', 20]] });
+const SLOW_MAP = buildMap(SLOW).chapters;
 /** [the scene, the chapter, the DJ cues from this beat of it back to its first, the logo is next away from beat, to beat (of the track's own count)] */
 const CUED: Array<[string, string, number, number, number]> = [
   ['Shaderlamp', 'groove', 34, 42, 47], ['Shaderlamp', 'peak', 26, 42, 47],
@@ -185,21 +190,23 @@ function watched(name: string, more: (s: any) => Look = () => ({}), most2: Look 
  * [the scene, the chapter, a cue eight beats back from this beat of it, the logo next begins to be away from beat, to beat]
  * (Lattice's door that is on its way as the cue comes goes its way to the end; its crystal that has opened stays open: 0, 0.)
  */
-const SHORT: Array<[string, string, number, number, number]> = [
+const SHORT: Array<[string, string, number, number, number, number?]> = [
   ['Shaderlamp', 'peak', 46, 42, 46], ['Letters', 'groove', 90, 80, 88], ['Letters', 'peak', 30, 25, 30], ['Lattice', 'groove', 28, 18, 30], ['Lattice', 'peak', 26, 33, 47], ['Lattice', 'breakdown', 14, 0, 0],
+  // (and by so many beats, where that is another number)
+  ['Lattice', 'groove', 20, 23, 30], ['Lattice', 'groove', 70, 86, 94, 8], ['Lattice', 'outro', 27, 53, 60, 16], ['Lattice', 'outro', 10, 26, 32, 16], ['Shaderlamp', 'peak', 22, 42, 46, 16], ['Letters', 'peak', 66, 88, 94, 16],
 ];
-for (const [name, chapter, cue, from, to] of SHORT) {
-  test(name + ', a hot cue of eight beats back from beat ' + cue + ' of a ' + chapter + ': nothing of the logo or of what hides it is switched, and it goes when the track\'s own count says', function () {
-    const w = watched(name), deck = new Cdj(1), first = Math.round(LONG_MAP.find((x) => x.chapter === chapter)!.fromBeat);
+for (const [name, chapter, cue, from, to, by = -8] of SHORT) {
+  test(name + ', a hot cue of ' + (by < 0 ? 'eight beats back' : by + ' beats forward') + ' from beat ' + cue + ' of ' + (chapter === 'outro' ? 'an ' : 'a ') + chapter + ': nothing of the logo or of what hides it is switched, and it goes when the track\'s own count says', function () {
+    const slow = chapter === 'outro', w = watched(name), deck = new Cdj(1), first = Math.round((slow ? SLOW_MAP : LONG_MAP).find((x) => x.chapter === chapter)!.fromBeat);
     let cued = false;
     w.go(() => cued);
-    deck.load(LONG, 0.05, ms(first + cue - 24), true); deck.onAir = true;
+    deck.load(slow ? SLOW : LONG, 0.05, ms(first + cue - 24), true); deck.onAir = true;
     w.rig.cdjs.push(deck);
     w.rig.run(24 * BEAT / 1000);
     assert.ok(w.rig.lead && w.rig.director.cur.clock.story.chapter === chapter && Math.abs(w.rig.director.cur.clock.story.beatsIn - cue) < 1.5, 'at the cue: ' + JSON.stringify(w.rig.director.cur.clock.story));
     cued = true;
-    deck.ms = ms(first + cue - 8);
-    w.rig.run(Math.max(24, to - cue + 16) * BEAT / 1000);
+    deck.ms = ms(first + cue + by);
+    w.rig.run(Math.max(24, to - cue - by + 8) * BEAT / 1000);
     assert.deepEqual(w.wrong.slice(0, 6), []);
     // (neither the frame before the page has heard the cue, nor what was still away as it came)
     const early = w.gone.filter((g) => g.from > cue - 7 && g.from < from - 0.5 && Math.abs(g.from - cue) > 0.6);
@@ -223,9 +230,6 @@ for (const name of ['Shaderlamp', 'Letters', 'Lattice']) {
   });
 }
 
-// A long breakdown and a long outro, on the same grid
-const SLOW = madeUp([['drums', 8], ['full', 8], ['pads', 24], ['rise', 8], ['full', 16], ['drums', 20]], { bpm: BASE.bpm, firstMs: BASE.beats[0].ms, phrases: [['Intro', 8], ['Chorus', 8], ['Down', 24], ['Up', 8], ['Chorus', 16], ['Outro', 20]] });
-const SLOW_MAP = buildMap(SLOW).chapters;
 /** What else is seen to jump where a scene's count is set anew: the camera and the sun of Lattice, the swallow that runs through Shaderlamp; and the most each may change in a frame. */
 const ELSE: Record<string, [(s: any) => Look, Look]> = {
   Shaderlamp: [(s) => ({ swallow: s.uWave.value.x, 'its light': s.uWave.value.z }), { swallow: 0.03, 'its light': 0.1 }],

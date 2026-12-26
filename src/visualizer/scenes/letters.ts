@@ -2127,7 +2127,10 @@ export class Letters extends Base {
   private beams: THREE.Mesh[] = [];
   private beamU: Uni[] = [];
   private passSide = 1;       // the side the camera goes past the word on
-  private afterPass = false;  // and it is in the phrase in which it has come back
+  private round = 0;          // how far it is held to that side near the word: 1 from the flight's beginning until it is back in front
+  private mirrored = false;   // its shot is seen from the other side
+  private straight = 0;       // where it would be, were it not held aside
+  private backTo: number | null = null;   // on its way back: the phrase whose shot it goes to
   private wallMesh: THREE.Mesh;
   private heard = new THREE.Vector4();
   private wall = 0;           // how far the wall of slabs has risen
@@ -2891,23 +2894,34 @@ export class Letters extends Base {
   /** The camera: the story's shot, what is left of the last one running out, the kick's push and the shake. */
   private film(s: Readonly<Story>, variant: number, t: number, db: number, m: Music, kick: number, mv: OwnMove, turned: boolean): void {
     const cam = this.camera, o = this.shown, w = this.aimShot;
-    shotFor(s, variant, t, this.bars.orbit * this.bars.side, cam.aspect, w);
-    const key = passing(s) ? PASS : s.chapter === 'groove' || s.chapter === 'peak' ? mod(variant, 8) : 0;
     const first = this.lastShotKey < 0;
+    // (back from the flight past the word it goes to the shot it set out for, also where a phrase begins on the way)
+    if (this.lastShotKey === PASS && !turned && !passing(s)) this.backTo = variant;
+    else if (first || turned || passing(s) || this.runShot >= RUN_PASS) this.backTo = null;
+    const row = this.backTo === null ? variant : this.backTo;
+    shotFor(s, row, t, this.bars.orbit * this.bars.side, cam.aspect, w);
+    const key = passing(s) ? PASS : s.chapter === 'groove' || s.chapter === 'peak' ? mod(row, 8) : 0;
     // (past the word on the side it is on)
     if (key === PASS && this.lastShotKey !== PASS) this.passSide = !first && o.x < 0 ? -1 : 1;
-    if (key !== this.lastShotKey) this.afterPass = !first && !turned && this.lastShotKey === PASS;
-    if (key === PASS || (this.afterPass && w.x * this.passSide < 0)) { w.x *= key === PASS ? this.passSide : -1; w.lx *= key === PASS ? this.passSide : -1; }   // (and back on the same)
-    const jumped = !turned && Math.abs(s.beatsIn - this.lastIn - db) > 0.6;
-    if (!first && (turned || jumped || key !== this.lastShotKey)) {
+    // (and back on the same, round the word until it stands in front of it, whatever phrase or chapter begins meanwhile)
+    if (key === PASS) this.round = 1;
+    else if (first) this.round = 0;
+    else if (o.z > 8) this.round = s.chapter === 'drop' ? 0 : Math.max(0, this.round - db / 2);
+    const jumped = !turned && Math.abs(s.beatsIn - this.lastIn - db) > 0.6, begins = turned || jumped || key !== this.lastShotKey;
+    if (first || begins) this.mirrored = key === PASS ? this.passSide < 0 : s.chapter === 'groove' && this.round > 0 && w.x * this.passSide < 0;
+    if (this.mirrored) { w.x = -w.x; w.lx = -w.lx; }
+    if (!first && begins) {
       for (let i = 0; i < SHOT_KEYS.length; i++) this.off[SHOT_KEYS[i]] = o[SHOT_KEYS[i]];
+      this.off.x = this.straight;
       this.runShot = 0;
-      this.runShotLen = turned || jumped ? RUN_SHOT[s.chapter] : key === PASS || this.lastShotKey === PASS ? RUN_PASS : RUN_PHRASE[s.chapter] || 4;
+      // (a build's bars fly out to where the camera comes back: from beside the word it is there before them)
+      this.runShotLen = turned && s.chapter === 'build' && this.round === 1 && o.z > 0 ? 3 : turned || jumped ? RUN_SHOT[s.chapter] : key === PASS || this.round === 1 ? RUN_PASS : RUN_PHRASE[s.chapter] || 4;
     } else this.runShot += db;
     this.lastShotKey = key;
     const left = first ? 0 : 1 - glideIn(this.runShot / this.runShotLen);
     for (let i = 0; i < SHOT_KEYS.length; i++) o[SHOT_KEYS[i]] = mix(w[SHOT_KEYS[i]], this.off[SHOT_KEYS[i]], left);
-    if (key === PASS || (this.afterPass && this.runShot < this.runShotLen)) o.x = mix(this.passSide * Math.max(this.passSide * o.x, ROUND), o.x, smooth(3, 14, Math.abs(o.z)));   // (round it, while it is near)
+    this.straight = o.x;
+    if (this.round > 0) o.x = mix(o.x, this.passSide * Math.max(this.passSide * o.x, ROUND), this.round * (1 - smooth(3, 14, Math.abs(o.z))));   // (round it, while it is near)
 
     this.shake *= Math.exp(-db * 3);
     const shake = this.shake * mv.home;

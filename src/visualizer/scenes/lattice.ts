@@ -813,6 +813,7 @@ interface Tale {
   b: number;              // beats in it, running on through a loop and a cue
   at: number;             // beats in it by the track's own count: what comes round in a chapter (a door, a swell, the flock's phrases) comes by this one
   cued: boolean;          // the DJ has gone to another place in it: farther than a loop, or no farther and the deck has since played on past where it was
+  jumped: boolean;        // the track is at another place in it than a frame ago, by a cue or a loop
   leapt: boolean;         // it has gone forward in it, on this frame
   back: number;           // so many beats back it went, and it may be a loop (0: it did not)
   since: number;          // beats since then
@@ -882,7 +883,7 @@ export class Lattice implements Scene {
   private since = 1e9;                          // beats since the chapter began
   private turnFrom = -2.5 * Math.PI;            // a build's way round the crystal: from here, to the line of the mouth
   private turnTo = 0;
-  private tale: Tale = { chapter: 'groove', p: 0, b: 0, at: 0, cued: false, leapt: false, back: 0, since: 0, shut: 1, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
+  private tale: Tale = { chapter: 'groove', p: 0, b: 0, at: 0, cued: false, jumped: false, leapt: false, back: 0, since: 0, shut: 1, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
   private look = new Float64Array(NLOOK);
   private seedLook = 0;
   private fresh = true;                         // nothing has been drawn since enter()
@@ -897,6 +898,7 @@ export class Lattice implements Scene {
   private doorZ = 0;                            // and where that one is, all open, on the first beat of the phrase
   private swell = 0;                            // how high the rows swell
   private roll = 0;                             // how far that has rolled through them, in beats
+  private ebbs = false;                         // it is one from before a cue: it sinks
   private belt = 0;                             // how far the belt round the crystal has gone
   private hush = 1;                             // the lights, going out in the last beat before a drop that is known to come
   private scroll = 0;                           // the flight down the tunnel, in layers
@@ -1136,6 +1138,7 @@ export class Lattice implements Scene {
     const step = this.fresh || chapter !== T.chapter ? 0 : b - T.at - db;
     T.since += db;
     if (step < -0.5 && step >= -LOOP_BEATS) { T.back = -step; T.since = 0; }
+    T.jumped = Math.abs(step) > 0.5;
     T.leapt = step > 2;
     T.cued = step < -LOOP_BEATS || T.leapt || (T.back > 0 && T.since > T.back + 1);
     if (T.cued || this.fresh || chapter !== T.chapter) T.back = 0;
@@ -1231,9 +1234,13 @@ export class Lattice implements Scene {
     const loose = form === Form.Flock || this.flown < FLY + LATE ? 1 : 0;     // (on their way to any formation, too)
     const near = (is: number, to: number): number => this.fresh ? to : is < to ? Math.min(to, is + db / 1.5) : Math.max(to, is - db / 1.5);
     this.part = near(this.part, parts); this.loose = near(this.loose, loose);
-    // (after a cue it may be wanted all at once: it comes and goes in a few beats, from the place it would have by then)
-    this.swell = this.fresh ? v[K.SWELL] : Math.max(this.swell - 0.35 * db, Math.min(this.swell + 0.35 * db, v[K.SWELL]));
-    this.roll = this.swell > 1e-4 && !this.fresh ? this.roll + db : mod(T.at - SWELL_FIRST, SWELL_EVERY);
+    // (after a cue it may be wanted all at once: it comes and goes in a few beats, from the place it would have by then. One
+    // that is under way as the track jumps rolls on and sinks first)
+    const due = mod(T.at - SWELL_FIRST, SWELL_EVERY);
+    if (T.jumped && Math.abs(this.roll - due) > 0.5) this.ebbs = true;
+    const swell = this.ebbs ? 0 : this.want[K.SWELL];
+    this.swell = this.fresh ? swell : Math.max(this.swell - 0.35 * db, Math.min(this.swell + 0.35 * db, swell));
+    if (this.fresh || this.swell <= 1e-4) { this.roll = due; this.ebbs = false; } else this.roll += db;
     this.hush = T.chapter === 'drop' ? 1 : Math.min(dark, this.hush + 3 * db);
 
     // ---- the flight: a layer a beat, and a layer goes by on the beat ----
@@ -1272,7 +1279,8 @@ export class Lattice implements Scene {
    */
   private hangDoor(count: number, begins: boolean): void {
     const T = this.tale, at = (layer: number): number => (layer + this.scroll + 0.5) * CZ - ZH;
-    if (this.fresh || at(this.door) > this.eye.z + CZ) this.door = NaN;
+    // (one that has not come out from behind the big logo as the track jumps is chosen anew)
+    if (this.fresh || at(this.door) > this.eye.z + CZ || (T.jumped && at(this.door + DOOR - 1) < 1)) this.door = NaN;
     if (T.chapter !== 'groove' || begins || !isNaN(this.door) || this.now[K.STREAM] < 0.999) return;     // (first the flight is up to its speed, or the door comes late)
     const next = DOOR_FIRST + DOOR_EVERY * Math.max(0, Math.ceil((T.at + 9 - DOOR_FIRST) / DOOR_EVERY));
     const wait = 4 * Math.round((count + next - T.at) / 4) - count;           // on a bar line of the music

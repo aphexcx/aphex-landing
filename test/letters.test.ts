@@ -532,6 +532,42 @@ test('Letters: in a long groove the camera leaves the word behind in its sixth p
   }
 });
 
+/** The groove's flight past the word from beat 74 on, the page's phrase lines `off` beats after the groove's own: at beat `cut` the chapter `to` begins (NaN: none). The nearest a bar comes to the camera, and the farthest that goes in a frame. */
+function flight(mic: boolean, off: number, variant: number, cut: number, to: Chapter, bpm: number, until: number): { near: number; at: number; far: number } {
+  const s = new Letters(), out = { near: 1e9, at: 0, far: 0 }, was = new THREE.Vector3(), step = DT * bpm / 60;
+  s.resize(1920, 1080);
+  s.enter();
+  for (let b = 74, n = 0; b < until; b += step, n++) {
+    const over = b >= cut, inn = over ? b - cut : b, left = mic ? null : over ? 64 - inn : Math.min(cut || 1e9, 144) - b;
+    const st: Story = { chapter: over ? to : 'groove', p: over ? inn / 64 : mic ? 1 - Math.exp(-b / 64) : b / 144, beatsIn: inn, beatsLeft: cut ? (over || !mic ? left : null) : left, toDrop: null, drops: over && to === 'drop' ? 1 : 0, vocal: 0, source: mic ? 'microphone' : 'decks',
+      entered: n === 0 || (over && b - step < cut), from: over ? 'groove' : null };
+    s.update(Object.assign(frameOf(st, b, n ? DT : 0, bpm, 1), { variant: variant + Math.floor((b - off + 16) / 16) }));
+    const near = nearestBar(s), c = s.camera.position;
+    if (near.d < out.near) { out.near = near.d; out.at = b; }
+    if (n > 60 && !(over && to === 'drop' && inn < 1)) out.far = Math.max(out.far, c.distanceTo(was));
+    was.copy(c);
+  }
+  return out;
+}
+
+test('Letters: wherever the page\'s phrase lines fall in the flight past the word and back, by ear and from the decks, the camera goes round the word and through no bar', () => {
+  const wrong: string[] = [];
+  for (const mic of [true, false]) for (let off = 0; off < 16; off += 0.5) for (const variant of [0, 1, 2, 3, 4, 5, 6, 7]) {
+    const r = flight(mic, off, variant, NaN, 'groove', off % 1 ? 120 : 140, 112);
+    if (r.near < 3 || r.far > 1) wrong.push((mic ? 'by ear' : 'decks') + ', phrase lines ' + off + ' beats late, phrase ' + variant + ': ' + r.near.toFixed(2) + ' from a bar at beat ' + r.at.toFixed(1) + ', at most ' + r.far.toFixed(2) + ' in a frame');
+  }
+  assert.deepEqual(wrong.slice(0, 6), [], wrong.length + ' of 512');
+});
+
+test('Letters: a chapter that begins while the camera is past the word, or on its way back, or a cue back to the groove\'s first beat: it goes through no bar', () => {
+  const wrong: string[] = [];
+  for (const to of ['breakdown', 'build', 'drop', 'peak', 'outro', 'groove'] as Chapter[]) for (let cut = 80; cut < 106; cut += 0.5) for (const variant of [1, 3, 5]) {
+    const r = flight(true, 1.5, variant, cut, to, 140, cut + 14);
+    if (r.near < 0.9) wrong.push(to + ' at beat ' + cut + ', phrase ' + variant + ': ' + r.near.toFixed(2) + ' from a bar at beat ' + r.at.toFixed(1));
+  }
+  assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' of 936');
+});
+
 test('Letters: at the drop the word is as wide as the screen and never cut, on every shape of screen, through all four bars', () => {
   const v = new THREE.Vector3();
   for (const [w, h] of [[1920, 1080], [3840, 2160], [1024, 768], [2560, 1080], [3840, 1080], [1080, 1080]]) {

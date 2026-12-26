@@ -419,7 +419,7 @@ test('Lattice: a DJ loops the last beats of a build: it holds its breath, and no
   const plain = fresh();
   for (let x = 62; x < 66; x += STEP) plain.update(at(track, x));
   assert.ok(Math.abs(eye(s).length() - eye(plain).length()) < 0.5, 'and drops as ever');
-  // a loop in any chapter: nothing on screen is thrown back (a seat of the outro's rows takes the place of the one two rows on: 6.2, and more where they swell)
+  // a loop in any chapter: nothing on screen is thrown back (a seat of the outro's rows that come round by two takes the place of the one two rows on)
   for (const chapter of CHAPTERS) {
     if (chapter === 'drop') continue;
     const l = fresh(), t2: Track = [[chapter, 64]];
@@ -431,8 +431,9 @@ test('Lattice: a DJ loops the last beats of a build: it holds its breath, and no
       if (pos) {
         assert.ok(eye(l).distanceTo(e) < 3.2, chapter + ', loop ' + n + ': the camera jumps');
         for (let i = 0; i < COUNT; i += 5) if (size[i] > 0.25 && l.size[i] > 0.25) {
-          const m = Math.hypot(l.pos[i * 3] - pos[i * 3], l.pos[i * 3 + 1] - pos[i * 3 + 1], l.pos[i * 3 + 2] - pos[i * 3 + 2]);
-          assert.ok(m < (chapter === 'outro' ? 9 : 7), chapter + ', loop ' + n + ' at beat ' + x.toFixed(2) + ': logo ' + i + ' moves ' + m.toFixed(1));
+          const was = pos, off = (q: number): number => q < COUNT ? Math.hypot(l.pos[i * 3] - was[q * 3], l.pos[i * 3 + 1] - was[q * 3 + 1], l.pos[i * 3 + 2] - was[q * 3 + 2]) : 1e9;
+          const m = chapter === 'outro' && off(i + 4 * 61) < 1 ? off(i + 4 * 61) : off(i);
+          assert.ok(m < 7, chapter + ', loop ' + n + ' at beat ' + x.toFixed(2) + ': logo ' + i + ' moves ' + m.toFixed(1));
         }
       }
       pos = l.pos.slice(); size = l.size.slice(); e = eye(l);
