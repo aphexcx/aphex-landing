@@ -38,8 +38,8 @@ class TrackLoader<R>(
     private val held = HashMap<Int, Held<R>>()
 
     /**
-     * What beat-link has told of a deck, by track, since it last had none for it. It tells each once, and maybe late or before
-     * the deck itself does: it stays, also while the deck holds another, and no other track's answer takes its place.
+     * What beat-link has told of a deck, by track, since it last had none for it. It may tell each only once, and late or
+     * before the deck itself does: it stays, also while the deck holds another, and no other track's answer takes its place.
      */
     private val told = HashMap<Int, HashMap<R, LoadedTrack<R>>>()
 

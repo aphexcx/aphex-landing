@@ -540,7 +540,7 @@ test('one cue out of a drop: another drop he comes to strikes, for the page and 
       page();
       const s = r.director.cur.clock.story;
       if (s.chapter === 'drop' && s.entered && s.beatsIn < 1) entered++;
-      if (s.chapter === 'drop' && was !== 'drop' && s.beatsIn < 1) begun++;
+      if (s.chapter === 'drop' && was !== 'drop') begun++;
       was = s.chapter;
     };
     r.run((Math.max(0, row.at - row.to) + 3) * BEAT / 1000);

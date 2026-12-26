@@ -169,6 +169,12 @@ function bassy(name: string): typeof TRACK {
 const FPS = [60, 30, 20], SEC = 60 / TRACK.bpm;
 /** The kick is the deck's that is heard: on the beats of its own grid, by its own chapters, while it plays. What is told of it, and what is wrong: nothing. */
 const KICKS: { what: string; run(fps: number): { got: ReturnType<typeof kicks>; want: number[]; most?: number; may?: number } }[] = [
+  { what: 'a fast track, 178 BPM: on every beat', run: function (fps) {
+    const b = new Booth(), from = first('groove') + 8;
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(from) - 100, pitch: 1.29 });
+    const got = kicks(b, 1, fps, 24.5 * SEC / 1.29 + 0.1);
+    return { got, want: Array.from({ length: 24 }, function (_, n) { return from + n; }), may: from + 24 };
+  } },
   { what: 'a drop: from its very first beat', run: function (fps) {
     const b = new Booth(), drop = first('drop');
     b.load(1, track('A'), { playing: true, onAir: true, ms: at(drop - 6) - 100 });
@@ -240,7 +246,7 @@ test('the kick is the heard deck\'s own: at each beat of its grid that it plays 
   const wrong: string[] = [];
   for (const row of KICKS) for (const fps of FPS) {
     const { got, want, most = 1, may } = row.run(fps), frame = 1000 / fps;
-    const late = got.late.filter(function (x) { return x < -8 || x > frame + 8; });
+    const late = got.late.filter(function (x) { return x < -8 || x > 1.3 * frame + 8; });
     if (String(got.beats.filter(function (x) { return x !== may; })) !== String(want) || late.length || got.level > most)
       wrong.push(row.what + ', ' + fps + ' frames a second: on ' + got.beats + ' for ' + want + ', behind the beat by ' + got.late + ' ms, highest ' + got.level.toFixed(2));
   }

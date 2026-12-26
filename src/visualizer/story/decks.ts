@@ -642,7 +642,7 @@ export class Decks {
 
   /**
    * A source that stands at `at` beats has played over one of them in this frame. After a jump only what it has played since
-   * counts: a cue onto a beat is that beat, one to between two is none.
+   * counts: one that lands on a beat is that beat, one that lands past it is none.
    */
   private over(src: string, at: number, step: number): boolean {
     const went = src === this.src ? at - this.srcAt : step;
@@ -707,9 +707,9 @@ export class Decks {
     // plays over a beat of its grid, and that beat's chapter decides, on that deck's map: the story above is the leading deck's,
     // and it turns only once it is sure
     const on = timeOf(an.beats, Math.floor(at)), quiet = kickless(t.map.chapters[chapterAt(t, on)].chapter);
-    a.onKick = played && !quiet && this.kick < SPENT && level(w.low, w.perSecond, L.low, on, on + 80) > 0.55;
-    this.kick = a.onKick ? 1 : this.kick * Math.exp(-a.dt * 9);
-    a.kick = this.kick;
+    const left = this.kick * Math.exp(-a.dt * 9);
+    a.onKick = played && !quiet && left < SPENT && level(w.low, w.perSecond, L.low, on, on + 80) > 0.55;
+    a.kick = this.kick = a.onKick ? 1 : left;
     if (!(a.micState === 'live' && a.hasSignal)) this.hear(a, d, w, L);
   }
 
