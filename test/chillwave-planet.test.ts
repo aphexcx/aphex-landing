@@ -6,6 +6,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import * as C from '../src/visualizer/scenes/chillwave-planet';
+import { GREAT_SCANS, man, rockA, rockB, SCANS, Spot } from '../src/visualizer/scenes/chillwave-planet/near';
+import { Packed } from '../src/visualizer/stock';
+import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
@@ -167,7 +171,7 @@ test('Chillwave Planet: every noise the moon\'s ground reads along the way repea
 // ---------------------------------------------------------------------------------------------------------------
 const VARIANTS = [0, 1, 2, 3, 4];
 /** How far a number may move in one frame of 60 a second, away from the drop's own bang. */
-const RANGE: Partial<Record<keyof C.Look, number>> = { way: 2, lh: 7, px: 700, py: 2600, pz: 1000, fov: 20, speed: 14, yaw: 1, pitch: 1.2, roll: 0.3 };
+const RANGE: Partial<Record<keyof C.Look, number>> = { way: 2, lh: 7, px: 700, py: 2600, pz: 1000, fov: 20, speed: 14, yaw: 1, pitch: 1.2, roll: 0.3, ax: 3, ay: 2, bx: 3, by: 2, mx: 3, my: 3, mt: 7 };
 for (const from of CHAPTERS) test('Chillwave Planet: any chapter can follow ' + from + ', without a jump, a camera in the ground or one in the planet', function () {
   for (const to of CHAPTERS) for (const variant of VARIANTS) {
     const s = again();
@@ -768,4 +772,128 @@ test('Chillwave Planet: the ground is baked once, and again when the GPU gives i
   play(s, 'groove', 1, 1);
   assert.equal(renders, 2);
   assert.ok(s.passScenes().length === 1, 'and its pass is checked with the rest');
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The real things: the rocks that pass close by, the man, the boulders, their files
+// ---------------------------------------------------------------------------------------------------------------
+/** How far a round thing on the picture is from the logo's box, in half heights (0: it touches it). `slim`: how wide it is for its height. */
+function fromLogo(L: C.Look, s: Spot, slim: number): number {
+  const x = Math.max(0, Math.abs(s.x * ASPECT - L.lx) - L.lw * ASPECT - s.size * slim), y = Math.max(0, Math.abs(s.y - L.ly) - L.lw * ASPECT * 0.25 - s.size);
+  return Math.hypot(x, y);
+}
+/** Is any of it in the picture? */
+function seen(s: Spot): boolean { return s.size > 0.012 && Math.abs(s.x) * ASPECT - s.size < ASPECT && Math.abs(s.y) - s.size < 1; }
+const things = function (L: C.Look): Array<[string, Spot, number]> {
+  return [['the first rock', { x: L.ax, y: L.ay, size: L.as }, 1], ['the second rock', { x: L.bx, y: L.by, size: L.bs }, 1], ['the man', { x: L.mx, y: L.my, size: L.ms }, 0.6]];
+};
+
+test('Chillwave Planet: the rocks and the man never stand before the logo, in no breakdown and no build, also after a drop', function () {
+  let near0 = 0;
+  for (const ch of ['breakdown', 'build'] as Chapter[]) for (const drops of [0, 1]) for (let p = 0; p <= 1; p += 0.005) {
+    const L = C.lookOf(tell(ch, p * 64, 64, { drops }), 0);
+    for (const [name, s, slim] of things(L)) if (seen(s)) { near0++; assert.ok(fromLogo(L, s, slim) > 0.03, ch + ' at ' + p.toFixed(3) + ': ' + name + ' at ' + s.x.toFixed(2) + ', ' + s.y.toFixed(2) + ', ' + s.size.toFixed(2)); }
+  }
+  assert.ok(near0 > 400, 'they were there: ' + near0);
+});
+
+test('Chillwave Planet, breakdown: two rocks come from far off, pass close by one after the other and are gone; the man comes between them', function () {
+  for (const [name, way] of [['the first', rockA], ['the second', rockB]] as Array<[string, (p: number) => Spot]>) {
+    let was = way(0), large = 0;
+    assert.ok(!seen(was) && !seen(way(1)), name + ' is not there as it begins, and gone as it ends');
+    for (let p = 0; p <= 1; p += 0.004) {
+      const s = way(p);
+      if (seen(s)) { assert.ok(s.size >= was.size - 1e-9, name + ' only comes nearer, at ' + p); if (Math.abs(s.x) * ASPECT + s.size * 0.5 < ASPECT) large = Math.max(large, s.size); }
+      assert.ok(Math.hypot(s.x - was.x, s.y - was.y) < 0.09, name + ' goes slowly, at ' + p);
+      was = s;
+    }
+    assert.ok(large > 0.35, name + ' comes close: ' + large);
+  }
+  const from = function (way: (p: number) => Spot): number { let p = 0; while (!seen(way(p)) || way(p).size < 0.2) p += 0.01; return p; };
+  assert.ok(from(rockA) < from(function (p) { return man(p, false); }) && from(function (p) { return man(p, false); }) < from(rockB), 'one after the other');
+  assert.ok(!seen(man(0, false)), 'the man is not there from the first');
+});
+
+test('Chillwave Planet: the man goes from the breakdown into the build without a step, up and away, and the drop throws him out of the picture', function () {
+  assert.deepEqual(man(1, false), man(0, true));
+  let was = man(0, true);
+  for (let p = 0.02; p <= 1; p += 0.02) { const m = man(p, true); assert.ok(m.y > was.y && m.size < was.size, 'at ' + p); was = m; }
+  const s = show();
+  let beat = play(s, 'breakdown', 0, 64);
+  beat = play(s, 'build', beat, 32);
+  assert.ok(seen(things(s.look)[2][1]), 'there to the last beat of the build');
+  play(s, 'drop', beat, 1.5, { length: 16 });
+  assert.ok(!seen(things(s.look)[2][1]), 'gone a beat after the hit');
+});
+
+test('Chillwave Planet: outside the breakdown and the build neither the rocks nor the man are to be seen', function () {
+  for (const ch of ['intro', 'groove', 'peak', 'outro'] as Chapter[]) for (const v of VARIANTS) for (const p of [0, 0.5, 1]) {
+    for (const [name, s] of things(C.lookOf(tell(ch, p * 32, 32), v))) assert.ok(!seen(s), ch + ': ' + name);
+  }
+});
+
+test('Chillwave Planet, outro: the man stands on the plain beside the way, clear of the logo, and we go by him once', function () {
+  const s = show(), him = s.scene.children.filter(function (o) { return o instanceof THREE.Group; })[1];
+  let beat = play(s, 'peak', 0, 40), was = 1e9, large = 0, there = 0;
+  beat = play(s, 'outro', beat, 90, { length: 39, each: function (at) {
+    if (!him.visible) return;
+    const far = -him.position.z, x = him.position.x / far;
+    there++; assert.ok(far <= was + 0.6, 'nearer and nearer, at ' + at + ': ' + was + ' to ' + far); was = far;
+    if (far > 14) assert.ok(x > 0.05, 'on the right of the way, at ' + at);
+    if (at < 39) large = Math.max(large, 3.1 / far);
+  } });
+  assert.ok(there > 600 && large > 0.12, 'there for ' + there + ' frames, ' + large);
+  assert.ok(!him.visible, 'and then he is behind us');
+  // a deck jumps out of the outro while he stands there: he goes over two beats, not in a frame
+  beat = play(s, 'peak', beat, 12); beat = play(s, 'outro', beat, 30, { length: 39 });
+  let size = him.scale.x; assert.ok(him.visible && size > 1.5, 'there again, the next time');
+  play(s, 'groove', beat, 3, { each: function (at) { const now = him.visible ? him.scale.x : 0; assert.ok(size - now < 0.1, 'at ' + at + ': ' + size + ' to ' + now); size = now; } });
+  assert.equal(size, 0, 'he belongs to the outro');
+});
+
+test('Chillwave Planet: the stones are the 1500 they always were, the boulders stand well off the river, on both banks', function () {
+  const l = C.looseSeeds(), g = C.greatSeeds();
+  assert.equal(l.seen.length + l.specks.length, 1500);
+  assert.ok(l.seen.length > 150 && l.seen.length < 500, 'the fine mesh is for few: ' + l.seen.length);
+  assert.ok(g.length >= 24 && g.filter(function (s) { return s[0] < 0; }).length === g.length / 2);
+  for (const s of g) assert.ok(Math.abs(s[0]) - s[2] > 14, 'room for the river and for us: ' + s);
+  for (const wrap of [C.ROLL_WRAP, C.RING_RUN]) near(wrap / C.GREAT_FIELD, Math.round(wrap / C.GREAT_FIELD), 1e-9, 'the boulders repeat without a seam');
+  for (const n of C.SOIL) assert.equal(n, Math.round(n), 'the soil repeats whole in the tile, along the way and across');
+});
+
+test('Chillwave Planet: the shade under the stones is drawn on the plain and before the sky, which it must not darken', function () {
+  const all: Array<{ order: number; m: THREE.ShaderMaterial }> = [];
+  show().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) all.push({ order: o.renderOrder, m }); });
+  const sky = all.filter(function (x) { return /uSignShade;/.test(x.m.fragmentShader); }), dark = all.filter(function (x) { return x.m.blendDst === THREE.SrcColorFactor; });
+  assert.ok(sky.length === 1 && dark.length === 2);
+  for (const d of dark) assert.ok(!d.m.transparent && !sky[0].m.transparent && d.order > 1 && d.order < sky[0].order, 'three sorts by this order only among what is not transparent');
+});
+
+test('Chillwave Planet: what the scene takes out of its model files is in them, whole', function () {
+  const open = function (f: string): Packed { const b = zlib.gunzipSync(fs.readFileSync('live/chillwave-planet/' + f)); return new Packed(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer); };
+  const check = function (p: Packed, name: string): THREE.BufferGeometry {
+    const g = p.into(new THREE.BufferGeometry(), name), n = g.getAttribute('position').count, ix = g.index!.array;
+    assert.ok(n > 100 && g.getAttribute('normal').count === n && g.getAttribute('uv').count === n, name);
+    let most = 0; for (let i = 0; i < ix.length; i++) most = Math.max(most, ix[i]);
+    assert.ok(most === n - 1 && ix.length % 3 === 0, name + ': its faces');
+    return g;
+  };
+  const rocks = open('rocks.bin.gz'), suit = open('suit.bin.gz');
+  for (const r of SCANS) for (const m of ['b', 'c']) { const g = check(rocks, 'r' + r + m); g.computeBoundingSphere(); near(g.boundingSphere!.radius, 1, 0.12, r + ': its radius is 1'); }
+  for (const r of GREAT_SCANS) check(rocks, 'r' + r + 'a');
+  for (const r of ['05', '02']) assert.ok(check(rocks, 'r' + r + 'd').index!.count / 3 > 15000, r + ' is fine enough to come close');
+  for (const part of ['suit', 'visor']) { const g = check(suit, part); assert.equal(suit.numbers(part + '.w').length, g.getAttribute('position').count, part + ': which limb each point is of'); }
+  const limbs = new Set(Array.from(suit.numbers('suit.w'))); assert.deepEqual(Array.from(limbs).sort(), [0, 1, 2], 'the body and two arms');
+});
+
+test('Chillwave Planet: what lights the scanned things reads no direction that can be no number (a normal cut short by a triangle\'s edge)', function () {
+  let seen0 = 0;
+  for (const m of materials(show())) {
+    if (!/uSkin|signMirror\(vPos, r,/.test(m.fragmentShader)) continue;
+    seen0++;
+    assert.ok(!/(^|[^d] )varying /m.test(bare(m.fragmentShader).slice(m.fragmentShader.indexOf('vec3 pal('))), 'every varying is taken inside the triangle');
+    const own = bare(m.fragmentShader).split('void main() {').pop()!;
+    assert.ok(!/normalize\(/.test(own), 'unit(), which knows a length of nothing');
+  }
+  assert.ok(seen0 >= 13, 'found them: ' + seen0);
 });
