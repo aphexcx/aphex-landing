@@ -69,7 +69,7 @@ class Page extends Booth {
 }
 const on = { playing: true, onAir: true };
 /** Deck 1 plays track A from this beat, and has the screen; what was shown on the way there does not count. */
-function led(from: number, p = new Page()): Page { p.load(1, track('A'), Object.assign({}, on, { master: true, ms: at(from) - 9000 })); p.run(9); p.seen.length = 0; p.entered.length = 0; return p; }
+function led(from: number, p = new Page(), onAir: boolean | null = true): Page { p.load(1, track('A'), { playing: true, onAir, master: true, ms: at(from) - 9000 }); p.run(9); p.seen.length = 0; p.entered.length = 0; return p; }
 
 interface Evening { name: string; run(p: Page): void; shown: string[]; from?: number; page?: () => Page; }
 const EVENINGS: Evening[] = [
@@ -264,9 +264,9 @@ for (const e of EVENINGS) test('hints: ' + e.name, function () {
 
 /** What a mixer says of a deck: on the air, off it, or nothing (there is none, or it does not know). */
 type Air = true | false | null;
-interface Who { mixer: string; coming: Air; then?: Air; want: string[] }
+interface Who { mixer: string; coming: Air; then?: Air; old?: false; want: string[] }
 // Deck 1 leads; deck 2 plays the next track beside it, `coming` is what is said of it, and `then` what is said of it 12 beats later.
-// After that deck 1 stops, the lead passes, and the old scene may linger
+// After that deck 1 stops, the lead passes, and the old scene may linger. `old`: the mixer that appears calls deck 1 off the air at once
 const WHO: Who[] = [
   { mixer: 'there', coming: true, want: ['Sign coming', 'Horizon leaving'] },
   { mixer: 'there', coming: false, want: [] },                                   // in his headphones; and with nothing on the air nobody leads
@@ -274,16 +274,16 @@ const WHO: Who[] = [
   { mixer: 'never there', coming: null, want: [] },
   { mixer: 'appears', coming: null, then: true, want: ['Sign coming', 'Horizon leaving'] },
   { mixer: 'appears', coming: null, then: false, want: [] },                      // it has played for long: it is in his headphones all the same
+  { mixer: 'appears', coming: null, then: true, old: false, want: ['Sign coming'] },   // it led while nobody knew what was heard, and no mixer ever called it on the air
   { mixer: 'goes', coming: true, then: null, want: ['Sign coming'] },             // and what was on the air then is not known to be now
   { mixer: 'there', coming: true, then: false, want: ['Sign coming'] },
   { mixer: 'there', coming: false, then: true, want: ['Sign coming', 'Horizon leaving'] },
 ];
 const air = function (a: Air): string { return a === true ? 'on the air' : a === false ? 'off the air' : 'not known'; };
-for (const w of WHO) test('hints: who may have one: a mixer ' + w.mixer + ', the next track ' + air(w.coming) + (w.then === undefined ? '' : ', then ' + air(w.then)) + ': ' + (w.want.join(', ') || 'none'), function () {
-  const p = led(OUTRO - 40), first = w.mixer === 'never there' || w.mixer === 'appears' ? null : true;
-  p.set(1, { onAir: first }); p.run(3); p.seen.length = 0; p.entered.length = 0;
+for (const w of WHO) test('hints: who may have one: a mixer ' + w.mixer + ', the next track ' + air(w.coming) + (w.then === undefined ? '' : ', then ' + air(w.then)) + (w.old === false ? ' and the old one off it' : '') + ': ' + (w.want.join(', ') || 'none'), function () {
+  const p = led(OUTRO - 40, undefined, w.mixer === 'never there' || w.mixer === 'appears' ? null : true);
   p.load(2, track('B'), { playing: true, onAir: w.coming, ms: at(0) }); p.beats(12);
-  if (w.then !== undefined) { p.set(1, { onAir: w.mixer === 'goes' ? null : true }); p.set(2, { onAir: w.then }); }
+  if (w.then !== undefined) { p.set(1, { onAir: w.mixer === 'goes' ? null : w.old !== false }); p.set(2, { onAir: w.then }); }
   p.beats(20);
   if (w.mixer === 'goes') assert.equal(p.what, '', 'the mixer is gone, and the hint with it');
   p.set(1, { playing: false }); p.beats(60);
@@ -299,8 +299,7 @@ test('hints: a mixer that goes while the old scene lingers takes its hint along,
   tell(true); p.beats(20);
   assert.equal(p.what, '');
   // without one both decks play on after the change: there is nobody to say that the old one is heard
-  const q = led(OUTRO - 8);
-  q.set(1, { onAir: null }); q.run(3);
+  const q = led(OUTRO - 8, undefined, null);
   q.load(2, track('B'), { playing: true, onAir: null, ms: at(0) }); q.beats(150);
   assert.deepEqual([q.director.cur.scene.name, q.shown()], ['Sign', []]);
 });
