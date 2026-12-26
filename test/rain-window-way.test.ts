@@ -2,16 +2,17 @@
 //  - out of the storm's clouds BACKWARDS and down, from the first frame on: never forwards, never up, neither over the land nor in the
 //    storm's own world, and what flies there goes away from us too;
 //  - clear of them by half of the intro, over the lake at its end, and all of the groove is still on the way: slower and slower, through
-//    the glass near its end, at rest behind it where the vocal tease begins (TEASE, one number);
+//    the glass near its end, at rest behind it where the vocal tease begins (TEASE, one number; here, but where it is told otherwise, 0);
 //  - nothing jumps where one chapter goes over into the next; a DJ's loop does not turn it back, a cue finds us on it.
 // Outside a camera's speed is measured in metres (RainWindow.outside): the room's own z counts longer and longer ones the further out we are.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Chapter } from '../src/visualizer/story';
+import { RainWindow } from '../src/visualizer/scenes/rain-window';
 import { LAKE, shoreAt } from '../src/visualizer/scenes/rain-window/contract';
 import { TEASE } from '../src/visualizer/scenes/rain-window/way';
-import { begins, dry, inside, length, Part, show, Showing, v4, written } from './rain-window-player';
+import { begins, dry, faster, inside, length, Part, show, Showing, v4, written } from './rain-window-player';
 
 const SCENE = dry();
 const PRIVATE = SCENE as unknown as { outside: THREE.PerspectiveCamera; inn: number; tease: number; eye: { now: number[] }; air: { uWhirl: { value: THREE.Vector3 } } };
@@ -104,29 +105,30 @@ test('Rain Window, the way in: slower and slower through the groove, through the
       say(there.chapter === 'breakdown' && there.into < 10, what + 'there ' + (there.b - begin).toFixed(1) + ' beats after the breakdown\'s first');
       continue;
     }
-    const glass = way.find(function (r) { return r.room > 0; })!.into / groove, there = at(rows, begin + TEASE);
+    const glass = way.find(function (r) { return r.room > 0; })!.into / groove, there = at(rows, begin);
     say(glass > 0.75 && glass < 0.95, what + 'the glass is passed ' + (100 * glass).toFixed(0) + ' percent through the groove');
     say(there.inn > 0.995 && there.v < 0.02 && Math.abs(there.room - 6.8) < 0.05, what + 'at rest behind it at the tease: ' + there.room.toFixed(2) + ', ' + there.v.toFixed(3) + ' m a second');
-    const soon = at(rows, begin + TEASE - groove / 16).v * 60 / bpm;
+    const soon = at(rows, begin - groove / 16).v * 60 / bpm;
     say(soon < 0.16, what + 'and it has settled there: ' + soon.toFixed(2) + ' m a beat a sixteenth of the groove before');
   }
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
 });
 
 test('Rain Window, the way in: where the tease begins is ONE number: 32 beats sooner and the way ends 32 beats sooner; 32 beats later and it runs on into the breakdown, and the finger does not write before we are there', function () {
-  assert.equal(PRIVATE.tease, TEASE, 'the scene goes by it');
+  assert.equal((new RainWindow() as unknown as typeof PRIVATE).tease, TEASE, 'the scene goes by it');
   const wrong: string[] = [], say = function (ok: boolean, text: string): void { if (!ok) wrong.push(text); };
   try {
-    for (const tease of [-32, -16, 0, 16, 32]) for (const [intro, groove] of [[32, 64], [32, 128], [48, 64]]) for (const bpm of [124, 150]) {
+    for (const tease of new Set([-32, -16, 0, 16, 32, TEASE])) for (const [intro, groove] of [[32, 64], [32, 128], [48, 64]]) for (const bpm of [124, 150]) {
       const what = 'the tease ' + tease + ' beats after the breakdown\'s first, a groove of ' + groove + ', ' + bpm + ': ', begin = intro + groove;
-      PRIVATE.tease = tease;
-      const rows = played(track(intro, groove, 164), { bpm, until: begin + 80, stabs: [] }), there = rows.find(function (r) { return r.inn > 0.995; })!, before = at(rows, begin + tease - 6), then = at(rows, begin + tease);
+      PRIVATE.tease = tease;   // (the synth plays from the breakdown's first beat on: each stab would begin a stroke)
+      const rows = played(track(intro, groove, 164), { bpm, until: begin + 80, stabs: faster(bpm).map(function (x) { return x + begin * 60 / bpm; }) }), there = rows.find(function (r) { return r.inn > 0.995; })!, before = at(rows, begin + tease - 6), then = at(rows, begin + tease);
       // (its last hair is nobody's to wait for: it counts as there from 0.995 on)
       say(Math.abs(there.b - (begin + tease)) < 0.06 * (groove + tease) + 0.1 && there.b <= begin + tease + 0.1, what + 'the way ends at beat ' + (there.b - begin).toFixed(1));
       say(before.inn < 0.995 && then.v < 0.02 && Math.abs(then.room - 6.8) < 0.1, what + 'at rest there: ' + then.room.toFixed(2) + ', ' + then.v.toFixed(3) + ' m a second, and six beats before still on it: ' + before.inn.toFixed(3));
       const glass = rows.find(function (r) { return r.room > 0; })!.b - intro;
       say(glass / (groove + tease) > 0.7, what + 'the glass is passed ' + (100 * glass / (groove + tease)).toFixed(0) + ' percent through what the groove leaves for it');
-      const early = rows.find(function (r) { return r.b < begin + tease && r.pen > 0; });
+      // (the last half unit of the walk, from 0.97 of the way on, it need not wait for)
+      const early = rows.find(function (r) { return r.inn < 0.97 && r.pen > 0; });
       say(!early, what + 'the finger writes at beat ' + (early ? early.b - begin : 0).toFixed(1) + ', and we are ' + (early ? early.inn : 0).toFixed(2) + ' of the way there');
       say(rows[rows.length - 1].pen > 0.2, what + 'and then it writes: ' + rows[rows.length - 1].pen.toFixed(2));
       const up = rises(rows.filter(function (r) { return r.inn < 1; }), function (r) { return r.y; });
@@ -134,7 +136,7 @@ test('Rain Window, the way in: where the tease begins is ONE number: 32 beats so
       const line = rows.filter(function (r) { return Math.abs(r.b - begin) < 1; }).reduce(function (m, r) { return Math.max(m, r.dv); }, 0);
       say(line < 0.1, what + 'over the breakdown\'s first beat another speed by ' + line.toFixed(2) + ' m a second in one frame');
     }
-  } finally { PRIVATE.tease = TEASE; }
+  } finally { PRIVATE.tease = 0; }
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
 });
 

@@ -42,8 +42,10 @@ export function at(track: Part[], b: number, mic = false): Story {
 }
 export function length(track: Part[]): number { return track.reduce(function (n, p) { return n + p[1]; }, 0); }
 
+/** A scene that takes the vocal tease to begin on the first breakdown's first beat, whatever its own number says (TEASE): the tracks here are made up. rain-window-way.test.ts tells others. */
+export function spoken(s = new RainWindow()): RainWindow { (s as unknown as { tease: number }).tease = 0; return s; }
 /** A scene without the drops on its glass, for the tests that do not look at them: they take most of a frame. */
-export function dry(s = new RainWindow()): RainWindow { (inside(s).water as unknown as { step: () => void }).step = function () { /* none */ }; return s; }
+export function dry(s = spoken()): RainWindow { (inside(s).water as unknown as { step: () => void }).step = function () { /* none */ }; return s; }
 
 /** One scene played frame by frame; `story` says what the music tells at each beat of the clock. */
 export class Player {
@@ -51,7 +53,7 @@ export class Player {
   was: Chapter | null = null;
   move: Partial<Frame> = {};
   /** `scene`: one that has played already (making one takes a tenth of a second): enter() makes it a fresh one. */
-  constructor(public bpm = 140, public scene = new RainWindow()) { this.scene.resize(1920, 1080); this.scene.enter(); }
+  constructor(public bpm = 140, public scene = spoken()) { this.scene.resize(1920, 1080); this.scene.enter(); }
   frame(story: Story, dt = DT): Frame {
     const ph = this.beat - Math.floor(this.beat), bi = Math.floor(this.beat), step = dt * this.bpm / 60, crossed = Math.floor(this.beat) !== Math.floor(this.beat - step);
     const calm = story.chapter === 'breakdown', bar = ((bi % 4) + 4) % 4;
