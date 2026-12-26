@@ -60,7 +60,7 @@ import { STROKES } from './rain-window/writing';
 export interface Look {
   /** The weather, 0 the storm to 1 the beautiful day; how hard it rains; how hard it blows. */
   day: number; rain: number; wind: number;
-  /** The sun: how much of it reaches us; how wide the one break in the clouds stands open. */
+  /** The sun: how strong it is where it gets through; how free it stands (under a half: behind the clouds, which let it down in patches). */
   sun: number; ray: number;
   /** The glass: how misted it is, how far the world behind it is out of focus, how big the drops get before they run. */
   mist: number; soft: number; heavy: number;
@@ -103,7 +103,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
   if (s.chapter === 'intro') return 0;
   if (s.drops >= FINALE) return 0.03;
   // it clears up to the moment the ray falls on the photograph, and that is the day the second drop comes into
-  const clears = r < PHOTO_AT ? lerp(at, 0.82, r / PHOTO_AT) : lerp(0.82, DAY[2], c01((r - PHOTO_AT) / (1.8 - PHOTO_AT)));
+  const clears = r < PHOTO_AT ? lerp(at, 0.83, 1 - Math.pow(1 - r / PHOTO_AT, 1.45)) : lerp(DAY[2], 0.83, Math.pow(1 - c01((r - PHOTO_AT) / (1.6 - PHOTO_AT)), 2));
   if (s.chapter === 'outro') return lerp(d ? Math.max(at, clears) : 0.3, 1, ease(p / 0.5));
   if (d === 1) return clears;
   switch (s.chapter) {
@@ -119,20 +119,23 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
   o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = 0; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
   // The groove: the state the others are told against
-  o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = 0;
+  o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = c01((day - 0.5) / 0.35);
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
   if (s.chapter === 'intro') {
     // down out of the storm's clouds; the word is seen once we are under them
     o.rain = 1; o.wind = 1; o.blaze = 0.2; o.aloft = downAt(p); o.whirl = 0.55; o.cloud = ease((p - 0.44) / 0.16);
   } else if (d === 1) {
-    // the first drop is the storm's: it goes on until the reveal, and then the weather clears up to the moment the ray falls
-    const u = c01(r / PHOTO_AT), falls = ease((r - PHOTO_AT - 0.45 * few) / (0.7 * few)), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT));
+    // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. The clouds tear, and the sun
+    // comes down through them in patches (o.ray under a half); it stands free itself only when it falls on the photograph
+    const beats = 4 * (r - PHOTO_AT) / few, u = c01(r / PHOTO_AT), falls = ease((beats - 2.0) / 1.2), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), rises = ease((r - 1.1) / 0.3);
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
-    o.rain = lerp(storm, 0, ease(1.12 * u)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
-    o.burn = lerp(1, 0.3, ease(u)) * (1 - falls);          // the drop's strike sets the word alight, and it burns until the sun takes it over
-    o.mist = r > PHOTO_AT ? lerp(0.46, 0.38, on) : lerp(calm ? 0.95 : 0.52, 0.46, u); o.soft = calm ? 1 - ease(u / 0.8) : 0;
-    o.sun = lerp(0.36 * Math.pow(u, 1.5), 0.76, falls); o.ray = lerp(0.5 * u * u, 0.8, falls); o.shaft = lerp(0.10 * u, 0.9, falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u);
-    o.find = falls * (1 - ease((r - 1.1) / 0.4));
+    o.rain = lerp(storm, 0, ease(u / 0.68)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
+    o.burn = 1 - ease(u / 0.5);                            // the drop's strike sets the word alight, and it burns until the weather clears and the sun takes it over
+    o.mist = r > PHOTO_AT ? lerp(0.42, 0.38, on) : lerp(0.42, calm ? 0.95 : 0.52, Math.pow(1 - u, 1.7));
+    // (the eye goes from the water on the glass to the land; and before the photograph the land is far off again)
+    o.soft = calm ? Math.max(1 - ease((u - 0.08) / 0.30), 0.35 * ease((beats - 3) / 5) * (1 - ease((r - 1.08) / 0.16))) : 0;
+    o.sun = lerp(0.80 * ease((u - 0.10) / 0.78), lerp(lerp(0.56, 0.95, rises), 0.8, ease((r - 1.5) / 0.4)), falls); o.ray = lerp(0.42 * u, 0.9, falls); o.shaft = lerp(0.10 * u, lerp(0.9, 0.7, rises), falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.5 * falls * (1 - rises);
+    o.find = falls * (1 - ease((r - 1.15) / 0.35));
     if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
@@ -195,7 +198,7 @@ export function penMost(s: Readonly<Story>): number {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 1.2, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.8, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -514,8 +517,8 @@ export class RainWindow extends Base {
   private land = new Land(this.kit);
   private tree = new Tree(this.kit);
   private air = new Air(this.kit);
-  private inside = new Room(this.kit, this.glass.uniforms, this.view.texture);
-  private photo = new Photo(this.kit, this.glass.uniforms);
+  private inside = new Room(this.kit, this.glass.uniforms, this.view.texture, this.glass.uFind);
+  private photo = new Photo(this.kit, this.glass.uniforms, this.view.texture, this.glass.uFind);
   private rain = new Rain(this.kit);
   private leaves = new Leaves(this.kit, this.glass.uniforms, this.view.texture);
   private lens = new Lens(this.kit, this.glass.uniforms, this.view.texture, this.glass.uCentre);
@@ -687,7 +690,7 @@ export class RainWindow extends Base {
     this.bloom = lerp(0.8, 0.55, day) * (1 - 0.6 * c01(a.dropFlash)) * (1 - Math.max(0.25 * sunny, 0.36 * L.aloft, 0.30 * L.burn) * a.beat * int);   // the page's own bloom pumps too: the sun is bright enough, and so is the word in the storm
     const through = this.glass.uThrough.value = ease((this.at.z - 0.3) / 2.2);
     this.room.visible = this.at.z > 0.9;
-    this.glass.uniforms.uGlass.value.set(L.mist, L.soft, L.open, 0.35 * story.vocal * L.soft);
+    this.glass.uniforms.uGlass.value.set(L.mist, L.soft < 0.03 ? 0 : L.soft, L.open, 0.35 * story.vocal * L.soft);
     this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * (1 - flash) * sunny * (swell - 0.5) + L.burn * (0.18 * strokeAt(a.beatPhase) - 0.04)) * int);
     this.glass.uniforms.uBurn.value = (L.burn < 0.002 ? 0 : L.burn) * (1 + 0.15 * burst + 0.15 * W.uBolt.value.z);
     this.burn(day, through);
@@ -695,9 +698,8 @@ export class RainWindow extends Base {
     this.glass.uShaft.value = L.shaft * through * W.uSunAt.value.z * lerp(0.36, 0.20, day);
     const c = this.glass.uCentre.value, d = TV.set(W.uSunAt.value.x, W.uSunAt.value.y, -1), depth = Math.max(0.05, d.dot(W.uCamF.value));
     c.set(d.dot(W.uCamR.value) / depth / W.uTan.value.x * 0.5 + 0.5, d.dot(W.uCamU.value) / depth / W.uTan.value.y * 0.5 + 0.5);
-    this.photo.uFind.value = this.glass.uFind.value = L.find < 0.002 ? 0 : L.find;
-    TV.set(PICTURE[0], PICTURE[1], PICTURE[2]).project(cam);
-    this.glass.uBeam.value.set(c.x, c.y, TV.x * 0.5 + 0.5, TV.y * 0.5 + 0.5);
+    this.glass.uFind.value = L.find < 0.002 ? 0 : L.find;
+    this.glass.uBeam.value.set(PICTURE[0], PICTURE[1], PICTURE[2], 1.15);
 
     const now: Now = { f, story, look: L, dt, beats, clock: this.clock, day, swell, intensity: int, sunny, ring: this.ring, cut, finale, through, wind: this.blow, wet: this.wet };
     if (this.whole_ && !this.photo.taken && pageRenderer && cut) {   // once, as the page makes the scene ready

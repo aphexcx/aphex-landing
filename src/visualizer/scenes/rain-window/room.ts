@@ -8,6 +8,7 @@ import { Curtains, RINGS } from './curtains';
 import { GLASS, GlassUniforms } from './glass';
 import { CUPS, INDOORS, POT } from './indoors';
 import { FACE, frame, metal, panes, plaster, sill } from './joinery';
+import { LAID, uLies } from './photo';
 import { Packed } from './stock';
 
 // All that is made of wood, plaster, metal and glass: the casements swing on their hinges
@@ -87,7 +88,7 @@ void main() {
   // the rain that came in: along the window it stands on the varnish in beads and a pool
   float in_ = vP.z - ${FACE.toFixed(3)}, wn = 0.65 * vnoise(vP.xz * vec2(1.1, 2.3)) + 0.35 * vnoise(vP.xz * vec2(4.0, 5.0) + 3.0), wet = uGust.w * top * smoothstep(0.50, 0.62, wn + 0.42 * exp(-max(in_, 0.0) * 1.5) - 0.10);
   // dust, that lies still: less where the picture lay before
-  vec2 q = vP.xz - vec2(-4.32, 2.62); q = mat2(0.9945, 0.1045, -0.1045, 0.9945) * q;
+  vec2 q = vP.xz - vec2(-4.46, 2.58); q = mat2(0.9945, 0.1045, -0.1045, 0.9945) * q;
   float lay = smoothstep(0.03, -0.03, max(abs(q.x) - 1.50, abs(q.y) - 1.22) + 0.03 * vnoise(vP.xz * 7.0));
   float dust = top * (1.0 - 0.88 * lay) * (1.0 - wet) * (0.35 + 0.65 * vnoise(vP.xz * vec2(1.6, 1.1) + 11.0)) * (0.65 + 0.7 * vnoise(vP.xz * 31.0)) * (1.0 - 0.7 * nose);
   float flat_ = max(dot(g, v), 0.0);
@@ -99,8 +100,11 @@ void main() {
   vec3 s = sunIn();
   float ao = beside(vP.xz) * (1.0 - 0.60 * exp(-max(in_, 0.0) * 7.0)) * (1.0 - 0.45 * smoothstep(6.4, 7.4, abs(vP.x)) * smoothstep(3.0, 1.6, vP.z)) * (1.0 - 0.6 * seam);
   if (g.y < -0.1 || vP.y < SILL - 0.35) ao *= 0.5;
-  float sun = through(cameBy(vP), 1.0) * past(vP, s, 0.010) * step(0.05, in_ + 0.1);
-  vec3 col = varnished(n, v, base, rough, 0.045, ao, sun, past(vP, toFire(vP), 0.10), day);
+  // the frame lies on it, and the one ray on both
+  vec4 lies = top > 0.0 ? framed(vP) : vec4(1.0, 1.0, 1.0, 0.0);
+  float sun = through(cameBy(vP), 1.0) * past(vP, s, 0.010) * step(0.05, in_ + 0.1) * lies.z * (1.0 - 0.8 * min(lies.w, 1.0));
+  vec3 col = varnished(n, v, base, rough, 0.045, ao * lies.x, sun, past(vP, toFire(vP), 0.10) * lies.y, day), found = uSunC * lies.w * 2.0, from = unit(RAY);
+  col += base * found * max(dot(n, from), 0.0) + found * glint(n, v, from, rough) * fresnel(dot(unit(from + v), v), 0.045);
   // the dust in the light that comes at us over it
   col += dust * 0.085 * edgeOn(flat_, 2.0) * (day * windowOn(vP, g) * 1.6 + sunlight() * sun * 1.3 + firelit(vP, g) * 0.8);
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
@@ -244,7 +248,7 @@ export class Room implements Part {
   passes: THREE.Object3D[];
   private curtains: Curtains;
 
-  constructor(kit: Kit, glass: GlassUniforms, view: THREE.Texture) {
+  constructor(kit: Kit, glass: GlassUniforms, view: THREE.Texture, uFind: { value: number }) {
     const S = kit.stock, own = Object.assign({ uOpen: this.uOpen, uCup: this.uCup, uView: { value: view } }, glass), LIGHT = GLASS + INDOORS;
     const pine = Object.assign({ uPine: { value: S.picture('pine.webp', { repeat: true, colour: true }) }, uPineN: { value: S.picture('pine-n.webp', { repeat: true }) } }, own);
     const both = { side: THREE.DoubleSide };
@@ -253,7 +257,7 @@ export class Room implements Part {
     const china = new THREE.BufferGeometry();
     this.room = [
       mesh(plaster(), mat(kit, SOLID_VS, LIGHT + PLASTER_FS, Object.assign({ uPlaster: { value: S.picture('plaster-n.webp', { repeat: true }) } }, own), both), 0),
-      mesh(sill(), mat(kit, SOLID_VS, LIGHT + WOOD + SILL_FS, pine, both), 0),
+      mesh(sill(), mat(kit, SOLID_VS, LIGHT + LAID + WOOD + SILL_FS, Object.assign({ uLies, uFind }, pine), both), 0),
       mesh(frame(), mat(kit, SOLID_VS, LIGHT + WOOD + WOOD_FS, pine, both), 0),
       mesh(metal(RINGS), mat(kit, SOLID_VS, LIGHT + METAL_FS, own, both), 0),
       mesh(china, mat(kit, CHINA_VS, LIGHT + CHINA_FS, Object.assign({ uTea: { value: S.picture('tea.webp', { colour: true }) }, uTeaN: { value: S.picture('tea-n.webp') } }, own), both), 0),

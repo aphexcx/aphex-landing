@@ -284,10 +284,11 @@ vec3 skyAt(vec2 q) {
   vec3 col = mix(mix(storm, broken, k1), fair, k2);
   if (sun > 0.0) {
     // where the clouds hide it they are lit through: a bright place in them, brightest where they are thin, and their rims shine
-    float seen = sunSeen(), over = mix(b2.y, f2.y, k2), thin = mix(b2.x, f2.x, k2);
+    float seen = sunSeen() * sunFree(), over = mix(b2.y, f2.y, k2), thin = mix(b2.x, f2.x, k2);
     col += uSunC * sun * k1 * (seen * glareOf(ds) + (1.0 - seen) * over * exp(-ds * 13.0) * (0.10 + 1.1 * thin * thin) + 1.3 * over * (1.0 - over) * exp(-ds * 7.5));
   }
-  col += uHaze * 0.55 * (1.0 - day) * exp(-sq((q.y - 0.012) * 26.0));   // the slit of light under the storm
+  float lifts = smoothstep(0.20, 0.42, day) * (1.0 - smoothstep(0.50, 0.72, day)) * smoothstep(0.02, 0.25, sun);
+  col += uHaze * mix(0.55, 1.9, lifts) * (1.0 - day) * exp(-sq((q.y - 0.012) * mix(26.0, 13.0, lifts)));   // the slit of light under the storm; as it leaves, there first it gets bright
   float hang = fbm(vec2(q.x * 7.0 + q.y * 2.2 + uAir.w * 6.0, q.y * 0.8)) * smoothstep(0.32, 0.02, q.y);   // far rain hangs from the clouds
   col = mix(col, vec3(0.085, 0.10, 0.12) * (1.0 - uSky.w) + uBolt.z * 0.03 + struck * 0.55, clamp(hang * uAir.x * 1.6 - 0.45, 0.0, 0.7));
   return col + cloudWord(q) * WORD_BEHIND;
@@ -313,7 +314,7 @@ vec3 vista(vec2 q) {
   g.xy *= g.xy * vec2(1.5, 1.2);
   float km = 0.25 * pow(120.0, g.b), day = uSky.x, sun = uSunAt.z, ds = length(q - uSunAt.xy), high = max(q.y, 0.0) * km * 1000.0;
   // where the clouds let the sun down on them: patches that travel; on the beautiful day nearly everywhere
-  float open_ = mix(smoothstep(0.45, 0.70, vnoise(vec2(q.x * 6.0 - uAir.w * 9.0, km * 0.22))), 1.0, smoothstep(0.55, 0.95, day));
+  float open_ = mix(smoothstep(0.45, 0.70, vnoise(vec2(q.x * 6.0 - uAir.w * 9.0, km * 0.22))), 1.0, min(smoothstep(0.55, 0.95, day), sunFree()));
   vec3 base = mix(c.rgb, uLand * lum(c.rgb) * 5.0, 0.22);
   vec3 land = base * (mix(uHaze, uZenith * 2.4, 0.45) * 1.6 * g.y * mix(0.55, 1.25, day)
     + uSunC * sun * open_ * (2.3 * g.x + 0.40 * g.y)) + uBolt.z * base * 2.6 * g.y;

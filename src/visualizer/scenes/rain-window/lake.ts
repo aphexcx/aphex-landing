@@ -218,7 +218,7 @@ void main() {
   float a0 = mix(0.80 + 0.35 * rough, 0.42 + 0.60 * rough, still) * smoothstep(-0.05, 0.10 + 5.0 * uWater.x, deep), a1 = rough * smoothstep(-0.08, 0.25, deep) * 0.9 + mix(0.1, 0.05, still), a2 = rough;
   float near = 1.0 - smoothstep(70.0, 190.0, len);
   // the ground's light, for the foam and what floats
-  vec3 sky = (uZenith * 1.4 + uHaze) * mix(0.72, 1.0, day), sunE = uSunC * uSunAt.z * (0.75 + 0.5 * uWater.w);
+  vec3 sky = (uZenith * 1.4 + uHaze) * mix(0.72, 1.0, day), sunE = uSunC * uSunAt.z * mix(0.35, 1.0, sunFree()) * (0.75 + 0.5 * uWater.w);
   vec3 white = mix(1.25, 0.8, day) * sky + 0.5 * sunE + uBolt.z * vec3(0.45, 0.5, 0.6);
   vec3 body = mix(vec3(0.012, 0.030, 0.030), vec3(0.010, 0.042, 0.048), day) * (lum(sky) * 1.7) + sky * 0.012 + sunE * vec3(0.004, 0.016, 0.014);
   // the kick's ring: a soft swell that opens under the sun
@@ -288,7 +288,7 @@ void main() {
     vec2 grain = exp2(ceil(log2(max(vec2(fx, fz / float(RAYS)) * 0.9, vec2(0.03, 0.05)))));
     float few = 0.86 / (1.0 + 0.05 * grain.x * grain.y), vg = v * (1.0 - few) + 0.00025;
     t += sqrt(v * few) * shimmer(floor(p / grain));
-    if (uSunAt.z > 0.004) col += uSunC * uSunAt.z * min(0.11 * (0.6 + 0.9 * uWater.w) * glint(sunWay(), d, to, t, vg, seen), 13.0);
+    if (uSunAt.z > 0.004) col += uSunC * uSunAt.z * patchAt(p * 0.25) * min(0.11 * (0.6 + 0.9 * uWater.w) * glint(sunWay(), d, to, t, vg, seen), 13.0);
     if (uLamps > 0.01) {
       int c = int(floor((q.x + 0.85) / 1.7 * float(LAMPS)));
       for (int i = max(c - 1, 0); i <= min(c + 1, LAMPS - 1); i++) { vec3 l = lampAt(i); col += lampCol(i) * l.z * mix(1.0, 0.1, min(day * 2.0, 1.0)) * min(0.0026 * glint(normalize(vec3(l.xy, -1.0)), d, to, t, vg, seen), 3.0); }

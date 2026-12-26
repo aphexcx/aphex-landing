@@ -58,7 +58,7 @@ void main() {
   float sun = shadeAt(vP);
   // it stands before the light: what we see of it is lit by the sky behind us and by the bright meadow round it
   vec3 col = lit(base, n, v, 0.82, (0.3 + 0.7 * vAo) * mix(0.45, 1.0, smoothstep(0.02, 0.22, l)), 0.0, sun);
-  col += base * uSunC * uSunAt.z * mix(vec3(1.0), uLand / max(lum(uLand), 0.03), 0.45) * 0.62 * (0.6 - 0.4 * n.y) * (0.3 + 0.7 * vAo) * exp(-0.18 * vQ.y);
+  col += base * uSunC * uSunAt.z * patchAt(vP.xz) * mix(vec3(1.0), uLand / max(lum(uLand), 0.03), 0.45) * 0.62 * (0.6 - 0.4 * n.y) * (0.3 + 0.7 * vAo) * exp(-0.18 * vQ.y);
   // in the rain its ridges shine with what light there is, and the lightning finds all of it
   col += (uHaze * 0.55 + uBolt.z * 0.35) * uGust.w * vAo * (0.25 + 3.0 * l) * (0.16 * pow(max(dot(n, vec3(-0.51, 0.69, 0.51)), 0.0), 5.0) + 0.30 * edgeOn(dot(n, v), 4.0));
   col += base * (uHaze * 0.55 + uZenith) * (1.0 - uSky.x) * (0.35 + 0.65 * vAo) * 0.8;
@@ -93,7 +93,7 @@ void main() {
   // what the sun does not reach straight it reaches through other leaves, and each of them makes it greener
   float sun = shadeAt(vP) * mix(0.35, 1.0, vK.y);
   vec3 col = leafLit(base, 0.35 * smoothstep(0.13, 0.22, lum(c.rgb)), up > 0.5 ? n : -n, up, v, 0.22 + 0.78 * vK.z, sun, uGust.w);
-  col += base * vec3(0.85, 1.15, 0.30) * uSunC * uSunAt.z * 1.05 * vK.y * (0.4 + 0.6 * vK.z);
+  col += base * vec3(0.85, 1.15, 0.30) * uSunC * uSunAt.z * patchAt(vP.xz) * 1.05 * vK.y * (0.4 + 0.6 * vK.z);
   gl_FragColor = vec4(hazed(col, vP), a);
 }`;
 const SHADE_FS = 'void main() { gl_FragColor = vec4(1.0); }';

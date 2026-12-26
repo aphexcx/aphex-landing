@@ -13,8 +13,9 @@
 // thumbs hold it; over the print a glass that shows the window, and fingerprints when the light grazes it; its shadows.
 
 import * as THREE from 'three';
-import { FULL_VS, full, groundAt, Kit, mat, mesh, Now, OVER, Part, PLAIN, alone, WIN } from './contract';
+import { FULL_VS, full, groundAt, Kit, mat, mesh, Now, OVER, Part, PLAIN, alone, RAY, WIN } from './contract';
 import { GLASS, GlassUniforms } from './glass';
+import { INDOORS } from './indoors';
 
 // ---- What the director moves
 /** THE SHOT, in metres outside. Move the camera and the two as you like; keep the way from it to them within some 12 degrees of level and the sun before them (their light was made for that). */
@@ -33,7 +34,7 @@ export const SHOT = {
   lens: 0.008, light: 1.0,
 };
 /** THE PLACE ON THE SILL (room units): the frame's middle, x and z, and how far it is turned (degrees, against the clock seen from above). */
-export const LIES = { x: -4.7, z: 2.4, turn: 11 };
+export const LIES = { x: -4.85, z: 2.4, turn: -7 };
 
 /** The print: its pixels, and how much of it is the white border. */
 const PRINT_W = 1536, PRINT_H = 1112, BORDER = 0.038;
@@ -108,34 +109,53 @@ void main() {
   gl_FragColor = vec4(mix(paper, p, in_.x * in_.y), 1.0);
 }`;
 
-/** The light on the sill, for the frame, the print and their shadows. Goes after GLASS. */
-const SILL_LIGHT = /* glsl */ `
+/** Where the frame lies and what falls on it: the light under a tangent, the one ray, its shade on the sill. Goes after GLASS and INDOORS. */
+export const LAID = /* glsl */ `
 uniform vec4 uLies;      // where the frame lies: its middle, how far it is turned
-uniform sampler2D uMirror;   // the sky over the lake (sky.ts)
-uniform float uFind;
+uniform float uFind;     // how much of the one ray is there
 #define OUTER vec2(${OUTER[0].toFixed(3)}, ${OUTER[1].toFixed(3)})
 #define HALF vec2(${HALF[0].toFixed(3)}, ${HALF[1].toFixed(3)})
+#define RAY vec3(${RAY.map(function (x) { return x.toFixed(3); }).join(', ')})
 vec2 toFrame(vec2 d) { float c = cos(uLies.w), s = sin(uLies.w); return vec2(c * d.x - s * d.y, s * d.x + c * d.y); }   // room x, z to the frame's own
-/** The window as a lamp: its mean light. */
-vec3 paneLight() { return mix(vec3(0.10, 0.12, 0.145), uHaze * 0.9, uSky.x) + uBolt.z * vec3(0.50, 0.56, 0.66); }
 /** What of the window's light falls on something level that lies z from it, where what stands before it hides all under the tangent t. */
 float windowOn(float z, float t) {
   float high = WIN.w - WIN.z, top = z / sqrt(z * z + high * high);
   return max(1.0 / sqrt(1.0 + t * t) - top, 0.0) * 1.35;
 }
-/** The one ray, where it lies on the sill. Its swell goes with the beat (uWord.w). */
+/** The one ray, where it lies: the frame, and a little of the wood round it. Its swell goes with the beat (uWord.w). */
 float foundAt(vec3 p) {
-  vec2 d = p.xz - uLies.xy; d.x -= uSunAt.x * d.y; d = toFrame(d) / vec2(2.35, 1.85);
+  if (uFind <= 0.0) return 0.0;
+  vec2 d = p.xz - uLies.xy; d -= RAY.xz * (p.y - uLies.z) / RAY.y; d = toFrame(d) / vec2(1.95, 1.62);
   float a = 0.80 + 0.30 * fbm(p.xz * 1.7 + vec2(uAir.z * 0.05, 3.0));        // (it came through leaves)
-  return uFind * uWord.w * a * smoothstep(1.18, 0.55, length(d));
+  return uFind * uWord.w * a * smoothstep(1.22, 0.62, length(d));
 }
-/** The sun through the panes, as it lies on the sill (room.ts). */
-vec3 sunOn(vec3 p) {
-  if (uSunAt.z < 0.01) return vec3(0.0);
-  vec2 g = p.xy + vec2(uSunAt.x, 1.55) * max(p.z, 0.0);
-  float w = wordMask(g) * uWord.y;
-  return uSunC * uSunAt.z * paneAt(g) * mix(mix(0.5, 0.16, mistAt(g)), 1.1 + 0.5 * uWord.z, w) * 1.5 * uWord.w;
+/** The frame as light from d (its own x, z) meets it at p beside it: the tangent under which all is dark. */
+float hides(vec2 p, vec2 d) {
+  vec2 k = 1.0 / (d + vec2(d.x < 0.0 ? -1e-4 : 1e-4, d.y < 0.0 ? -1e-4 : 1e-4)), a = (-OUTER - p) * k, b = (OUTER - p) * k, lo = min(a, b), hi = max(a, b);
+  float in_ = max(max(lo.x, lo.y), 0.0), out_ = min(hi.x, hi.y);
+  return ${HIGH.toFixed(2)} / max(in_, 0.012) * smoothstep(0.0, 0.10, out_ - in_);
 }
+/** What the frame leaves of the light on the sill at p: the window's (x), the fire's (y), the sun's (z); and how much of the ray lies there (w). */
+vec4 framed(vec3 p) {
+  vec2 f = toFrame(p.xz - uLies.xy); float away = length(max(abs(f) - OUTER, 0.0));
+  if (away > 2.2) return vec4(1.0, 1.0, 1.0, 0.0);
+  float open = 0.0;
+  for (int i = 0; i < 7; i++) { float a = (float(i) - 3.0) * 0.36; open += windowOn(p.z, hides(f, toFrame(vec2(sin(a), -cos(a))))) * cos(a) / 5.05; }
+  vec3 toFire_ = uFireAt - p; vec2 fd = toFrame(toFire_.xz); float fl = max(length(fd), 1e-3), el = toFire_.y / fl;
+  vec4 o = vec4(open / max(windowOn(p.z, 0.0), 1e-3), 1.0 - smoothstep(0.55 * el, 1.5 * el, hides(f, fd / fl)), 1.0 - smoothstep(1.2, 1.9, hides(f, unit(toFrame(vec2(uSunAt.x, -1.0))))), 0.0);
+  o.xy *= mix(0.55, 1.0, smoothstep(0.0, 0.16, away));                       // right beside it, dark on every side
+  o = mix(o, vec4(1.0, 1.0, 1.0, 0.0), smoothstep(1.2, 2.2, away));
+  o.w = foundAt(p) * (1.0 - smoothstep(1.0, 1.7, hides(f, unit(toFrame(RAY.xz)))));
+  return o;
+}
+`;
+/** What lights the frame and the print. Goes after LAID. */
+const SILL_LIGHT = /* glsl */ `
+uniform sampler2D uMirror;   // the sky over the lake (sky.ts)
+/** The window as a lamp: its mean light. */
+vec3 paneLight() { return mix(vec3(0.10, 0.12, 0.145), uHaze * 0.9, uSky.x) + uBolt.z * vec3(0.50, 0.56, 0.66); }
+/** The sun through the panes; where the ray lies it is that. */
+vec3 sunOn(vec3 p, float found) { return sunlight() * through(cameBy(p), 1.0) * (1.0 - 0.8 * min(found, 1.0)); }
 /** The room as a thing that shines at p shows it, in the direction r: the window with the sky in it, else the dark. soft: how blurred. */
 vec3 mirrored(vec3 p, vec3 r, float soft) {
   vec3 dark = vec3(0.010, 0.009, 0.008) + uHaze * 0.012 * uSky.x;
@@ -188,7 +208,7 @@ void main() {
   light += fireOn(vP, n) * 1.6 * smoothstep(-0.05, 0.10, toFire.y / fl - rail(f, fd / fl));
   vec2 sd = toFrame(vec2(uSunAt.x, -1.0)); float edge = smoothstep(-0.35, 0.35, 1.55 - rail(f, unit(vec3(sd, 0.0)).xy));
   float found = foundAt(vP);
-  light += sunOn(vP) * edge + uSunC * found * 1.2 * edge;
+  light += (sunOn(vP, found) + uSunC * found * 1.45) * edge;
   vec3 col = paper * light;
   // ---- dust, where the glass meets the wood
   vec2 e = HALF - abs(f); float corner = exp(-min(e.x, e.y) * 16.0) * 0.5 + exp(-length(max(vec2(f.x + HALF.x, HALF.y - f.y), 0.0)) * 5.0);
@@ -227,7 +247,7 @@ void main() {
   float in_ = smoothstep(0.0, 0.09, vO.y - ${DEEP.toFixed(3)} + 0.02), low = mix(0.35, 1.0, smoothstep(0.0, 0.12, vO.y)), ao = (max(abs(vO.x) - HALF.x, abs(vO.z) - HALF.y) < 0.10 ? in_ : 1.0) * low;
   float to = windowOn(vP.z, 0.0), face = max(dot(n, normalize(vec3(0.0, 0.62, -0.78))), 0.0) * 1.15 + 0.12 * max(n.y, 0.0) + 0.05;
   vec3 light = paneLight() * to * 2.0 * face * ao + fireOn(vP, n) * 1.4 * ao;
-  vec3 s = normalize(vec3(uSunAt.x, 1.55, -1.0)); float ns = max(dot(n, s), 0.0) * 1.18, found = foundAt(vP); vec3 sun = sunOn(vP) + uSunC * found * 1.7;
+  vec3 s = normalize(vec3(uSunAt.x, 1.55, -1.0)); float ns = max(dot(n, s), 0.0) * 1.18, found = foundAt(vP); vec3 sun = sunOn(vP, found) + uSunC * found * 2.1;
   vec3 col = base * (light + sun * ns);
   // ---- the varnish
   vec3 h = unit(s + v); float nv = max(dot(n, v), 0.03), f = 0.04 + 0.96 * edgeOn(nv, 5.0) * (1.0 - 0.6 * rough);
@@ -236,32 +256,6 @@ void main() {
   col += light * 0.035 * smoothstep(0.75, 1.0, n0.y) * (0.4 + vnoise(vO.xz * 3.0)) * (0.6 + 0.8 * vnoise(vO.xz * 210.0)) * (1.0 - held);   // dust, not where the thumbs are
   gl_FragColor = vec4(col * (1.0 - uVeil.y), 1.0);
 }`;
-/** What the frame takes from the sill's light and what the one ray adds to it: a number for each colour that the sill is multiplied by. */
-const UNDER_FS = /* glsl */ `
-varying vec3 vP, vN, vO; varying vec2 vT;
-/** The frame as light from d (its own x, z) meets it at p beside it: the tangent under which all is dark. */
-float hides(vec2 p, vec2 d) {
-  vec2 k = 1.0 / (d + vec2(d.x < 0.0 ? -1e-4 : 1e-4, d.y < 0.0 ? -1e-4 : 1e-4)), a = (-OUTER - p) * k, b = (OUTER - p) * k, lo = min(a, b), hi = max(a, b);
-  float in_ = max(max(lo.x, lo.y), 0.0), out_ = min(hi.x, hi.y);
-  return ${HIGH.toFixed(2)} / max(in_, 0.012) * smoothstep(0.0, 0.10, out_ - in_);
-}
-void main() {
-  vec2 p = vO.xz, q = abs(p) - OUTER; float away = length(max(q, 0.0));
-  float open = 0.0, all = windowOn(vP.z, 0.0);
-  for (int i = 0; i < 7; i++) { float a = (float(i) - 3.0) * 0.36; open += windowOn(vP.z, hides(p, toFrame(vec2(sin(a), -cos(a))))) * cos(a) / 5.05; }
-  vec3 up = vec3(0.0, 1.0, 0.0), window = paneLight() * 0.74, fire = fireOn(vP, up), sun = sunOn(vP), ray_ = uSunC * foundAt(vP) * 2.3;
-  vec3 toFire = uFireAt - vP; vec2 fd = toFrame(toFire.xz); float fl = max(length(fd), 1e-3), el = toFire.y / fl;
-  float seen = 1.0 - smoothstep(0.55 * el, 1.5 * el, hides(p, fd / fl)), sunny = 1.0 - smoothstep(1.2, 1.9, hides(p, unit(vec3(toFrame(vec2(uSunAt.x, -1.0)), 0.0)).xy));
-  float touch = mix(0.55, 1.0, smoothstep(0.0, 0.16, away));                // right beside it, dark on every side
-  // (the clouds have opened for this one ray only: round its pool the sill is darker than before)
-  float dim = 1.0 - 0.34 * uFind * (1.0 - smoothstep(1.30, 0.55, length(p / vec2(2.35, 1.85))));
-  vec3 total = window + fire + sun + 0.004, left = ((window * open / max(all, 1e-3) + fire * seen) * touch + sun * sunny) * dim + ray_ * sunny * smoothstep(0.0, 0.03, away) + 0.004;
-  vec2 rim = smoothstep(vec2(1.0), vec2(0.72), abs(vT * 2.0 - 1.0));
-  gl_FragColor = vec4(mix(vec3(1.0), clamp(left / total, 0.0, 14.0), rim.x * rim.y), 1.0);
-}`;
-/** How far the light and shadow round the frame reach (the decal's half size). */
-const ROUND = [4.6, 3.3];
-
 /** What shoot() needs of the scene, beside its renderer, its outside pass and its outside camera. */
 export interface Set {
   /** What throws shade outside (Part.shades). */
@@ -272,8 +266,9 @@ export interface Set {
   now: Now;
 }
 
+/** Where the frame lies, for its own shaders and the sill's: x, z, the sill's height, its turn. */
+export const uLies = { value: new THREE.Vector4(LIES.x, LIES.z, WIN[2], LIES.turn * Math.PI / 180) };
 export class Photo implements Part {
-  uFind = { value: 0 };
   /** The sky's mirror sheet (sky.ts): what the glass shows of the window. */
   uMirror = { value: null as THREE.Texture | null };
   uFairSky = { value: new THREE.Vector3() };
@@ -295,23 +290,21 @@ export class Photo implements Part {
   private minds: THREE.WebGLRenderer | null = null;
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-  constructor(private kit: Kit, glass: GlassUniforms) {
-    const uLies = { value: new THREE.Vector4(LIES.x, LIES.z, WIN[2], LIES.turn * Math.PI / 180) }, stock = kit.stock;
-    const own = Object.assign({}, glass, { uLies, uFind: this.uFind, uMirror: this.uMirror });
+  /** `view`: the picture outside; `uFind`: how much of the one ray is there. */
+  constructor(private kit: Kit, glass: GlassUniforms, view: THREE.Texture, uFind: { value: number }) {
+    const stock = kit.stock, own = Object.assign({}, glass, { uLies, uFind, uView: { value: view }, uMirror: this.uMirror }), LIGHT = GLASS + INDOORS + LAID + SILL_LIGHT;
     this.print.texture.anisotropy = 16;
     // ---- on the sill
-    const wood = new THREE.BufferGeometry(), under = new THREE.PlaneGeometry(2 * ROUND[0], 2 * ROUND[1]), print = new THREE.PlaneGeometry(2 * HALF[0], 2 * HALF[1]);
+    const wood = new THREE.BufferGeometry(), print = new THREE.PlaneGeometry(2 * HALF[0], 2 * HALF[1]);
     stock.model('photo.bin.gz', function (p) { p.into(wood, 'frame'); });
-    under.rotateX(-Math.PI / 2); under.translate(0.3, 0.004, 0.2);
     print.rotateX(-Math.PI / 2); print.translate(0, DEEP, 0);
     const board = new THREE.PlaneGeometry(2 * OUTER[0] - 0.05, 2 * OUTER[1] - 0.05);   // (what is seen through the hair cracks of the scan)
     board.rotateX(-Math.PI / 2); board.translate(0, 0.012, 0);
     const uFrameC = { value: stock.picture('frame.webp', { colour: true }) }, uFrameN = { value: stock.picture('frame-n.webp') };
     const uOak = { value: stock.picture('oak.webp', { repeat: true, colour: true }) }, uOakN = { value: stock.picture('oak-n.webp', { repeat: true }) };
-    const frame = mat(kit, LIE_VS, GLASS + SILL_LIGHT + FRAME_FS, Object.assign({ uFrameC, uFrameN, uOak, uOakN }, own));
+    const frame = mat(kit, LIE_VS, LIGHT + FRAME_FS, Object.assign({ uFrameC, uFrameN, uOak, uOakN }, own));
     this.room = [
-      mesh(under, mat(kit, LIE_VS, GLASS + SILL_LIGHT + UNDER_FS, own, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor }), 0.5),
-      mesh(print, mat(kit, LIE_VS, GLASS + SILL_LIGHT + PRINT_FS, Object.assign({ uPrint: { value: this.print.texture } }, own)), 1),
+      mesh(print, mat(kit, LIE_VS, LIGHT + PRINT_FS, Object.assign({ uPrint: { value: this.print.texture } }, own)), 1),
       mesh(wood, frame, 1), mesh(board, frame, 1),
     ];
     // ---- for the photograph
@@ -394,7 +387,8 @@ export class Photo implements Part {
     this.develop.uniforms.uFilmed.value = sum.texture; this.develop.uniforms.uLight.value = S.light;
     r.setRenderTarget(this.print); r.render(this.developing, this.flat);
     // ---- all as it was
-    set.shades.remove(this.twoShade); view.remove(this.two, this.touch);
+    // (the two go home to their own passes: there the page's warm-up asks whether their shaders run)
+    [this.two, this.twoShade, this.touch].forEach((o, i) => { this.passes[2 + i].add(o); });
     this.addUp.uniforms.uFrom.value = this.develop.uniforms.uFilmed.value = null;
     film.dispose(); sum.dispose(); shade.depthTexture!.dispose(); shade.dispose();
     for (const k of Object.keys(was)) { const v = U_[k].value; if (v && typeof v.copy === 'function' && !v.isTexture) v.copy(was[k]); else U_[k].value = was[k]; }

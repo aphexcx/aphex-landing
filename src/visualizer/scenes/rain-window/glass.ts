@@ -12,7 +12,7 @@
 // the glass and that light smeared away from the sun (the shafts).
 
 import * as THREE from 'three';
-import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, SHEET, target, TAU, WIN } from './contract';
+import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, RAY, SHEET, target, TAU, WIN } from './contract';
 import { HAND, HAND_LEDGES, handTexture } from './hand';
 import { CRACK_FS, CRACK_VS, crackGeometry, fracture, pieceGeometry, PIECE_FS, PIECE_VS, SHARD_FS, SHARD_VS } from './pieces';
 import { fineDrops, Water } from './water';
@@ -563,9 +563,10 @@ void main() {
 }`;
 // The shafts, laid over the room
 const SHAFT_FS = /* glsl */ `
+#define RAY vec3(${RAY.map(function (x) { return x.toFixed(3); }).join(', ')})
 uniform sampler2D uShafts;
 uniform float uShaft, uFind;
-uniform vec4 uBeam;    // the one ray: from (the sun), to (the picture), on the screen
+uniform vec4 uBeam;    // the one ray: where in the room it falls (the picture), and how wide it is
 varying vec2 vUv;
 /** Specks of dust that hang in the air so far before us: each turns and shines in its own time. */
 float motes(vec3 d, float far, float seed) {
@@ -582,20 +583,25 @@ void main() {
   vec2 e = 0.75 / vec2(textureSize(uShafts, 0));
   float s = 0.25 * (texture2D(uShafts, scr + e).r + texture2D(uShafts, scr - e).r + texture2D(uShafts, scr + vec2(e.x, -e.y)).r + texture2D(uShafts, scr + vec2(-e.x, e.y)).r);
   float dust = 0.7 + 0.6 * fbm(scr * vec2(5.0, 3.0) + vec2(uAir.z * 0.03, -uAir.z * 0.02));
-  vec3 d = ray(scr);
+  vec3 d = ray(scr); float beam = 0.0;
   if (uFind > 0.0) {
-    vec2 asp = vec2(uRes.x / uRes.y, 1.0), a = uBeam.xy * asp, u = uBeam.zw * asp - a, p = scr * asp - a;
-    float l = max(length(u), 1e-3), x = dot(p, u) / (l * l), off = (p.x * u.y - p.y * u.x) / l, wide = mix(0.014, 0.115, clamp(x, 0.0, 1.2)), side = off / wide;
-    // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
-    float strands = 0.55 + 0.9 * vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.11)) * (0.6 + 0.8 * vnoise(vec2(side * 5.3, 3.0 + uAir.z * 0.17)));
-    float air = 0.45 + 1.1 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * l * 5.0 - uAir.z * 0.035));
-    // it comes into the room, over the sill and down to the picture, and lets go only where it lies on it: the print stays clear
-    s += uFind * 1.45 * exp(-side * side * 1.7) * strands * air * smoothstep(0.0, 0.10, x) * smoothstep(1.03, 0.74, x);
+    // it stands in the room, from the glass down to the picture: how far off its middle we look past it, and how far up it (0 the picture, 1 the glass)
+    vec3 v = unit(d), b = unit(RAY), o = uEye - uBeam.xyz, n = cross(v, b);
+    float sn = max(length(n), 0.05), side = dot(o, n) / (sn * uBeam.w), x = (dot(b, o) - dot(v, b) * dot(v, o)) / (sn * sn) * -b.z / uBeam.z;
+    if (abs(side) < 1.7 && x > 0.0 && x < 2.6) {
+      // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
+      float wide_ = vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.07)), fine = vnoise(vec2(side * 6.3, 3.0 + uAir.z * 0.11)), thread = vnoise(vec2(side * 17.0, 9.0 + uAir.z * 0.15));
+      float strands = 0.40 + 1.2 * smoothstep(0.18, 0.80, wide_) * (0.35 + 0.65 * smoothstep(0.20, 0.72, fine)) * (0.7 + 0.6 * thread);
+      float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = min((2.6 - x) / 1.8, 1.0);
+      // it lets go only where it lies on the picture (the print stays clear), and is lost in the light it comes from
+      beam = uFind * exp(-1.3 * pow(abs(side), 3.0)) * strands * air * smoothstep(0.0, 0.24, x) * up * up;
+    }
   }
   // and the dust itself: specks that drift through the light, seen only in it
   s *= dust;
   if (s * uShaft > 0.004) s += min(s, 0.8) * (8.0 * motes(d, 3.2, 5.0) + 5.5 * motes(d, 5.5, 23.0));
-  gl_FragColor = vec4(mix(uSunC, uGlow, 0.35) * s * uShaft * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
+  if (beam > 0.02) beam += min(beam, 0.8) * 6.0 * (motes(d, 7.4, 61.0) + motes(d, 6.1, 17.0));
+  gl_FragColor = vec4((mix(uSunC, uGlow, 0.35) * s * uShaft + mix(uSunC, vec3(lum(uSunC)), 0.14) * beam * 0.24) * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
 }`;
 /** Uniforms the glass shares with what stands in the room (the sun through it lies on the sill): goes with the GLASS shader text. */
 export interface GlassUniforms { [name: string]: THREE.IUniform; uGlass: { value: THREE.Vector4 }; uWord: { value: THREE.Vector4 }; uGlassWarm: { value: THREE.Vector4 }; uGlassWet: { value: THREE.Vector4 } }
@@ -623,7 +629,7 @@ export class Glass implements Part {
   /** For the room's shaders. */
   uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uHandMap: { value: handTexture() as THREE.Texture }, uSkin: { value: new THREE.Vector2() }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) }, uBurn: { value: 0 },
     uGlassDrops: { value: null as THREE.Texture | null }, uGlassWhose: { value: null as THREE.Texture | null }, uGlassWet: { value: new THREE.Vector4() } };
-  /** Where the sun is on the screen; the one ray (from the sun to the picture on the sill, on the screen) and how much of it is there. */
+  /** Where the sun is on the screen; the one ray (where in the room it falls, how wide it is) and how much of it is there. */
   uCentre = { value: new THREE.Vector2(0.5, 0.6) };
   uBeam = { value: new THREE.Vector4() };
   uFind = { value: 0 };
@@ -666,6 +672,7 @@ export class Glass implements Part {
   private dropGeo = quads(1500, { aDrop: 4, aHow: 4 });
   private wipeGeo = quads(8192, { aSeg: 4, aHow: 2 });
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private uLamps: THREE.IUniform;
   cracks: THREE.Mesh;
   shards: THREE.Mesh;
   room: THREE.Object3D[];
@@ -674,6 +681,7 @@ export class Glass implements Part {
   /** `view`: the picture outside; `camera`: the room's. */
   constructor(kit: Kit, view: THREE.Texture, private camera: THREE.Camera) {
     const g = this.uniforms, uView = { value: view };
+    this.uLamps = kit.shared.uLamps;
     g.uFilm.value = this.film.texture; g.uGlassDrops.value = this.fine.texture; g.uGlassWhose.value = this.whose.texture;
     this.dropPass = alone(mesh(this.dropGeo, mat(kit, DROP_VS, DROP_FS, { uShake: this.uShake, uLens: this.uLens }, ADD)));
     // the fine rain, and the mist's own beads
@@ -746,10 +754,10 @@ export class Glass implements Part {
     if (hand < 0.75) this.weep = this.wept = 0;
     else if (n.f.audio.onBeat && --this.weep <= 0) { this.weep = this.wept < 1 ? 2 : 7; w.gather(HAND_LEDGES[this.wept++ % HAND_LEDGES.length]); }
 
-    // the sun warms the glass within half a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
-    const L = n.look, sun = n.story.drops > 0 && !n.finale ? c01((L.sun - 0.36) / 0.25) : 0;
+    // the sun warms the glass within a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
+    const L = n.look, sun = n.story.drops > 0 && !n.finale ? c01((L.sun - 0.36) / 0.25) * c01((L.ray - 0.5) / 0.35) : 0;
     if (n.cut && sun > 0 && n.story.chapter === 'drop') { this.warm = Math.max(this.warm, 0.42); this.uniforms.uGlassWet.value.x *= 0.55; }   // the first ray strikes: at once there is a place to look through, and it grows
-    this.warm = c01(this.warm + n.beats * (sun / 6 - (1 - sun) / 26 * (1 - 0.75 * n.day)));
+    this.warm = c01(this.warm + n.beats * (sun / 12 - (1 - sun) / 26 * (1 - 0.75 * n.day)));
     this.old = L.write < 0.995 ? 0 : Math.min(1, this.old + n.dt / 60);
     // (the glass the sun stands behind, seen from the middle of the room)
     this.uniforms.uGlassWarm.value.set(this.warm, 0.4, 1.7, this.old);
@@ -759,7 +767,7 @@ export class Glass implements Part {
     this.gust *= Math.exp(-n.dt / 0.9);
     w.blow = out && this.gust > 0.03 ? this.gust : 0;
     const wet = this.uniforms.uGlassWet.value, want = out ? 0.42 * c01(L.rain) * (1 - c01(1.6 * this.gust)) : L.rain > 0.02 ? 0.22 + 0.55 * c01(L.rain) : 0.05;
-    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? (out ? 4 : 10) : out ? 0.35 : 24 - 17 * this.warm)));
+    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? (out ? 4 : 10) : out ? 0.35 : 24 - 17 * Math.max(this.warm, 0.9 * n.day))));   // (they dry off the sooner the finer the day)
     wet.y = c01((L.rain - 0.78) / 0.2);
     wet.z = (wet.z + n.dt * (0.002 + 0.022 * L.rain)) % 1;
   }
@@ -773,7 +781,7 @@ export class Glass implements Part {
     pass(this.film, this.filmPass, this.flat, false);
     pass(this.drops, this.dropPass, this.camera, true);
     if (this.cracks.visible) pass(this.broken, this.brokenPass, this.camera, true);
-    if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); pass(this.lamps, this.lampsPass, this.flat, false); }
+    if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); if (this.uLamps.value > 0.01) pass(this.lamps, this.lampsPass, this.flat, false); }
     pass(this.hazy, this.hazyPass, this.flat, false);
     pass(this.rays[0], this.sourcePass, this.flat, false);
     pass(this.rays[1], this.smears[0], this.flat, false);
