@@ -340,6 +340,7 @@ const M = {
   uBurst: { value: 0 },                                      // the drop's own bang, at the core
   uClimb: { value: 0 },                                      // the heat's front, 0 at the core to 1 at our end
   uFrost: { value: 0 },
+  uEclipse: { value: 0 },
   uGrip: { value: 0 },                                       // the held breath before a drop: dark but for the core's rim
   uHubZ: { value: 0 },
   uStar: { value: new THREE.Vector2(1, 0) },                 // the core as a star: its size (1: the ball), how far it is one
@@ -1341,6 +1342,7 @@ void main() {
 }`;
 const CORE_FS = GLSL_MACHINE + /* glsl */ `
 varying vec2 vQ;
+uniform float uEclipse;   // the held breath with the word gone into it: a black disc in a burning rim
 void main() {
   float r = length(vQ);
   float R = 1.55 * (1.0 + 0.04 * uPulse) * (1.0 - 0.15 * uOpen) * (1.0 - 0.33 * uGrip);
@@ -1370,6 +1372,7 @@ void main() {
       vec3 molten = deep * (0.05 + 0.5 * f * f + 0.25 * hotter + seam * (0.3 + 1.1 * f)) + mid * seam * seam * (0.15 + 0.75 * hotter) + deep * rim * rim * 0.9;
       col = mix(col, molten, uStar.y);
     }
+    col *= 1.0 - 0.97 * uEclipse * smoothstep(0.12, 0.5, mu);
   }
   // the corona: tongues that stream off the ball (inside it they are nothing: not worked out)
   if (r > R - 0.03) {
@@ -1383,9 +1386,9 @@ void main() {
   }
   // the bang: white in the middle, falling through the palette's colour to nothing inside the frame
   col += (hueOf(uP1) * 1.1 * exp(-r * 0.75) + hueOf(uEdge) * 1.6 * exp(-r * r * 0.5)) * uBurst;
-  col *= lvl * (1.0 - smoothstep(${(CORE_Q * 0.7).toFixed(2)} * (1.0 - 0.32 * uStar.y), ${(CORE_Q * 0.98).toFixed(2)} * (1.0 - 0.32 * uStar.y), r));
+  col *= lvl * (1.0 - 0.6 * uEclipse) * (1.0 - smoothstep(${(CORE_Q * 0.7).toFixed(2)} * (1.0 - 0.32 * uStar.y), ${(CORE_Q * 0.98).toFixed(2)} * (1.0 - 0.32 * uStar.y), r));
   // a star is solid: it hides the shaft behind it (the ball's light is only added to it)
-  gl_FragColor = vec4(min(col, vec3(3.0)), uStar.y * (1.0 - smoothstep(R - 0.05, R, r)));
+  gl_FragColor = vec4(min(col, vec3(3.0)), max(uStar.y, uEclipse) * (1.0 - smoothstep(R - 0.05, R, r)));
 }`;
 
 // ---------------------------------------------------------------------------
@@ -2142,6 +2145,7 @@ export class Machine implements Scene {
     M.uGrid.value.set(POWER.OFF + (POWER.REST - POWER.OFF) * this.grid, 0.9 * this.flare, s.dead, s.panel * (1 - 0.9 * hush));
     M.uLamp.value.set(this.lamps, s.lamp * (1 - 0.8 * hush), s.windows * (1 - 0.8 * hush));
     M.uGrip.value = hush;
+    M.uEclipse.value = hush * s.into;
     M.uClimb.value = s.climb;
     M.uFrost.value = s.frost;
     M.uBurst.value = b < 8 ? hit : 0;
@@ -2184,6 +2188,7 @@ export class Machine implements Scene {
     // the core: it jumps on the beat; in a breakdown it breathes, two bars in, two bars out
     const breathe = 0.5 + 0.5 * Math.sin(a.beatPos * Math.PI / 4);
     M.uCoreI.value = (s.core * (1 + (0.35 + 0.3 * s.wave * (1 - 0.6 * s.over)) * (1 - 0.6 * s.star) * pulse + 0.2 * Math.min(1.5, this.lvB)) * (1 - this.calm * (0.55 - 0.55 * breathe)) + 0.35 * hit) * (1 + 0.45 * this.voice * (1 - s.over)) * (1 - 0.6 * hush) * coreF;
+    M.uCoreI.value *= 1 - 0.34 * s.into;   // (with the word gone into it nothing stands before it: it gives that much less light, and the wall is no brighter)
     M.uHeat.value = s.heat * (1 - 0.25 * this.calm * (1 - breathe)) + 0.2 * hit;
 
     // ---- the logo: small on its plate before the core; at the drop it comes out of the core at us ----
