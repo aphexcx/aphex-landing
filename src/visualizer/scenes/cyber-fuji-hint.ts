@@ -1,31 +1,28 @@
-// Cyber Fuji's hint over another scene (Scene.hint, hints.ts). A lake rises into the lower left corner of the picture, where no
-// word reaches (WORDS), and mirrors what is over it; out of it comes the scene's own Fuji, small, its summit white. Now and then
-// its crater throws a glowing stone, and that goes into the lake on a bar line of its own track. At the upper right, over the
-// highest word, the cherry bough reaches in along the edge, and its petals drift by. As it leaves the bough is drawn back and the
-// lake sinks with its mountain.
+// Cyber Fuji's hint over another scene (Scene.hint, hints.ts). A lake rises into the foot of the picture and mirrors what is
+// over it; out of it, at the lower left, comes the scene's own Fuji, small, its summit white. Now and then its crater throws
+// a glowing stone, and that goes into the lake on a bar line of its own track. At the upper right the cherry bough reaches in,
+// and its petals drift by. As it leaves the bough is drawn back and the lake sinks with its mountain.
 
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, FAR, Inset, landing, LENS, numbers, ON_SCREEN, PARTS, quads, WORDS } from './hint-parts';
+import { clamp01, FAR, Inset, landing, LENS, numbers, ON_SCREEN, PARTS, quads } from './hint-parts';
 
 /** What it is made of: the scene's own things (cyber-fuji.ts), filled as its files come in. */
 export interface FujiParts {
   mountain: THREE.BufferGeometry; summit: number; span: number;     // its height, the side of its maps
   surf: THREE.Texture; shade: THREE.Texture; moon: readonly number[]; ribs: THREE.Texture;
-  wood: THREE.BufferGeometry; limb: number; twigs: THREE.InstancedBufferGeometry; bark: THREE.Texture;
+  wood: THREE.BufferGeometry; twigs: THREE.InstancedBufferGeometry; bark: THREE.Texture;
   stone: THREE.BufferGeometry;
 }
 
-/** Heights of the picture: how high the summit is, where the lake's far shore lies, where the mountain stands from the left edge, where a stone goes in from there, and where the lake ends. */
-const HIGH = 0.072, SHORE = WORDS.low - HIGH - 0.004, STANDS = 0.088, INTO_X = 0.075, INTO_Y = -0.013, ENDS = 0.24;
-/** The bough: how large, and those of its thirteen twigs that keep to the limb (the others hang down among the letters). */
-const BOUGH = 0.10, TWIGS = [0, 1, 2, 3, 6, 10];
+/** Heights of the picture: how high the summit is, where the lake's far shore lies, where the mountain stands from the left edge, and where a stone goes in from there. */
+const HIGH = 0.145, SHORE = -0.405, STANDS = 0.33, INTO_X = 0.43, INTO_Y = -0.052;
 /** Beats of a stone's flight; from one to the next; and until all of its splash is gone. */
 const FLIGHT = 3, APART = 16, LIFE = FLIGHT + 4.5;
 const PETALS = 34, SPARKS = 130;
 /** Half the parts of the screen that the mountain, the bough and the stone are drawn in, and how sharp (pixels a height). */
-const PLACE_W = 0.165, PLACE_H = 0.048, BOUGH_W = 0.165, BOUGH_H = 0.06, STONE_R = 0.028, SHARP = 1500;
+const PLACE_W = 0.325, PLACE_H = 0.095, BOUGH_W = 0.235, BOUGH_H = 0.165, STONE_R = 0.05, SHARP = 1500;
 const FIRE = /* glsl */ `
 /** The colour of heat: a dull glow, then orange, then nearly white. */
 vec3 hot(float t) { t = max(t, 0.0); return mix(hue(uHintA), vec3(0.85, 0.22, 0.02), 0.84) * 1.8 * min(t, 1.3) + vec3(0.80, 0.55, 0.22) * smoothstep(0.75, 1.9, t); }
@@ -57,7 +54,7 @@ void main() {
 }`; }
 
 const LAKE_VS = /* glsl */ `
-uniform vec4 uLake;   // where its far shore is, how much of it there is, where it ends, how wide the picture is (its half)
+uniform vec4 uLake;   // where its far shore is, how much of it there is, the mountain's place, how wide the picture is (its half)
 varying vec2 vP;
 void main() {
   vP = vec2(position.x * uLake.w, mix(-0.502, uLake.x, position.y * 0.5 + 0.5));
@@ -70,7 +67,7 @@ uniform sampler2D uFuji;  // the mountain, as it was just drawn
 uniform vec4 uFujiAt;     // its middle and half its size
 varying vec2 vP;
 void main() {
-  float d = uLake.x - vP.y, out_ = d / 0.03;
+  float d = uLake.x - vP.y, out_ = d / 0.10;
   // what moves on it: slow swell, finer and flatter towards the far shore, and the rings where a stone went in
   vec2 q = vec2(vP.x, 0.5 / (d + 0.05));
   float a = vnoise(vec2(q.x * 26.0 + uHintT * 0.25, q.y * 9.0 + uHintT * 0.9)), b = vnoise(vec2(q.x * 57.0 - uHintT * 0.4, q.y * 17.0 + uHintT * 1.3));
@@ -85,13 +82,13 @@ void main() {
   // the picture, and the mountain, upside down in it
   vec2 m = vec2(vP.x + bend.x, uLake.x + d * 1.9 + bend.y);
   vec3 sky = behind(m * vec2(0.5 / uLake.w, 1.0) + 0.5, 1.0 + 2.5 * out_); sky = sky / (1.0 + 0.30 * sky);
-  vec4 f = texture2D(uFuji, (vec2(vP.x + bend.x * 1.6, uLake.x + 0.006 + d * 2.0 + bend.y) - uFujiAt.xy) / uFujiAt.zw * 0.5 + 0.5);
+  vec4 f = texture2D(uFuji, (vec2(vP.x + bend.x * 1.6, uLake.x + 0.012 + d * 1.05 + bend.y) - uFujiAt.xy) / uFujiAt.zw * 0.5 + 0.5);
   if (abs(vP.x + bend.x * 1.6 - uFujiAt.x) > uFujiAt.z) f = vec4(0.0);
   vec3 ink = mix(hue(uHintB), hue(uHintC), 0.5);
   vec3 col = (sky * 0.62 * (1.0 - 0.9 * f.a) + f.rgb * 0.55) * mix(1.0, 0.62, clamp(out_, 0.0, 1.0)) + ink * (0.012 + 0.030 * max(a * b - 0.30, 0.0) * 3.0);
   col += (ink * 0.35 + sky * 0.4) * max(ring, 0.0) + hot(glow * 1.05) * (0.45 + 0.55 * b) * 0.7 * step(0.001, glow);
   // to the right it is thinner and thinner, until there is only the picture
-  float k = smoothstep(0.0, 0.015, d) * mix(1.0, 0.0, smoothstep(uLake.z - 0.10, uLake.z, vP.x)) * uLake.y;
+  float k = smoothstep(0.0, 0.015, d) * mix(1.0, 0.0, smoothstep(uLake.z + 0.42, uLake.z + 1.05, vP.x)) * uLake.y;
   gl_FragColor = vec4(col, 1.0) * k;
 }`;
 
@@ -250,16 +247,11 @@ export class CyberFujiHint implements Hint {
     const scale = HIGH / f.summit;
     this.fuji = this.place.add(f.mountain, FUJI_VS, fujiFS(f), { uSurf: { value: f.surf }, uShade: { value: f.shade }, uRibs: { value: f.ribs }, uCrater: this.uCrater });
     this.fuji.scale.setScalar(scale); this.fuji.rotation.x = 0.055;
+    // seven of the thirteen twigs, those that reach into the picture
     const twigs = new THREE.InstancedBufferGeometry(), at = f.twigs.getAttribute('aAt') as THREE.InstancedBufferAttribute, turn = f.twigs.getAttribute('aTurn') as THREE.InstancedBufferAttribute;
-    const some = function (a: THREE.InstancedBufferAttribute): THREE.InstancedBufferAttribute {
-      return new THREE.InstancedBufferAttribute(Float32Array.from({ length: TWIGS.length * 4 }, function (_, i) { return a.getComponent(TWIGS[i >> 2], i % 4); }), 4);
-    };
-    twigs.setAttribute('aAt', some(at)); twigs.setAttribute('aTurn', some(turn));
-    twigs.instanceCount = TWIGS.length;
-    const limb = new THREE.BufferGeometry();                                    // (its branches carry the twigs that hang)
-    for (const k of Object.keys(f.wood.attributes)) limb.setAttribute(k, f.wood.getAttribute(k));
-    limb.setIndex(Array.from(f.wood.index!.array.slice(0, f.limb)));
-    const blossom = this.branch.add(twigs, TWIG_VS, TWIG_FS, { uWind: this.uWind }), wood = this.branch.add(limb, WOOD_VS, WOOD_FS, { uBark: { value: f.bark } });
+    twigs.setAttribute('aAt', at); twigs.setAttribute('aTurn', turn);
+    twigs.instanceCount = 7;
+    const blossom = this.branch.add(twigs, TWIG_VS, TWIG_FS, { uWind: this.uWind }), wood = this.branch.add(f.wood, WOOD_VS, WOOD_FS, { uBark: { value: f.bark } });
     for (const m of [blossom, wood]) (m.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
     this.bough.add(wood, blossom);
     this.branch.scene.add(this.bough);
@@ -297,18 +289,18 @@ export class CyberFujiHint implements Hint {
     if (this.fresh) { this.up = h.side === 'leaving' && h.dt > 0 ? -0.5 : 1; this.fresh = false; }     // (four beats: the scene's own mountain is still going out)
     this.up = Math.min(1, this.up + beats / 8);
     const rise = landing(h.level * 1.05) * landing(this.up), shore = SHORE - (HIGH + 0.10) * (1 - rise), x = -wide + STANDS;
-    this.uLake.value.set(shore, clamp01(h.level / 0.08), ENDS - wide, wide);
-    this.uFujiAt.value.x = x; this.uFujiAt.value.y = shore - 0.011 + PLACE_H;
+    this.uLake.value.set(shore, clamp01(h.level / 0.08), x, wide);
+    this.uFujiAt.value.x = x; this.uFujiAt.value.y = shore - 0.022 + PLACE_H;
     this.fuji.position.set(x, shore, -FAR);
 
     // a stone: thrown on the second beat of a bar, so that it goes into the lake as the next one begins; then it flies, whatever is cued
     this.calm -= beats; this.age = Math.min(LIFE, this.age + beats);
     if (o.onBeat && o.beatInBar === 1 && this.calm <= 0.5 && h.level > 0.35) { this.age = o.beatPhase; this.calm = APART; }
     const age = this.age, s = this.uStone.value.set(age, age < LIFE ? clamp01(h.level * 2.5) : 0, 60 / Math.max(60, o.bpm), 0), sinks = Math.max(0, age - FLIGHT);
-    const u = clamp01(s.x / FLIGHT), y0 = shore + HIGH, y1 = shore + INTO_Y, bulge = 0.030;
+    const u = clamp01(s.x / FLIGHT), y0 = shore + HIGH, y1 = shore + INTO_Y, bulge = 0.088;
     this.uFrom.value.set(x, y0, bulge, 0); this.uTo.value.set(x + INTO_X, y1, 0, 0);
-    const at = this.stone.position.set(x + INTO_X * u, y0 + (y1 - y0) * u + bulge * 4 * u * (1 - u) - 0.03 * sinks, -FAR);
-    this.stone.scale.setScalar(0.007 + 0.013 * u);
+    const at = this.stone.position.set(x + INTO_X * u, y0 + (y1 - y0) * u + bulge * 4 * u * (1 - u) - 0.06 * sinks, -FAR);
+    this.stone.scale.setScalar(0.014 + 0.024 * u);
     this.stone.rotation.set(0.7 + 2.1 * s.x, 0.4 + 1.3 * s.x, 0.3 * s.x);
     this.uHeat.value = 1.15 - 0.45 * u;
     this.uFall.value.set(x + INTO_X, y1, Math.max(0, s.x - FLIGHT), s.x >= FLIGHT ? s.y : 0);
@@ -320,13 +312,13 @@ export class CyberFujiHint implements Hint {
     this.gust *= Math.exp(-h.dt * 0.8);
     this.uWind.value += (this.gust - this.uWind.value) * (1 - Math.exp(-h.dt * 2.5));
     const come = landing(clamp01(h.level * 1.15 - 0.10)), away = 1 - come;
-    this.bough.scale.setScalar(BOUGH);
-    this.bough.position.set(wide - 3.8 * BOUGH + 0.45 * away + 0.004 * Math.sin(h.t * 0.5), WORDS.top - 0.68 * BOUGH + 0.12 * away + 0.002 * Math.sin(h.t * 0.37 + 1), -FAR);
-    this.bough.rotation.z = -0.10 + 0.012 * Math.sin(h.t * 0.41) + 0.03 * this.uWind.value;
+    this.bough.scale.setScalar(0.19);
+    this.bough.position.set(wide - 3.24 * 0.19 + 0.45 * away + 0.004 * Math.sin(h.t * 0.5), 0.5 - 1.82 * 0.19 + 0.30 * away + 0.003 * Math.sin(h.t * 0.37 + 1), -FAR);
+    this.bough.rotation.z = 0.012 * Math.sin(h.t * 0.41) + 0.03 * this.uWind.value;
     this.uAir.value.set(this.uAir.value.x + h.dt * (0.030 + 0.075 * this.uWind.value), h.level, wide, 0);
     const seen = clamp01(h.level / 0.08);
     this.place.draw(x - PLACE_W, this.uFujiAt.value.y - PLACE_H, 2 * PLACE_W, 2 * PLACE_H, LENS, seen);
-    this.branch.draw(wide - 0.125 - BOUGH_W, WORDS.top + 0.03 - BOUGH_H, 2 * BOUGH_W, 2 * BOUGH_H, LENS, seen);
+    this.branch.draw(wide - 0.225 - BOUGH_W, 0.355 - BOUGH_H, 2 * BOUGH_W, 2 * BOUGH_H, LENS, seen);
     this.thrown.draw(at.x - STONE_R, at.y - STONE_R, 2 * STONE_R, 2 * STONE_R, LENS, h.dt <= 0 && h.t <= 0 ? 1 : s.y * clamp01(age * 1.8) * clamp01(1 - sinks / 0.5));   // (the warm-up sees one too)
   }
 }
