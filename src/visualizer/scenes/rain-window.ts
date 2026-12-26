@@ -1011,7 +1011,7 @@ export class RainWindow extends Base {
     r.autoClear = false;
     r.setClearColor(0x000000, 0);
     this.bolt.renderOrder = n.look.aloft >= 0.46 ? 9.5 : 1;   // up there it is among the clouds (they hide it, BOLT_FS), not behind the land
-    if (groundSeen(n.look.aloft)) { r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye); }
+    if (groundSeen(n.look.aloft) || n.cut) { r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye); }
     for (const p of this.parts) if (p.draw && p !== this.glass) p.draw(r, n);
     r.setRenderTarget(this.view); r.clear(); r.render(this.viewPass, this.outside);
     this.glass.draw(r);
