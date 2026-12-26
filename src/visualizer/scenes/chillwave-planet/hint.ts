@@ -190,9 +190,9 @@ export class ChillwaveHint implements Hint {
     this.below.draw(-wide, -0.5, MOON_W, MOON_H, 1 / FAR, h.level > 0 ? 1 : 0);
 
     // the man: from beyond the corner, turning toward us as he comes; then he hangs there and sways
-    const come = landing((h.level - 0.10) / 0.85), off = 1 - come;
-    this.man.position.set(wide - 0.185 + 0.34 * off + 0.006 * Math.sin(t * 0.23 + 1), 0.275 + 0.20 * off + 0.009 * Math.sin(t * 0.37), -FAR);
-    this.man.scale.setScalar(0.160);
+    const come = landing((h.level - 0.06) / 0.52), off = 1 - come;
+    this.man.position.set(wide - 0.150 + 0.34 * off + 0.006 * Math.sin(t * 0.23 + 1), 0.300 + 0.20 * off + 0.009 * Math.sin(t * 0.37), -FAR);
+    this.man.scale.setScalar(0.150);
     this.man.rotation.set(0.12 + 0.10 * Math.sin(t * 0.17), -0.72 + 2.2 * off + 0.16 * Math.sin(t * 0.11), 0.30 + 0.12 * Math.sin(t * 0.13 + 2) - 0.5 * off, 'ZXY');
     this.uLimbs.value.set(0.42 + 0.12 * Math.sin(t * 0.43), 0.86 + 0.12 * Math.sin(t * 0.37 + 2), 0.78 + 0.16 * Math.sin(t * 0.43 + 0.9), 1.18 + 0.14 * Math.sin(t * 0.37 + 3));
     this.uArms.value.set(-0.34 + 0.12 * Math.sin(t * 0.33 + 1), 0.52 + 0.13 * Math.sin(t * 0.29));

@@ -14,13 +14,13 @@ type Uni = Record<string, THREE.IUniform>;
 /** The eye looks from this far: there a unit is a height of the picture. */
 const FAR = 5;
 /** The block: half its size, its place from the lower right corner, and how much of it the body fills. */
-const HALF = 0.150, BLOCK_X = -0.225, BLOCK_Y = 0.235, FILLS = 0.9;
+const HALF = 0.132, BLOCK_X = -0.195, BLOCK_Y = 0.200, FILLS = 0.9;
 /** The parts of the screen: the block's with the cubes beside it, and the upper left corner's. */
 const RIGHT = { w: 0.50, h: 0.72 }, LEFT = { w: 0.40, h: 0.34 };
 /** The small cubes: at the right (1) or in the upper left corner (-1), their place from that corner of the picture, half their size, ice or glossy, a number of their own. */
 const SMALL: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
-  [1, -0.075, 0.500, 0.034, 0, 0.13], [-1, 0.090, -0.085, 0.042, 1, 0.41], [1, -0.180, 0.575, 0.021, 1, 0.77], [-1, 0.215, -0.060, 0.025, 0, 0.62],
-  [-1, 0.070, -0.215, 0.022, 0, 0.29], [1, -0.420, 0.065, 0.027, 0, 0.88], [-1, 0.310, -0.125, 0.015, 1, 0.05],
+  [1, -0.070, 0.440, 0.032, 0, 0.13], [-1, 0.090, -0.085, 0.042, 1, 0.41], [1, -0.045, 0.545, 0.020, 1, 0.77], [-1, 0.215, -0.060, 0.025, 0, 0.62],
+  [-1, 0.070, -0.215, 0.022, 0, 0.29], [1, -0.385, 0.055, 0.026, 0, 0.88], [-1, 0.310, -0.125, 0.015, 1, 0.05],
 ];
 
 const CUBE_VS = PARTS + /* glsl */ `
@@ -179,7 +179,7 @@ export class DancingCubesHint implements Hint {
       c.uOwn.value.z = this.glow;
     }
     // the great block: in from beyond the right edge, one side turned to us; its beast looks to the middle
-    const come = landing((h.level - 0.03) / 0.75), off = 1 - come, bx = wide + BLOCK_X + 0.46 * off, by = -0.5 + BLOCK_Y + 0.008 * Math.sin(t * 0.37);
+    const come = landing((h.level - 0.03) / 0.48), off = 1 - come, bx = wide + BLOCK_X + 0.46 * off, by = -0.5 + BLOCK_Y + 0.008 * Math.sin(t * 0.37);
     this.q.setFromEuler(this.e.set(0.10 + 0.05 * Math.sin(t * 0.19), Math.PI - 0.30 + 0.16 * Math.sin(t * 0.15) + 0.9 * off, 0.09 * Math.sin(t * 0.21 + 2) - 0.05, 'YXZ'));
     this.e.order = 'XYZ';
     this.block.uAt.value.set(bx, by, -FAR, HALF); this.block.uTurn.value.set(this.q.x, this.q.y, this.q.z, this.q.w);

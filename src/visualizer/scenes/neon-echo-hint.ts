@@ -9,11 +9,11 @@ import { Hint, HintFrame } from '../scene';
 import { clamp01, Inset, landing, PARTS, quads } from './hint-parts';
 
 /** The eye over the road, in the scene's units, and how much of the world a unit before it is as high as the picture. */
-const EYE = 3.7, LENS = 0.8;
+const EYE = 4.5, LENS = 0.8;
 /** The cruiser's middle: how far to the right (at 16:9) and ahead, and how it is turned. Its part of the screen. */
-const CAR_X = 0.505, CAR_Z = -13.8, YAW = 0.10, PART_W = 0.66, PART_H = 0.42;
+const CAR_X = 0.545, CAR_Z = -15.6, YAW = 0.10, PART_W = 0.60, PART_H = 0.36;
 /** The long tube: how far to the side, how high, and from where to where it runs. */
-const TUBE_X = 7.6, TUBE_Y = 2.55, TUBE_NEAR = 8.4, TUBE_FAR = 17.5;
+const TUBE_X = 8.9, TUBE_Y = 3.1, TUBE_NEAR = 9.4, TUBE_FAR = 19.0;
 /** The tubes that catch: the three signs, then the long one. How many beats one takes to catch, and how many streaks of rain. */
 const SIGNS = 3, TUBES = SIGNS + 1, CATCH = 2.5, RAIN = 30;
 /** Each sign: its place from the upper left corner, half its size. */

@@ -10,13 +10,13 @@ import { Hint, HintFrame } from '../scene';
 import { clamp01, Inset, landing, PARTS, quads } from './hint-parts';
 
 /** The eye over the road, in the scene's units, and how much of the world a unit before it is as high as the picture. */
-const EYE = 5.4, LENS = 0.95;
+const EYE = 8.0, LENS = 0.95;
 /** The car: where the middle of its rear stands from the eye (at 16:9), how far ahead, and how it is turned. */
-const CAR_X = -0.665, CAR_Z = -16.5, YAW = 0.10;
+const CAR_X = -0.685, CAR_Z = -18.6, YAW = 0.12;
 /** The car's part of the screen, in heights of the picture. */
-const PART_W = 0.66, PART_H = 0.36;
-/** The gates: units travelled in a beat, and how far ahead of us one is at the bar line: there its pillars leave the picture (at 16:9). */
-const PACE = 26, AT_BAR = 28.5;
+const PART_W = 0.60, PART_H = 0.31;
+/** The gates: units travelled in a beat, and how far ahead of us one is at the bar line: there its pillars leave the picture (at 16:9); how high over their road we fly. */
+const PACE = 26, AT_BAR = 28.5, UNDER = 5.4;
 const LAMPS = 5;
 
 const GATE_FS = PARTS + /* glsl */ `
@@ -26,7 +26,7 @@ float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(p
 void main() {
   if (uGate.y <= 0.0) discard;
   float s = uGate.x * ${LENS.toFixed(2)};                                          // units of the gate's plane in a height of the picture
-  vec2 p = (vUv - 0.5) * vec2(uHintRes.x / uHintRes.y, 1.0) * s + vec2(0.0, ${EYE.toFixed(1)}); p.x = abs(p.x);
+  vec2 p = (vUv - 0.5) * vec2(uHintRes.x / uHintRes.y, 1.0) * s + vec2(0.0, ${UNDER.toFixed(1)}); p.x = abs(p.x);
   float d = min(min(seg(p, vec2(0.0, PY), vec2(PX - PC, PY)), seg(p, vec2(PX - PC, PY), vec2(PX, PY - PC))), seg(p, vec2(PX, PY - PC), vec2(PX, 0.0)));
   float foot = smoothstep(-0.5, 7.0, p.y), px = 1.5 * s / uHintRes.y, w = 0.15;
   vec3 c = mix(hue(uHintB), hue(uHintA), 0.35);
@@ -166,6 +166,7 @@ void main() {
   vec3 col = lampC * wet * grain * (0.26 + 0.40 * uRun.w);
   // a line of light at the road's edge, and the dashes of its lane, that run toward us with its own track
   float px = fwidth(vW.x) * 1.2, fade = smoothstep(6.4, 4.2, abs(vW.x - uCar.x)) * smoothstep(11.0, 5.0, abs(vW.z - uCar.z + 4.0));
+  fade *= smoothstep(0.0, 0.12, ${PART_W.toFixed(2)} - 0.5 * uHintRes.x / uHintRes.y - vW.x / max(-vW.z, 1.0) / ${LENS.toFixed(2)});   // it ends softly, inside its part of the screen
   float dash = smoothstep(0.13 + px, 0.13 - px, abs(p.x - 4.6)) * smoothstep(0.24, 0.27, abs(fract((vW.z - uHintBeats * ${PACE.toFixed(1)}) / 13.0) - 0.5));
   col += edge * dash * 0.75;
   float gate = exp(-sq((vW.z + uRun.y) / 1.6)) * uRun.z;
