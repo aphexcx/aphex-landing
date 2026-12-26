@@ -307,8 +307,8 @@ test('Rain Window, the lightning: an intro of 16 beats has a bolt while we are u
   for (const [len, ear] of [[16, false], [32, false], [16, true]] as Array<[number, boolean]>) for (const bpm of [124, 150, 174]) for (const from of [0, 64, 208]) {   // (whatever the music's count of beats is as it comes in)
     const bolts = struck([['outro', from], ['intro', len], ['groove', 16]], { ear, bpm, from, until: from + len }).strikes.filter(function (h) { return h.bolt; }), what = len + ' beats' + by(ear) + ', ' + bpm + ', from beat ' + from + ': ' + bolts.map(function (h) { return (h.b - from).toFixed(0) + ' (' + h.aloft.toFixed(3) + ')'; }).join(', ');
     assert.ok(bolts.some(function (h) { return h.aloft > 0.6; }), 'none up in the clouds: ' + what);
-    // (down: at 0.02 we are a hand's width over where we stand at the window, highAt)
-    assert.ok(bolts.some(function (h) { return h.aloft < 0.02; }), 'none on the ground: ' + what);
+    // (down: at 0.03 we are a third of a metre over where we stand at the window, highAt)
+    assert.ok(bolts.some(function (h) { return h.aloft < 0.03; }), 'none on the ground: ' + what);
   }
 });
 

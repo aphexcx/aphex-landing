@@ -58,8 +58,8 @@ export function gathering(s: Readonly<Story>): number {
 /** How much of a journey the first breakdown has time for: 0 a short one, 1 a long one. */
 export function longOf(s: Readonly<Story>): number { return s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40); }
 
-/** The intro's way down out of the clouds, by its share: 1 in them, 0 on the ground. */
-export function downAt(p: number): number { return 1 - ease((p - 0.08) / 0.46); }
+/** The intro's way down out of the clouds, by its share: 1 in them, 0 on the ground. (The change of show has the first beats of it.) */
+export function downAt(p: number): number { return 1 - ease((p - 0.16) / 0.41); }
 /** The way up into them, `b` beats after the third drop: slow as it starts, faster and faster. */
 export function climbAt(b: number): number { return Math.pow(c01((b - 3) / 8.8), 1.5); }
 
