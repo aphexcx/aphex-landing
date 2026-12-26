@@ -19,9 +19,9 @@ export class Flashes {
     return this.sec[0] >= APART && this.beats[1] >= HOLD_TWO && (ahead === null || (ahead >= APART * per && (ahead >= HOLD_TWO || this.beats[0] + ahead >= HOLD_TWO)));
   }
   /**
-   * A drop's own flash: it always comes, and the storm waits after it. How much of it there is: all; but where a hot cue has just
-   * brought us here (nobody could know, and what has struck has struck) and the sky was lit a moment ago, HELD. That one is seen
-   * as well, so it counts like any other.
+   * A drop's own flash: it always comes, and the storm waits after it. How much of it there is: all; but where the sky was lit a
+   * moment ago, HELD (after a hot cue to it or to just before it, or by ear: nobody could know, and what has struck has struck).
+   * That one is seen as well, so it counts like any other. It may be the third in sixteen beats: a drop played again is to strike.
    */
-  drop(cued: boolean): number { const much = cued && this.sec[0] < APART ? HELD : 1; this.lit(); return much; }
+  drop(): number { const much = this.sec[0] < APART ? HELD : 1; this.lit(); return much; }
 }

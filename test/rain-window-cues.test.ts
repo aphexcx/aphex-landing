@@ -56,29 +56,35 @@ interface Place { chapter: Chapter; from: number; len: number; drops: number }
 const PLACES: Place[] = (function () { let b = 0, d = 0; return TRACK.map(function (q) { if (q[0] === 'drop') d++; const p = { chapter: q[0], from: b, len: q[1], drops: d }; b += q[1]; return p; }); })();
 const name = function (p: Place): string { return p.chapter + ' ' + p.drops; };
 
-/** The storm's light (uBolt.w) or the sun in the lens comes up: SEEN, a flash one sees, a drop's that is held back too; FULL, one of the whole sky. */
+/** The storm's light, and the sun's in the lens: the glare that lies over the picture (its blinding middle is gone sooner than the page may tell of the drop), 1.5 for all of it, as uBolt.w has it. */
+const boltLight = function (): number { return v4(SCENE, 'uBolt').w; }, sunLight = function (): number { return 1.5 * GLARE.value.y; };
+/** One of them comes up: SEEN, a flash one sees, a drop's that is held back too; FULL, one of the whole sky. */
 const SEEN = 0.2, FULL = 0.5;
+/** A drop's own flash with all its light: well over what one is that is held back (0.35 to 0.47). */
+const WHOLE = 0.8;
 interface Lit { sec: number; beat: number; own: boolean; top: number }
 class Sky {
   all: Lit[] = [];
   private was = [0, 0]; private low = [0, 0]; private counted = [false, false]; private sec = 0; private beat = 0;
   frame(s: Story, bpm: number, dt: number): void {
     this.sec += dt; this.beat += dt * bpm / 60;
-    [v4(SCENE, 'uBolt').w, GLARE.value.x].forEach((v, k) => {
+    [boltLight(), sunLight()].forEach((v, k) => {
       if (v < this.was[k] - 1e-9) { this.counted[k] = false; this.low[k] = v; }
-      else if (v > SEEN && v > this.low[k] + 0.05) {
+      // (a strike has begun: what is left of an old one can look a little brighter in the place a cue takes us to)
+      else if (v > SEEN && v > this.low[k] + 0.05 && (k === 1 || inside(SCENE).struck < 0.3)) {
         if (!this.counted[k]) { this.counted[k] = true; this.all.push({ sec: this.sec, beat: this.beat, own: s.chapter === 'drop' && s.beatsIn < 1, top: v }); }
         const l = this.all[this.all.length - 1]; l.top = Math.max(l.top, v);
       }
       this.was[k] = v;
     });
   }
-  /** What is wrong with them: two whole ones within a second and a half; a third in sixteen beats, held back or not, that is not a drop's own. */
+  /** What is wrong with them: two whole ones within a second and a half; a third in sixteen beats, held back or not, that is not a drop's own; a drop's own that is held back though nothing was seen in the second and a half before it. */
   wrong(): string {
     const { all } = this, how: string[] = [];
     all.forEach(function (h, i) {
       if (i && h.sec - all[i - 1].sec < 1.45 && Math.min(h.top, all[i - 1].top) > FULL) how.push('two within ' + (h.sec - all[i - 1].sec).toFixed(2) + ' s');
-      if (i > 1 && !h.own && h.beat - all[i - 2].beat < 15.5) how.push('three within ' + (h.beat - all[i - 2].beat).toFixed(1) + ' beats, the last the storm\'s own');
+      if (i > 1 && !h.own && h.beat - all[i - 2].beat < 15) how.push('three within ' + (h.beat - all[i - 2].beat).toFixed(1) + ' beats, the last the storm\'s own');
+      if (h.own && h.top < WHOLE && !all.slice(0, i).some(function (q) { return h.sec - q.sec < 1.55; })) how.push('the drop is held back to ' + h.top.toFixed(2) + ' and nothing was seen before it');
     });
     return how.join(', ');
   }
@@ -94,7 +100,7 @@ test('Rain Window, a cue: from anywhere onto any drop the whole sky never flashe
     if (at === to) continue;
     const k = new Sky();
     let top = 0, first = true;
-    deck(Math.max(0, at - 17), [at, to], 17, function (s, heard) { k.frame(s, BPM, first ? 0 : 0.017); first = false; if (heard > 0.2 && heard < 1.2 && s.chapter === 'drop') top = Math.max(top, to === 160 ? v4(SCENE, 'uBolt').w : GLARE.value.x); });
+    deck(Math.max(0, at - 17), [at, to], 17, function (s, heard) { k.frame(s, BPM, first ? 0 : 0.017); first = false; if (heard > 0.2 && heard < 1.2 && s.chapter === 'drop') top = Math.max(top, to === 160 ? boltLight() : sunLight()); });
     drops++; flashes += k.all.length; if (top < 0.2) none.push('from beat ' + at + ' to ' + to + ': no flash on the drop');
     const w = k.wrong(); if (w) wrong.push('by the decks, from beat ' + at + ' to ' + to + ': ' + w);
   }
@@ -109,6 +115,50 @@ test('Rain Window, a cue: from anywhere onto any drop the whole sky never flashe
   assert.deepEqual(wrong, [], wrong.length + ' of ' + drops);
   assert.deepEqual(none, []);
   assert.ok(flashes > drops, flashes + ' flashes in ' + drops + ' cues');
+});
+
+test('Rain Window, a cue: onto one of the four beats before a drop, so that the drop comes by itself a moment later: the same holds, and the drop has its flash', function () {
+  const wrong: string[] = [], none: string[] = [];
+  let cues = 0, whole = 0;
+  const froms = [60, 150]; for (let b = 170; b < 224; b += 3) froms.push(b); froms.push(262, 320);
+  // through the decks, onto both drops of cdj.ts; and onto the third on the longer track
+  for (const at of froms) for (const drop of [160, 288]) for (const early of [1, 2, 3, 4]) {
+    const k = new Sky(); let first = true, top = 0;
+    deck(at - 17, [at, drop - early], early + 17, function (s, heard) { k.frame(s, BPM, first ? 0 : 0.017); first = false; if (heard > early && heard < early + 1.2 && s.chapter === 'drop') top = Math.max(top, drop === 160 ? boltLight() : sunLight()); });
+    const what = 'by the decks, from beat ' + at + ' to ' + early + ' before the drop at ' + drop, w = k.wrong();
+    cues++; if (top > 0.5) whole++;
+    if (w) wrong.push(what + ': ' + w);
+    if (top < 0.3) none.push(what + ': no flash on it: ' + top.toFixed(2));
+  }
+  for (const p of PLACES) for (const part of [0.3, 0.5, 0.7, 0.9]) for (const to of PLACES.filter(function (q) { return q.chapter === 'drop'; })) for (const early of [1, 2, 3, 4]) {
+    const at = p.from + p.len * part, k = new Sky(), jump = to.from - early - at;
+    if (jump < 1.5 && jump > -9) continue;               // (no cue: it plays on, or it is a roll)
+    tells(TRACK, Math.max(0, at - 17), [at, to.from - early], early + 17, function (s) { k.frame(s, BPM, 1 / 60); });
+    const w = k.wrong(); cues++;
+    if (w) wrong.push('from the ' + name(p) + ', ' + Math.round(part * 100) + ' percent, to ' + early + ' before ' + name(to) + ': ' + w);
+  }
+  assert.deepEqual(wrong, [], wrong.length + ' of ' + cues);
+  assert.deepEqual(none, []);
+  assert.ok(whole > 100, 'most of them whole: ' + whole);
+});
+
+test('Rain Window, coming in: wherever the show brings the scene in, before a drop or in one, and whatever cue follows, no flash is counted that nobody has seen: the drop that comes is held back only where something struck before it', function () {
+  const wrong: string[] = [];
+  let came = 0, drops = 0;
+  const count = function (k: Sky, what: string): void { const w = k.wrong(); came++; if (k.all.some(function (h) { return h.own; })) drops++; if (w) wrong.push(what + ': ' + w); };
+  for (const bpm of [124, 138, 174]) for (const to of PLACES.filter(function (q) { return q.chapter === 'drop'; })) for (const early of [0.1, 0.5, 1, 2, 3, 4, 6]) {
+    const k = new Sky(), from = to.from - early;
+    tells(TRACK, from, [from, from], early + 17, function (s) { k.frame(s, bpm, 1 / 60); }, bpm);
+    count(k, bpm + ', it comes in ' + early + ' before ' + name(to));
+  }
+  // it comes in somewhere in the second round's drop, or after it, and a second later the DJ cues onto a drop
+  for (const to of PLACES.filter(function (q) { return q.chapter === 'drop' && q.drops !== 2; })) for (const p of PLACES.filter(function (q) { return q.drops === 2; })) for (const into of [0.5, 3.5, 5, 7, 9, 12]) {
+    const k = new Sky(), from = p.from + into;
+    tells(TRACK, from, [from + 1.5, to.from], 17, function (s) { k.frame(s, BPM, 1 / 60); });
+    count(k, 'it comes in ' + into + ' into the ' + name(p) + ', a cue to ' + name(to) + ' a beat and a half on');
+  }
+  assert.deepEqual(wrong, [], wrong.length + ' of ' + came);
+  assert.ok(drops > 0.95 * came, drops + ' drops of ' + came);
 });
 
 test('Rain Window, the sky: where a drop comes straight out of a groove or a peak and the decks know of it, the storm keeps away before it: no two flashes in a second and a half, no three in sixteen beats, the drop\'s own counted', function () {
