@@ -997,7 +997,7 @@ const CARD_VS = 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = p
 const CARD_FS = GLSL_COMMON + FIRE_AT + /* glsl */ `
 uniform vec3 uGlowCol, uFireA, uFireB, uFireC;
 uniform float uGlow;
-uniform vec3 uFlame;      // how much fire, the kick's gust, how high it has grown
+uniform float uFlame;     // how much fire
 varying vec2 vP;
 // one blurred tap of the logo's glow (or, sharp, of the logo itself), fading out just past the texture's edges (the A
 // and the X touch them, and the clamped edge column would otherwise smear sideways to the card's ends)
@@ -1019,12 +1019,12 @@ void main() {
     }
     col += uGlowCol * g * uGlow * e.x * e.y;
   }
-  if (uFlame.x > 0.0) {
+  if (uFlame > 0.0) {
     // the flames that stand on the letters (fire.ts), in the fire's own colours; where flames lie over each other it is white
-    float h = fireAt(p * 0.2, max(fwidth(vP.x), fwidth(vP.y)) * 0.2) * uFlame.x;
+    float h = fireAt(p * 0.2, max(fwidth(vP.x), fwidth(vP.y)) * 0.2) * uFlame;
     float hot = 1.0 - exp(-h * 1.15);
     vec3 fc = mix(mix(uFireC * 1.4, uFireB, smoothstep(0.02, 0.36, hot)), uFireA, smoothstep(0.48, 0.95, hot) * 0.85);
-    col += fc * hot * (1.16 + 0.22 * uFlame.y);
+    col += fc * hot * (1.22 - 0.34 * uBeat * uInt);         // (on the beat the page's bloom lifts it: it gives that back, or it would flash)
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -1272,7 +1272,7 @@ export class Particles extends Base {
     uLogoScr: { value: new THREE.Vector2() }, uSkyA: { value: new THREE.Color() }, uSkyB: { value: new THREE.Color() },
     uShaft: { value: 0.3 }, uClock: { value: 0 }, uAir: { value: new THREE.Vector4() },
   };
-  private card = { uGlowCol: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uFlame: { value: new THREE.Vector3() } };
+  private card = { uGlowCol: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uFlame: { value: 0 } };
   private bodyU = { uBody: { value: new THREE.Vector4() } };
   private orbU = { uOrb: { value: new THREE.Vector4() } };
   private fire = new WordFire();
@@ -1799,7 +1799,7 @@ export class Particles extends Base {
     const lg = (1 - ae) * (1 - pt) * clamp01(1 - 1.25 * s8.ash);
     const gust = (a.kick || 0) * hit;
     this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * lg * lg * lg * (1 - 0.6 * s8.fire) * (1 - 0.88 * s8.coal);
-    this.card.uFlame.value.set(s8.fire * lg * lg * lg, gust, s8.rage);
+    this.card.uFlame.value = s8.fire * lg * lg * lg;
     this.burning.t = this.clock; this.burning.tall = 0.285 + 0.10 * s8.rage + 0.03 * gust;
     this.fire.draw(this.burning, s8.fire * lg > 0);
     this.cardMesh.scale.setScalar(s8.big);
