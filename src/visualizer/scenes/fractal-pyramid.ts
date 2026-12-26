@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { logoGeometry } from '../logo';
 import { Chapter, Story } from '../story';
+import { FractalPyramidHint } from './fractal-pyramid-hint';
 import { ease, mod, pageRenderer, persp } from './kit';
 
 const PW = 128, PH = 64;
@@ -1157,6 +1158,8 @@ export class FractalPyramid implements Scene {
   camera = persp(36);
   /** It tells its own story, and its drop is its own bang. */
   story = { drop: 'own' as const };
+  /** What it teases itself with over another scene. */
+  hint = new FractalPyramidHint();
   // Its own exit and entrance: back into the gift, and out of it (the page plays the longer of phrase and break
   // between two tracks). At a phrase it names the set's rgb-split: a crystal splits the light into its colours.
   moves: Moves = {

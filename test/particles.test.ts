@@ -579,3 +579,18 @@ for (const bpm of BPMS) {
     });
   }
 }
+
+test('Particles: brought in four beats into a drop, it still draws back and opens its wings, as the drop itself does', function () {
+  const seen = function (start: number): { wide: number; camera: number } {
+    const s = show(0), c = new Clock(138);
+    let wide = -1, camera = 0;
+    play(s, c, 'drop', 0.1, 16, start ? 'build' : null, function () { if (wide < 0) { wide = at(s).wings; camera = s.p.camera.position.z; } }, start);
+    return { wide, camera };
+  };
+  const whole = show(1), c = new Clock(138), way: Array<{ b: number; wings: number; camera: number }> = [];
+  play(whole, c, 'drop', 16, 16, null, function (st) { way.push({ b: st.beatsIn, wings: at(whole).wings, camera: whole.p.camera.position.z }); });
+  for (const start of [4, 7]) {
+    const it = seen(start), then = way.filter(function (w) { return w.b >= start; })[0], end = way[way.length - 1];
+    assert.ok(Math.abs(it.wide - then.wings) < 0.05, 'at beat ' + start + ' its wings are ' + it.wide.toFixed(2) + ' open, the drop\'s ' + then.wings.toFixed(2) + ' (at its end ' + end.wings.toFixed(2) + ')');
+  }
+});
