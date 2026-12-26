@@ -1052,7 +1052,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     // end we have tipped up into their crown, and the logo has risen into the middle of it
     const drift = Math.sin(pos * TAU / 64), after = at.drops > 0, way = smooth(p), up = smooth((p - 0.18) / 0.74);
     const far = 1 - smooth(p / 0.5), high = lerp(0.115, 0.60, smooth((p - 0.40) / 0.50));
-    const rises = smooth((p - 0.05) / 0.21);                                // (the glass goes under with the sun, and comes up alone)
+    const rises = smooth(Math.max((p - 0.05) / 0.21, ((at.beats || 0) - 8) / 34));   // (the glass goes under with the sun, and comes up alone: after 42 beats at the latest, however long this is)
     return Object.assign(L, {
       speed: 0.22, a: 0, b: 0, c: 0.02, eye: 1.5 + 1.6 * up + 0.3 * Math.sin(pos * TAU / 32),
       pitch: lerp(0.035, 0.23, way) + 0.27 * up + 0.03 * Math.sin(pos * TAU / 64 + 1.1), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 32 + 0.6), fov: lerp(52, 68, way) + 8 * up,

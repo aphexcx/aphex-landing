@@ -503,6 +503,7 @@ test('Solines: a long chapter goes somewhere: early, middle and late are three p
     const logo = (l: typeof a) => drops ? l.sunY : l.glassY, off = (l: typeof a) => Math.abs(Math.atan(logo(l)) - l.pitch) / (l.fov * Math.PI / 360);
     assert.ok(logo(a) < 0.13 && logo(c) > 0.5 && off(c) < 0.25, 'the logo rises from the horizon into the middle of their crown');
     if (!drops) assert.ok(logo(a) < -0.2 && logo(at(0.4)) > 0.08, 'the first time out of the water: it has gone under with the sun');
+    if (!drops) assert.ok(chapterLook('breakdown', { p: 42 / 288, since: 999, pos: 42, drops, view: 0, beats: 42, len: 288 }).glassY > 0.1, 'and in the longest breakdown it does not stay away longer');
     assert.ok(wide(c) > 0.97 * wide(a) && wide(c) < 0.95, 'it does not shrink on its way, and leaves the drop its size: ' + wide(a).toFixed(2) + ' ' + wide(c).toFixed(2));
     assert.ok(b.pitch > a.pitch + 0.12, 'by the middle we are looking up');
     assert.ok(drops ? c.hot > 2 * a.hot : c.dark < 0.1 && a.dark > 0.25, 'and takes light as it rises');
