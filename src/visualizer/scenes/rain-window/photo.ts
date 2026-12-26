@@ -387,7 +387,8 @@ export class Photo implements Part {
     this.develop.uniforms.uFilmed.value = sum.texture; this.develop.uniforms.uLight.value = S.light;
     r.setRenderTarget(this.print); r.render(this.developing, this.flat);
     // ---- all as it was
-    set.shades.remove(this.twoShade); view.remove(this.two, this.touch);
+    // (the two go home to their own passes: there the page's warm-up asks whether their shaders run)
+    [this.two, this.twoShade, this.touch].forEach((o, i) => { this.passes[2 + i].add(o); });
     this.addUp.uniforms.uFrom.value = this.develop.uniforms.uFilmed.value = null;
     film.dispose(); sum.dispose(); shade.depthTexture!.dispose(); shade.dispose();
     for (const k of Object.keys(was)) { const v = U_[k].value; if (v && typeof v.copy === 'function' && !v.isTexture) v.copy(was[k]); else U_[k].value = was[k]; }
