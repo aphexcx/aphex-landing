@@ -111,6 +111,23 @@ test('Rain Window, a cue: from anywhere onto any drop the whole sky never flashe
   assert.ok(flashes > drops, flashes + ' flashes in ' + drops + ' cues');
 });
 
+test('Rain Window, the sky: where a drop comes straight out of a groove or a peak and the decks know of it, the storm keeps away before it: no two flashes in a second and a half, no three in sixteen beats, the drop\'s own counted', function () {
+  const wrong: string[] = [];
+  let flashes = 0;
+  for (const early of [0, 4, 8, 12]) for (const bpm of [124, 150, 174]) for (const groove of [32, 48, 64]) {   // (wherever in the music's count of sixteen the drop falls)
+    const track: Part[] = [['intro', 16 + early], ['groove', groove], ['drop', 16], ['peak', 32]], k = new Sky(), until = 16 + early + groove + 24;
+    tells(track, 0, [until, until], 0, function (s) { k.frame(s, bpm, 1 / 60); }, bpm);
+    flashes += k.all.length;
+    k.all.forEach(function (h, i) {
+      const what = 'a groove of ' + groove + ', ' + early + ' beats later, ' + bpm + (h.own ? ', the drop' : '') + ': ';
+      if (i && h.sec - k.all[i - 1].sec < 1.45) wrong.push(what + 'two within ' + (h.sec - k.all[i - 1].sec).toFixed(2) + ' s');
+      if (i > 1 && h.beat - k.all[i - 2].beat < 15) wrong.push(what + 'three within ' + (h.beat - k.all[i - 2].beat).toFixed(1) + ' beats');
+    });
+  }
+  assert.ok(flashes > 100, flashes + ' flashes');
+  assert.deepEqual(wrong, []);
+});
+
 let SILL: Thing[] = [];
 /** Is a place in the picture, this much of the way to its edge at most. */
 function near(p: THREE.Vector3, edge = 1): boolean { const q = p.clone().project(SCENE.camera); return q.z < 1 && Math.abs(q.x) < edge && Math.abs(q.y) < edge; }
