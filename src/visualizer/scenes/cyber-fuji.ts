@@ -477,7 +477,7 @@ vec3 sky(vec3 rd) {
     float in1 = smoothstep(0.0, 0.16, g.x) * fall(1.0, 0.84, g.x) * smoothstep(0.0, 0.26, g.y) * fall(1.0, 0.74, g.y);
     vec3 far = texture2D(uMilky, g).rgb;
     float l = dot(far, vec3(0.3, 0.5, 0.2)), cloud = dot(texture2D(uMilky, g, 5.0).rgb, vec3(0.3, 0.5, 0.2)), point = smoothstep(0.04, 0.30, l - cloud);
-    col += (mix(mix(uCool, uMidc, 0.5), uPale, smoothstep(0.05, 0.30, l)) * max(l - 0.035, 0.0) * 1.7 + white(uPale, 0.6) * point * l * 1.1) * in1 * st;
+    col += (mix(mix(uCool, uMidc, 0.5), uPale, smoothstep(0.05, 0.30, l)) * max(l - 0.035, 0.0) * 1.7 + white(uPale, 0.6) * point * l * 1.1) * in1 * st * (1.0 - dayK);
   }
   if (uMoon.w > 0.004) {
     vec3 md = vec3(sin(uMoon.x) * cos(uMoon.y), sin(uMoon.y), -cos(uMoon.x) * cos(uMoon.y));
@@ -1038,11 +1038,11 @@ float dens(vec3 p, out float y) {
   float r = length(c) / R;
   if (r > 1.5) return 0.0;
   vec3 q = vec3(c.x * 0.034, y * 0.026 - uAsh.y, c.y * 0.034);
-  float b = bil(q) * 0.62 + bil(q * 2.0 + vec3(0.3, -uAsh.y, 0.0)) * 0.27 + vol(q * 5.0) * 0.11;
+  float b = bil(q) * 0.55 + bil(q * 2.0 + vec3(0.3, -uAsh.y, 0.0)) * 0.25 + bil(q * 5.0 + vec3(0.1, -uAsh.y * 2.0, 0.7)) * 0.21;
   float body = 1.0 - smoothstep(0.25, 1.25, r);
   float reach = fall(uAsh.x * 62.0, uAsh.x * 62.0 - 16.0, y);
   float side = mix(1.0, fall(20.0, 9.0, abs(p.z)), uRound.x); // from the flank its box is seen from its narrow side
-  return clamp((b + body * 0.85 - 1.02) * 3.4, 0.0, 1.0) * reach * smoothstep(0.0, 1.5, y) * side;
+  return clamp((b + body * 0.85 - 1.03) * 4.6, 0.0, 1.0) * reach * smoothstep(0.0, 1.5, y) * side;
 }
 void main() {
   if (uAsh.x < 0.01) discard;
@@ -2107,11 +2107,11 @@ export class CyberFuji extends Base {
   private more = 0;
   private hush = 0;
 
-  // the storm's photograph and the bark are Rain Window's, the Milky Way is there for every scene
-  private storm = new Stock('rain-window');
+  // the bough's bark is Rain Window's, the Milky Way is there for every scene
+  private bark = new Stock('rain-window');
   private night = new Stock('night');
   private stock = new Stock('cyber-fuji');
-  load(): Promise<void> { return Promise.all([this.storm.load(), this.night.load(), this.stock.load()]).then(function () { /* all are in */ }); }
+  load(): Promise<void> { return Promise.all([this.bark.load(), this.night.load(), this.stock.load()]).then(function () { /* all are in */ }); }
 
   private w: Uni = {  // shared by every material of the place
     uVol: { value: null }, uClock: { value: 0 }, uPale: { value: new THREE.Color() }, uMidc: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
@@ -2191,7 +2191,7 @@ export class CyberFuji extends Base {
       return mesh;
     };
 
-    const clouds = this.storm.picture('sky-storm.webp');
+    const clouds = this.stock.picture('storm.webp');
     clouds.wrapS = THREE.MirroredRepeatWrapping;
     add(new THREE.PlaneGeometry(2, 2), -10, SKY_VS, SKY_FS, { uSunS: this.sunS, uShoot: this.shootU, uStorm: { value: clouds }, uMilky: { value: this.night.picture('milkyway.webp', { colour: true }) } }, { depthTest: false, depthWrite: false });
 
@@ -2268,7 +2268,7 @@ export class CyberFuji extends Base {
     add(craneGeometry(), 3, CRANE_VS, CRANE_FS, { uCrane: this.craneU }, Object.assign({}, OVER, { side: THREE.DoubleSide }));
     const tree = boughGeometry();
     this.stock.model('cherry.bin.gz', function (p) { p.into(tree.twigs, 'twig'); tree.twigs.setAttribute('aKind', new THREE.BufferAttribute(p.numbers('twig.k') as Uint8Array, 4, true)); });
-    this.branch.add(add(tree.wood, 0, BARK_VS, BARK_FS, { uBloomK: this.branchK, uBark: { value: this.storm.picture('bark.webp', { repeat: true, colour: true }) }, uBarkN: { value: this.storm.picture('bark-n.webp', { repeat: true }) } }, { side: THREE.DoubleSide }, 1),
+    this.branch.add(add(tree.wood, 0, BARK_VS, BARK_FS, { uBloomK: this.branchK, uBark: { value: this.bark.picture('bark.webp', { repeat: true, colour: true }) }, uBarkN: { value: this.bark.picture('bark-n.webp', { repeat: true }) } }, { side: THREE.DoubleSide }, 1),
       add(tree.twigs, 0, BLOSSOM_VS, BLOSSOM_FS, { uBloomK: this.branchK }, { side: THREE.DoubleSide }, 1));
     this.scene.add(this.branch);
 
