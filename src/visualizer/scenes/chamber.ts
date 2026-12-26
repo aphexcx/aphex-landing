@@ -256,8 +256,9 @@ vec4 steamAt(vec3 r) {
   if (uSteam.x < 0.002) return vec4(0.0);
   vec2 q = r.xy / max(-r.z, 0.15);
   float rr = length(q), clear = 1.0, lit = 0.0;
-  for (int i = 0; i < 4; i++) { // four banks of it, each comes at us in its turn, a bank every two bays (the scroll wraps after 18 rounds)
+  for (int i = 0; i < 4; i++) { // four banks of it, each comes at us in its turn, a bank every two bays (the scroll wraps after four rounds)
     float k = float(i), f = fract(uScroll / ${(S * 8).toFixed(1)} + k * 0.25), there = sin(f * PI);
+    if (there < 0.03 || clear < 0.03) continue; // nothing of it would be seen
     vec2 u = rot(k * 1.7 + f * 0.25) * q * exp2(2.4 * (1.0 - f)) * 1.15 + k * 17.3;
     u += 0.9 * vec2(puff(u * 0.9 + 3.1), puff(u * 0.9 + 9.7)); // it curls
     float body = 0.62 * puff(u) + 0.38 * puff(u * 2.1 + 5.0), n = 0.78 * body + 0.15 * puff(u * 4.3 + 11.0) + 0.07 * puff(u * 9.1 + 3.0);
@@ -268,7 +269,7 @@ vec4 steamAt(vec3 r) {
     clear *= 1.0 - 0.92 * bank;
   }
   float hole = smoothstep(1.9 * uSteam.y - 0.55, 1.9 * uSteam.y, rr + 0.0001); // (torn: all of it is past us)
-  hole = mix(1.0, hole, step(0.001, uSteam.y));
+  if (uSteam.y < 0.001) hole = 1.0;
   // lit from behind by the gate, from the sides by the neon that passes
   vec3 light = mix(uPortalCol, vec3(1.0), 0.25) * (0.03 + 0.95 * exp(-rr * 2.6)) * (0.8 + 0.35 * uPulse) + uFrameCol * (0.10 + 0.22 * smoothstep(0.1, 1.1, rr));
   return vec4(light * lit, (1.0 - clear)) * hole;
