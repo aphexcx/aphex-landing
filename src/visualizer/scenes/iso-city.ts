@@ -413,7 +413,7 @@ export function planCity(): Plan {
 const SHARED = /* glsl */ `
 uniform sampler2D uState;   // a building: height, windows lit, neon, party
 uniform vec4 uTile;         // the ground point in the middle of the picture (x, z), the city's period, 1 / period
-uniform float uClock;       // the music's beat position, mod 64: for what turns and sways
+uniform float uClock;       // the music's beat position, mod 64 (it runs on through every cue and loop): for what turns and sways
 uniform float uBars;        // beats since the last phrase line the music set, mod 64: for what has its place in a bar
 uniform float uLift;        // how far the lifts have run
 uniform mat4 uSunMat;       // world -> the shadow map
@@ -991,7 +991,9 @@ attribute vec2 iWho; // seed, size
 varying vec3 vC, vW, vN;
 void main() {
   vec4 st = texture2D(uState, iLot.zw);
-  float k = smoothstep(iWho.x * 0.9, iWho.x * 0.9 + 0.08, st.w); // one after another as the party comes, each at once at full size
+  // one after another as the party comes. A quiet roof stays at 0.37 or 0.44, one that leads at 0.85 or 1 (raise()): nobody's turn lies there, or they would stay half-grown
+  float t = iWho.x < 0.6 ? iWho.x * 0.3 : 0.5 + (iWho.x - 0.6) * 0.42;
+  float k = smoothstep(t, t + 0.18, st.w);
   float ph = uPhase + (fract(iWho.x * 7.0) - 0.5) * 0.16;
   float hop = abs(sin(PI * ph)), who = fract(iWho.x * 57.0);
   vec3 n, p = figure(who > 0.25 ? 2.0 - 0.45 * (1.0 - hop) : who > 0.1 ? 1.0 : 0.3 * hop, n);
@@ -1019,13 +1021,14 @@ void main() {
 /** The crowd that comes to the square while the logo is down there: it fills through the night, and hops in the build. */
 const CROWD_VS = SHARED + FIGURE + /* glsl */ `
 attribute vec4 iMan; // where on the square (across, along: -1..1), seed, size
-uniform vec4 uCrowd; // how many of them are here, how high they hop, how many hold up a light
+uniform vec4 uCrowd; // how many of them are here, how high they hop, how many hold up a light, how large they are (they go together)
+uniform vec4 uCrowdAt; // the square as it was while the logo stood on it: its middle, its half width, its half depth
 varying vec3 vC, vW, vN; varying float vPhone;
 void main() {
   float s = iMan.z, k = smoothstep(s * 0.94, s * 0.94 + 0.06, uCrowd.x);
-  vec2 hb = vec2(uSquare.z, uSquareD) + 0.52, q = iMan.xy * hb;
+  vec2 hb = uCrowdAt.zw + 0.52, q = iMan.xy * hb;
   // they stand round the letters, not under them
-  vec2 in_ = abs(q) / vec2(uSquare.z + 0.1, uSquareD * 0.8 + 0.12);
+  vec2 in_ = abs(q) / vec2(uCrowdAt.z + 0.1, uCrowdAt.w * 0.8 + 0.12);
   float m = max(in_.x, in_.y);
   if (m < 1.0) q *= 1.0 / max(m, 0.05);
   q = clamp(q, -hb, hb);
@@ -1035,10 +1038,10 @@ void main() {
   float a = s * TAU * 3.0 + sin(uClock * PI * 0.25 + s * 20.0) * 0.4; p.xz = rot(a) * p.xz; n.xz = rot(a) * n.xz;
   vPhone = holds * smoothstep(0.95, 1.15, (aP2.y - aP0.y) / 12000.0) * step(0.0, aP2.x); // (what goes up furthest is a hand)
   p += n * inversesqrt(max(dot(n, n), 1e-4)) * 0.09 * vPhone; // the light in it is larger than the hand
-  vec2 w2 = uSquare.xy + uSquareB.xy * q.x + vec2(-uSquareB.y, uSquareB.x) * q.y;
-  k *= standing(w2);
+  vec2 w2 = uCrowdAt.xy + uSquareB.xy * q.x + vec2(-uSquareB.y, uSquareB.x) * q.y;
+  k *= standing(w2) * uCrowd.w;
   vec3 w = vec3(w2.x, 0.0, w2.y) + p * iMan.w * k + vec3(0.0, 0.06 * hop * k, 0.0);
-  if (k * uSquare.w < 0.02) w.y = -1.0;
+  if (k < 0.02) w.y = -1.0;
   vC = paint(s, fract(s * 11.0) < 0.4 ? uHb * 0.55 : fract(s * 11.0) < 0.7 ? uHa * 0.4 : uHc * 0.55 + 0.08);
   vN = n; vW = w;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -1461,6 +1464,7 @@ export class IsoCity implements Scene {
     uLift: { value: 0 },
     uLanterns: { value: 0 },
     uCrowd: { value: new THREE.Vector4() },
+    uCrowdAt: { value: new THREE.Vector4(0, 0, 1, 1) },
     uShade: { value: 0 },
     uLogoN: { value: new THREE.Matrix3() },
     uGlow: { value: new THREE.Vector4() },
@@ -1503,6 +1507,7 @@ export class IsoCity implements Scene {
   private drive = 0;
   private dark = 0;               // how many streets have gone dark in the outro
   private crowd = 0;              // how many people have come to the square
+  private stays = 1;              // and, as they go, how large they still are
   private climb = 0;              // the step the build stands on
   private grown = Infinity;       // how many buildings the intro has pushed up
   private bar = NaN; private beatN = NaN;
@@ -1513,7 +1518,6 @@ export class IsoCity implements Scene {
   private square = { x: 0, z: 0, yaw: 0 };
   private quarter = 0;            // the side the camera looks from; held while the logo is down on its square, and through a drop
   private azV = 0;
-  private round = 0;              // how far the plane is on its round, in beats of 32
   private away = 1;               // how far the plane is off: 0 on its round over the roofs, 1 out of the picture
   private dip = 0;
   private ring = [99, 99]; private ringPow = [0, 0];
@@ -1916,12 +1920,8 @@ export class IsoCity implements Scene {
 
     // ---- The plane: once round the picture in eight bars, outside the letters; it clears off before a drop ----
     const wantAway = ch === 'drop' ? 1 : ch === 'build' ? ease((p - 0.6) / 0.3) : ch === 'intro' ? 1 - ease((p - 0.55) / 0.35) : ch === 'outro' ? ease((p - 0.35) / 0.4) : 0;
-    this.away = g(this.away, wantAway, D ? 14 : 1.1);
-    { // it follows the music's clock; when that jumps (a cue, a loop) it flies on, faster or slower, until it is back on the beat
-      const on = dt * bps, off = (first ? 0 : this.round + on) - u.uClock.value, late = off - 32 * Math.floor(off / 32 + 0.5);
-      this.round = first ? u.uClock.value : this.round + on - Math.max(-2 * on, Math.min(0.7 * on, late));
-      this.round -= 32 * Math.floor(this.round / 32);
-    }
+    const speed = 1.5 * dt, way = g(this.away, wantAway, D ? 14 : 1.1) - this.away;
+    this.away += first ? way : Math.max(-speed, Math.min(speed, way)); // (at its fastest out of the picture in a fifth of a second)
     this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom); // (over the airship and over every roof, whatever they do)
 
     // ---- The last beat before a drop that is known: the city holds its breath, only the logo is lit ----
@@ -1943,14 +1943,18 @@ export class IsoCity implements Scene {
     // lanterns go up in a breakdown, many more in the second one
     u.uLanterns.value = g(u.uLanterns.value, ch === 'breakdown' ? ease(s.beatsIn / 24) * (s.drops > 0 ? 1 : 0.45) : 0, ch === 'breakdown' ? 0.8 : 1.6);
     // people come to the square through the night, and hop as the build goes on
-    this.crowd = g(this.crowd, ch === 'breakdown' ? 0.15 + 0.6 * ease(Math.max(p, s.beatsIn / 96)) : ch === 'build' ? 1 : 0, down ? 0.8 : 6);
-    u.uCrowd.value.set(this.crowd, ch === 'build' ? 0.25 + 0.75 * p : 0, ch === 'breakdown' ? 0.4 + 0.5 * clamp01(s.vocal) : 0.5, 0);
+    if (first || this.stays <= 0) { this.crowd = 0; this.stays = 1; }
+    if (down) { this.crowd = g(this.crowd, ch === 'breakdown' ? 0.15 + 0.6 * ease(Math.max(p, s.beatsIn / 96)) : 1, 0.8); this.stays = Math.min(1, this.stays + 2.2 * dt); }
+    else this.stays = this.crowd > 0.01 ? Math.max(0, this.stays - 2.2 * dt) : 0;
+    u.uCrowd.value.set(this.crowd, g(u.uCrowd.value.y, ch === 'build' ? 0.25 + 0.75 * p : down ? 0 : 1, 6), g(u.uCrowd.value.z, ch === 'breakdown' ? 0.4 + 0.5 * clamp01(s.vocal) : 0.5, 3), this.stays);
     u.uShade.value = approach(u.uShade.value, ch === 'intro' ? 1 - ease((p - 0.25) * 2) : 0, first ? 99 : 1.5, first ? 1 : dt);
     this.mistX = (this.mistX + dt * 0.06) % 4096;
     u.uMist.value.set(L.mist * 1.15, 1.35, this.mistX, this.mistX * 0.4);
     u.uMood.value.set(L.night, L.dawn, this.party, lamp.heat);
     u.uSquare.value.set(tx + wrap(this.square.x - tx), tz + wrap(this.square.z - tz), half, land);
     u.uSquareD.value = half * deep * 0.25;
+    const held = u.uCrowdAt.value; // (glided: the logo breathes, and grows as it lands)
+    held.set(u.uSquare.value.x, u.uSquare.value.y, down ? (this.crowd < 0.02 ? half : g(held.z, half, 3)) : held.z, down ? (this.crowd < 0.02 ? u.uSquareD.value : g(held.w, u.uSquareD.value, 3)) : held.w);
     u.uSquareB.value.set(Math.cos(this.square.yaw), -Math.sin(this.square.yaw), ch === 'build' ? p : 0, g(u.uSquareB.value.w, ch === 'intro' ? 1 : 0, ch === 'intro' ? 4 : 1.2));
     u.uGlow.value.set(0.85 + 0.6 * hit * int + 0.5 * a.dropFlash, 0.7 + 0.9 * hit * int + 1.2 * lamp.heat, -1.6 + 3.2 * a.barPhase, lamp.face + lamp.hit * hit);
     u.uFall.value = Math.max(0.6, Math.min(hover, 5.5));
@@ -1979,7 +1983,7 @@ export class IsoCity implements Scene {
 
   /** The plane's place on its round (the music's clock: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. */
   private fly(out: number, high: number, sE: number, zoom: number): void {
-    const an = this.round / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, ry = 0.54 * zoom * out; // (under the letters, up the sides, out over the top edge)
+    const an = this.u.uClock.value / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, ry = 0.54 * zoom * out; // (under the letters, up the sides, out over the top edge)
     const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, Math.cos(an) * ry + 0.16 * zoom);
     at.addScaledVector(this.F, (at.y - high) / -this.F.y);
     const vx = Math.cos(an) * rx, vy = Math.sin(an) * ry / sE, sA = Math.sin(this.az), cA = Math.cos(this.az); // along the ground: to the right, and toward the camera
@@ -2050,7 +2054,7 @@ export class IsoCity implements Scene {
       const hitBy = d < wave ? 1 : 0;
       const nT = ch === 'outro' ? 0.1 : ch === 'drop' || ch === 'peak' ? hitBy : 0;
       b.neon = first ? nT : b.neon + (nT - b.neon) * (nT > b.neon ? kN : kNd);
-      b.party = first ? this.party * hitBy : b.party + (this.party * (ch === 'drop' || ch === 'peak' ? hitBy : 1) - b.party) * (this.party * hitBy > b.party ? kN : kNd);
+      b.party = first ? this.party * hitBy : b.party + Math.min(1.6 * dt, (this.party * (ch === 'drop' || ch === 'peak' ? hitBy : 1) - b.party) * (this.party * hitBy > b.party ? kN : kNd)); // (no faster: people come with it)
       const lT = ch === 'outro' ? 1 : hash(i * 7.31 + phrase * 3.7) < share ? 1 : 0.2;
       b.lead = first ? lT : b.lead + (lT - b.lead) * kP;
       let lit = L.lit * (0.22 + 0.62 * b.order);
