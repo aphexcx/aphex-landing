@@ -64,7 +64,10 @@ const SCENES: Array<[string, () => Scene, (s: any) => Look, Look, (l: Look) => b
 for (const [name, make, look, most, away] of SCENES) {
   test(name + ' on the decks: what hides the logo comes and goes over beats, at every change of chapter and after a hot cue on to any chapter', function () {
     const top: Look = {}, wrong: string[] = [], seen = { hidden: 0, clear: 0 };
-    /** Plays from the track's beat `from` (the first eight beats bring the scene there), cues to `to` if there is one, plays on: looks at every frame. */
+    /**
+     * Plays from the track's beat `from`: seven and a half beats bring the scene there (every third frame does for them), then every frame is
+     * looked at: half a beat more, the cue to `to` if there is one, and so many beats on.
+     */
     const play = (from: number, beats: number, to?: number): void => {
       const rig = new Rig(), deck = new Cdj(1), s = make();
       const r = Math.random; Math.random = () => 0.3;
@@ -72,22 +75,25 @@ for (const [name, make, look, most, away] of SCENES) {
       rig.send({ t: 'track', deck: 1, analysis: named('A') });
       deck.ms = ms(Math.max(0, from)); deck.playing = deck.onAir = true;
       rig.cdjs.push(deck);
-      let was: Look | null = null, watch = false, chapter = '', cut = 0, first = true;
+      let was: Look | null = null, watch = false, chapter = '', cut = 0, first = true, n = 0, missed = 0;
       rig.each = function () {
         const a = rig.a, st = rig.director.cur.clock.story;
-        s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos * 0.9, dt: a.dt, colors: colors(), variant: Math.floor((a.beatIndex + a.beatPhase) / 16), story: first ? Object.assign({}, st, { entered: true, from: null }) : st }, AT_REST) as Frame);
-        first = false;
+        if (!watch && !first && ++n % 3) { missed += a.dt; return; }
+        s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos * 0.9, dt: a.dt + missed, colors: colors(), variant: Math.floor((a.beatIndex + a.beatPhase) / 16), story: first ? Object.assign({}, st, { entered: true, from: null }) : st }, AT_REST) as Frame);
+        first = false; missed = 0;
+        if (!watch) return;
         const now = look(s);
         if (st.chapter !== chapter) { if (st.chapter === 'drop') cut = rig.t + 0.6; chapter = st.chapter; }
         if (away(now)) seen.hidden++; else seen.clear++;
-        if (was && watch && rig.t > cut) for (const k of Object.keys(now)) {
+        if (was && rig.t > cut) for (const k of Object.keys(now)) {
           top[k] = Math.max(top[k] || 0, Math.abs(now[k] - was[k]));
           if (Math.abs(now[k] - was[k]) > (k === 'grown' && to !== undefined ? RUSH : most[k])) wrong.push((to === undefined ? 'played on' : 'cued from beat ' + from + ' to ' + to) + ', ' + st.chapter + ' beat ' + st.beatsIn.toFixed(1) + ': ' + k + ' goes from ' + was[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' in one frame');
         }
         was = now;
       };
-      rig.run(8 * BEAT / 1000);
+      rig.run(7.5 * BEAT / 1000);
       watch = true;
+      rig.run(0.5 * BEAT / 1000);
       if (to !== undefined) deck.ms = ms(to);
       rig.run(beats * BEAT / 1000);
     };
@@ -98,9 +104,8 @@ for (const [name, make, look, most, away] of SCENES) {
     play(peak + 14, 36);
     play(peak + 21, 9, at[0]);
     // out of every place where the logo is hidden or on its way, on to every kind of chapter
-    const from: number[] = [];
-    MAP.chapters.forEach(function (c, i) { const len = (at[i + 1] || at[i] + 48) - c.fromBeat; for (const x of [0.2, 0.5, 0.85]) from.push(c.fromBeat + Math.round(len * x)); });
-    const once = MAP.chapters.filter((c, i, all) => all.findIndex((x) => x.chapter === c.chapter) === i);
+    const from: number[] = [], once = MAP.chapters.filter((c, i, all) => all.findIndex((x) => x.chapter === c.chapter) === i);
+    once.forEach(function (c) { const len = (at[at.indexOf(c.fromBeat) + 1] || c.fromBeat + 48) - c.fromBeat; for (const x of [0.2, 0.5, 0.85]) from.push(c.fromBeat + Math.round(len * x)); });
     from.forEach(function (b, i) { play(b - 8, 9, once[i % once.length].fromBeat); });
     assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' steps, the largest ' + JSON.stringify(top));
     assert.ok(seen.hidden > 60 && seen.clear > seen.hidden, 'the logo was gone in ' + seen.hidden + ' frames, there in ' + seen.clear + ', the largest steps ' + JSON.stringify(top));

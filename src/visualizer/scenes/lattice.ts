@@ -1659,10 +1659,10 @@ export class Lattice implements Scene {
             const qx2 = sx / (hero * 1.2 * sizeAt), qy2 = sy / (heroY * 1.6 * sizeAt), r2 = qx2 * qx2 + qy2 * qy2;
             if (part > 0 && r2 < 6.25 && depth < D + 8) {
               // straight through its middle becomes round its edge
-              const w = part * ss(3, 7, depth) * (1 - ss(D - 1, D + 5, depth)), r1 = Math.sqrt(r2);
+              const here = ss(3, 7, depth) * (1 - ss(D - 1, D + 5, depth)), w = part * here, r1 = Math.sqrt(r2);
               const k2 = (Math.sqrt(Math.sqrt(r2 * r2 + 1)) / Math.max(0.05, r1) - 1) * w, mx = sx * k2, my = sy * k2;
               x += rx * mx + ux * my; y += ry * mx + uy * my; z += rz * mx + uz * my; sx += mx; sy += my;
-              sc *= 1 - Math.min(1, w * 4) * (1 - ss(0.35, 0.8, r1));
+              sc *= 1 - part * Math.min(1, here * 4) * (1 - ss(0.35, 0.8, r1));
             }
             if (window > 0 && depth < D) { const ry2 = sy / (hero * 0.62 * sizeAt); sc *= 1 - Math.min(1, window * 2) * (1 - ss(1.5 * window - 0.65, 1.3 * window, Math.sqrt(qx2 * qx2 + ry2 * ry2))); }   // (it opens from its middle)
             const ox = Math.abs(sx) / (hero * sizeAt);
