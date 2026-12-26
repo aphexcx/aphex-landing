@@ -79,7 +79,7 @@ const FILLS = 0.9;
  * other), up and towards us. It comes out of the deep, hangs beside the logo, drifts across before it, hangs on its
  * other side and goes by beside us.
  */
-export const WAY: number[][] = [[-0.2, 9, -9, -19], [0, 7.6, -6.6, -16], [0.22, 5, -2.6, -10.4], [0.4, 4.1, -0.9, -7.6], [0.52, 3.3, -0.2, -6.6], [0.59, 0, 0, -6.2], [0.66, -3.3, 0.1, -5.9], [0.76, -4.1, 0.3, -5.6], [0.88, -4.3, 1.1, -4.2], [1, -4.4, 2.1, -1.2], [1.25, -4.7, 3.4, 4], [2, -5, 6, 10]];
+export const WAY: number[][] = [[-0.2, 9, -9, -19], [0, 7.6, -6.6, -16], [0.22, 5, -2.6, -10.4], [0.4, 4.1, -0.9, -7.6], [0.535, 3.3, -0.2, -6.6], [0.59, 0, 0, -6.2], [0.645, -3.3, 0.1, -5.9], [0.76, -4.1, 0.3, -5.6], [0.88, -4.3, 1.1, -4.2], [1, -4.4, 2.1, -1.2], [1.25, -4.7, 3.4, 4], [2, -5, 6, 10]];
 /** Where on it the block is as a breakdown goes on (a short one has it beside us sooner, and to its end). */
 export function gone(s: Story): number {
   const short = clamp01(1.2 - lengthOf(s, 32) / 160);
@@ -680,7 +680,7 @@ vec3 iceLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, vec
     vec4 th = frozen(p, r, d, int(-vR.z - 0.5), flat0);
     float veil = 1.0 - 0.55 * cloud - 0.35 * min(crack, 1.0);
     col = mix(col, col * (1.0 - th.a) + th.rgb * mix(vec3(1.0), deep, 0.35), veil);
-    shade = 1.0 - 0.9 * th.a;
+    shade = 1.0 - min(1.0, 1.5 * frozen(p, r, d, int(-vR.z - 0.5), flat0 + 2.0).a);   // (and a little round it)
   }
   // the letters behind it shine on in the ice, soft and bent; what is frozen in it stands dark before them
   float shine = 0.0;
@@ -884,7 +884,7 @@ float sdf(vec2 p) {
 void main() {
   float sd = max(sdf(vP), 0.0);
   vec2 e = smoothstep(vec2(0.0), vec2(0.35, 0.3), vec2(1.9, 1.15) - abs(vP));
-  float rim = e.x * e.y;
+  float rim = e.x * e.y * (1.0 - smoothstep(0.45, 1.0, length(vP / vec2(1.9, 1.15)))); // (round: its picture is a rectangle)
   if (uPlate > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 0.72 * exp(-sd * 11.0) * rim * min(uHalo, 1.0)); return; }
   vec2 box = smoothstep(vec2(0.0), vec2(0.08, 0.06), vec2(1.0, 0.25) - abs(vP)); // (the glow's own picture ends in a box: it fades before that)
   vec3 col = uTint * (exp(-sd * 45.0) * 0.12 + textureLod(uLogo, clamp(vec2(vP.x * 0.5 + 0.5, vP.y * 2.0 + 0.5), 0.0, 1.0), 1.0).g * box.x * box.y * 0.16) * (0.85 + 0.3 * uKick);
@@ -1724,7 +1724,7 @@ export class DancingCubes implements Scene {
   /** The sea of cubes, and the floor it settles into. */
   private sea(T: Float32Array, s: Story, a: AudioFrame, hit: number, int: number, pos: number, step: number): void {
     // (how far the letters are through the surface: 0 clear of it, or all of them below; 1 half way)
-    const under = this.pose.under, C = this.C, wide = this.pose.lw * 0.42, high2 = this.pose.lw * 0.115 + 0.6, through = under > 0 ? clamp01(1 - Math.abs(C.y - this.level) / high2) : 0, bulge = 0.9 * through * through * (3 - 2 * through);
+    const under = this.pose.under, C = this.C, wide = this.pose.lw * 0.42, high2 = this.pose.lw * 0.115 + 0.6, through = under > 0 ? clamp01(1 - Math.abs(C.y - this.level) / high2) : 0, bulge = 0.9 * through * through * (3 - 2 * through), barX = pos / 4 - Math.floor(pos / 4);
     const p = this.plan, S = this.drawn, tall = this.tall, floor = s.chapter === 'outro', depth = NZ * SP;
     const mid = Math.min(1.2, num(a && a.mid, 0)), high = Math.min(1.2, num(a && a.high, 0));
     const path = clamp01(this.pose.path), edge = lerp(34, 5, path);
@@ -1750,6 +1750,8 @@ export class DancingCubes implements Scene {
         // the logo goes down through it, or comes up: the cubes over it rise with it and shine, and a ring runs out from there
         const ax = Math.max(0, Math.abs(x0 - C.x) - wide), az = z0 - C.z, d = Math.sqrt(ax * ax + az * az * 0.8);
         if (d < 9) { const over = Math.exp(-d * d * 0.35); h += bulge * over + 0.5 * bulge * Math.sin(d * 1.7 - pos * TAU / 4) * Math.exp(-d * 0.45); glow += under * over * (0.9 + 0.8 * hit); }
+        // and while it is down there a ring of light runs out over the cubes from it on every bar, and lifts them
+        const e = (d - 22 * barX) / 1.7, ring = under * Math.exp(-e * e) * (1 - barX * barX) * Math.min(1, barX * 8); h += 0.55 * ring; glow += 3 * ring;
       }
       if (floor) {
         // a key goes down from the near end to the far one, and comes up slowly
@@ -1933,7 +1935,7 @@ export class DancingCubes implements Scene {
     const bang = this.bang;
     u.uAir.value.set(P.haze * (1 - 0.5 * away), P.water, P.horizon, P.stars * (1 - away));
     u.uFog.value.set(P.fogA, Math.max(P.fogA + 1, P.fogB), (1 - 0.75 * away) * P.air, bang + (u.uMove.value.z > 1.5 ? 0.5 * away * away : 0));
-    u.uHalo.value = P.halo * P.lit;
+    u.uHalo.value = P.halo * P.lit * (1 - ease(P.under * 1.4)); // (it goes down with them)
     // the letters' colour, for their halo and their mirror image: the mean of what the cubes show
     let n1 = 0, n2 = 0;
     for (let i = NE; i < this.N; i += 6) { const h = this.cubes[i * STRIDE + 8]; n1 += Math.max(0, 1 - Math.abs(h - 1)); n2 += clamp01(h - 1); }

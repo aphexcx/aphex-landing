@@ -112,7 +112,7 @@ void main() {
   vec3 pale = mix(ink, uCLogo, 0.35);
   // the light it carries runs from its head to its tail, and once a bar with its song
   float run = fract(s * 0.8 - uTime * 0.16 - uLife.z * 0.37);
-  float pulse = exp(-run * 5.0) + 0.6 * uLife.y * exp(-abs(fract(s - uBar) - 0.5) * 9.0);
+  float pulse = exp(-run * 5.0) * ss(0.0, 0.16, run) * 1.3 + 0.6 * uLife.y * exp(-abs(fract(s - uBar) - 0.5) * 9.0);
   float mottle = textureLod(uNoise, vec2(s * 1.7 + uLife.z * 0.3, side * 2.4), 0.0).r;
   // the light from above, and the web the surface throws on its back
   float sun = clamp(dot(n, SUNWARD) * 0.62 + 0.38, 0.0, 1.0);

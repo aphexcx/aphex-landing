@@ -7,7 +7,8 @@
 //              then it runs off round a bend, only the lamps are left, and we come round after it
 //   breakdown  the plates turn to glass: deep sea outside. We coast. Light falls from far above, whales of light swim by,
 //              mantas fly over the glass, and we sink to the seabed, where a great ship lies on her side. In the dark down
-//              there the logo draws away until the water has swallowed it; it comes back with the light that opens ahead
+//              there the power goes: beat by beat the lamps go out along the tunnel, away from us, and with the last of them
+//              the logo. Only what lives glows. Then they come on again, the logo first, and run back to us
 //   build      we speed up, the water turns to streaks, the logo comes nearer with every bar, the glass cracks
 //   drop       the tunnel ends. The glass bursts, we shoot out into the light and catch the logo: giant, right ahead
 //   peak       no walls now. The logo flies just ahead, rolling on the bar, the whales with it, rings race past; it gets
@@ -311,7 +312,7 @@ uniform vec4 uLight;    // the light behind the logo: its size, its strength, th
 uniform vec2 uShock;      // the ring thrown out from the logo: how wide, how bright
 uniform float uWindows;  // how far the windows have taken over (0..1)
 uniform float uGround;  // how quiet it is behind the letters
-uniform float uMurk;    // how much of the logo the dark water has swallowed
+uniform float uMurk;    // how much of the logo has gone out
 uniform vec3 uFlash;    // the drop's one flash (x), how solid the logo's face is lit (y), the dust (z)
 varying vec2 vUv;
 
@@ -1078,7 +1079,7 @@ export interface Look {
   roll: number; turn: number;
   /** How quiet it is behind the letters. */
   ground: number;
-  /** How far the way bends off to one side ahead (at 1 the logo is out of sight behind the wall); how much of the logo the dark water has swallowed. */
+  /** How far the way bends off to one side ahead (at 1 the logo is out of sight behind the wall); how much of the logo has gone out. */
   curve: number; murk: number;
   bloom: number; split: number;
 }
@@ -1149,12 +1150,15 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       l.depth = deep;
       l.sea = mix(1, 0.8, deep); l.alive = mix(0.9, 1.7, deep); l.lamps = mix(0.32, 0.12, deep);
       l.sun = mix(mix(0.45, 0.33, down), 0.95, light); l.sunSize = mix(0.8, 1.35, light);
-      // down in the dark the logo draws away and the water swallows it, in a long one for 28 beats; the light brings it back
+      // down in the dark the power goes: a bank of lamps a beat goes out, the nearest first (their front runs away from us),
+      // and as it reaches the logo that goes out too, in a long one for 28 beats; then the logo comes on, and the lamps from there to us
       const long = s.beatsLeft !== null && s.beatsLeft !== undefined && isFinite(s.beatsLeft) ? inn + s.beatsLeft : p > 0.02 ? inn / p : 0;
       if (long >= 48) {
-        const back = Math.min(0.7, 0.52 + 28 / long);
-        l.murk = between(p, 0.4, 0.52, back, back + 0.12);
-        l.dist += 11 * l.murk; l.sun *= 1 - 0.92 * l.murk; l.portal *= 1 - l.murk; l.ground *= 1 - l.murk; l.wake *= 1 - l.murk;
+        const back = Math.min(0.7, 0.52 + 28 / long), fb = inBar - Math.floor(inBar), q = inn > 1 ? p * mix(inn - fb - 1, inn - fb, smooth01(fb * 3)) / inn : p;
+        l.banks = 1 - clamp01((q - 0.36) / 0.16) * (1 - clamp01((q - back) / 0.14));
+        l.lamps += 0.45 * between(p, 0.22, 0.34, back + 0.16, back + 0.3);
+        l.murk = smooth01((0.24 - l.banks) / 0.2);
+        l.dist += 5 * l.murk; l.sun *= 1 - l.murk; l.portal *= 1 - l.murk; l.ground *= 1 - l.murk; l.wake *= 1 - l.murk;
       }
       return l;
     }
@@ -1188,7 +1192,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       const l = look({}, PEAK), g = smooth01((inn - 60) / 8) + smooth01((inn - 124) / 8);
       // once in every 64 beats it gets away from us, and a whale crosses before it (PASS)
       const far = between(inn % 64, 33, 42, 51, 62);
-      l.dist += 13 * far; l.size += 2.6 * far; l.ground *= 1 - 0.7 * far;
+      l.dist += 13 * far; l.size += 2.6 * far; l.ground *= 1 - 0.7 * far; l.wake *= 1 - smooth01(far * 4);   // (its wake would tear)
       l.more = g; l.streak += 0.15 * g; l.air += 0.12 * g; l.ringR += 0.25 * g; l.ring += 0.1 * g;
       return l;
     }
@@ -1205,7 +1209,7 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       // once in every 64 beats it runs off round a bend; its light goes with it
       l.curve = between(inn % 64, 34, 43, 50, 61);
       const lost = smooth01((l.curve - 0.5) / 0.4);
-      l.dist += 19 * l.curve; l.sun *= 1 - 0.97 * lost; l.ground *= 1 - lost; l.wake *= 1 - lost;
+      l.dist += 19 * l.curve; l.sun *= 1 - lost; l.ground *= 1 - lost; l.wake *= 1 - lost;
       return l;
     }
   }
@@ -1955,7 +1959,7 @@ export class LogoTunnel implements Scene {
         size = PASS.size; z = PASS.z; x = cam.x + (bend.x * D * D - cam.x) * on + this.passTo * 27 * a;
         y = cam.y + (bend.y * D * D - cam.y) * on - 0.5 - 3 * a * a * (q < 0.5 ? 1 : -1);
         yaw = this.passTo * (Math.PI / 2 - 0.12 * a); pitch = -0.2 * Math.abs(a); bow = this.passTo * 0.1 * a;
-        there = q > 1 ? 0 : 1.2 * clamp01(q * 8) * clamp01((1 - q) * 8) * smooth01((D - z - 1.5) / 3) * smooth01((clamp01(L.open) - 0.6) / 0.4);
+        there = q > 1 ? 0 : 1.35 * clamp01(q * 8) * clamp01((1 - q) * 8) * smooth01((D - z - 1.5) / 3) * smooth01((clamp01(L.open) - 0.6) / 0.4);
         x -= bend.x * z * z; y -= bend.y * z * z;   // (what follows puts that on)
       } else {
         const l = CROSS[i - POD.length - ESCORT.length], q = (l.at + this.crossed) % 1;
