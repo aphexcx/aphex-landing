@@ -96,6 +96,8 @@ export const SURE_MS = 70;
 export const HOLD_BEATS = 3.8;
 /** The leading track's drop does not strike sooner than this after it last did (seconds). */
 export const REST_SEC = 0.9;
+/** The next kick comes once the last has fallen to this, a quarter of a second on: a roll of a kick, or its beat on both decks at a hand-over, is no flicker. */
+const SPENT = 0.1;
 /** A deck whose track nobody knows waits this long for its data before it is a new track without any (seconds). */
 export const PATIENCE_SEC = 10;
 /** A deck that goes quiet (off the air, or stopped) keeps its place this long: a cut on the fader is no change. */
@@ -110,8 +112,6 @@ const AT_LINE = 0.5;
 const JUMP_MS = 60;
 /** Decks heard within this long of the end of a silence were already playing: none of them is the newer (seconds). */
 const FOUND_SEC = 1;
-/** The next kick comes once the last has fallen to this, a quarter of a second on: a roll of a kick, or its beat on both decks at a hand-over, is no flicker. */
-const SPENT = 0.1;
 /** How soon a closed socket is tried again (seconds). */
 const RETRY_SEC = 1;
 
