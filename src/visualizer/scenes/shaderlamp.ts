@@ -177,6 +177,7 @@ interface Pose {
   swell: number;  // the swelling that runs down the tube from the lamp on each beat
   wave: number;   // the great swallow on every phrase line (in a build, on every bar)
   beatIn: number; // how far the walls pull in on a heartbeat
+  shut: number;   // how far the valve between the eye and the lamp has closed (1: of the lamp only the light in its seams)
   // the light
   skin: number;   // his own light on the tunnel
   lamp: number;   // the lamp's
@@ -205,7 +206,7 @@ interface Pose {
 type Key = keyof Pose;
 const REST: Pose = {
   camR: 1.15, camH: 0, lampA: 0.75, lampR: 0.95, lampH: 0, roll: 0, focal: 1, size: 0.3, sway: 1,
-  tube: 0.72, soft: 0.25, amp: 0.1, fold: 0.1, clear: 0.12, swell: 0.07, wave: 0.12, beatIn: 0,
+  tube: 0.72, soft: 0.25, amp: 0.1, fold: 0.1, clear: 0.12, swell: 0.07, wave: 0.12, beatIn: 0, shut: 0,
   skin: 0.42, lamp: 1.1, fall: 6, vein: 0.05, out: 0.8, race: 0, slow: 0.12, fill: 3, awake: 1.25, drain: 0.25, haze: 0.35, carry: 0.9, bloom: 0.9, split: 0.4, dust: 1, cells: 0.25, deep: 0, cords: 0, sides: 1,
   route: 0, hot: 0, pace: 1, mid: -0.1, spread: 0.32,
 };
@@ -246,6 +247,16 @@ const PEAK: Array<Partial<Pose>> = [
 function climb(s: Readonly<Story>): number { return clamp01(s.toDrop === null ? s.p * 1.45 : s.p); }
 
 /**
+ * The body's valve, where it plays: it draws shut over the lamp in the last eight beats before a phrase line and is open
+ * again on it: from beat VALVE_AT of the chapter, every VALVE_EVERY beats.
+ */
+const VALVE_AT = 48, VALVE_EVERY = 48;
+function gulp(b: number): number {
+  const x = b < VALVE_AT - 9 ? 0 : mod(b - VALVE_AT + 9, VALVE_EVERY);   // 9: on the line
+  return step(0.5, 4.5, x) * (1 - step(7.2, 9, x));
+}
+
+/**
  * Where the story stands, as a pose. In a chapter that can last (his breakdowns run for minutes) something one can see
  * goes with its progress, so that its end is a place its beginning was not. Pure: the same story and phrase always give the
  * same pose.
@@ -268,6 +279,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
     case 'groove': // the body wakes: the light round the lamp reaches further and further into it
       o.awake = lerp(0.95, 1.75, p); o.vein = lerp(0.03, 0.12, p); o.out = lerp(0.65, 0.95, p); o.sides = lerp(0.6, 1.2, p); o.cells = lerp(0.14, 0.36, p);
       Object.assign(o, GROOVE[mod(phrase, GROOVE.length)]);
+      o.shut = gulp(b);
       break;
     case 'breakdown': // the tube has opened into one great soft room; the lamp floats in the middle of it
       // we come in low, at the wall, the lamp small and far; we drift up and in to it, while the light under the skin
@@ -279,6 +291,8 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.deep = lerp(0.95, 0.55, p) - 0.15 * more; o.cords = lerp(0.3, 1.15, p) + 0.25 * more; o.sides = 0; o.awake = 9; o.drain = 0;
       o.haze = 1.2; o.bloom = 1.1; o.dust = 0.7; o.cells = lerp(0.2, 0.4, p) + 0.12 * more; o.pace = 1 + 0.4 * more;
       o.route = more & 1; o.mid = 0.67; o.spread = 0.1;
+      // before its middle a valve closes across the room, and the lamp is only the light in its seams; then it opens on it
+      o.shut = step(0.34, 0.43, p) * (1 - step(0.54, 0.66, p));
       break;
     case 'build': { // a heartbeat, faster and faster; the walls pull in; light races through them to the lamp
       // (what tells the way up is kept for its end: seven tenths of the squeeze come in its second half)
@@ -304,6 +318,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.focal = 0.76; o.size = 0.4; o.sway = 0.7; o.hot = 1;
       Object.assign(o, PEAK[mod(phrase, PEAK.length)]);
       o.route = mod(o.route + more + 1, 2);
+      o.shut = gulp(b);
       o.tube = 0.8; o.soft = 0.4; o.swell = 0.13; o.wave = 0.13;
       o.skin = 0.3; o.lamp = 0.9; o.fall = 5; o.vein = lerp(0.14, 0.3, p) + 0.05 * more; o.out = lerp(1.5, 1.9, p); o.carry = 0.32; o.slow = 0.2; o.bloom = 0.85; o.split = 0.3; o.awake = 9; o.drain = 0; o.haze = 0.2; o.dust = 1.3; o.cells = lerp(0.4, 0.7, p) + 0.12 * more; o.sides = lerp(0.8, 1.7, p); o.pace = lerp(2.1, 3.2, p) + 0.35 * more; // faster, and more and more ways lead off
       break;
@@ -313,6 +328,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.tube = 0.72 + 0.04 * breath; o.soft = 0.5; o.swell = 0.04; o.wave = 0.04;
       o.skin = lerp(0.3, 0.12, q); o.lamp = 0.7 + 0.5 * breath; o.vein = 0.04; o.out = lerp(0.7, 0.4, q); o.slow = 0.1; o.awake = lerp(1.2, 0.5, q) + 0.22 * breath; o.drain = lerp(0.6, 1, q);
       o.haze = 0.3 + 0.2 * breath; o.dust = 0.6; o.cells = 0.15; o.pace = lerp(0.6, 0.35, q); o.mid = lerp(-0.25, 0.27, p); o.spread = lerp(0.31, 0.15, p);
+      o.shut = step(0.6, 0.85, p) * (1 - 0.3 * breath);                 // at last the valve closes over it, and only gives a little on each breath
       break;
     }
   }
@@ -342,6 +358,7 @@ uniform float uLogoScale; // world units per logo unit (the logo spans x -1..1)
 uniform vec4 uBody;       // the tube's radius, how soft, his folds' depth, the soft folds' depth
 uniform vec3 uSwell;      // a swelling that runs down the tube: how high, how far from the lamp; and the clear way
 uniform vec3 uWave;       // a great swallow that runs through the body: how far the walls close, how far from the eye it is, its light
+uniform vec4 uValve;      // the valve between the eye and the lamp: how far from the eye, how wide open, how thick (0: none), how far it bulges to us
 uniform vec4 uLight;      // his light, the lamp's power, its fall-off, the haze
 uniform vec4 uVein;       // the veins: at rest, a kick's light, the racing light, the racing light's place 0..1
 uniform vec4 uAwake;      // how far the body is awake, how much colour is gone beyond, the slow light, the lights of the drop
@@ -396,6 +413,19 @@ float vessels(vec3 q) {
   return min(min(v.z * uMore.y - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
 vec3 warped(vec3 q) { return q + distort(q * distort(q)) * uBody.z * (1.0 - uBody.y); }
+// The valve: three leaves across the eye's way to the lamp, as in a heart. x: how far it is (above 0 in the open), y: how
+// thick it is here (thin where two leaves meet: there the lamp shines through), z: how far in from its open edge
+vec3 valve(vec3 p) {
+  vec3 r = p - uCamPos, v = normalize(uLogoPos - uCamPos), c = r - v * dot(r, v);
+  vec2 q = vec2(dot(c, uLogoRot[0]), dot(c, uLogoRot[1]));
+  q += 0.045 * sin(q.yx * 6.0 + vec2(uFlow * TAU, 1.0)) + 0.012 * sin(q.yx * 19.0 + 2.0);          // (soft: no edge of it is straight)
+  float a = q.y, b = 0.866 * q.x - 0.5 * q.y, e = -0.866 * q.x - 0.5 * q.y, wide = max(uValve.y, 0.0), k = 0.05 + 0.9 * wide;
+  float hi = max(a, max(b, e)), seam = (2.0 * hi + min(a, min(b, e))) * 0.577;                      // (how far from where it meets the next leaf)
+  float in_ = smax(smax(a, b, k), e, k) - uValve.y;                                                 // (the hole is round when it is wide)
+  float plump = 1.0 - exp(-seam * 9.0), thick = uValve.z * (0.25 + 0.75 * plump) * (0.3 + 0.7 * smoothstep(0.0, 0.16, in_));
+  float at = uValve.x - uValve.w * plump + 0.35 * wide * smoothstep(0.0, 0.6, hi);                  // (they fold away from us as they open)
+  return vec3(max(abs(dot(r, v) - at) - thick, -in_) * 0.7, thick, in_);
+}
 // How far the walls are: above 0 in the open
 float map(vec3 p) {
   vec3 q = p; q.z += .2;
@@ -416,7 +446,8 @@ float map(vec3 p) {
   float h = clamp(dot(r, v) / max(dot(v, v), 1e-8), 0.0, 1.0);
   r -= v * h;
   r -= uLogoRot[0] * dot(r, uLogoRot[0]) * (1.0 - uSwell.z / (uSwell.z + uLogoScale * h));
-  return smax(d, max(uSwell.z - length(r), room), 0.26);
+  d = smax(d, max(uSwell.z - length(r), room), 0.26);
+  return uValve.z > 0.0 ? -smax(-d, -valve(p).x, 0.12) : d;
 }
 float trapAt(vec3 p) {
   vec3 q = p; q.z += .2;
@@ -691,11 +722,6 @@ vec4 strings(vec3 ro, vec3 rd, float tmax, vec3 lampC, vec3 light, vec3 body, fl
     vec3 c = body * (0.09 + 0.16 * root * (1.0 + uAwake.z) + 0.9 * max(dot(n, l), 0.0) * fall * power) * fibre;
     c += light * (0.35 * edge * fall * power + uAwake.z * (0.1 * edge + 0.4 * bead) + 1.2 * uVein.z * raced(ld, 3.0) + 0.9 * uVein.y * kicked(ld, 4.0));
     c += lampC * pow(max(dot(reflect(rd, n), l), 0.0), 30.0) * fall * power * 1.2;
-    // (never across the letters: only what stands in front of them makes way)
-    vec3 ml = rd * uLogoRot, el = (uCamPos - uLogoPos) * uLogoRot;
-    float tl = ml.z < -1e-4 ? min(-el.z / ml.z, 40.0) : 40.0;
-    vec2 on = (el + ml * tl).xy / uLogoScale;
-    cov *= mix(1.0, smoothstep(0.0, 0.3, length(max(abs(on) - vec2(1.0, 0.22), 0.0))), smoothstep(-0.05, 0.1, tl - t));
     if (uMove > 0.0) c *= reach(Q).x;
     if (t < front) { acc.rgb = c * cov + acc.rgb * (1.0 - cov); front = t; } else acc.rgb += acc.a * c * cov;
     acc.a *= 1.0 - cov;
@@ -727,6 +753,7 @@ void main() {
   // ---- the body ----
   vec3 col = vec3(0.0);
   float t = trace(r, d, min(uSwell.z, 0.1), 80);
+  float leaf = 0.0;                                          // on the valve: the lamp is behind it
   if (t < far) {
     vec3 p = r + d * t;
     float foot = t * 2.0 / (uRes.y * uFocal);
@@ -831,6 +858,13 @@ void main() {
     lights += (veinC * (c1 * 1.7 + g1 * 0.35 + c2 * 0.5) + vec3(1.0) * core * 0.7 + flesh * 0.5) * uAwake.w;
     col += lights * awake * gain;
 
+    if (uValve.z > 0.0) {                                    // the lamp behind the valve: through its flesh, and white hot in its seams
+      vec3 vl = valve(p);
+      leaf = 1.0 - smoothstep(0.01, 0.05, vl.x);
+      float seam = clamp((vl.y / uValve.z / (0.3 + 0.7 * smoothstep(0.0, 0.16, vl.z)) - 0.25) / 0.75, 0.0, 1.0), rim = exp(-max(vl.z, 0.0) * 26.0);
+      col += leaf * lampPow * fall * gain * (flesh * (0.9 * exp(-seam * 1.6) + 1.2 * rim) + lampC * (0.9 * exp(-seam * seam * 30.0) * (0.4 + 0.6 * smoothstep(0.0, 0.2, vl.z)) + 0.12 * rim));
+    }
+
     // the colour drains out of what is not awake
     float grey = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = mix(col, vec3(grey) * mix(vec3(1.0), lift(uColC, 0.3), 0.3) * 0.7, uAwake.y * (1.0 - awake));
@@ -861,7 +895,7 @@ void main() {
     vec2 g = logoAt(xy, ll);
     float box = length(max(abs(xy) - vec2(0.95, 0.16), 0.0));
     // a shade round the letters so they read from the back of the room
-    col *= 1.0 - 0.62 * smoothstep(0.0, 0.6, g.y) - mix(0.34, 0.42, smoothstep(0.4, 1.0, uLogoScale)) * exp(-box * 4.0) * (1.0 - smoothstep(0.0, 0.6, g.y));
+    col *= 1.0 - (1.0 - leaf) * (0.62 * smoothstep(0.0, 0.6, g.y) + mix(0.34, 0.42, smoothstep(0.4, 1.0, uLogoScale)) * exp(-box * 4.0) * (1.0 - smoothstep(0.0, 0.6, g.y)));
     // the lamp's glow and its shafts in the haze
     float rays = 0.0, w = 1.0, ws = 0.0;
     for (int i = 0; i < 16; i++) {
@@ -873,11 +907,11 @@ void main() {
     rays /= ws;
     float a = atan(xy.y * 2.0, abs(xy.x) < 1e-6 ? 1e-6 : xy.x);
     float streak = (0.35 + 0.65 * pow(abs(sin(a * 17.0 + TAU * uDrift * 6.0) * sin(a * 7.0 - TAU * uDrift * 3.0)), 3.0)) * mix(1.0, 0.5, dot(lampC, vec3(0.2126, 0.7152, 0.0722)));
-    col += lampC * ((g.y * g.y) * 0.25 + exp(-box * 9.0) * 0.04) * lampPow * (1.0 - g.x) * gain;
-    col += lampC * rays * streak * (0.12 + 0.55 * kick + 0.5 * uAwake.w) * (1.0 - g.x) * gain * uEmber;   // the shafts flare on the kick (dim with the lamp)
+    col += (1.0 - leaf) * lampC * ((g.y * g.y) * 0.25 + exp(-box * 9.0) * 0.04) * lampPow * (1.0 - g.x) * gain;
+    col += (1.0 - leaf) * lampC * rays * streak * (0.12 + 0.55 * kick + 0.5 * uAwake.w) * (1.0 - g.x) * gain * uEmber;   // the shafts flare on the kick (dim with the lamp)
   }
   vec2 lh = traceLogo(lo, ldl);
-  if (lh.x >= 0.0) {
+  if (lh.x >= 0.0 && lh.x * uLogoScale < t + 0.02) {        // (behind the valve it is not seen)
     float pix = max(lh.x * 3.0 / (uRes.y * uFocal), 1e-5);
     float cov = lh.y == 0.0 ? 1.0 : 1.0 - smoothstep(0.0, pix, lh.y);
     if (cov > 0.0) {
@@ -1005,6 +1039,7 @@ export class Shaderlamp extends ShaderScene {
   private uBody = { value: new THREE.Vector4(0.7, 0, 0.1, 0) };
   private uSwell = { value: new THREE.Vector3(0, 0, 0.1) };
   private uWave = { value: new THREE.Vector3(0, 0, 0) };
+  private uValve = { value: new THREE.Vector4(0.5, 9, 0, 0) };
   private uLight = { value: new THREE.Vector4(1, 1, 9, 0) };
   private uVein = { value: new THREE.Vector4(0, 0, 0, 0) };
   private uAwake = { value: new THREE.Vector4(9, 0, 0, 0) };
@@ -1066,7 +1101,7 @@ export class Shaderlamp extends ShaderScene {
       uVeins: { value: veinTexture() },
       uCamPos: this.uCamPos, uCamRot: this.uCamRot, uFocal: this.uFocal, uFlow: this.uFlow, uDrift: this.uDrift, uBead: this.uBead,
       uLogoPos: this.uLogoPos, uLogoRot: this.uLogoRot, uLogoScale: this.uLogoScale,
-      uBody: this.uBody, uSwell: this.uSwell, uWave: this.uWave, uLight: this.uLight, uVein: this.uVein, uAwake: this.uAwake, uSmall: this.uSmall, uMore: this.uMore,
+      uBody: this.uBody, uSwell: this.uSwell, uWave: this.uWave, uValve: this.uValve, uLight: this.uLight, uVein: this.uVein, uAwake: this.uAwake, uSmall: this.uSmall, uMore: this.uMore,
       uHot: this.uHot, uKickE: this.uKickE, uSweep: this.uSweep,
       uMove: this.uMove, uReach: this.uReach, uEdge: this.uEdge, uShare: this.uShare, uEmber: this.uEmber,
     });
@@ -1232,6 +1267,9 @@ export class Shaderlamp extends ShaderScene {
     this.tmp.copy(this.right).multiplyScalar(cr).addScaledVector(this.up, sr);
     this.up.multiplyScalar(cr).addScaledVector(this.right, -sr);
     this.right.copy(this.tmp);
+    // the valve hangs half way to the lamp, its leaves as wide as the tube; each heartbeat pushes them out
+    const open = 1 - clamp01(L.shut);
+    this.uValve.value.set(dist * 0.47, open * (0.35 + 1.2 * L.tube) - 0.03, L.shut > 0.002 ? 0.045 + 0.03 * L.tube : 0, 0.03 + 0.03 * L.tube + 0.05 * heart);
     // the logo faces the eye, and sways: on a slow clock, on the bar (from the swing), and a nod on each kick
     if (a.onKick) this.nodV += 0.9 * Math.min(1, 0.3 + (a.intensity || 0));
     this.nodV += (-70 * this.nod - 10 * this.nodV) * dt;
