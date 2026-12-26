@@ -308,7 +308,7 @@ test('the logo is upright, reads from left to right and is whole on the screen i
       const h = make(seed), p = new Player(h);
       let k = 0;
       p.play(c, 40, function (f) {
-        if (k++ % 30 || c === 'build' || (c === 'peak' && f.story.beatsIn > 26.9)) return;     // (in the build it spins; from the peak's 27th beat the ball takes it in)
+        if (k++ % 30 || c === 'build' || (c === 'peak' && f.story.beatsIn > 23.9)) return;     // (in the build it spins; from the peak's 24th beat the ball takes it in)
         const l = onScreen(h, -5, 0), r = onScreen(h, 5, 0), t = onScreen(h, 0, 1), b = onScreen(h, 0, -1), w = (r.x - l.x) / 2;
         assert.ok(w >= widths[c][0] && w <= widths[c][1], c + ', shot ' + seed + ': ' + (w * 100).toFixed(0) + '% of the width');
         assert.ok(t.y > b.y, c + ': upright');
@@ -779,7 +779,7 @@ test('the logo is away from time to time, by the chapter\'s own beats, and is ba
     ['groove', 6, 42.5, 'none'], ['groove', 48.5, 58.5, 'floor'],                      // the hall plays alone for a phrase
     ['breakdown', 8.2, 13, 'none'], ['breakdown', 21, 25.5, 'bead'], ['build', 1, 31, 'none'],   // the great bead passes, and is past before the build
     ['drop', 1.5, 15.9, 'none'],
-    ['peak', 2, 26.5, 'none'], ['peak', 32.5, 42.5, 'ball'], ['outro', 8.5, 31, 'none'],         // the ball has it for ten beats
+    ['peak', 2, 23.5, 'none'], ['peak', 32.5, 39.5, 'ball'], ['outro', 8.5, 31, 'none'],         // the ball has it for two bars
   ];
   const seen = table.map(function () { return 0; }), faults: string[] = [];
   let last: { [n: string]: number } | null = null, great = 2, back = false;
@@ -834,7 +834,7 @@ test('after one hot cue back to a long chapter\'s own first beat, each moment co
   const faults: string[] = [];
   // [chapter, its length, the beat the cue leaves, what it is, the beats it hides the logo, the beats it is clear before that]
   const rows: Array<[Chapter, number, number, 'floor' | 'ball' | 'bead', number, number]> = [
-    ['groove', 224, 53, 'floor', 53, 41], ['groove', 224, 100, 'floor', 53, 41], ['peak', 144, 37, 'ball', 37, 25], ['peak', 144, 84, 'ball', 37, 25],
+    ['groove', 224, 53, 'floor', 53, 41], ['groove', 224, 100, 'floor', 53, 41], ['peak', 144, 37, 'ball', 36, 22], ['peak', 144, 84, 'ball', 36, 22],
     ['breakdown', 160, 10, 'bead', 25, 17], ['breakdown', 160, 26, 'bead', 25, 17], ['breakdown', 160, 36, 'bead', 25, 17], ['breakdown', 160, 74, 'bead', 25, 17], ['breakdown', 160, 110, 'bead', 25, 17],
   ];
   for (const [chapter, len, leaves, what, hides, clear] of rows) {

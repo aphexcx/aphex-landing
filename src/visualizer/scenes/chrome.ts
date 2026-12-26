@@ -214,7 +214,7 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
       // the ball grows until it fills the hall, and the logo comes nearer with it
       out.rise = 1; out.ballS = 0.84 + 0.34 * p; out.dist = g.dist * (1.05 - 0.09 * p);
       out.pace = again ? 1 : 0;      // (one gate a bar; two of them from the second drop on)
-      out.inball = spell(b, 27, 32, 43, 48);
+      out.inball = spell(b, 24, 32, 40, 48);   // (two bars over, two bars in it, two bars back)
       break;
     }
     case 'outro': {
@@ -2285,8 +2285,9 @@ export class Hero extends Base {
     // (NG divides 1024) and of floor tiles, so the wrap is invisible.
     this.extra += db * P.pace;
     S.uGateTravel.value = ((journey(fr) + this.extra) * GATE_SP * 0.25) % (GATE_SP * NG * 8);
-    S.uGateFlash.value = kick * 0.35 + bang * 0.3;
-    S.uRingPulse.value = pulse * 0.6 + bang * 0.4;
+    const held = 1 - 0.75 * Math.min(1, P.inball * 4);
+    S.uGateFlash.value = kick * 0.35 * held + bang * 0.3;
+    S.uRingPulse.value = pulse * 0.6 * held + bang * 0.4;
     const ds = dt * (0.04 + 0.22 * inten);
     this.ringSpin = (this.ringSpin + ds * 0.6) % SPIN_WRAPS.ring;
     this.spinA = (this.spinA + ds * 0.5) % SPIN_WRAPS.laser;
@@ -2344,6 +2345,9 @@ export class Hero extends Base {
       this.lost += (1 - ease((s.beatsIn - 1) / 5) - this.lost) * k;
       this.found += (ease((s.beatsIn - 5.2) / 0.6) - this.found) * k;
     }
+    // while the ball rolls over the word and back the hall holds its breath: beams, lasers and gates burn steadily, or word,
+    // ball and beams together would flash the wall
+    const steady = 1 - Math.min(1, P.inball * 4);
     const now = inDrop ? W : P;                               // (on the drop they all let go at once)
     for (let i = 0; i < NB; i++) {
       // what this laser is to do, and how much of it
@@ -2388,7 +2392,7 @@ export class Hero extends Base {
         // a chase that steps round on every beat; in a breakdown only every third beam stays
         const on = (((i + bi) % 3) + 3) % 3 === 0 ? 1 : 0.28;
         const keep = i % 3 === 0 ? 1 : Math.min(1, Math.max(0, (inten - 0.3) / 0.35)) * (1 - P.slow);
-        bright = P.lasers * (keep * (0.12 + 0.5 * inten * (0.35 + 0.65 * on * (0.4 + 0.6 * a.beat))) + bang * 0.2 * keep);
+        bright = P.lasers * (keep * (0.12 + 0.5 * inten * (0.35 + 0.65 * (on + (0.52 - on) * (1 - steady)) * (0.4 + 0.6 * a.beat * steady))) + bang * 0.2 * keep);
       }
       S.uBeamA.value[i].set(o.x, o.y, o.z, bright * this.amt[i] * (was === LOCKED || was === HUNTING ? aim : 1));
       S.uBeamB.value[i].set(d.x, d.y, d.z, i % 4 === 0 ? 0.85 : 0);
@@ -2402,7 +2406,7 @@ export class Hero extends Base {
     this.splits += ((!this.onBall && !ballT ? 1 : 0) - this.splits) * (1 - Math.exp(-db * 7));
     if (this.onBall !== ballT && (this.onBall ? this.balls : this.splits) < 0.03) this.onBall = ballT;
     S.uRayBall.value = this.onBall ? 1 : 0;
-    S.uRay.value.set((P.split + (1 - P.split) * breath) * this.splits, P.rays * this.balls * (0.45 + 0.55 * a.beat * inten * (1 - 0.7 * P.inball)) * (1 - 0.4 * P.inball) * (1 - dEase), 1 - Math.pow(1 - Math.min(1, since / 0.7), 3), 1 - ease(P.ball / 0.9));
+    S.uRay.value.set((P.split + (1 - P.split) * breath) * this.splits, P.rays * this.balls * (0.45 + 0.55 * a.beat * inten * steady) * (1 - 0.4 * P.inball) * (1 - dEase), 1 - Math.pow(1 - Math.min(1, since / 0.7), 3), 1 - ease(P.ball / 0.9));
     // the wheel steps round on every beat and leans in or out on every bar line, all of it together
     const inBar = ease((a.beatInBar + a.beatPhase) / 0.7), lean = POSES[m8(barAt - 1)] + (POSES[m8(barAt)] - POSES[m8(barAt - 1)]) * inBar;
     S.uWheel.value.set(((((bi - 1) % 32) + 32) % 32 + snap) * TAU / 32, -0.2 + 0.95 * lean);
