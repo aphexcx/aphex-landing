@@ -16,8 +16,8 @@ type Uni = Record<string, THREE.IUniform>;
 const FAR = 6;
 /** The moon: its radius, and its middle from the lower left corner. */
 const R = 0.62, MOON_X = 0.03, MOON_Y = -0.425;
-/** The rocks on it: how many, all the way round, and how far it turns in a beat. */
-const ROCKS = 17, TURN = 2 * Math.PI / 288;
+/** The rocks on it: how many, all the way round, how many of them stand in the picture at most, and how far it turns in a beat. */
+const ROCKS = 17, NEAR = 8, TURN = 2 * Math.PI / 288;
 /** The parts of the screen the two stand in. */
 const MAN_W = 0.42, MAN_H = 0.46, MOON_W = 0.62, MOON_H = 0.36;
 
@@ -75,7 +75,7 @@ varying vec3 vPos, vN, vObj;
 void main() { vec4 w = modelMatrix * vec4(position, 1.0); vPos = w.xyz; vObj = position; vN = mat3(modelMatrix) * position; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const GROUND_FS = LIGHT + /* glsl */ `
 uniform sampler2D uSkin, uSkinN;
-uniform vec4 uShade[${ROCKS}];   // each rock: the way to it from the middle, how large; under 0: it is not there
+uniform vec4 uShade[${NEAR}];   // each rock in the picture: the way to it from the middle, how large; 0: there are no more
 varying vec3 vPos, vN, vObj;
 /** A bowl with a rim in some of the cells: how much the ground leans there, in its two directions. */
 vec2 bowls(vec2 q, float n, float seed) {
@@ -90,7 +90,7 @@ void main() {
   vec2 b = texture2D(uSkinN, q).rg * 2.0 - 1.0, k = bowls(q, 2.6, 1.0) * 0.75 + bowls(q + 7.3, 6.0, 4.0) * 0.60 + b * vec2(1.1, -1.1);
   vec3 e = unit(cross(vec3(0.0, 0.0, 1.0), N)), u = cross(N, e), n = unit(N - e * k.x * 0.8 - u * k.y * 0.8);
   float shade = 1.0;
-  for (int i = 0; i < ${ROCKS}; i++) { vec4 s = uShade[i]; if (s.w > 0.0) { float d = length(N - unit(s.xyz + vec3(-0.35, -0.25, -0.1) * s.w)) / s.w; shade *= 1.0 - 0.75 * smoothstep(1.25, 0.35, d); } }
+  for (int i = 0; i < ${NEAR}; i++) { vec4 s = uShade[i]; if (s.w <= 0.0) break; shade *= 1.0 - 0.75 * smoothstep(1.25, 0.35, length(N - s.xyz) / s.w); }
   vec3 L = unit(vec3(0.86, 0.42, 0.02)), base = stoneOf(texture2D(uSkin, q).r) * 0.62 * mix(vec3(1.0), 0.35 + 2.0 * hue(uHintB), 0.35);
   float day = smoothstep(-0.05, 0.75, dot(N, L));                              // low light: it falls off round the ball, and every bowl shows
   gl_FragColor = vec4(base * lit(n, L, V) * shade * (0.10 + 0.90 * day * day) * 1.5, 1.0);
@@ -130,11 +130,11 @@ export class ChillwaveHint implements Hint {
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private uRing = { value: new THREE.Vector4() };
   private uMoon = { value: new THREE.Vector4(0, 0, -FAR, R) };
-  private uShade = { value: Array.from({ length: ROCKS }, function () { return new THREE.Vector4(); }) };
+  private uShade = { value: Array.from({ length: NEAR }, function () { return new THREE.Vector4(); }) };
   private uLimbs = { value: new THREE.Vector4() };
   private uArms = { value: new THREE.Vector2() };
-  private above = new Inset(840, 920);     // where he floats
-  private below = new Inset(1240, 720);    // where the moon turns
+  private above = new Inset(610, 670);     // where he floats
+  private below = new Inset(900, 520);     // where the moon turns
   private man = new THREE.Group();
   private ground: THREE.Mesh;
   private rocks: { o: THREE.Mesh; at: number; z: number; size: number; tilt: number }[] = [];
@@ -175,14 +175,17 @@ export class ChillwaveHint implements Hint {
     this.ground.position.set(mx, my, -FAR); this.ground.scale.setScalar(R); this.ground.rotation.z = turn;
     // the rocks: all of them up on the beat, down again before the next one
     if (o.onBeat) this.hop = o.onBar ? 1 : o.onKick ? 0.62 : 0.4;
+    let seen = 0;
     for (let i = 0; i < ROCKS; i++) {
       const k = this.rocks[i], flat = Math.sqrt(1 - k.z * k.z), w = this.way.set(Math.cos(k.at + turn) * flat, Math.sin(k.at + turn) * flat, k.z);
       k.o.visible = my + w.y * R > -0.62 && mx + w.x * R > -wide - 0.12;
       const x = clamp01(o.beatPhase * (1.12 + 0.25 * (i % 3))), air = this.hop * 4 * x * (1 - x) * (0.022 + 0.45 * k.size) * clamp01(h.level * 3), lift = R + k.size * 0.42 + air;
       k.o.position.set(mx + w.x * lift, my + w.y * lift, -FAR + w.z * lift);
       k.o.scale.setScalar(k.size); k.o.rotation.set(k.tilt, k.tilt * 1.7, turn + k.at);
-      this.uShade.value[i].set(w.x, w.y, w.z, k.o.visible ? k.size / R * 1.25 : -1);
+      // its shade lies beside it, away from the light
+      if (k.o.visible && seen < NEAR) { const s = k.size / R * 1.25; w.x -= 0.35 * s; w.y -= 0.25 * s; w.z -= 0.1 * s; w.normalize(); this.uShade.value[seen++].set(w.x, w.y, w.z, s); }
     }
+    for (; seen < NEAR; seen++) this.uShade.value[seen].set(0, 0, 0, 0);
     this.uRing.value.set(mx, my, (-b * TURN * 2.5) % (2 * Math.PI), 1.3 * clamp01((h.level - 0.22) / 0.6));
     this.below.draw(-wide, -0.5, MOON_W, MOON_H, 1 / FAR, h.level > 0 ? 1 : 0);
 
