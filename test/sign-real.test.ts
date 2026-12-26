@@ -8,7 +8,7 @@ import * as zlib from 'node:zlib';
 import * as THREE from 'three';
 import { Packed } from '../src/visualizer/stock';
 import { BODY, Fineness, PEOPLE, Rows, placeHash, whoStands } from '../src/visualizer/scenes/sign-real';
-import { mouldHeld, mouldPerson } from '../src/visualizer/scenes/sign';
+import { Sign, mouldHeld, mouldPerson } from '../src/visualizer/scenes/sign';
 
 function open(name: string): Packed {
   const raw = zlib.gunzipSync(fs.readFileSync(path.join(__dirname, '..', '..', 'live', 'sign', name)));
@@ -112,6 +112,25 @@ test('Sign, what is still modelled here: the far people and what the near ones h
     for (let i = 0; i < m.nor.length; i += 3) assert.ok(Math.abs(Math.hypot(m.nor[i], m.nor[i + 1], m.nor[i + 2]) - 1) < 1e-6);
   }
   assert.ok(mouldPerson().idx.length / 3 < 80, 'thousands of them stand out there');
+});
+
+test('Sign, the totems: pole, thing and lamps end at one height, near and as they sink into the far crowd', function () {
+  const all: string[] = [];
+  new Sign().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.vertexShader) all.push(m.vertexShader); });
+  /** What the shader with this in it says there, in metres, for who has gR.x, so far off. */
+  const height = function (what: RegExp): (x: number, dist: number) => number {
+    const said = Array.from(new Set(all.map(function (s) { const m = what.exec(s); return m ? m[1] : ''; }).filter(Boolean)));
+    assert.equal(said.length, 1, what + ': ' + said.join(' | '));
+    const f = new Function('gR', 'gDist', 'smoothstep', 'return ' + said[0] + ';');
+    return function (x, dist) { return f({ x }, dist, function (a: number, b: number, v: number) { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); }); };
+  };
+  const tall = 3.35;                                                                            // (where the bare pole ends as it is modelled, mouldHeld())
+  const pole = height(/float up = gBear > 1\.5 \? (.*?) : 0\.86/), thing = height(/vec3 F = toField\(P \* .* \+ onPole\((.*)\)\);/), lamps = height(/float top = (.*?), k = clamp/);
+  for (const x of [0, 0.4, 1]) for (const dist of [12, 36, 41, 46]) {
+    const h = pole(x, dist) * tall, got = [thing(x, dist), lamps(x, dist)];
+    for (const v of got) assert.ok(Math.abs(v - h) < 0.02, dist + ' m off the pole ends at ' + h.toFixed(2) + ' m, the thing stands at ' + got[0].toFixed(2) + ', its lamps at ' + got[1].toFixed(2));
+    if (dist < 37) assert.ok(h > 2.6 && h < 3.3); else if (dist > 45) assert.ok(h < 0.01, 'gone into the crowd');
+  }
 });
 
 test('Sign, the big wheel: eighteen cabins, each hanging from a pin above it on the rim, whatever turns; its bulbs on its spokes; its foot on the ground', function () {

@@ -169,8 +169,10 @@ export function askPeople(stock: Stock, rows: Rows[]): void {
 
 /** Of so many people two hold up a totem of their own and one a flag. */
 export const BEARERS = 420;
-/** How high a totem's pole is (m), in GLSL. */
-export const TOTEM_POLE = '2.62 + 0.62 * gR.x';
+/** Far off a totem comes up out of the crowd, and never all at once: its size there, 0 to 1, in GLSL. */
+const TOTEM_FAR = '(1.0 - smoothstep(36.0, 46.0, gDist))';
+/** How high a totem's pole ends (m), in GLSL: there the thing stands, and its lamps go round it. */
+export const TOTEM_POLE = '(2.62 + 0.62 * gR.x) * ' + TOTEM_FAR;
 const THINGS = 8;                 // a rubber duck, a garden gnome, a horse's head, a stone cat, a Roman, bananas, a boombox, an elephant
 const TALL = [0.62, 0.80, 0.72, 0.66, 0.74, 0.62, 0.52, 0.58];
 const STRING = 46;                // lamps on a string: up the pole, then round the thing
@@ -196,8 +198,7 @@ void main() {
   // it looks back over the crowd, for their friends to find them, and turns a little as they dance
   float a = (gR.w - 0.5) * 1.6 + 0.35 * sin(6.2831853 * (uGlow.w / 16.0 + gQ.z)), c = cos(a), s = sin(a);
   vec3 P = vec3(position.x * c + position.z * s, position.y, position.z * c - position.x * s), N = vec3(normal.x * c + normal.z * s, normal.y, normal.z * c - normal.x * s);
-  float far = 1.0 - smoothstep(36.0, 46.0, gDist);              // far off they come up out of the crowd, and never all at once
-  vec3 F = toField(P * far + onPole(${TOTEM_POLE}));
+  vec3 F = toField(P * ${TOTEM_FAR} + onPole(${TOTEM_POLE}));
   vec2 rt = vec2(-gFwd.y, gFwd.x);
   vN = vec3(rt.x * N.x - gFwd.x * N.z, N.y, rt.y * N.x - gFwd.y * N.z);
   vF = F;
@@ -218,9 +219,9 @@ void main() {
   vCol = vec3(0.0); vP = position.xy * 2.0;
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   if (gShown < 0.5 || gDist < 7.0) return;
-  float top = ${TOTEM_POLE}, k = clamp((aAlong - 0.55) / 0.45, 0.0, 1.0), up = aAlong < 0.55 ? mix(1.75, top, aAlong / 0.55) : top;
+  float top = ${TOTEM_POLE}, k = clamp((aAlong - 0.55) / 0.45, 0.0, 1.0), up = aAlong < 0.55 ? mix(min(1.75, top), top, aAlong / 0.55) : top;
   float a = aAlong * 6.2831853 * (aAlong < 0.55 ? 9.0 : 6.0) + gR.x * 6.0, r = aAlong < 0.55 ? 0.03 : 0.27 * sin(3.14159265 * (0.16 + 0.74 * k)) + 0.05;
-  vec3 F = toField(onPole(up) + vec3(cos(a) * r, k * uTall * 1.02, sin(a) * r));
+  vec3 F = toField(onPole(up) + vec3(cos(a) * r, k * uTall * 1.02, sin(a) * r) * ${TOTEM_FAR});
   vec4 mv = viewMatrix * vec4(toWorld(F), 1.0);
   float z = -mv.z * uFld.w;
   if (z < 3.0) return;
@@ -241,9 +242,13 @@ export class Totems {
   private geo: THREE.InstancedBufferGeometry[][] = [];
   private grid = new THREE.Vector4(1e9, 0, 0, TOTEMS_FAR);
   private there: number[] = [];      // who bears a totem round the middle place: its x, z and which thing
+  /** The rubber duck, the garden gnome, and the pictures on all the things: for the scene's hint, filled as the files come in. */
+  readonly duck = new THREE.BufferGeometry();
+  readonly gnome = new THREE.BufferGeometry();
+  readonly pictures: { [name: string]: THREE.IUniform };
 
   constructor(stock: Stock, private cell: number, field: string, people: string, fs: string, lampFS: string, mat: Mat) {
-    const pictures = { uThing: { value: stock.picture('totems.webp', { colour: true }) }, uThingN: { value: stock.picture('totems-n.webp') } };
+    const pictures = this.pictures = { uThing: { value: stock.picture('totems.webp', { colour: true }) }, uThingN: { value: stock.picture('totems-n.webp') } };
     for (let n = 0; n < 2 * THINGS; n++) {               // (fine ones, then the light ones)
       const i = n % THINGS, a = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3), g = new THREE.InstancedBufferGeometry(), l = new THREE.InstancedBufferGeometry();
       a.setUsage(THREE.DynamicDrawUsage);
@@ -265,7 +270,14 @@ export class Totems {
       string.renderOrder = 4;
       this.off.push(a); this.geo.push([g, l]); this.meshes.push(thing, string);
     }
-    stock.model('totems.bin.gz', (p) => { this.geo.forEach(function (g, i) { p.into(g[0], (i < THINGS ? 't' : 'f') + i % THINGS); }); });
+    stock.model('totems.bin.gz', (p) => {
+      this.geo.forEach(function (g, i) { p.into(g[0], (i < THINGS ? 't' : 'f') + i % THINGS); });
+      [this.duck, this.gnome].forEach((one, i) => {        // (the same numbers, so the GPU has them once)
+        const g = this.geo[i][0];
+        for (const k of ['position', 'normal', 'uv']) one.setAttribute(k, g.getAttribute(k));
+        one.setIndex(g.index);
+      });
+    });
   }
 
   /** Those within reach, ahead of the camera more than behind it. */
