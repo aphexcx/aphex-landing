@@ -441,7 +441,7 @@ vec3 airAt(vec2 q, vec4 c) {
   far += boltC(0.45 + 0.45 * min(near, 1.0)) * (0.06 + 1.8 * deck * deck) * (0.10 + 2.2 * heads) * (uBolt.w * (0.70 * near + 0.05) + uFlick.z * 0.9 * exp(-dot(off, off)));
   float near_ = smoothstep(9.0, 1.0, textureLod(uCloudsFar, vUv, 0.0).r);   // (how much of what is seen here is close by)
   vec3 col = c.rgb + far * c.a, gray = murk(q.y + 0.25) * 2.2 + uBolt.w * boltC(0.5) * (0.05 + 0.14 * near); float out_ = smoothstep(0.50, 0.90, uAloft.x);
-  col += uColB * (0.05 + 0.03 * uKick) * exp(-dot(q, q) * 5.0);
+  col += uColB * (0.05 + 0.03 * uKick) * exp(-dot(q, q) * 5.0) * (1.0 - near_);   // (far off, where we fly to)
   vec2 u = (q - uCloudWord.xy) / uCloudWord.z;
   col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5) * out_ * (1.0 - near_));   // (between us and what is near there is no room for them)
   // (a storm at night's edge: what is dull in it goes under, what is lit stands out)
