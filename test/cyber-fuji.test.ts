@@ -5,11 +5,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { bangOf, blur, CENTRE_Z, CyberFuji, erode, FOOT, gather, HUGE, hushOf, logoTurn, Look, lookOf, mountain, N, nightOf, ringOf, ROUND, sample, SUMMIT, surgeOf, vnoise } from '../src/visualizer/scenes/cyber-fuji';
+import { bangOf, blur, CENTRE_Z, CyberFuji, erode, FOOT, gather, HUGE, hushOf, logoTurn, Look, lookOf, moonShade, mountain, N, nightOf, ringOf, ROUND, sample, SUMMIT, surgeOf, vnoise } from '../src/visualizer/scenes/cyber-fuji';
 import { LOGO_WIDTH } from '../src/visualizer/logo';
 import { AT_REST, Frame, Moment, PALETTES, Scene, U } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
+import { BEAT, Cdj, ms, named, Rig } from './cdj';
 
 // ---------------------------------------------------------------- frames
 function colors(i = 1): Frame['colors'] {
@@ -855,8 +856,8 @@ test('the logo turns to whoever goes round it, as it did for the views of the la
 test('the snow at Fuji\'s foot is one thing on the slope and on the ice: both ask the same place of the same map', function () {
   const s = pinned(), src: string[] = [];
   s.scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.fragmentShader && !src.includes(m.fragmentShader)) src.push(m.fragmentShader); });
-  const asks = src.map(function (x) { return x.slice(x.indexOf('void main')).match(/shoreSnow\(.*?\)(?: \*|,)/g); }).filter(Boolean).flat();
-  assert.deepEqual(asks.sort(), ['shoreSnow(p - vec2(0.0, CZ)) *', 'shoreSnow(vP.xz),']);
+  const asks = src.map(function (x) { return x.slice(x.indexOf('void main')).match(/shoreSnow\((?:p - vec2\(0\.0, CZ\)|[\w.]+)\)/g); }).filter(Boolean).flat();
+  assert.deepEqual(asks.sort(), ['shoreSnow(p - vec2(0.0, CZ))', 'shoreSnow(vP.xz)']);
 });
 
 test('no shader can make a NaN where bloom would blank the frame with it: the forms that did it here before', function () {
@@ -873,6 +874,21 @@ test('no shader can make a NaN where bloom would blank the frame with it: the fo
     const z = /uMist\.z \* ([\d.]+)/g;
     for (let m = z.exec(own); m; m = z.exec(own)) assert.ok(Math.abs(Number(m[1]) * 100 - Math.round(Number(m[1]) * 100)) < 1e-6, m[0]);
   });
+});
+
+test('what a scan carries on its points is read inside the triangle: at an edge seen from the side MSAA would take it far out of its range', function () {
+  let scans = 0;
+  pinned().scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (!m || !/attribute vec4 (aRock|aKind);|attribute vec3 aAlong;/.test(m.vertexShader)) return;
+    scans++;
+    for (const src of [m.vertexShader, m.fragmentShader]) {
+      const lines = src.match(/^.*varying vec[34] v[NKRTW]\b.*$/gm) || [];
+      assert.ok(lines.length > 0 && lines.every(function (v) { return v.indexOf('centroid ') === 0; }), lines.join(' '));
+    }
+    assert.ok(!/normalize\(v[NT]/.test(m.fragmentShader), 'an outward way that can be nothing');
+  });
+  assert.ok(scans >= 8, scans + ' materials of scans');
 });
 
 test('the light on the floor and up the mountain has no cut where the beat wraps', function () {
@@ -925,7 +941,161 @@ test('the floor only ever runs towards us, and its gates come with it across the
   assert.ok(wraps > 1);
 });
 
+// ---------------------------------------------------------------- the great stones
+type Great = { mesh: THREE.Mesh; fly: { value: THREE.Vector4 }; to: { value: THREE.Vector4 }; lit: THREE.Vector4 };
+const great = function (s: CyberFuji): Great[] { return (s as unknown as { great: Great[] }).great; };
+/** How far the great stones keep from the word on the screen (under 0: one lies on it), in halves of the screen's height, once they are larger there than the small ones ever are; Infinity: none in sight. */
+function clearOfWord(s: CyberFuji): number {
+  s.scene.updateMatrixWorld(true); s.camera.updateMatrixWorld(true);
+  const box = new THREE.Box2(), p = new THREE.Vector3(), wide = s.camera.aspect;
+  for (const x of [-0.5, 0.5]) for (const y of [-0.1, 0.1]) for (const z of [0, 0.62]) { s.logo.localToWorld(p.set(x * LOGO_WIDTH, y * LOGO_WIDTH, z)).project(s.camera); box.expandByPoint(new THREE.Vector2(p.x * wide, p.y)); }
+  let least = Infinity;
+  for (const q of great(s)) {
+    if (!q.mesh.visible || q.fly.value.z < 0.5 || q.mesh.position.y < 0) continue;
+    const far = -p.copy(q.mesh.position).applyMatrix4(s.camera.matrixWorldInverse).z;
+    if (far < 1) continue;
+    const r = 0.85 * q.mesh.scale.x / far / Math.tan(s.camera.fov * Math.PI / 360);
+    p.copy(q.mesh.position).project(s.camera);
+    if (r > 0.05) least = Math.min(least, box.distanceToPoint(new THREE.Vector2(p.x * wide, p.y)) - r);
+  }
+  return least;
+}
+test('a great stone never comes before the word: not in any view of the peak, nor on the way round the mountain', function () {
+  let seen = 0;
+  const bad: string[] = [];
+  const watch = function (s: CyberFuji, what: string): void { const c = clearOfWord(s); if (c < Infinity) seen++; if (c < 0) bad.push(what + ': ' + c.toFixed(3)); };
+  for (let view = 0; view < 4; view++) {
+    const s = pinned(view);
+    play(s, 140, 16, 52, function (n) { return story('peak', { beatsIn: Math.min(n + 2, ROUND), drops: 2 }); }, function (b, i) { if (b > 24 && i % 4 === 0) watch(s, 'view ' + view + ' beat ' + b.toFixed(1)); });
+  }
+  const s = pinned();
+  play(s, 140, 16, 100, function (n) { return story('peak', { beatsIn: n + ROUND - 8, drops: 2 }); }, function (b, i) { if (b > 24 && i % 4 === 0) watch(s, 'round, beat ' + (b - 24 + ROUND).toFixed(1)); });
+  assert.ok(seen > 1000, seen + ' looks');
+  // one that is in the air as the peak ends flies on, and the word comes down from the summit meanwhile
+  let after = 0;
+  for (let view = 0; view < 4; view++) for (const next of ['breakdown', 'outro', 'groove', 'build'] as Chapter[]) for (const end of [16, 18.5, 20.5, 22]) for (const from of [40, ROUND + 40]) {
+    const h = pinned(view);
+    play(h, 140, 16, 13, function (n) { return n < end ? story('peak', { beatsIn: from + n, drops: 2 }) : story(next, { p: (n - end) / 64, beatsIn: n - end, drops: 2, from: 'peak' }); }, function (b, i) {
+      if (b < 16 + end || i % 2) return;
+      const c = clearOfWord(h);
+      if (c < Infinity) after++;
+      if (c < 0) bad.push('view ' + view + ', from beat ' + (from + end) + ' into a ' + next + ', ' + (b - 16 - end).toFixed(1) + ' beats on: ' + c.toFixed(3));
+    });
+  }
+  assert.ok(after > 500, after + ' looks after a peak');
+  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of ' + seen);
+});
+test('a great stone goes into the lake on the first beat of a bar, flies without a jump, and none is there when nothing burns', function () {
+  for (const c of CHAPTERS) if (c !== 'drop' && c !== 'peak') {
+    const s = pinned();
+    play(s, 140, 16, 5, function (n) { return story(c, { p: 0.3, beatsIn: n, drops: 2 }); }, function () { assert.ok(great(s).every(function (q) { return !q.mesh.visible && q.fly.value.z < 0.01; }), c); });
+  }
+  const s = pinned(), was = [new THREE.Vector3(), new THREE.Vector3()], u = [9, 9], seen = [false, false];
+  let down = 0;
+  play(s, 140, 16, 40, function (n) { return story('peak', { beatsIn: n, drops: 2 }); }, function (beat) {
+    great(s).forEach(function (q, i) {
+      const at = q.fly.value.x;
+      if (u[i] < 1 && at >= 1) { down++; const off = Math.abs(beat / 4 - Math.round(beat / 4)) * 4; assert.ok(off < 0.05, 'down at beat ' + beat); }
+      if (seen[i] && q.mesh.visible) assert.ok(q.mesh.position.distanceTo(was[i]) < 1.6, 'a jump of ' + q.mesh.position.distanceTo(was[i]) + ' at beat ' + beat);
+      was[i].copy(q.mesh.position); u[i] = at; seen[i] = q.mesh.visible;
+    });
+  });
+  assert.ok(down >= 20, down + ' came down');
+  // and one that is on its way as the peak ends goes in all the same, whole
+  let whole = 0;
+  for (const next of ['breakdown', 'outro', 'groove'] as Chapter[]) for (const end of [18, 19.5, 21, 22.5]) {
+    const h = pinned(), on = [false, false];
+    play(h, 140, 16, 13, function (n) { return n < end ? story('peak', { beatsIn: n + 20, drops: 2 }) : story(next, { p: 0.1, beatsIn: n - end, drops: 2, from: 'peak' }); }, function (beat) {
+      great(h).forEach(function (q, i) {
+        const v = q.fly.value;
+        if (beat < 16 + end) on[i] = v.x > 0.1 && v.x < 0.95;
+        else if (on[i] && v.x >= 1) { on[i] = false; whole++; assert.ok(v.z > 0.95 && q.lit.w > 0.95, next + ', ' + end + ': of its splash only ' + v.z.toFixed(2)); }
+      });
+    });
+    assert.ok(!on[0] && !on[1], next + ', ' + end + ': one never came down');
+  }
+  assert.ok(whole >= 12, whole + ' went in after a peak');
+});
+/** The made-up track on a deck, from beat `from` on, `beats` of it, through the page's own deck code into the scene; at beat `at` the DJ cues to beat `to`. */
+function decked(seed: number, from: number, beats: number, at: number, to: number, each: (s: CyberFuji, beat: number, step: number) => void): void {
+  const r = new Rig({ 'A|nobody|167': 'cyberfuji' }, ['Cyber Fuji', 'Horizon']), c = new Cdj(1), s = pinned(seed);
+  r.send({ t: 'track', deck: 1, analysis: named('A') });
+  c.ms = ms(from); c.playing = c.onAir = true; r.cdjs = [c];
+  let step = 0, cued = false;
+  r.each = function () {
+    s.update(Object.assign({ audio: r.a, t: r.t, beats: r.a.beatPos, travel: r.a.beatPos, dt: 0.017, colors: colors(), variant: 0, story: r.director.cur.clock.story }, AT_REST) as Frame);
+    each(s, c.ms / BEAT, step++);
+  };
+  for (let i = 0; i < beats * BEAT; i++) { if (!cued && at >= 0 && c.ms >= ms(at)) { cued = true; c.ms = ms(to); } r.step(); }
+  assert.ok(at < 0 || cued, 'the cue was made');
+}
+const DROP = 160, PEAK = 176, PEAK_END = 224; // of the made-up track: its first drop, the peak after it
+test('what is in the air flies on through every cue and over the end of the peak: nothing goes to another place, comes or leaves in one frame', function () {
+  const cues: Array<[string, number, number]> = [];
+  for (const b of [4, 8, 11.8, 20, 34.5]) { cues.push(['from beat ' + b + ' back to the peak\'s first', PEAK + b, PEAK]); cues.push(['from beat ' + b + ' back to the drop\'s first', PEAK + b, DROP]); }
+  cues.push(['forward from beat 2.6 to 21', PEAK + 2.6, PEAK + 21], ['out of the peak, back into the groove', PEAK + 11.5, 40], ['none: over the peak\'s end', -1, 0], ['none: over the peak\'s end, from elsewhere', -1, 1]);
+  const bad: string[] = [];
+  let flying = 0, looks = 0;
+  for (let view = 0; view < 4; view++) for (const [what, at, to] of cues) {
+    const from = at < 0 ? PEAK_END - 14 + to : at - 9, p = new THREE.Vector3(), eye = new THREE.Vector3(), was = [new THREE.Vector4(), new THREE.Vector4()], wake = [new THREE.Vector4(), new THREE.Vector4()];
+    let thrown = NaN, told = 0;
+    decked(view, from, 24, at, to, function (s, beat, step) {
+      s.scene.updateMatrixWorld(true); s.camera.updateMatrixWorld(true);
+      const other = step < 90 || eye.distanceTo(s.camera.position) > 6; // it begins, or the camera cuts to another place: another picture
+      eye.copy(s.camera.position);
+      const say = function (x: string): void { if (told++ < 2) bad.push('view ' + view + ', ' + what + ', at beat ' + beat.toFixed(2) + ': ' + x); };
+      great(s).forEach(function (q, i) {
+        // where it is on a screen of 1920 x 1080 and its size there; is it there at all (not: nothing of it, or it has gone under)
+        const far = -p.copy(q.mesh.position).applyMatrix4(s.camera.matrixWorldInverse).z, there = q.mesh.visible && q.mesh.position.y > -0.3;
+        p.copy(q.mesh.position).project(s.camera);
+        const inside = far > 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1, px = 0.85 * q.mesh.scale.x / Math.max(far, 1) / Math.tan(s.camera.fov * Math.PI / 360) * 540, x = 960 + 960 * p.x, y = 540 - 540 * p.y, o = was[i];
+        const name = 'a great stone of ' + Math.max(px, o.z).toFixed(0) + ' pixels';
+        if (!other && there && o.w > 0 && (inside || o.w > 1)) { looks++; const d = Math.hypot(x - o.x, y - o.y); if (d > 60 + 1.5 * px) say(name + ' goes from ' + o.x.toFixed(0) + ' ' + o.y.toFixed(0) + ' to ' + x.toFixed(0) + ' ' + y.toFixed(0)); }
+        else if (!other && there && inside && px > 3 && o.w === 0) say(name + ' comes in one frame');
+        else if (!other && !there && inside && q.mesh.position.y > -0.3 && o.w > 1 && o.z > 3) say(name + ' leaves in one frame');
+        if (at >= 0 && Math.abs(beat - at) < 0.05 && there && inside) flying++;
+        o.set(x, y, px, there ? (inside ? 2 : 1) : 0);
+        // its splash, its ring and its trail
+        const f = q.fly.value, w = wake[i];
+        if (!other && w.z > 0.05 && w.x > 0.1 && f.x < w.x) say('its splash or its trail begins anew at ' + f.x.toFixed(2) + ' from ' + w.x.toFixed(2));
+        w.copy(f);
+      });
+      // the small ones and the sparks: a stone's place is worked out from this clock
+      const now = uniform(s, 'uThrow')[0], d = ((now - thrown + 32) % 64 + 64) % 64 - 32;
+      if (!other && Math.abs(uniform(s, 'uThrow')[3]) > 0.02 && !(d > -1e-6 && d < 0.12)) say('the small ones\' clock goes on by ' + d.toFixed(2) + ' beats');
+      thrown = now;
+    });
+  }
+  assert.ok(flying >= 12 && looks > 2000, flying + ' cues with a great stone in the air, ' + looks + ' looks');
+  assert.deepEqual(bad.slice(0, 24), [], bad.length + ' in all');
+});
+test('the ring on the lake and its light stay where the stone went in, as the splash does', function () {
+  const s = pinned(), off: string[] = [];
+  let rings = 0;
+  play(s, 140, 16, 30, function (n) { return story('peak', { beatsIn: n, drops: 2 }); }, function (beat) {
+    great(s).forEach(function (q) {
+      if (q.lit.z >= 0 || q.lit.w < 0.01) return; // still in the air
+      rings++;
+      const d = Math.hypot(q.lit.x - q.to.value.x, q.lit.y - q.to.value.z);
+      if (d > 0.01) off.push('at beat ' + beat.toFixed(2) + ' the ring is ' + d.toFixed(1) + ' from its splash');
+    });
+  });
+  assert.ok(rings > 300, rings + ' looks at a ring');
+  assert.deepEqual(off.slice(0, 5), [], off.length + ' of ' + rings);
+});
+
 // ---------------------------------------------------------------- the mountain
+test('the moon\'s shadows: none on a plain, one on the far side of a wall and none on the near one', function () {
+  const ground = new Float32Array(N * N).fill(2);
+  assert.ok(moonShade(ground).every(function (v) { return v === 255; }));
+  for (let y = 0; y < N; y++) for (let x = 250; x < 262; x++) ground[y * N + x] = 9; // a wall from front to back; the moon is at its left
+  const lit = moonShade(ground), row = 128 * 256;
+  assert.ok(lit[row + 118] === 255 && lit[row + 134] === 0 && lit[row + 240] === 255, [118, 134, 240].map(function (x) { return lit[row + x]; }).join(' '));
+  const real = moonShade(mountain().height);
+  let dark = 0;
+  for (const v of real) if (v < 60) dark++;
+  assert.ok(dark > 0.04 * real.length && dark < 0.4 * real.length, 'Fuji has a dark side, and is not all dark: ' + dark / real.length);
+});
 test('every helper that bakes the mountain is right on the simplest input: a constant, and a single cell', function () {
   const flat = function (v: number): Float32Array { return new Float32Array(N * N).fill(v); }, one = function (k: number, v: number, base = 0): Float32Array { const a = flat(base); a[k] = v; return a; };
   const sum = function (a: Float32Array): number { let s = 0; for (const v of a) s += v; return s; }, mid = 256 * N + 256;
