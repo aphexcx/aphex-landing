@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, PALETTES } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
-import { Hero, left, NB, NG, Pose, poseFor } from '../src/visualizer/scenes/chrome';
+import { GREAT, Hero, left, NB, NG, Pose, poseFor } from '../src/visualizer/scenes/chrome';
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 
 const FLOOR_Y = -2.0;
@@ -307,8 +307,8 @@ test('the logo is upright, reads from left to right and is whole on the screen i
     for (let seed = 0; seed < 4; seed++) {
       const h = make(seed), p = new Player(h);
       let k = 0;
-      p.play(c, 40, function () {
-        if (k++ % 30 || c === 'build') return;     // (in the build it spins)
+      p.play(c, 40, function (f) {
+        if (k++ % 30 || c === 'build' || (c === 'peak' && f.story.beatsIn > 26.9)) return;     // (in the build it spins; from the peak's 27th beat the ball takes it in)
         const l = onScreen(h, -5, 0), r = onScreen(h, 5, 0), t = onScreen(h, 0, 1), b = onScreen(h, 0, -1), w = (r.x - l.x) / 2;
         assert.ok(w >= widths[c][0] && w <= widths[c][1], c + ', shot ' + seed + ': ' + (w * 100).toFixed(0) + '% of the width');
         assert.ok(t.y > b.y, c + ': upright');
@@ -735,3 +735,91 @@ test('a glide starts where it was and lands: the share of the picture before fal
   const x = all(old), y = all(fresh);
   x.forEach(function (n, i) { assert.ok(Math.abs(n - y[i]) < 1e-6, 'value ' + i + ': ' + n + ' against ' + y[i]); });
 }); });
+
+// ---- The logo lives in the hall: under the mirror, behind a great bead, in the ball, and back again ----------------
+/** What stands before the logo, or where it has gone: each 0 (it is clear of it) to 1 (none of it can be seen for it). */
+function hiddenBy(h: Hero): { floor: number; ball: number; bead: number } {
+  const I = inside(h), S = (h as unknown as { S: { [n: string]: { value: never } } }).S, up = I.S.uSide.value;
+  const corners = [[-5, -1], [-5, 1], [5, -1], [5, 1], [0, 1], [0, -1]].map(function (c) { return new THREE.Vector3(c[0], c[1], 0).applyMatrix4(I.logoRig.matrix); });
+  const b = S.uBallC.value as unknown as THREE.Vector4, ball = (S.uBall.value as unknown as THREE.Vector2).y;
+  const under = corners.filter(function (c) { return c.y < FLOOR_Y; }).length / corners.length;
+  const inBall = ball < 0.95 ? 0 : corners.filter(function (c) { return c.distanceTo(new THREE.Vector3(b.x, b.y, b.z)) < b.w * 0.985; }).length / corners.length;
+  // the great bead, as its shader places it: on the line from us to the logo, 1.8 times a giant
+  const ph = S.uGreat.value as unknown as number, y = S.uLogoH.value as unknown as number, from = Math.max(8.5, y + 6), at = (from + 2.6) * (1 - ph) - 1.6;
+  const beads = S.uBeads.value as unknown as THREE.Vector4, d = h.camera.position, near = 4.6 / Math.hypot(d.x, d.z);
+  const seenAt = d.y - FLOOR_Y + (at - (d.y - FLOOR_Y)) / (1 - near), wide = 1.8 * 1.15 / (1 - near);   // where it stands on the logo's plane, and how large
+  const bead = ph >= 1 || up > 0 || beads.x < 0.3 ? 0 : Math.max(0, 1 - Math.abs(seenAt - y) / wide);
+  return { floor: under, ball: inBall, bead: Math.min(1, bead * 2) };
+}
+/** From beat `from` of the made-up track on, and after `lead` beats a hot cue onto beat `cue`: a deck, through the page's own deck code. */
+function onDeck(from: number, lead: number, cue: number | null, beats: number, each: (h: Hero, s: Story, cued: boolean) => void): void {
+  const r = new Rig({ 'A|nobody|167': 'chrome' }), c = new Cdj(1), h = make();
+  r.send({ t: 'track', deck: 1, analysis: named('A') });
+  c.ms = ms(from); c.playing = c.onAir = true; r.cdjs = [c];
+  let cued = false;
+  r.each = function () {
+    const s = r.director.cur.clock.story;
+    h.update(Object.assign({ audio: r.a, t: r.t, beats: r.a.beatPos, travel: r.a.beatPos, dt: 0.017, colors: COLORS, variant: Math.floor(r.a.beatIndex / 16), story: s }, AT_REST) as Frame);
+    if (s.source === 'decks') each(h, s, cued);
+  };
+  r.run(lead * BEAT / 1000);
+  if (cue !== null) { c.ms = ms(cue); cued = true; }
+  r.run(beats * BEAT / 1000);
+}
+const begins = function (c: Chapter): number { return MAP.chapters.filter(function (x) { return x.chapter === c; })[0].fromBeat; };
+/** What takes the logo away, as numbers that may only glide. */
+function glides(h: Hero): { [n: string]: number } {
+  const S = (h as unknown as { S: { [n: string]: { value: never } } }).S, P = inside(h).shown, b = S.uBallC.value as unknown as THREE.Vector4;
+  return { dip: P.dip, inball: P.inball, 'the ball\'s place': b.z / 8, 'the ball\'s size': b.w / 6, 'the logo\'s size': S.uLogoS.value, 'the tiles\' shade': S.uInBall.value };
+}
+
+test('the logo is away from time to time, by the chapter\'s own beats, and is back when the table says', function () {
+  const table: Array<[Chapter, number, number, 'floor' | 'ball' | 'bead' | 'none']> = [
+    ['intro', 5, 31, 'none'],
+    ['groove', 6, 42.5, 'none'], ['groove', 48.5, 58.5, 'floor'],                      // the hall plays alone for a phrase
+    ['breakdown', 9, 19, 'none'], ['breakdown', 26, 30.8, 'bead'], ['build', 9, 31, 'none'],   // the great bead passes on the phrase line
+    ['drop', 1.5, 15.9, 'none'],
+    ['peak', 2, 26.5, 'none'], ['peak', 32.5, 42.5, 'ball'], ['outro', 8.5, 31, 'none'],         // the ball has it for ten beats
+  ];
+  const seen = table.map(function () { return 0; }), faults: string[] = [];
+  let last: { [n: string]: number } | null = null, great = 2, back = false;
+  onDeck(0, 383, null, 0, function (h, s) {
+    const now = hiddenBy(h), b = s.beatsIn;
+    table.forEach(function (row, i) {
+      if (s.chapter !== row[0] || b < row[1] || b > row[2]) return;
+      seen[i]++;
+      const ok = row[3] === 'none' ? now.floor + now.ball + now.bead === 0 : now[row[3]] > (row[3] === 'bead' ? 0.6 : 0.99);
+      // (in the outro it rests half sunk, by its story)
+      if (!ok && !(s.chapter === 'outro' && now.ball + now.bead === 0) && faults.length < 8) faults.push(row[0] + ' ' + b.toFixed(1) + ': wanted ' + row[3] + ', is ' + JSON.stringify(now));
+    });
+    if (s.chapter === 'groove' && b > 63.8) back = back || now.floor === 0;
+    const g = glides(h), way = (h as unknown as { great: number }).great;
+    if (last && !(s.chapter === 'drop' && b < 1.5)) for (const k of Object.keys(g)) if (Math.abs(g[k] - last[k]) > 0.05 && faults.length < 8) faults.push(s.chapter + ' ' + b.toFixed(2) + ': ' + k + ' goes from ' + last[k].toFixed(2) + ' to ' + g[k].toFixed(2) + ' in a frame');
+    if (great < 1 && !(way >= great && way - great < 0.01)) faults.push(s.chapter + ' ' + b.toFixed(2) + ': the great bead jumped from ' + great.toFixed(3) + ' to ' + way.toFixed(3));
+    last = g; great = way;
+  });
+  assert.deepEqual(faults, []);
+  seen.forEach(function (n, i) { assert.ok(n > 20, table[i].join(' ') + ' was played: ' + n + ' frames'); });
+  assert.ok(back, 'up again on the phrase line');
+  assert.equal((GREAT.FIRST + 18) % 16, 0, 'the great bead is before the logo on a phrase line');
+});
+
+test('one hot cue onto any chapter\'s first beat while the logo is away: it comes back over beats, and nothing that hid it jumps', function () {
+  const faults: string[] = [];
+  let looked = 0;
+  for (const from of [begins('groove') + 53.4, begins('groove') + 45.6, begins('breakdown') + 29.4, begins('peak') + 37.4, begins('peak') + 29.6]) for (const to of CHAPTERS) {
+    let last: { [n: string]: number } | null = null, great = 2, height0 = NaN;
+    onDeck(from - 6, 6, begins(to), 9, function (h, s, cued) {
+      const g = glides(h), way = (h as unknown as { great: number }).great, y = Math.abs(inside(h).logoRig.matrix.elements[13] - FLOOR_Y);
+      if (cued && last && !(s.chapter === 'drop' && s.beatsIn < 1.5)) {
+        looked++;
+        for (const k of Object.keys(g)) if (Math.abs(g[k] - last[k]) > 0.08 && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': ' + k + ' ' + last[k].toFixed(2) + ' to ' + g[k].toFixed(2));
+        if (Math.abs(y - height0) > 0.45 && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': the logo leapt from ' + height0.toFixed(2) + ' to ' + y.toFixed(2));
+        if (great < 1 && !(way >= great && way - great < 0.02)) faults.push(from + ' to the ' + to + ': the great bead jumped');
+      }
+      last = g; great = way; height0 = y;
+    });
+  }
+  assert.ok(looked > 5000);
+  assert.deepEqual(faults, []);
+});

@@ -11,6 +11,10 @@
 //              After a second drop a ceiling of small balls comes down and the gates go by twice as fast
 //   outro      the beams go slow; the logo rests half sunk in its own reflection and every kick sends out a ripple
 //
+// The logo is not held up in front of all this. For a phrase of the groove it goes down through the mirror and the lasers
+// have the hall to themselves (Pose.dip); under the floor a great bead of chrome rises past it, and the small ones drift
+// across it as they like; and in the peak the ball rolls forward and takes it in, and gives it back (Pose.inball).
+//
 // How it works. Every chapter is one row of numbers (poseFor): where the camera and the logo are, and how much there
 // is of each thing. After a change what is shown goes from the picture there was to the new row over a few beats, always
 // between the two, so any chapter can follow any other and a chapter can hold for as long as the music does.
@@ -65,12 +69,16 @@ export const BALL_CELLS = 150;  // the mirror tiles that run through the letters
 export const SPIN_WRAPS = { ring: 2, laser: Math.PI * 2 };
 const DEPTH = 0.9;        // extrusion of the logo
 const HERO_RATE = 2.6;    // how often a giant bead comes round, times the beads' own float: every 16 beats there is one
+/** The great bead of a breakdown: it sets out on this beat, and again every so many, and is so many on its way (it passes the logo on the phrase line). */
+export const GREAT = { FIRST: 14, EVERY: 64, BEATS: 32 };
 /** The logo's reach above and below its centre (at scale 1: half a letter, its bevel, the sway and the tilt). */
 const REACH = 1.3;
 /** The mirror ball's radius, and how far behind the letters and over them its middle is, for a logo of scale 1. */
 const BALL_R = 4.2;
 const BALL_BACK = 5.1;
 const BALL_UP = 1.25;
+/** Its radius with the letters in it, for the same logo: a little more than half their width there. */
+const BALL_IN = 3.6;
 // Its own move, through the mirror (see update()): the logo goes down by its height over the floor and its reach.
 export const SINK = {
   TURN: 0.32,             // the turn it makes as it goes (radians about the vertical)
@@ -107,6 +115,8 @@ export interface Pose {
   drive: number; ripple: number; pace: number;
   /** The ceiling of small mirror balls that comes down with the second drop. */
   moons: number;
+  /** The logo gone from sight: how far it is down through the mirror; how far the mirror ball has rolled over it and taken it in. */
+  dip: number; inball: number;
   /** How much of the light that sweeps the letters; how fast an own entrance brings the logo up (0: four beats, 1: one). */
   sweep: number; rush: number;
   /** How far up the walls their light has climbed; the ball's size (these and the depth under the floor go with the chapter's progress). */
@@ -118,7 +128,7 @@ const BASE: Readonly<Pose> = {
   side: 1, yaw: 0, camH: 1.5, dist: 16, look: 1.7, roll: 0, logoS: 0.6, logoY: 1.9,
   hall: 1, ring: 1, studio: 1, haze: 1, cool: 0, fog: 0.017, chop: 0.03,
   lasers: 1, hunt: 0, lock: 0, slow: 0, split: 0, rays: 0, shafts: 0.5, beads: 0, vortex: 0, heat: 0,
-  tile: 0, ball: 0, shower: 0, doors: 0, drive: 0, ripple: 0.5, pace: 0, moons: 0, sweep: 1, rush: 0, rise: 0.5, ballS: 1, bloom: 0.85,
+  tile: 0, ball: 0, shower: 0, doors: 0, drive: 0, ripple: 0.5, pace: 0, moons: 0, dip: 0, inball: 0, sweep: 1, rush: 0, rise: 0.5, ballS: 1, bloom: 0.85,
 };
 const KEYS = Object.keys(BASE) as Array<keyof Pose>;
 
@@ -138,6 +148,8 @@ const PEAK: Shot[] = [
   { yaw: 0.3, camH: 3.4, dist: 16.8, look: 5.1 },
 ];
 const at4 = function (v: number): number { return ((Math.floor(v) % 4) + 4) % 4; };
+/** Comes and goes: from beat `a` to `b` of a chapter it comes, from `c` to `d` it goes, and so again every 64 beats. */
+function spell(at: number, a: number, b: number, c: number, d: number): number { const t = ((at % 64) + 64) % 64; return ease((t - a) / (b - a)) * (1 - ease((t - c) / (d - c))); }
 
 /** Where the story stands: the chapter's own picture, before any glide. `v` picks the phrase's shot. */
 export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
@@ -161,6 +173,8 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
       out.yaw = g.yaw; out.camH = g.camH; out.dist = g.dist; out.look = g.look; out.haze = 0.8;
       // it fills as it goes on: the light climbs the walls, more lasers come in, the logo comes nearer
       out.dist = g.dist * (1.12 - 0.22 * p); out.rise = p; out.hall = 0.72 + 0.4 * p; out.lasers = 0.6 + 0.5 * p; out.ring = 0.55 + 0.3 * p;
+      // the last phrase of every four is the hall's own: the logo is under the mirror by the phrase line, and up again on the next
+      out.dip = spell(b, 43, 48, 59, 64);
       break;
     }
     case 'breakdown': {
@@ -199,6 +213,7 @@ export function poseFor(s: Readonly<Story>, v: number, out: Pose): Pose {
       // the ball grows until it fills the hall, and the logo comes nearer with it
       out.rise = 1; out.ballS = 0.84 + 0.34 * p; out.dist = g.dist * (1.05 - 0.09 * p);
       out.pace = again ? 1 : 0;      // (one gate a bar; two of them from the second drop on)
+      out.inball = spell(b, 27, 32, 43, 48);
       break;
     }
     case 'outro': {
@@ -1343,7 +1358,7 @@ void main() {
 // Star glints on the letters' corners: they fire when a sweep's reflection crosses them.
 const GLINT_VS = /* glsl */ `
 attribute float aSeed;
-uniform float uBeatIdx, uThrough;
+uniform float uBeatIdx, uThrough, uInBall;
 varying float vB;
 varying vec3 vC;
 void main() {
@@ -1359,7 +1374,7 @@ void main() {
   g += step(0.84, fract(aSeed * 7.13 + uBeatIdx * 0.618)) * uKick * uInt * 0.8;
   g += uDrop * step(0.6, aSeed) * 0.5;
   // a corner that looks away has none, and one going under the mirror goes out as it reaches the floor
-  g *= smoothstep(0.0, 0.3, dot(n, V)) * smoothstep(FLOOR_Y, FLOOR_Y + 0.25, w.y) * uLv.z * (1.0 - uThrough);
+  g *= smoothstep(0.0, 0.3, dot(n, V)) * smoothstep(FLOOR_Y, FLOOR_Y + 0.25, w.y) * uLv.z * (1.0 - uThrough) * (1.0 - uInBall);   // (nor one that is in the ball)
   vB = g;
   vC = mix(vec3(1.0), uR0, 0.3);
   vec4 mv = viewMatrix * w;
@@ -1452,6 +1467,7 @@ attribute vec4 aRand;
 attribute float aKind;               // 0 a floating bead, 1 a drop of the crown
 uniform vec4 uBeads;                 // how many; how far they have floated; how far round they have gone; how close they are drawn in
 uniform vec2 uCrown;                 // the drop: seconds since it hit; the logo's scale
+uniform float uGreat;                // how far the great bead is on its way up (1 and more: there is none)
 uniform float uLogoH;                // the logo's height over the surface
 varying vec3 vW, vN;
 varying vec2 vTurn;                  // each bead turns what it mirrors a little its own way
@@ -1472,16 +1488,18 @@ void main() {
       y = giantY(ph, from);
       c = vec3((float(gl_InstanceID) - 0.5) * 10.4 + 0.4 * sin(uTime * 0.31), FLOOR_Y + y, 4.2);
       r = giantSize(ph) * smoothstep(0.4, 1.0, uBeads.x) * (1.0 - smoothstep(0.05, 0.4, uBeads.w));
+    } else if (gl_InstanceID == 2) {
+      // the great one, as wide as the word: it comes up between us and the logo, and the word goes behind it
+      y = giantY(uGreat, from);
+      c = vec3(cameraPosition.x, 0.0, cameraPosition.z) * (4.6 / max(length(cameraPosition.xz), 1.0)) + vec3(0.35 * sin(uTime * 0.31), FLOOR_Y + y, 0.0);
+      r = 1.8 * giantSize(uGreat) * smoothstep(0.0, 0.3, uBeads.x) * (1.0 - smoothstep(0.05, 0.6, uBeads.w));
     }
     // a wobble as it rises, flatter as it meets the surface
     float wob = 0.13 * sin(uTime * (3.0 + aRand.x * 3.0) + aRand.y * 40.0);
     float near = 1.0 - smoothstep(0.0, 1.2, y / max(r * 3.0, 0.05));
     s = vec3(1.0 + wob * 0.5 + near * 0.5, 1.0 - wob - near * 0.45, 1.0 + wob * 0.5 + near * 0.5);
-    // none in front of the letters, none against the lens
-    vec4 q = projectionMatrix * viewMatrix * vec4(c, 1.0), l = projectionMatrix * viewMatrix * vec4(0.0, FLOOR_Y + uLogoH, 0.0, 1.0);
-    vec2 a = abs(q.xy / max(q.w, 0.1) - l.xy / max(l.w, 0.1)) * max(l.w, 0.1);
-    float over = smoothstep(uLogoS * 7.5, uLogoS * 5.5, a.x * 0.9) * smoothstep(uLogoS * 5.0, uLogoS * 3.0, a.y) * smoothstep(l.w + 1.6, l.w - 0.2, q.w);
-    r *= (1.0 - 0.85 * over) * smoothstep(1.2, 4.0, q.w);
+    // none against the lens
+    r *= smoothstep(1.2, 4.0, (projectionMatrix * viewMatrix * vec4(c, 1.0)).w);
   } else {
     float t = max(uCrown.x - aRand.w * 0.06, 0.0), an = aRand.y * TAU;
     vec3 v = vec3(cos(an) * (1.5 + 3.5 * aRand.x), 5.0 + 9.0 * aRand.z, sin(an) * (1.5 + 3.5 * aRand.x) + 1.0);
@@ -1556,6 +1574,7 @@ const TILE_FS = /* glsl */ `
 varying vec3 vW, vN;
 varying vec2 vQ;
 varying float vH;
+uniform float uInBall;               // the letters are in it: 0 before it, 1 inside
 void main() {
   if (vW.y < FLOOR_Y) discard;
   vec3 V = normalize(cameraPosition - vW), N = normalize(vN);
@@ -1563,8 +1582,8 @@ void main() {
   vec3 R = reflect(-V, N);
   vec3 c = traceWorld(vW, R, 0.05) * mix(vec3(0.9), uR0, 0.12) * (0.55 + 0.45 * vH) + tileLight(vW, R, vH);
   c *= 1.0 - 0.55 * smoothstep(0.80, 0.98, max(abs(vQ.x), abs(vQ.y)));
-  // the letters in front of it stay the brighter ones
-  c *= 1.0 - 0.85 * logoAura(cameraPosition, -V);
+  // the letters in front of it stay the brighter ones (taken in, they are not before it any more)
+  c *= 1.0 - 0.85 * logoAura(cameraPosition, -V) * (1.0 - uInBall);
   gl_FragColor = vec4(min(c, vec3(12.0)), 1.0);
 }`;
 
@@ -1712,6 +1731,8 @@ export class Hero extends Base {
     uBall: { value: new THREE.Vector2() },
     uBallC: { value: new THREE.Vector4(0, 0, 0, 1) },
     uMoons: { value: 0 },
+    uInBall: { value: 0 },
+    uGreat: { value: 2 },
     uLampP: { value: LAMPS.map(function (l) { return new THREE.Vector3(l[0], l[1], l[2]); }) },
     uLightP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
     uLightC: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
@@ -1758,6 +1779,9 @@ export class Hero extends Base {
   private breath = 0; private breathFor = 0; private breathOut = 0;   // how far the light is held back before a drop; for how many beats it has been; the beats since the music was last there
   private nearest = 99; private breathAt = 2; private toward = 0;     // the nearest the music has come to the drop ahead; how near it has to come for the breath; which drop that is
   private ringAge = 99;     // seconds since the last kick's ring
+  private sunk = 0;         // how far the logo was under the mirror a frame ago
+  private great = 2;        // the great bead's way (1 and more: none), and the breakdown's beat a frame ago (-1: it was in none)
+  private calmAt = -1;
   private sweepSlow = 0;
   private seek = 0; private lost = 1; private found = 0;   // the hunting laser: its clock, how far off it is, how much it has found
   private splits = 1; private balls = 0;     // how much is there of the lasers' split beams, and of the ball's in their place
@@ -1979,7 +2003,7 @@ export class Hero extends Base {
   /** A story begins: nothing is left of the one before it, whether the page entered the scene again or not. */
   private anew(): void {
     this.lastVariant = -1;
-    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = this.breathOut = 0; this.nearest = 99; this.breathAt = 2; this.ringAge = 99;
+    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = this.breathOut = 0; this.nearest = 99; this.breathAt = 2; this.ringAge = 99; this.sunk = 0; this.great = 2; this.calmAt = -1;
     this.seek = 0; this.lost = 1; this.found = 0;
     this.routed = false;
     this.was = ''; this.chapter = null;
@@ -2142,7 +2166,9 @@ export class Hero extends Base {
     // (It is up within four beats however long the entrance is, so that a short intro still has its laser; brought in on
     // a track's drop, within the first beat.)
     const came = fr.own ? Math.min(1, fr.arrive * Math.max(1, fr.moveBeats / (4 - 3 * P.rush))) : fr.arrive;
-    const gone = !fr.own ? 0 : fr.exit > 0 ? fr.exit : 1 - came;
+    const moved = !fr.own ? 0 : fr.exit > 0 ? fr.exit : 1 - came;
+    // (and the story's own dip through it, in the groove: the same way down and up, with a splash as it goes through)
+    const gone = P.dip > 0 ? 1 - (1 - moved) * (1 - P.dip) : moved;
     const dEase = gone * gone * (3 - 2 * gone);            // slow out of its place, slow into the floor
     // on a drop it bursts up through the surface: fast out of the floor, a tenth of the way over its place, then
     // home (a back-out ease of arrive, written in `gone` so that it is exactly 0 at arrive 1)
@@ -2153,7 +2179,7 @@ export class Hero extends Base {
     // the ripples run out over the move, going in as coming out (their radius by the move's own clock, 1 at
     // rest either way), seen from the first touch to the end
     const run = !fr.own ? 1 : fr.exit > 0 ? fr.exit : fr.arrive;
-    const rip = ease((gone - 0.2) / 0.2) * (1 - ease((gone - 0.75) / 0.25));
+    const rip = ease((moved - 0.2) / 0.2) * (1 - ease((moved - 0.75) / 0.25));
     S.uSink.value.set(seam, SINK.RING_R0 + SINK.RING_R1 * run, rip, 0);
     const depth = sinkDepth(P);
 
@@ -2199,24 +2225,26 @@ export class Hero extends Base {
       if (((a.beatIndex % len) + len) % len === 0 && (s.toDrop === null || s.toDrop - len > 1.5)) { this.turnLen = len; this.turnAt = a.beatPhase; }
     }
     const spin = this.turnLen > 0 ? TAU * ease((this.turnAt / this.turnLen - 0.2) / 0.8) : 0;
-    const L = this.logoRig, size = P.logoS * (1 + kick * 0.012);
+    const L = this.logoRig, size = P.logoS * (1 + kick * 0.012) * (1 - 0.38 * P.inball);   // (small enough for the ball it goes into)
     const swing = 1 - 0.6 * P.ball;
     // (the nod on the kick slides every reflection down the letters and back)
     this.eul.set(Math.sin(this.drift * 0.31) * 0.05 * swing - kick * 0.035, yaw * 0.5 + Math.sin(this.drift * 0.23) * 0.10 * swing + spin + SINK.TURN * dEase, Math.sin(this.drift * 0.19) * 0.02);
-    const h = P.logoY * away + Math.sin(this.drift * 0.5) * 0.10 * Math.min(1, P.logoY) * away - depth * sk;
+    const h = P.logoY * away + Math.sin(this.drift * 0.5) * 0.10 * Math.min(1, P.logoY) * away - depth * sk, lift = BALL_UP * P.logoS * P.inball;
     L.matrix.compose(this.nil, this.tmpQ.setFromEuler(this.eul), this.one.set(size, size, size));
     // (under the floor the picture is turned over, so the logo is too: it stays upright)
     if (!up) { const e = L.matrix.elements; e[1] = -e[1]; e[5] = -e[5]; e[9] = -e[9]; }
-    L.matrix.setPosition(0, FLOOR_Y + h, kick * 0.25 * P.logoS);
+    L.matrix.setPosition(0, FLOOR_Y + h + lift, kick * 0.25 * P.logoS);
     L.matrixWorldNeedsUpdate = true;
     L.updateMatrixWorld();
     S.uLogoM.value.copy(L.matrix);
     S.uLogoInv.value.copy(L.matrix).invert();
     S.uLogoS.value = size;
-    S.uLogoH.value = h;
+    S.uLogoH.value = h + lift;
 
     // ---- the mirror ball behind it ----
-    const face = yaw * 0.5, bz = BALL_BACK * P.logoS, br = BALL_R * P.ballS * P.logoS;
+    // (it rolls forward over the letters until they are in the middle of it, just as large as that takes, and back again)
+    const face = yaw * 0.5, bz = BALL_BACK * P.logoS * (1 - P.inball), whole = BALL_R * P.ballS * P.logoS, br = whole + (Math.min(whole, BALL_IN * P.logoS) - whole) * P.inball;
+    S.uInBall.value = ease(P.inball * 2.2);
     S.uBallC.value.set(-Math.sin(face) * bz, FLOOR_Y + h + BALL_UP * P.logoS, -Math.cos(face) * bz, br);
     this.ballSpin = (this.ballSpin + db * TAU / 48 * (1 + 0.35 * Math.min(2, Math.max(0, s.drops - 1)))) % SPIN_WRAPS.laser;
     S.uBall.value.set(this.ballSpin, P.ball);
@@ -2269,6 +2297,8 @@ export class Hero extends Base {
     // ---- rings on the mirror: every kick, the drops that fall in, the drop ----
     for (const q of S.uRip.value) { q.z = Math.min(RIPPLE_LIFE, q.z + dt); if (q.z >= RIPPLE_LIFE) q.w = 0; }
     this.ringAge += dt;
+    if ((this.sunk < 0.5) !== (gone < 0.5) && P.dip > 0) this.ring(0, 0, 2.2);   // (the splash)
+    this.sunk = gone;
     if (dropped) this.ring(0, 0, 3.0);
     // (a kick can be heard a little before its beat: one ring for the two)
     else if ((a.onKick || (a.onBeat && a.kick > 0.6)) && this.ringAge > 0.2) { this.ringAge = 0; this.ring(0, S.uBallC.value.z * P.ball, P.ripple * (0.5 + 0.5 * inten)); }
@@ -2403,6 +2433,16 @@ export class Hero extends Base {
       const was = bd.y * HERO_RATE + i * 0.5 + melt, then = floated * HERO_RATE + i * 0.5 + melt;
       if (Math.floor(then) > Math.floor(was)) this.ring((i - 0.5) * 10.4, 4.2, 1.6);
     }
+    // the great one: on a count of its own from the beat it set out on, so whatever a DJ does it only ever rises
+    const due = function (b: number): number { return Math.floor((b - GREAT.FIRST) / GREAT.EVERY); }, calmAt = s.chapter === 'breakdown' ? s.beatsIn : -1;
+    if (this.great >= 1 && calmAt >= GREAT.FIRST && due(calmAt) > due(this.calmAt)) this.great = 0;
+    else if (this.great < 1) {
+      const wasAt = this.great, melt = 1 - 1.6 / (Math.max(8.5, S.uLogoH.value + 6) + 2.6);
+      this.great += db / GREAT.BEATS * (1 + 2 * P.vortex);
+      if (wasAt < melt && this.great >= melt && P.beads > 0.3) this.ring(this.camera.position.x * 4.6 / P.dist, this.camera.position.z * 4.6 / P.dist, 2.2);
+    }
+    this.calmAt = calmAt;
+    S.uGreat.value = this.great;
     bd.set(P.beads * (1 - 0.85 * breath), floated, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
 
     // ---- coloured lights round the logo ----
