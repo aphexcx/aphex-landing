@@ -223,6 +223,7 @@ const SKY_FS = FIRE_AT + /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D uSunA, uSunB, uSunC;   // the steps of the Sun's time-lapse before, at and after this moment
 uniform vec3 uSunW;                      // and the share of each
+uniform float uBurn;                     // how much of the word's fire there is (0: the fire's picture is an old one, and not looked at)
 // ---- the ball: the real Sun, from NASA's Solar Dynamics Observatory (live/solines/) ----
 // Three steps of its time-lapse, each by its share, at p in radii from its middle. Inside the rim they hold the face, outside it
 // the loops and plumes that stand on it; both as square roots.
@@ -296,7 +297,7 @@ vec3 wordFire(vec2 q, float sd, float px) {
   float streams = pow(clamp(fbm(vec2(flow.x * 1.3, s * 0.5 - t * 1.4)) * 1.35, 0.0, 1.0), 3.0);
   vec2 btw = between(q);
   // the flames that stand on its edges (fire.ts); a glow behind a thin one would show through it: it stands back
-  float heat = fireAt(q / uSun.w, px / uSun.w) * (1.0 - uMove2.y) * (1.0 - 0.62 * btw.x), hot = 1.0 - exp(-heat * 1.05), back = exp(-heat * 4.0);
+  float heat = fireAt(q / uSun.w, px / uSun.w) * uBurn * (1.0 - 0.62 * btw.x), hot = 1.0 - exp(-heat * 1.05), back = exp(-heat * 4.0);
   vec3 body = uMidC * uMidC / max(max(uMidC.r, max(uMidC.g, uMidC.b)), 1e-3);     // the palette's colour, deeper: thin fire is never pale
   vec3 c = mix(mix(body * 1.5, uMidC * 1.45, smoothstep(0.08, 0.40, hot)), uHot, smoothstep(0.46, 0.92, hot) * 0.85) * hot * (1.15 - 0.32 * uBeat);   // (the page's bloom lifts it on the beat: it gives that back)
   c += mix(uLn2, uHot, 0.25) * exp(-s / size * 3.4) * (0.06 + 0.9 * streams) * 0.34 * (1.0 - 0.72 * btw.y) * back;
@@ -1312,7 +1313,7 @@ export class Solines implements Scene {
     uIn: { value: new THREE.Color() }, uOut: { value: new THREE.Color() }, uLn: { value: new THREE.Color() }, uLn2: { value: new THREE.Color() },
     uHot: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() },
     uSunA: { value: null as THREE.Texture | null }, uSunB: { value: null as THREE.Texture | null }, uSunC: { value: null as THREE.Texture | null }, uSunW: { value: new THREE.Vector3(0, 1, 0) },
-    uWind: { value: windSea() },
+    uWind: { value: windSea() }, uBurn: { value: 0 },
     uCrest: { value: 0 }, uFirst: { value: 3 }, uReach: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
   };
   private stock = new Stock('solines');
@@ -1578,11 +1579,13 @@ export class Solines implements Scene {
     u.uLens.value.set(0.15 + 1.5 * hit, 1.3 * Math.exp(-hit * 1.7) * (1 - hit / 3), 2.6 * Math.exp(-hit * 5.5));
 
     moveUniforms(change, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
-    // the word burns: higher in the fall and with every kick; down to nothing as it sets, and low behind the giant wave's crest
+    // the word burns: higher in the fall and with every kick, down to nothing as it sets. The giant wave puts it out as it
+    // rises before it (a flame over the crest would give the hidden word away), and the drop lights it again
     const b = this.burning;
     b.t = Math.max(0, finite(f.t, 0));
-    b.tall = Math.min(0.40, (0.15 + 0.11 * c.corona + 0.03 * kick * int) * (1 - 0.6 * u.uMove2.value.y) * (1 - 0.5 * under));
-    this.fire.draw(b, u.uSun.value.z > 0);
+    b.tall = Math.min(0.40, (0.15 + 0.11 * c.corona + 0.03 * kick * int) * (1 - 0.6 * u.uMove2.value.y));
+    u.uBurn.value = u.uSun.value.z > 0 ? (1 - smooth(giant / 5)) * (1 - u.uMove2.value.y) : 0;
+    this.fire.draw(b, u.uBurn.value > 0);
     this.paint(f, c.route);
     this.split = clamp01(c.split);
     this.bloom = 0.45 - 0.20 * clamp01(finite(a.dropFlash, 0));             // the bang must not flood the letters

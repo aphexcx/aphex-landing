@@ -1022,29 +1022,39 @@ test('Solines: the word burns when it is there and not before, and no flame grow
     for (let k = 0; k < n; k++, i++) s.update(tick(146, i, { story: Object.assign({}, STORY_AT_REST, { chapter, drops, p: k / n, beatsIn: k * 146 / 3600, entered: k === 0 }) }));
   };
   play('groove', 0, 200);
-  assert.equal(f.on, false, 'the groove has no burning word');
+  assert.ok(!f.on && s.u.uBurn.value === 0, 'the groove has no burning word');
   play('drop', 1, 1);
   assert.ok(f.on && f.tall > 0.24, 'on the drop\'s first frame it burns, high: ' + f.tall);
-  for (const [c, d] of [['drop', 1], ['peak', 1], ['breakdown', 1], ['build', 1], ['drop', 2], ['peak', 2]] as Array<[Chapter, number]>) for (let k = 0; k < 4; k++) { play(c, d, 100); assert.ok(f.on && f.tall > 0 && Number.isFinite(f.b.t), c); most = Math.max(most, f.tall); }
+  for (const [c, d] of [['drop', 1], ['peak', 1], ['breakdown', 1], ['drop', 2], ['peak', 2]] as Array<[Chapter, number]>) for (let k = 0; k < 4; k++) { play(c, d, 100); assert.ok(f.on && f.tall > 0 && Number.isFinite(f.b.t), c); most = Math.max(most, f.tall); }
   assert.ok(most <= 0.45, 'no tip is cut: ' + most);
   play('outro', 2, 900);
-  assert.equal(f.on, false, 'and in the outro it is out');
+  assert.ok(!f.on && s.u.uBurn.value === 0, 'and in the outro it is out');
+  // when nothing burns the fire is not drawn, and its last picture stays: the shader may look at it by the fire's share only
+  const sky = SHADERS.filter(function (x) { return x.includes('float fireAt('); });
+  assert.equal(sky.length, 1);
+  assert.deepEqual((sky[0].match(/ = fireAt\([^;]*;/g) || []).map(function (x) { return x.includes(') * uBurn *'); }), [true], 'it is read once, by its share');
 });
 
-test('Solines: no flame shows over the giant wave that hides the word, nor over the horizon once it has set', function () {
+test('Solines: the giant wave puts the fire out before it hides the word, the drop lights it again, and no flame shows over the horizon once the word has set', function () {
   const s = fresh(), f = burns(s);
-  let hidden = 0;
-  for (let i = 0, n = 32 * 25; i < n; i++) {
-    s.update(tick(146, i, { story: Object.assign({}, STORY_AT_REST, { chapter: 'build', drops: 1, p: i / n, beatsIn: i * 146 / 3600, entered: i === 0 }) }));
-    const u = s.u, g = u.uGiant.value, lip = (g.x - u.uEye.value.y) / g.y;     // the crest over the camera, as a slope
-    if (i / n < 0.75) continue;
-    hidden++;
-    assert.ok(u.uSun.value.x + u.uSun.value.w * reach(f.tall) < lip, 'at ' + (i / n).toFixed(2) + ' the flames reach ' + (u.uSun.value.x + u.uSun.value.w * reach(f.tall)).toFixed(3) + ', the crest ' + lip.toFixed(3));
+  let i = 0, was = 1, out = 0;
+  const step = function (chapter: Chapter, drops: number, p: number, beatsIn: number, entered: boolean): number {
+    s.update(tick(146, i++, { story: Object.assign({}, STORY_AT_REST, { chapter, drops, p, beatsIn, entered }) }));
+    return s.u.uBurn.value;
+  };
+  for (let k = 0; k < 400; k++) step('breakdown', 1, k / 400, k * 146 / 3600, k === 0);
+  assert.ok(f.on && s.u.uBurn.value === 1, 'the ember of the breakdown burns');
+  for (let k = 0, n = 32 * 25; k < n; k++) {
+    const now = step('build', 1, k / n, k * 146 / 3600, k === 0);
+    assert.ok(now <= was + 1e-9 && was - now < 0.05, 'it goes out, and not in a step: ' + was + ' to ' + now);
+    was = now;
+    if (k / n > 0.5) { out++; assert.ok(now === 0 && !f.on, 'out at ' + (k / n).toFixed(2)); }
   }
-  assert.ok(hidden > 100);
+  assert.ok(out > 300);
+  assert.ok(step('drop', 2, 0, 0, true) === 1 && f.on, 'on the drop\'s first frame it burns whole');
   const t = fresh(), h = burns(t), peak = Object.assign({}, STORY_AT_REST, { chapter: 'peak', drops: 1, p: 0.5, beatsIn: 40 });
   for (let i = 0; i < 300; i++) t.update(tick(146, i, { story: peak, exit: i < 200 ? 0 : Math.min(1, (i - 200) / 90), own: i >= 200, moment: 'break', moveBeats: 8 }));
-  assert.ok(mv2(t).y === 1 && t.u.uSun.value.x - mv2(t).x + t.u.uSun.value.w * reach(h.tall) < 0, 'the last flame is under the horizon');
+  assert.ok(t.u.uBurn.value === 0 && mv2(t).y === 1 && t.u.uSun.value.x - mv2(t).x + t.u.uSun.value.w * reach(h.tall) < 0, 'the last flame is under the horizon');
 });
 
 test('Solines: the page is told of the fire\'s own pass, so a shader of it that would not run is named as the page opens', function () {
