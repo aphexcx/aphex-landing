@@ -149,13 +149,13 @@ float outline(vec3 p) {
  * And with all that is in it. It is no fog: masses of cloud, small ones on big ones, with air between them that is only a little
  * gray; seen from outside they stand together as one heap. m: the place in its own world, out_: its outline there, t: how far off.
  */
-float skin, hole, lets;                                   // (the same outline, uneven: under 0 we are outside; how much thinner it is hereabouts; how much light the clouds over it let through)
+float skin, swell, full, lets;                            // (the same outline, uneven: under 0 we are outside; by how much; how close its masses stand together; how much light the clouds over it let through)
 float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   // (deep inside nobody sees how uneven it is)
-  skin = 0.7 * out_ + (out_ < 1.8 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 1.9 : 0.0);
+  swell = out_ < 1.8 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 2.6 : 0.0; skin = 0.7 * out_ + swell;
   vec2 wide = textureLod(uTowers, m.xz * 0.055 + 0.3, 0.0).rg;
-  hole = (wide.r - 0.45) * 0.55 - 1.5 * (1.0 - max(uBody.z, uDeck.z)); lets = mix(1.0, wide.g, 0.45);
-  float x = min(skin, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + 0.06 + 0.80 * smoothstep(3.0, 8.0, t) + hole);
+  full = 0.06 + 1.10 * smoothstep(1.5, 5.0, t) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.z)); lets = mix(1.0, wide.g, 0.45);
+  float x = min(skin, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + full);
   crease = 0.5;
   if (x < -0.40) return x;
   float b = textureLod(uPuffs, m * 0.83 + 0.31, max(lod - 0.3, 0.0)).r;
@@ -166,7 +166,7 @@ float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   return x + (e - 0.55) * 0.20;
 }
 /** How much of it is in the light's way at a place near by, 0..1: its masses and its outline, no more. */
-float shadeOf(vec3 m, vec3 p) { return clamp(3.0 * min(0.7 * outline(p) + 0.2, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + 0.10 + hole), 0.0, 1.0); }
+float shadeOf(vec3 m, vec3 p) { return clamp(3.0 * min(0.7 * outline(p) + swell, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + full), 0.0, 1.0); }
 /** What a strike, and the flicker far off, light at p. */
 vec3 struckAt(vec3 p, float crease) {
   vec3 c = vec3(0.0);
@@ -215,9 +215,9 @@ void main() {
     } else if (mass) {
       // near by it is thin: one sees into it, and how it goes past; from afar it is as dense as they all are
       go = (0.035 + 0.026 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * mix(4.0, 17.0, smoothstep(0.6, 5.0, t)));
-      float od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.30 * shadeOf(m + wk * 0.32, p + key * 0.32);
-      float lit_ = (0.80 * exp(-od * 6.0) + 0.20 * exp(-od * 1.2)) * mix(0.70, 1.0, exp(-0.45 * top)) * lets;
-      float heads = 0.12 + 1.45 * crease * crease;
+      float od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.28 * shadeOf(m + wk * 0.32, p + key * 0.32) + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
+      float lit_ = (0.85 * exp(-od * 5.0) + 0.15 * exp(-od * 0.8)) * lets;
+      float heads = 0.10 + 1.55 * crease * crease;
       c = (sun * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + uHaze * 0.55 * uDeck.z * exp(-1.3 * max(p.y - uDeck.x, 0.0)) * (0.2 + 1.3 * crease * crease);
     } else {
       go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
@@ -235,8 +235,8 @@ void main() {
       col += T * a * c; far += T * a * t; T *= 1.0 - a;
     }
     if (thick > 0.0) {                                     // the air in there is gray
-      float h = 1.0 - exp(-0.20 * thick * go);
-      col += T * h * ((sun * 0.38 * lets * mix(0.7, 1.0, exp(-0.45 * top)) + sky * 0.8) + struckAt(p, 0.5) * 0.4); far += T * h * t; T *= 1.0 - h;
+      float h = 1.0 - exp(-0.17 * thick * go);
+      col += T * h * ((sun * 0.24 * lets * mix(0.7, 1.0, exp(-0.45 * top)) + sky * 0.8) + struckAt(p, 0.5) * 0.25); far += T * h * t; T *= 1.0 - h;
     }
     t += go;
   }
@@ -420,7 +420,7 @@ vec3 airAt(vec2 q, vec4 c) {
   vec2 u = (q - uCloudWord.xy) / uCloudWord.z;
   col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5) * out_ * (1.0 - near_));   // (between us and what is near there is no room for them)
   // (a storm at night's edge: what is dull in it goes under, what is lit stands out)
-  col *= mix(1.0, mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w))), out_ * (1.0 - 0.8 * near_));   // (a strike lights it, it does not lift all of it out of the dark at once)
+  col *= mix(1.0, mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w))), out_ * (1.0 - 0.6 * near_));   // (a strike lights it, it does not lift all of it out of the dark at once)
   // the word burns in there: its light hangs in the rain and the haze round it
   vec2 w = max(abs(u) - vec2(1.0, 0.25), 0.0); float e = (textureLod(uSdf, clamp(vec2(u.x * 0.5 + 0.5, u.y * 2.0 + 0.5), 0.004, 0.996), 0.0).r - 0.5) * 0.25 + length(w);
   // (what stands before the word stands before its glow: a little of it comes round the edges)
