@@ -1975,7 +1975,7 @@ export class LogoTunnel implements Scene {
       there *= this.deep.clear(x, y, z, way, depth) * smooth01((z + 2) / 9);
       w.pose.scale(this.v.setScalar(size));
       w.pose.setPosition(x, y, z);
-      w.glow.set(there, song, i, L.alive);
+      w.glow.set(there, song, i, L.alive * (i === whales.length - 1 ? 0.55 : 1));   // (the others are lit to be seen from afar, this one is near)
       w.swim.value = this.stroke * (size < 8 ? 2 : 1) + i * 1.9;
       w.turn.value = -bow;
       w.mesh.visible = there > 0.003;
