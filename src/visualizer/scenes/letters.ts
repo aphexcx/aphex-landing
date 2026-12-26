@@ -24,6 +24,7 @@ import { AudioFrame } from '../audio';
 import { Frame, Kind, Moves, U } from '../scene';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { letterGeometries, LETTERS, LETTER_CENTERS, LOGO_WIDTH, logoPoints } from '../logo';
+import { LettersHint } from './letters-hint';
 import { Base, mod, persp } from './kit';
 
 const DEPTH = 0.9;          // letter thickness (the letters are 2 units tall)
@@ -2009,6 +2010,8 @@ export class Letters extends Base {
   camera = persp(38);
   /** It tells its own story, and the X that lands is its own bang. */
   story = { drop: 'own' as const };
+  /** What it teases itself with over another scene. */
+  hint = new LettersHint();
   /** Its own exit and entrance (transitions-interface.md; OwnMove). */
   moves: Moves = {
     exit: { break: { own: 8, under: 'fade' } },
