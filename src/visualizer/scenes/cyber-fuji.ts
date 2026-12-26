@@ -533,8 +533,8 @@ vec3 sky(vec3 rd) {
     float thick = smoothstep(0.62 - 0.75 * uSky.w, 0.92 - 0.55 * uSky.w, 1.0 - s);
     float sun = pow(max(dot(rd, uSunD), 0.0), 6.0), core = exp(-length(vec2(az * 0.8, rd.y - 0.26)) * 2.0);
     vec3 lit = (uWarm * 0.6 + uPale * 0.12) * sun * dayK * (0.25 + seam)
-      + hot((0.002 + 0.95 * core * core * seam * s + 0.055 * core * s + (0.10 + 0.75 * core) * core * max(face, 0.0) * (0.4 + s)) * (1.0 + 0.35 * uBeat)) * fire * 0.8
-      + white(uPale, 0.4) * uHeat.y * core * (0.15 + seam + 0.6 * max(face, 0.0)) * 0.7
+      + hot((0.002 + 0.95 * core * core * seam * s + 0.055 * core * s + (0.10 + 0.75 * core) * core * max(face, 0.0) * (0.4 + s)) * (1.0 + 0.18 * uBeat)) * fire * 0.8
+      + white(uPale, 0.4) * uHeat.y * core * (0.15 + seam + 0.6 * max(face, 0.0)) * 0.45
       + uCool * (0.012 + 0.05 * s);
     lit += white(uCool, 0.55) * uHeat.z * exp(-abs(az - uHeat.w) * 3.0) * (0.15 + 1.2 * seam) * 0.9;
     float vis = thick * smoothstep(0.0, 0.05, rd.y) * clamp(uSky.w * 1.3, 0.0, 1.0);
