@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, landing, numbers, PARTS, quads } from './hint-parts';
+import { clamp01, landing, numbers, PARTS, quads, Travel } from './hint-parts';
 
 const CANDLES = 12;
 
@@ -17,15 +17,15 @@ vec3 pane(vec3 share) { return (mix(hue(uHintA), vec3(0.36, 0.33, 0.28), 0.25) *
 const ROSE_VS = /* glsl */ `
 varying vec2 vP;
 void main() {
-  vP = position.xy * vec2(0.36, 0.33) - vec2(0.12, 0.11);
-  vec2 at = vec2(0.5 * uHintRes.x / uHintRes.y - 0.142, 0.366) + vP;
+  vP = position.xy * vec2(0.38, 0.35) - vec2(0.12, 0.11);
+  vec2 at = vec2(0.5 * uHintRes.x / uHintRes.y - 0.215, 0.285) + vP;
   gl_Position = uHint > 0.0 ? vec4(at.x * 2.0 * uHintRes.y / uHintRes.x, at.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const ROSE_FS = PARTS + GLASS + /* glsl */ `
 uniform sampler2D uRose;   // the window: its panes in shares of the three colours, black between them
 uniform vec4 uWindow;      // how far it has turned; how far out its panes are lit; the kick's wave: how far out, how strong
 varying vec2 vP;
-const float R = 0.116;
+const float R = 0.1445;
 vec3 panes(vec2 q, float lod) { float c = cos(uWindow.x), s = sin(uWindow.x); q = vec2(c * q.x - s * q.y, s * q.x + c * q.y); return textureLod(uRose, vec2(q.x, -q.y) * 0.5 + 0.5, lod).rgb; }
 /** How brightly the panes burn so far out. */
 float burns(float r) { return smoothstep(uWindow.y + 0.06, uWindow.y - 0.10, r) * (0.85 + uWindow.w * exp(-sq((r - uWindow.z) / 0.16))); }
@@ -53,7 +53,7 @@ void main() {
     fall *= 0.024 * exp(-away * 0.85) * smoothstep(-0.75, 0.75, -dot(unit(q), unit(to)));
     fall += pane(vec3(0.33)) * 0.05 * exp(-away * 3.0) * smoothstep(0.0, 0.5, uWindow.y);
   }
-  vec2 e = abs((vP + vec2(0.12, 0.11)) / vec2(0.36, 0.33)); float window = smoothstep(1.0, 0.62, max(e.x, e.y));
+  vec2 e = abs((vP + vec2(0.12, 0.11)) / vec2(0.38, 0.35)); float window = smoothstep(1.0, 0.62, max(e.x, e.y));
   gl_FragColor = vec4(col * solid + fall * window * (1.0 - solid), max(solid, max(0.35, hold(gl_FragCoord.xy / uHintRes, 0.5)) * smoothstep(0.35, 0.0, away))) * in_;
 }`;
 
@@ -89,6 +89,7 @@ export class ChamberHint implements Hint {
   private uWindow = { value: new THREE.Vector4() };
   private uCandle = { value: Array.from({ length: CANDLES }, function () { return new THREE.Vector4(); }) };
   private strong = 0;
+  private travel = new Travel();
   private size: THREE.Vector2;
   private each: number[][];
 
@@ -104,13 +105,14 @@ export class ChamberHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.strong = 0; this.uWindow.value.set(0, 0, 0, 0); }
+  enter(): void { this.strong = 0; this.travel.enter(); this.uWindow.value.set(0, 0, 0, 0); }
 
   update(h: HintFrame): void {
     const o = h.own;
     if (o.onKick) this.strong = 1; else if (o.onBeat) this.strong = 0;
-    // it turns with its own track, once in 256 beats; a kick's wave runs out through it within the beat
-    this.uWindow.value.set((o.beatPos * Math.PI / 128) % (2 * Math.PI), 1.2 * clamp01((h.level - 0.05) / 0.75), 1.25 * landing(o.beatPhase * 0.7),
+    // it turns at its own track's tempo, once in 256 beats; a kick's wave runs out through it within the beat
+    this.travel.go(h);
+    this.uWindow.value.set((this.travel.at * Math.PI / 128) % (2 * Math.PI), 1.2 * clamp01((h.level - 0.05) / 0.75), 1.25 * landing(o.beatPhase * 0.7),
       0.75 * this.strong * clamp01(o.beatPhase * 10) * (1 - o.beatPhase));
     // the candles rise by the edges, each in its own time, and are gone before they reach the window
     const wide = 0.5 * this.size.x / Math.max(1, this.size.y);
