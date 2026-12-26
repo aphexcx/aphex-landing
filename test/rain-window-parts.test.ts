@@ -261,7 +261,7 @@ test('Rain Window, the lightning: the first drop sets the word alight, it burns 
   }
 });
 
-test('Rain Window, the lightning: the first drop and the third come in a strike of their own on the hit, whatever struck 0.3 seconds before: the storm, a build, an answer to the synth; only where a cue brings us there so soon after a strike the sky is not lit whole again', function () {
+test('Rain Window, the lightning: the first drop and the third come in a strike of their own on the hit, whatever struck 0.3 seconds before: the storm, a build, an answer to the synth; so soon after one of the storm\'s the sky is not lit whole again', function () {
   const FROM: Array<[number, string, Chapter, number, boolean]> = [
     [1, 'the storm', 'intro', 0, false], [1, 'the storm', 'groove', 0, false], [1, 'a build', 'build', 0, false], [1, 'an answer to the synth', 'breakdown', 0, true],
     [3, 'the storm', 'peak', 1, false], [3, 'a build', 'build', 2, false], [3, 'an answer to the synth', 'breakdown', 0, true],
@@ -287,8 +287,8 @@ test('Rain Window, the lightning: the first drop and the third come in a strike 
       if (w > top) { assert.ok(at === i - 1, what + ': a second flash in frame ' + i); top = w; at = i; } else assert.ok(w <= last + 1e-9, what + ': it comes up again in frame ' + i);
       last = w;
     }
-    // (by the decks this is a hot cue, 50 beats and more before the drop: rain-window-cues.test.ts)
-    assert.ok(at < 5 && (ear || sung ? top > 1 && top > light : top > 0.25 && top < 0.5), what + ': up in ' + (at + 1) + ' frames to ' + top.toFixed(2));
+    // (an answer to the synth is soft: the sky was not lit. By the decks this is a hot cue: rain-window-cues.test.ts)
+    assert.ok(at < 5 && (sung ? top > 1 && top > light : top > 0.25 && top < 0.5), what + ': up in ' + (at + 1) + ' frames to ' + top.toFixed(2));
   }
 });
 

@@ -200,14 +200,17 @@ function strikes(track: Part[], o: Showing, each?: Parameters<typeof show>[2]): 
 /** A strike that lights all of the sky; the others are a glow in the clouds. */
 const FULL = 0.5;
 
-test('Rain Window, the story: the first drop and the third come in a flash of lightning on the hit, one flash each, whatever struck just before', function () {
+test('Rain Window, the story: the first drop and the third come in a flash of lightning on the hit, one flash each, whatever struck just before; whole, but where the storm lit the sky less than a second and a half ago', function () {
   const SHAPES: Array<[string, Part[]]> = [['three rounds', THREE_ROUNDS], ['short breakdowns', SHORT.concat([['breakdown', 16], ['build', 16], ['drop', 16], ['peak', 32]])], ['no build', NO_BUILD.concat([['breakdown', 48], ['drop', 16], ['peak', 32]])], ['nothing but drops', DROPS_ONLY.concat([['drop', 16], ['peak', 32]])]];
   for (const [name, track] of SHAPES) for (const n of [1, 3]) for (const ear of EARS) for (const bpm of [124, 150, 174]) for (const late of [-1, 0.3, 0.7, 1.2]) {
     // (the synth's last stab so many seconds before the drop, or none)
     const what = name + by(ear) + ', drop ' + n + ', ' + bpm + ', the last stab ' + late + ' s before', drop = begins(track, 'drop', n), from = drop - 24, end = 24 * 60 / bpm;
-    const near = strikes(track, { ear, bpm, from, until: drop + 1.5 * bpm / 60, stabs: late < 0 ? [] : [end - late - 3, end - late] }).filter(function (h) { return h.b >= drop - 0.001; });
+    const all = strikes(track, { ear, bpm, from, until: drop + 1.5 * bpm / 60, stabs: late < 0 ? [] : [end - late - 3, end - late] }), near = all.filter(function (h) { return h.b >= drop - 0.001; });
     assert.equal(near.length, 1, what + ': one flash in the first second and a half: ' + near.length);
-    assert.ok((near[0].b - drop) * 60 / bpm < 5 / 60 + 1e-6 && near[0].rise <= 5 && near[0].peak > FULL, what + ': on the hit: ' + near[0].into.toFixed(2) + ' beats in, up in ' + near[0].rise + ' frames to ' + near[0].peak.toFixed(2));
+    assert.ok((near[0].b - drop) * 60 / bpm < 5 / 60 + 1e-6 && near[0].rise <= 5, what + ': on the hit: ' + near[0].into.toFixed(2) + ' beats in, up in ' + near[0].rise + ' frames to ' + near[0].peak.toFixed(2));
+    const soon = all.some(function (h) { return h.b < drop - 0.001 && h.peak > FULL && near[0].t - h.t < 1.5; });
+    assert.ok(!soon || ear, what + ': the decks know the drop is coming, and the storm has kept away');
+    assert.ok(soon ? near[0].peak > 0.25 && near[0].peak < FULL : near[0].peak > FULL, what + ': as bright as it may be: ' + near[0].peak.toFixed(2) + (soon ? ', so soon after another' : ''));
   }
 });
 
