@@ -51,7 +51,7 @@ import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
 import { Tree } from './rain-window/tree';
-import { bankFor, bendAt, climbAt, downAt, FASTEST, fewBeats, FINALE, gathering, headingAt, highAt, INTO, PHOTO_AT, revealFor, scudFor, speedFor, UNIT } from './rain-window/way';
+import { bendAt, climbAt, cloudFor, downAt, FASTEST, fewBeats, FINALE, gathering, headingAt, highAt, INTO, PHOTO_AT, revealFor, riseAt, scudFor, speedFor, UNIT } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
 
 
@@ -79,8 +79,8 @@ export interface Look {
   crack: number; aloft: number; whirl: number;
   /** How far the sun has climbed on the beautiful day. */
   climb: number;
-  /** Up in the storm: how far a bank of cloud has closed over the word and all there is, and how far it has opened again (bankFor); in the first groove: how much there is of the low cloud that drifts over it (scudFor). */
-  shut: number; parts: number; scud: number;
+  /** In the first groove: how much there is of the low cloud that drifts over the word (scudFor). */
+  scud: number;
   /** How wide the word in the clouds is (half of it, in the plane one unit ahead). */
   wide: number;
 }
@@ -121,7 +121,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
 
 export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s)): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
-  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = 0; o.scud = scudFor(s)[1]; [o.shut, o.parts] = bankFor(s); o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
+  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = 0; o.scud = scudFor(s)[1]; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = c01((day - 0.5) / 0.35);
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
@@ -211,7 +211,7 @@ export function penMost(s: Readonly<Story>): number {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, shut: 0, parts: 0, scud: 0,   // (the last three: RainWindow.covering)
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, scud: 0,   // (the last one: RainWindow.covering)
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -640,11 +640,12 @@ export class RainWindow extends Base {
     this.cracking(story, a, want.crack, cut || finale, dt);
     const storm = !this.whole;                          // (up in it on the frame before)
     this.whole = !finale;
-    for (const k of LOOKS) if (k !== 'crack' && k !== 'shut' && k !== 'parts' && k !== 'scud') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    for (const k of LOOKS) if (k !== 'crack' && k !== 'scud') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     const moved = cued && !(storm && finale);           // (from one part of the storm to another we fly on: the cloud we are in stays round us and we go on out of it, the word grows and our pace rises over a second)
     if (moved && !through_) { L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; }   // (up there or down here is a place too)
     if (storm && finale && !cut) L.aloft = Math.max(rose - 0.25 * beats, Math.min(rose + 0.25 * beats, L.aloft));   // (a cue out of the climb: through its cloud in beats, too)
-    this.covering(story, want, first || (cut && finale !== storm) || (cued && finale !== storm), beats);
+    const anew = first || ((cut || cued) && finale !== storm);
+    this.covering(story, want, anew, beats);
     if (first) this.wet = c01(L.rain * 3);              // it has rained since long before we looked
     const stab = this.answer(story, a, dt, beats);
     L.write = this.write(story, a, stab, cut, back, dt);
@@ -690,7 +691,7 @@ export class RainWindow extends Base {
     W.uCamF.value.setFromMatrixColumn(cam.matrixWorld, 2).negate();
     const th = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
     W.uTan.value.set(th * cam.aspect, th);
-    this.fly(story, a, cut || moved, bang, dt);
+    this.fly(story, a, cut || moved, bang, anew, dt, beats);
     W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, stands ? 1 : 0);
     this.glass.uBroke.value = this.broke;
     this.glass.shards.visible = !stands && this.broke < 3.6;
@@ -741,23 +742,17 @@ export class RainWindow extends Base {
     this.draw(now);
   }
   /**
-   * What covers the word goes and comes over beats, also where a hot cue takes it out of its moment or into one. The banks: at most 0.3 of
-   * their way a beat (by themselves they go 0.18); one that is called off opens before us, as they all do, and only then is it behind us.
-   * The low cloud of the groove: called off, or wanted elsewhere, it drifts on faster and thins, and the next one gathers once it has gone.
-   * `at`: the whole picture is cut: they are where they are wanted. How far the towers' heads may stand before the word goes that way too.
+   * The low cloud of the groove goes and comes over beats, also where a hot cue takes it out of its moment or into one: called off, or
+   * wanted elsewhere, it drifts on faster and thins, and the next one gathers once it has gone. `at`: the whole picture is cut: it is where it is wanted.
    */
   private covering(story: Readonly<Story>, want: Look, at: boolean, beats: number): void {
-    const L = this.look, bank = this.sky.uBank.value, scud = this.sky.uScud.value, to = scudFor(story)[0], walls = this.sky.uWall.value.y, step = 0.3 * beats;
+    const L = this.look, scud = this.sky.uScud.value, to = scudFor(story)[0], step = 0.3 * beats;
     const go = function (x: number, y: number, by: number): number { return x + Math.max(-by, Math.min(by, y - x)); };
-    if (at) { L.shut = want.shut; L.parts = want.parts; L.scud = want.scud; scud.x = to; bank.z = walls; } else {
-      const off = want.shut === 0 && want.parts === 0 && L.shut > 0;   // (nobody wants it any more)
-      L.parts = go(L.parts, off ? 1 : want.shut === 0 && L.shut > 0 ? 1 : want.parts, step);
-      L.shut = go(L.shut, off && L.parts < 1 ? L.shut : want.shut, step);
+    if (at) { L.scud = want.scud; scud.x = to; } else {
       const here = want.scud > 0 && (L.scud <= 0 || Math.abs(to - scud.x) < 0.2 + 2 * beats);
       if (here) { scud.x = L.scud <= 0 ? to : go(scud.x, to, step); L.scud = go(L.scud, 1, 0.5 * beats); } else { scud.x += 0.22 * beats; L.scud = go(L.scud, 0, 0.35 * beats); }
-      bank.z = go(bank.z, walls, step);
     }
-    bank.x = L.shut; bank.y = L.parts; scud.z = ease(L.scud);
+    scud.z = ease(L.scud);
   }
   private into = 0;          // the frame before: how far into its chapter it was, did the decks tell it, the show's variant
   private byDecks = false;
@@ -796,25 +791,30 @@ export class RainWindow extends Base {
   /**
    * The flight through the storm (way.ts says how fast): with the music, a steady way and on each beat a shove. We are at one
    * place in it, and that moves on: the clouds, the rags, the rain and the leaves all pass us because of that. `bang`: the
-   * window breaks: we are far below the clouds still, and the way through them begins anew, at a place chosen for what comes.
+   * window breaks: we are far below the clouds still, and the way through them begins anew, at a place chosen for what comes. `anew`: the picture is cut.
    */
-  private fly(story: Readonly<Story>, a: Frame['audio'], cut: boolean, bang: boolean, dt: number): void {
-    const W = this.w, high = this.look.aloft, want = speedFor(story, a.bpm / 60), intro = story.chapter === 'intro', at = this.place;
+  private fly(story: Readonly<Story>, a: Frame['audio'], cut: boolean, bang: boolean, anew: boolean, dt: number, beats: number): void {
+    const W = this.w, high = this.look.aloft, per = a.bpm / 60, want = speedFor(story, per), intro = story.chapter === 'intro', at = this.place, was = at.y;
     if (bang) { this.way = 0; at.set(61, 0, 23); }
     this.fast = cut || (story.chapter === 'drop' && story.drops === FINALE) ? want : this.fast + (want - this.fast) * (1 - Math.exp(-dt / 0.35));
-    const shove = 1 + high * (intro ? 0.25 : 0.85) * (1.22 * Math.exp(-a.beatPhase * 4) - 0.30), go = shove * dt, head = headingAt(this.way), units = this.fast / UNIT;
+    const hard = high * (intro ? 0.25 : 0.85), shove = 1 + hard * (1.22 * Math.exp(-a.beatPhase * 4) - 0.30), go = shove * dt, head = headingAt(this.way), units = this.fast / UNIT;
     this.way += units * go;
     at.x = (at.x + Math.sin(head) * units * go) % AGAIN; at.z = (at.z - Math.cos(head) * units * go) % AGAIN;
     // it goes up and down a little; in the intro we sink from the first beat on, and out of the cloud we came from below, or go down
-    at.y = 0.28 * Math.sin(this.way * 0.21) + 0.14 * Math.sin(this.way * 0.53 + 2) + (intro ? 0.9 - 1.5 * (1 - Math.pow(1 - c01(story.p / 0.42), 1.6)) : 0) - 2.4 * (1 - high);
-    const half = 4 * high * (1 - high);
+    at.y = 0.28 * Math.sin(this.way * 0.21) + 0.14 * Math.sin(this.way * 0.53 + 2) + (intro ? 0.9 - 1.5 * (1 - Math.pow(1 - c01(story.p / 0.42), 1.6)) : 0) + riseAt(high);
+    const half = 4 * high * (1 - high), steep = intro ? -0.6 * high - 1.0 * half : 0.6 * half, climbs = cut || bang || intro || dt <= 0 ? steep : Math.max(-6, Math.min(6, (at.y - was) / Math.max(1e-4, units * go)));
     W.uFly.value.set(at.x, at.y, at.z, head);
-    W.uPace.value.set(this.way, units * shove, intro ? -0.6 * high - 1.0 * half : 0.6 * half, bendAt(this.way));
-    // what is near passes at a speed one can see, whatever ours is: the rags of cloud, and what the wind carries (m)
-    const slow = intro ? 0.35 : 1, near = slow * (4.5 * (1 - Math.exp(-this.fast / 45)) + this.fast / 350), past = slow * (6 + 30 * (1 - Math.exp(-this.fast / 60)) + this.fast / 80);
-    this.sky.pass(near * go, near * shove, W.uPace.value.z, this.way, ease((this.fast - 180) / 80) * c01(3 * high - 2) * (story.chapter === 'outro' ? 1 - c01(story.p * 5) : 1), dt);
-    this.streams += past * go;
-    this.air.uWhirl.value.set(this.look.whirl * high, this.streams, W.uPace.value.z);
+    W.uPace.value.set(this.way, units * shove, climbs, bendAt(this.way));
+    // the clouds we fly through (way.ts): how far off they are by the beats that are left, with what the shove has given already. Where we fly slowly they come to us
+    const c = high > 0.5 ? cloudFor(story) : null, pace = Math.max(0.9, units / per), ahead = function (x: number): number { const p = mod(x, 1); return hard * (0.305 * (1 - Math.exp(-4 * p)) - 0.30 * p); };
+    const off = function (b: number): number { return pace * (b + ahead(a.beatPhase + b) - ahead(a.beatPhase)); };
+    this.sky.meet(c && [off(c.in), off(c.out), c.bank], units * go, head, beats, Math.max(0.35 * units * go, (pace - units / per) * beats * 1.5), at.y, anew);
+    // (the faster we fly the more of the towers' heads go by before the word)
+    const heads = this.sky.uHeads, many = ease((this.fast - 180) / 80) * c01(3 * high - 2) * (story.chapter === 'outro' ? 1 - c01(story.p * 5) : 1);
+    heads.value = anew ? many : heads.value + Math.max(-0.3 * beats, Math.min(0.3 * beats, many - heads.value));
+    // what the wind carries passes at a speed one can see, whatever ours is (m)
+    this.streams += (intro ? 0.35 : 1) * (6 + 30 * (1 - Math.exp(-this.fast / 60)) + this.fast / 80) * go;
+    this.air.uWhirl.value.set(this.look.whirl * high, this.streams, steep);
   }
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it
   private blown = 0;         // how far the wind has blown (m), and how fast it blows now
