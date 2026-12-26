@@ -931,7 +931,7 @@ void main() {
     float zc = pos.z - uHScroll, id = floor(zc / BAY);
     vec2 uv = vec2((zc - (id + 0.5) * BAY) / 7.8 + 0.5, (pos.y - 4.0) / 34.0);
     float fp = t * uPix;
-    vec4 g = textureGrad(uGlass, bayUv(uv, id, sx), vec2(fp / max(abs(rd.x), 0.05) / 39.0, 0.0), vec2(0.0, fp / 34.0));
+    vec4 g = textureGrad(uGlass, bayUv(uv, id, sx), vec2(1.4 * fp / max(abs(rd.x), 0.05) / 39.0, 0.0), vec2(0.0, 1.4 * fp / 34.0)); // (a little softer than sharp: the lead is fine, and the camera drifts)
     g.rgb *= GLASS * step(abs(uv.x - 0.5), 0.5) * step(uv.y, 1.0);
     float lv = winLevel(id, sx);
     float shine = 0.8 + 0.5 * smoothstep(-0.2, 0.9, dot(rd, normalize(vec3(sx, uSun.x, uSun.y)))); // brighter towards the sun
