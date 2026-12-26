@@ -295,6 +295,7 @@ void main() {
       for (int i = max(c - 1, 0); i <= min(c + 1, LAMPS - 1); i++) { vec3 l = lampAt(i); col += lampCol(i) * l.z * mix(1.0, 0.1, min(day * 2.0, 1.0)) * min(0.0026 * glint(normalize(vec3(l.xy, -1.0)), d, to, t, vg, seen), 3.0); }
     }
     if (uBolt.w > 0.01) for (int i = 0; i < 3; i++) col += uBolt.z * vec3(0.8, 0.88, 1.0) * min(0.012 * glint(normalize(vec3(uBolt.x, uBolt.y * (0.25 + 0.4 * float(i)), -1.0)), d, to, t, vg, seen), 2.0);
+    for (int i = 0; i < uLit; i++) col += cellC(0.3) * uCell[i].w * min(0.016 * glint(unit(uCell[i].xyz), d, to, t, vg, seen), 1.6);   // (under each cell of light in the clouds a way of light lies on the water)
     // ---- the foam: where waves broke, and where they come to the shore
     float fo = textureLod(uFoam, on(p, uTurn0), log2(max(f * uTurn0.z, 1.0))).r * smoothstep(0.55, 1.15, rough) * smoothstep(0.0, 0.5, dp);
     if (fo > 0.002 || dp < 0.7) {

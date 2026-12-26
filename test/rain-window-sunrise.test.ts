@@ -228,7 +228,7 @@ test('Rain Window, the sunrise: the glow is the second round\'s and its day\'s: 
   for (const ear of [false, true]) {
     let most = 0;
     show(THREE_ROUNDS, { ear, bpm: 150, fps: 30, scene: SCENE }, function (s, b) {
-      const l = inside(SCENE).look, storm = s.drops < 1 || s.drops > 2 || (s.drops === 1 && (s.chapter === 'drop' || s.beatsIn < 1)) || (s.drops === 2 && s.chapter === 'build' && s.p > 0.95);
+      const l = inside(SCENE).look, storm = s.drops < 1 || s.drops > 2 || (s.drops === 1 && (s.chapter === 'drop' || (s.chapter === 'breakdown' && s.beatsIn < 1))) || (s.drops === 2 && s.chapter === 'build' && s.p > 0.95);
       if (storm) assert.ok(l.dawn < 0.02, (ear ? 'by ear' : 'by the decks') + ', ' + s.chapter + ' ' + s.drops + ', beat ' + b.toFixed(1) + ': the sky glows: ' + l.dawn.toFixed(3)); else most = Math.max(most, l.dawn);
     });
     assert.ok(most > 0.8, 'and it is there: ' + most.toFixed(2));

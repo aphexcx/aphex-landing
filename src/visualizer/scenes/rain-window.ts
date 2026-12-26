@@ -39,6 +39,7 @@ import { Base, ease, mod, pageRenderer, persp } from './kit';
 import { BEFORE_THE_GLASS, CameraWay, metresAt, poseFor } from './rain-window/camera';
 import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
 import { Air } from './rain-window/air';
+import { CELL_LIGHT, Cells } from './rain-window/cells';
 import { Flashes } from './rain-window/flashes';
 import { Glass } from './rain-window/glass';
 import { RainHint } from './rain-window/hint';
@@ -354,7 +355,6 @@ uniform vec4 uBolt;   // a strike: where, how bright it lights everything, how b
 uniform vec4 uArc[6];  // its way down the sky, roughly, piece by piece (from, to): what lights the clouds
 uniform float uArcLit[6]; // how bright each is
 uniform vec2 uArcs;    // how deep in them it is, and what makes strikeAt() 1 right beside it
-uniform vec4 uFlick;     // between the strikes it flickers far off in the clouds: where, how bright, how wide
 uniform vec3 uZenith, uHaze, uSunC, uLand, uGlow; // the hour's colours: high sky, horizon, sun, land, the word
 uniform vec4 uAloft;  // how high we are (0 the ground, 1 in the clouds), the way flown there, how far the window has cracked, how whole it is
 uniform vec4 uFly;    // THE FLIGHT through the storm (a unit is a hundred metres): where we are in it, and which way we head
@@ -413,7 +413,7 @@ float strikeAt(vec2 q) {
   }
   return s * uArcs.y;
 }
-float dither(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+${CELL_LIGHT}float dither(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 `;
 // The bolt: capsules in the plane of the sky, behind the hills (they have written their alpha); up in the storm among its towers
 const BOLT_VS = /* glsl */ `
@@ -511,11 +511,13 @@ export class RainWindow extends Base {
   private lit = 0;           // the brightest third of the lamps
   private rollAt = 0;        // where the glow in the clouds is
   private heat = 0;          // how hot fast hits have made the fire
+  private cells = new Cells();
   private w = {
     uEye: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) }, uCamF: { value: new THREE.Vector3(0, 0, -1) },
     uStab: { value: new THREE.Vector4() }, uRollAt: { value: 0 }, uFireAt: { value: new THREE.Vector3() }, uFire: { value: new THREE.Vector3() }, uLamps: { value: 1 }, uVeil: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(0.65, 0.364) }, uSky: { value: new THREE.Vector4(0, 1, 1, 1) }, uSunAt: { value: new THREE.Vector4(0.05, 0.24, 0, 0) },
-    uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uArc: { value: [0, 1, 2, 3, 4, 5].map(function () { return new THREE.Vector4(); }) }, uArcLit: { value: [1, 1, 1, 1, 1, 1] }, uArcs: { value: new THREE.Vector2(0.002, 0) }, uFlick: { value: new THREE.Vector4(0, 0.1, 0, 1) }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) }, uFly: { value: new THREE.Vector4() }, uPace: { value: new THREE.Vector4() }, uGoes: { value: new THREE.Vector3() },
+    uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uArc: { value: [0, 1, 2, 3, 4, 5].map(function () { return new THREE.Vector4(); }) }, uArcLit: { value: [1, 1, 1, 1, 1, 1] }, uArcs: { value: new THREE.Vector2(0.002, 0) }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) }, uFly: { value: new THREE.Vector4() }, uPace: { value: new THREE.Vector4() }, uGoes: { value: new THREE.Vector3() },
     uDawn: { value: 0 }, uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
+    ...this.cells.uniforms,
   };
   private uStand = { value: new THREE.Vector3(0, 1.75, 0) };
   private uGust = { value: new THREE.Vector4() };
@@ -548,7 +550,7 @@ export class RainWindow extends Base {
   private rain = new Rain(this.kit);
   private leaves = new Leaves(this.kit, this.glass.uniforms, this.view.texture);
   private lens = new Lens(this.kit, this.glass.uniforms, this.view.texture, this.glass.uCentre);
-  private parts: Part[] = [this.sky, this.lake, this.land, this.tree, this.air, this.rain, this.leaves, this.glass, this.inside, this.photo, this.lens];
+  private parts: Part[] = [this.sky, this.lake, this.land, this.tree, this.air, this.rain, this.leaves, this.glass, this.inside, this.photo, this.lens, this.cells.build(this.kit, this.sky.cloudsFar)];
   private room = new THREE.Group();   // all that stands on our side of the glass
   /** What it teases itself with over another scene. */
   hint = new RainHint(this.kit);
@@ -599,7 +601,7 @@ export class RainWindow extends Base {
     this.clock = this.drift = this.way = this.fast = this.streams = this.toldDrops = 0;
     this.place.set(0, 0, 0);
     this.hitBy({ near: 0, gain: 0, bolt: false }, 1);
-    this.struck = this.farOff = 99; this.farSeed = 1; this.flashes = new Flashes();
+    this.struck = 99; this.flashes = new Flashes();
     this.crackBeat = NaN;
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
@@ -701,6 +703,8 @@ export class RainWindow extends Base {
     const th = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
     W.uTan.value.set(th * cam.aspect, th);
     this.fly(story, a, cut || moved, bang, anew, dt, beats);
+    // (what the storm does between its strikes. None right after a hot cue: what burns there goes out, and nothing pops)
+    this.cells.go({ story, audio: a, dt, aloft: L.aloft, place: this.place, head: W.uFly.value.w, bend: W.uPace.value.w, way: this.way, fast: W.uPace.value.y, top: Math.tan(Math.asin(Math.max(-1, Math.min(1, W.uCamF.value.y))) + Math.atan(th)), within: this.sky.within, word: this.sky.uCloudWord.value, struck: this.struck, still: (this.cue < 0.3 && !first) || dayFor(story) > 0.34 });
     W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, stands ? 1 : 0);
     this.glass.uBroke.value = this.broke;
     this.glass.shards.visible = !stands && this.broke < 3.6;
@@ -1006,7 +1010,6 @@ export class RainWindow extends Base {
       const s = strikeFor(story, a.beatIndex);
       if (s) { this.hitBy(s, mod(a.beatIndex, 997) + 1); this.flashes.lit(); }
     }
-    this.flickers(story, a, dt);
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
     const left = Math.max(0, ease(T / soft) * s.gain * (s.sky ?? 1) * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high) - 0.006);   // (its last hundredth no eye sees, and it costs as much as the first)
     B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
@@ -1017,21 +1020,6 @@ export class RainWindow extends Base {
     how.needsUpdate = true;
     this.boltGeo.instanceCount = light > 0.004 ? this.boltCount : 1;
   }
-  /**
-   * Between the strikes the storm goes on far off: here and there a cloud lights up from inside, softly, two or three times in half
-   * a second, never more of the sky than a corner of it. In the intro, in the storm after the first drop, and as we fly out into it at the third.
-   */
-  private flickers(story: Readonly<Story>, a: Frame['audio'], dt: number): void {
-    this.farOff = Math.min(99, this.farOff + dt);
-    const on = story.chapter === 'intro' || (story.drops === 1 && (story.chapter === 'drop' || story.chapter === 'peak') && dayFor(story) < 0.34) || (story.drops === FINALE && story.chapter === 'drop');
-    if (on && a.onBeat && this.farOff > 0.9 && this.struck > 0.5 && hash(a.beatIndex * 2.9 + story.drops) < (story.chapter === 'intro' ? 0.62 : 0.42)) { this.farOff = 0; this.farSeed = mod(a.beatIndex, 997) + 3; }
-    const r = this.farSeed, F = this.w.uFlick.value;
-    let l = 0;
-    for (let i = 0; i < 3; i++) { const x = (this.farOff - 0.02 - i * (0.13 + 0.08 * hash(r + i))) / (0.10 + 0.05 * i); if (x > 0 && x < 3) l += (1 - 0.25 * i) * (0.5 + 0.5 * hash(r * 3 + i)) * ease(x) * (1 - ease((x - 1) / 2)); }
-    F.set((hash(r * 5.1) - 0.5) * 1.3, 0.05 + 0.20 * hash(r * 7.7), Math.min(1, l) * 0.55, 0.13 + 0.10 * hash(r * 9.3));
-  }
-  private farOff = 99;       // seconds since it flickered far off, and which one it was
-  private farSeed = 1;
   private hitBy(s: Strike, seed: number): void { this.strike = s; this.struck = 0; this.boltSeed = seed; this.writeBolt(); }
   private boltX = 0;                                 // where it is, in the middle of its way
   private boltCount = 1;                             // how many pieces this one has; how bright each is beside the brightest, how far down its way

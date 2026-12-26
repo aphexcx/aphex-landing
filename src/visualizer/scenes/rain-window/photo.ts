@@ -346,7 +346,7 @@ export class Photo implements Part {
     const az = Math.atan2(way.x, -way.z) + S.sun[0] * Math.PI / 180, sx = Math.tan(az), sy = Math.tan(S.sun[1] * Math.PI / 180) / Math.cos(az);
     put('uSky', 1, 0.4, 0, 0); put('uSunAt', sx, sy, 0.95, 0.9); put('uAir', 0, 0.12, 40, 0.02); put('uBolt', 0, 0.3, 0, 0); put('uAloft', 0, 0, 0, 1); put('uGust', 20, 0.12, 0, 0); put('uVeil', 0, 0); put('uFire', 0, 0, 0);
     put('uZenith', ...DAY.zenith); put('uHaze', ...DAY.haze); put('uSunC', ...DAY.sun); put('uLand', ...DAY.land); put('uGlow', ...DAY.sun);
-    U_.uLamps.value = 0;
+    U_.uLamps.value = U_.uLit.value = 0;
     // ---- what the sun sees of it: the land, the tree and the two
     const shade = new THREE.WebGLRenderTarget(4096, 2048, { depthTexture: new THREE.DepthTexture(4096, 2048, THREE.UnsignedIntType) }), sun = new THREE.OrthographicCamera(-15, 15, 8, -8, 20, 64);
     shade.depthTexture!.compareFunction = THREE.LessEqualCompare; shade.depthTexture!.minFilter = shade.depthTexture!.magFilter = THREE.LinearFilter;

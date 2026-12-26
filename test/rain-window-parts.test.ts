@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { Chapter, CHAPTERS } from '../src/visualizer/story';
 import { initEnv } from '../src/visualizer/scenes/kit';
 import { afterglow, FINALE, fracture, Look, lookFor, RainWindow, Strike } from '../src/visualizer/scenes/rain-window';
+import { Cells, CELLS, crawlsFor, litFor, pulseAt, pulses, shareOf, SHINE } from '../src/visualizer/scenes/rain-window/cells';
 import { WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
 import { INDOORS } from '../src/visualizer/scenes/rain-window/indoors';
 import { HELD } from '../src/visualizer/scenes/rain-window/flashes';
@@ -19,7 +20,7 @@ import { cloudHides } from './word-cover';
 
 const SCENE = dry(), EARS = [false, true];
 const PARTS = SCENE as unknown as {
-  fast: number; reveal: number; struck: number; strike: Strike; farOff: number;
+  fast: number; reveal: number; struck: number; strike: Strike; cells: Cells; place: THREE.Vector3;
   glass: { uniforms: { uBurn: { value: number } } };
   lens: { uGlare: { value: THREE.Vector3 }; sun: THREE.Mesh; passes: THREE.Object3D[] };
   air: { uWhirl: { value: THREE.Vector3 } }; sky: { uBody: { value: THREE.Vector4 }; uHollow: { value: number } };
@@ -299,16 +300,16 @@ test('Rain Window, the lightning: the first drop and the third come in a strike 
   }
 });
 
-/** The strikes and the far flickers of a track, on whatever frame each begins. */
+/** The strikes and the cells of light of a track, on whatever frame each begins. */
 interface Struck { b: number; t: number; aloft: number; bolt: boolean; chapter: Chapter; drops: number }
 function struck(track: Part[], o: Showing): { strikes: Struck[]; far: Struck[]; } {
   const strikes: Struck[] = [], far: Struck[] = [];
-  let since = 99, off = 99;
+  let since = 99, off = 0;
   show(track, Object.assign({ scene: SCENE }, o), function (s, b, p) {
     const one = { b, t: p.time, aloft: v4(SCENE, 'uAloft').x, bolt: PARTS.strike.bolt, chapter: s.chapter, drops: s.drops };
     if (PARTS.struck < since) strikes.push(one);
-    if (PARTS.farOff < off) far.push(one);
-    since = PARTS.struck; off = PARTS.farOff;
+    for (let k = off; k < PARTS.cells.begun; k++) far.push(one);
+    since = PARTS.struck; off = PARTS.cells.begun;
   });
   return { strikes, far };
 }
@@ -322,17 +323,126 @@ test('Rain Window, the lightning: an intro of 16 beats has a bolt while we are u
   }
 });
 
-test('Rain Window, the lightning: in the storm after the first drop no far flicker begins within half a second after a strike, and there are never more than two strikes in any sixteen beats', function () {
+test('Rain Window, the lightning: in the storm after the first drop no cloud lights up by itself within half a second after a strike, and there are never more than two strikes in any sixteen beats', function () {
   let flickers = 0, all = 0;
   for (const early of [0, 16, 32, 80, 144]) for (const [ear, peak] of [[false, 96], [true, 48]] as Array<[boolean, number]>) for (const bpm of [120, 150, 174]) {
     const track: Part[] = [['intro', 16 + early], ['build', 32], ['drop', 16], ['peak', peak], ['breakdown', 32], ['build', 16], ['drop', 16]], drop = begins(track, 'drop'), what = bpm + by(ear) + ', the drop on beat ' + drop;
     const { strikes, far } = struck(track, { ear, bpm, from: drop - 8, until: drop + 16 + peak }), own = strikes.filter(function (h) { return h.drops === 1; });
     assert.ok(own[0].b - drop < 0.1, what + ': the drop\'s own is the first');
     own.forEach(function (h, i) { if (i > 1) assert.ok(h.b - own[i - 2].b > 15.5, what + ': three from beat ' + (own[i - 2].b - drop).toFixed(1) + ' to ' + (h.b - drop).toFixed(1)); });
-    far.forEach(function (f) { strikes.forEach(function (h) { assert.ok(f.t < h.t || f.t - h.t > 0.5, what + ': a flicker ' + (f.t - h.t).toFixed(2) + ' s after the strike of beat ' + (h.b - drop).toFixed(1)); }); });
+    far.forEach(function (f) { strikes.forEach(function (h) { assert.ok(f.t < h.t || f.t - h.t > 0.5, what + ': a cell ' + (f.t - h.t).toFixed(2) + ' s after the strike of beat ' + (h.b - drop).toFixed(1)); }); });
     flickers += far.filter(function (h) { return h.drops === 1; }).length; all += own.length;
   }
-  assert.ok(flickers > 200 && all > 150, flickers + ' flickers, ' + all + ' strikes');
+  assert.ok(flickers > 200 && all > 150, flickers + ' cells, ' + all + ' strikes');
+});
+
+// ---- The cells of light between the strikes
+/** The cells that burn now, as the shaders have them: where from us, how bright, how wide. */
+interface Burns { x: number; y: number; z: number; light: number; wide: number }
+const burning = function (): Burns[] {
+  const u = PARTS.cells.uniforms;
+  return u.uCell.value.slice(0, u.uLit.value).map(function (c, i) { return { x: c.x, y: c.y, z: c.z, light: c.w, wide: Math.sqrt(u.uCellOf.value[i].x) }; });
+};
+const shine = function (all: Burns[]): number { return all.reduce(function (s, c) { return s + c.light * shareOf(c.wide, Math.hypot(c.x, c.y, c.z)); }, 0); };
+
+test('Rain Window, the cells: each burns in two or three uneven pulses over a third to three quarters of a second, comes up in four frames or more, never above 1, and is not dark between them', function () {
+  let two = 0, three = 0;
+  for (let n = 1; n < 400; n++) {
+    const p = pulses(n), end = p[p.length - 2];
+    assert.ok(end > 0.33 && end < 0.75, n + ': ' + end.toFixed(2) + ' s');
+    let tops = 0, was = 0, up = false;
+    for (let t = 0; t < 1; t += DT) {
+      const l = pulseAt(p, t);
+      assert.ok(l >= 0 && l <= 1 && l - was < 0.40, n + ': up by ' + (l - was).toFixed(2) + ' in a frame');
+      if (t > 0.07 && t < end - 0.24) assert.ok(l > 0.2, n + ': dark after ' + t.toFixed(2) + ' s');
+      if (l < was && up) tops++; if (l !== was) up = l > was; was = l;
+    }
+    assert.equal(was, 0);
+    if (tops === 2) two++; else if (tops === 3) three++; else assert.fail(n + ': ' + tops + ' pulses');
+  }
+  assert.ok(two > 100 && three > 100, two + ' of two pulses, ' + three + ' of three');
+});
+
+test('Rain Window, the cells: in the flight the clouds light up more and more often to the end of its peak; never more than so many at once, never more light in all than so much, and never dark for two beats', function () {
+  let first = 0, end = 0;
+  for (const [ear, peak] of [[false, 80], [false, 64], [true, 96]] as Array<[boolean, number]>) for (const bpm of [124, 150, 174]) for (const from of [0, 8, 64]) {
+    const track: Part[] = [['drop', 16], ['drop', 16], ['build', 16 + from], ['drop', 16], ['peak', peak], ['outro', 32]], start = begins(track, 'peak'), what = 'a peak of ' + peak + by(ear) + ', ' + bpm + ', from beat ' + start, many = new Array(Math.floor(peak / 16)).fill(0);
+    let was = 0, last = start, gap = 0, bolts = 0, crawling = false;
+    show(track, { ear, bpm, scene: SCENE, from: start - 8, until: start + peak }, function (s, b) {
+      const all = burning(), c = PARTS.cells;
+      assert.ok(all.length <= CELLS && shine(all) <= SHINE + 1e-6, what + ', beat ' + (b - start).toFixed(1) + ': ' + all.length + ' burn, ' + shine(all).toFixed(3));
+      if (b >= start) {
+        many[Math.min(many.length - 1, Math.floor((b - start) / 16))] += c.begun - was;
+        if (all.length || PARTS.struck < 0.6) last = b; gap = Math.max(gap, b - last);
+        if (c.crawling && !crawling) bolts++;
+      }
+      was = c.begun; crawling = c.crawling;
+    });
+    assert.ok(many.every(function (n) { return n >= 7 && n <= 34; }), what + ': in each sixteen beats ' + many.join(', '));
+    first += many[0] + many[1]; end += many[many.length - 2] + many[many.length - 1];
+    assert.ok(gap < 2, what + ': dark for ' + gap.toFixed(1) + ' beats');
+    assert.ok(bolts >= peak / 32 && bolts <= peak / 8, what + ': ' + bolts + ' bolts from tower to tower');
+  }
+  assert.ok(end > 1.15 * first, 'more and more of them: in its first 32 beats ' + first + ', in its last ' + end + ', in all these peaks');
+});
+
+test('Rain Window, the cells: a cell stays where it is in the storm while we fly by it, and is before us as it begins; under the clouds they stand over the hills, softer', function () {
+  let flown = 0, high = 0, low = 0;
+  const track: Part[] = [['intro', 32], ['groove', 32]], where = new Map<object, THREE.Vector3>();
+  const look = function (): void {
+    for (const c of PARTS.cells.all) {
+      const at = c.at.clone().add(PARTS.place), old = where.get(c);
+      if (!old) { where.set(c, c.sky ? c.at.clone() : at); if (c.sky) { low++; assert.ok(c.light <= 0.85 && c.at.y > 0 && c.at.z < 0, 'over the hills'); } else high++; continue; }
+      if (c.sky) assert.ok(old.distanceTo(c.at) < 1e-9); else { flown = Math.max(flown, PARTS.fast); assert.ok(old.distanceTo(at) < 1e-6 || old.distanceTo(at) > 190, 'it moved by ' + old.distanceTo(at).toFixed(3)); }   // (the place is counted within 200 units)
+    }
+  };
+  show(track, { bpm: 150, scene: SCENE }, look);
+  assert.ok(high >= 5 && low >= 8, high + ' in the clouds and ' + low + ' over the hills');
+  show(storm(64), { bpm: 150, scene: SCENE }, look);
+  assert.ok(flown > 600);
+});
+
+test('Rain Window, the cells: in the intro\'s clouds a bolt crawls near by and most beats have a glow; where the storm holds its breath, and in fair weather, there is none', function () {
+  for (const [len, ear] of [[16, false], [32, false], [16, true]] as Array<[number, boolean]>) for (const bpm of [124, 150, 174]) for (const from of [0, 64, 208]) {
+    const lit = new Set<number>(); let up = 0, near = 99;
+    show([['outro', from], ['intro', len], ['groove', 16]], { ear, bpm, scene: SCENE, from, until: from + len }, function (s, b) {
+      const c = PARTS.cells, beat = Math.floor(b - from);
+      if (v4(SCENE, 'uAloft').x > 0.6) up = beat + 1;
+      if (burning().length || PARTS.struck < 0.8) lit.add(beat);
+      if (c.crawling && v4(SCENE, 'uAloft').x > 0.6) near = Math.min(near, c.bolt.length());
+    });
+    const what = 'an intro of ' + len + by(ear) + ', ' + bpm + ', from beat ' + from, beats = Array.from(lit).filter(function (n) { return n < up; }).length;
+    assert.ok(near < 9, what + ': its bolt is ' + near.toFixed(1) + ' off');
+    assert.ok(beats >= 0.7 * up, what + ': ' + beats + ' of ' + up + ' beats in the clouds');
+  }
+  for (const chapter of CHAPTERS) for (const drops of [0, 1, 2]) for (let b = 0; b < 64; b++) for (const off of [false, true]) {
+    if (chapter === 'intro' || (drops === 0 && chapter === 'groove') || (drops === 1 && (chapter === 'drop' || chapter === 'peak'))) continue;
+    assert.ok(litFor(told(chapter, b, 64, drops), b, off, false) === 0 && !crawlsFor(told(chapter, b, 64, drops), b), chapter + ' ' + drops + ', beat ' + b);
+  }
+  let fair = 0;
+  show(THREE_ROUNDS, { bpm: 150, scene: SCENE, from: begins(THREE_ROUNDS, 'breakdown', 2), until: begins(THREE_ROUNDS, 'drop', 3) }, function () { fair += burning().length; });
+  assert.equal(fair, 0);
+});
+
+test('Rain Window, the cells: a hot cue lights none, and what burns there dies out: from frame to frame no light jumps up', function () {
+  const track: Part[] = storm(80), peak = begins(track, 'peak'), beat = 150 / 3600;
+  let burnt = 0;
+  for (let from = peak + 6; from < peak + 40; from += 1.37) for (const to of [peak + 60, peak + 2, begins(track, 'breakdown') + 8, begins(track, 'outro') + 9, begins(track, 'build') - 20]) {
+    if (Math.abs(to - from) < 9) continue;               // (that is a loop: there the storm goes on)
+    let cued = false, b = from - 4, since = 0, count = 0;
+    const p = new Player(150, SCENE), was = new Map<object, number>();
+    p.beat = b;
+    while (since < 0.3) {
+      if (!cued && b >= from) { p.beat += to - b; b = to; cued = true; count = PARTS.cells.begun; burnt += burning().length; }
+      p.step(at(track, b));
+      const now = new Map<object, number>();
+      for (const c of PARTS.cells.all) { const l = c.light * pulseAt(c.pulse, c.age); now.set(c, l); assert.ok(l - (was.get(c) || 0) < 0.40, 'from beat ' + (from - peak).toFixed(1) + ' to ' + (to - peak).toFixed(1) + ': up by ' + (l - (was.get(c) || 0)).toFixed(2)); }
+      if (cued) { assert.equal(PARTS.cells.begun, count, 'one begins ' + since.toFixed(2) + ' s after the cue from beat ' + (from - peak).toFixed(1) + ' to ' + (to - peak).toFixed(1)); since += DT; }
+      was.clear(); now.forEach(function (l, c) { was.set(c, l); });
+      b += beat;
+    }
+  }
+  assert.ok(burnt > 60, burnt + ' burnt as the cue came');
 });
 
 // ---- The first frame it draws (the stand-in for the page's renderer stays from here on: no test after this one)
