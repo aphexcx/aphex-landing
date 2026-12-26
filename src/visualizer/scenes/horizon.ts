@@ -5,9 +5,10 @@
 //   intro      night: an empty road under the stars, the monument a black shape against a glow that grows
 //   groove     the sun comes up behind it; every kick sends a ring of light out over the hills
 //   breakdown  the sun hangs low in a violet sky; we lift off the road and drift over a valley full of mist while a
-//              huge pale moon rises
+//              huge pale moon rises. In the middle of a long one the mist wells up over the monument, and lets it go again
 //   build      the moon slides over the sun, a little on every beat; its shadow races down the valley towards us,
-//              the stars and the valley's lamps come out, and we dive back to the road
+//              the stars and the valley's lamps come out, and we dive back to the road. The shadow takes the monument
+//              on its way: it sinks into the ground, and the valley is empty until the drop
 //   drop       total eclipse: the monument bursts out of the ground as wide as the valley and burns, white light
 //              streams out around the moon
 //   peak       the eclipse stays: long rays sweep the sky, the road is a river of light, meteors come down on the beat
@@ -52,6 +53,8 @@ interface Pose {
   night: number; violet: number; glow: number;
   // the land: how wide the valley is, its mountains, the wire grid, mist, the river of light, the still lake, small lamps
   valley: number; relief: number; wire: number; mist: number; river: number; lake: number; town: number;
+  // the bank of cloud that comes up out of the mist before the monument (0: none, 1: it stands over the letters)
+  bank: number;
   // what plays in it: the kick's rings, searchlights, long rays, meteors, aurora, planets, embers, more speed (beats a beat)
   rings: number; beams: number; rays: number; meteors: number; aurora: number; planets: number; embers: number; rush: number;
   // the eclipse: how far the corona reaches, where the shadow's front is and how dark it is behind it; the second time
@@ -61,7 +64,7 @@ interface Pose {
   light: number; crown: number; burst: number; glint: number; lift: number; shake: number;
 }
 const KEYS: Array<keyof Pose> = ['h', 'x', 'roll', 'pitch', 'yaw', 'foc', 'size', 'lit', 'burn', 'silver', 'sunAz', 'sunEl', 'sunR', 'slats',
-  'moonAz', 'moonEl', 'moonR', 'full', 'night', 'violet', 'glow', 'valley', 'relief', 'wire', 'mist', 'river', 'lake', 'town', 'rings', 'beams',
+  'moonAz', 'moonEl', 'moonR', 'full', 'night', 'violet', 'glow', 'valley', 'relief', 'wire', 'mist', 'bank', 'river', 'lake', 'town', 'rings', 'beams',
   'rays', 'meteors', 'aurora', 'planets', 'embers', 'rush', 'reach', 'front', 'shadow', 'stake',
   'light', 'crown', 'burst', 'glint', 'lift', 'shake'];
 
@@ -69,7 +72,7 @@ const KEYS: Array<keyof Pose> = ['h', 'x', 'roll', 'pitch', 'yaw', 'foc', 'size'
 const NIGHT_ROAD: Pose = {
   h: 1.6, x: 0, roll: 0, pitch: 0.125, yaw: 0, foc: 1.25, size: 0.34, lit: 0, burn: 0, silver: 0,
   sunAz: 0, sunEl: -0.3, sunR: 0.2, slats: 1, moonAz: 0.5, moonEl: -0.45, moonR: 0.3, full: 0.6,
-  night: 1, violet: 0, glow: 0.35, valley: 0.2, relief: 1.1, wire: 0.4, mist: 0, river: 0, lake: 0, town: 1,
+  night: 1, violet: 0, glow: 0.35, valley: 0.2, relief: 1.1, wire: 0.4, mist: 0, bank: 0, river: 0, lake: 0, town: 1,
   rings: 0.35, beams: 0, rays: 0, meteors: 0.07, aurora: 0, planets: 0, embers: 0, rush: 0,
   reach: 0.7, front: NO_SHADOW, shadow: 0, stake: 0, light: 1, crown: 1, burst: 0, glint: 0, lift: 0, shake: 0,
 };
@@ -95,8 +98,8 @@ const PEAK: Shot[] = [
   { h: 34, x: 4, roll: -0.03, pitch: 0.055, foc: 0.86 },
   // the eclipse and the letters off to one side, the rays across the rest of the sky
   { h: 5, x: -5, roll: 0.05, pitch: 0.235, yaw: 0.27 },
-  // a long lens on the corona
-  { h: 2.4, x: 1.5, pitch: 0.295, foc: 1.55 },
+  // a long lens on the corona: the eclipse has the picture to itself, the letters stand under its lower edge
+  { h: 2.4, x: 1.5, pitch: 0.50, foc: 1.6 },
   // the other side, banked, the ringed planet up
   { h: 9, x: 7, roll: -0.09, pitch: 0.20, yaw: -0.24, planets: 1, foc: 1.1 },
   // wide and low: the whole sky of rays
@@ -133,7 +136,7 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     o.glow = 0.35 + 0.65 * ease(p);
     o.night = 1 - 0.25 * ease(p * 1.2 - 0.2);
     o.h = 1.6 + 1.2 * ease(p);
-    o.pitch = mix(0.36, 0.125, ease(by(24)));                            // it opens on the stars, and comes down to the road
+    o.pitch = mix(0.52, 0.125, ease(by(28)));                            // it opens on the stars alone, and comes down to the road
   } else if (s.chapter === 'groove') {
     shot(GROOVE);
     // the sun comes up over the first six bars, then climbs a little for as long as this lasts. Only after the
@@ -163,6 +166,10 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     o.lit = 0.55; o.silver = 0.8;
     o.wire = 0.3; o.mist = 1; o.town = 0.8; o.rings = 0.5; o.meteors = 0.12 + 0.2 * again + 0.12 * p;
     o.aurora = Math.max(0.75 * again, 0.5 * ease((p - 0.45) / 0.5)); o.valley = 0.2; o.relief = 1.35;
+    // in the middle of a long one the mist rises over the monument: it goes under, and comes out again before the end
+    const len = s.beatsLeft !== null ? beats + s.beatsLeft : p > 0.02 ? beats / p : 0;
+    const off = Math.min(0.66, 0.48 + 32 / Math.max(1, len));             // it stands over the letters for eight bars at most
+    o.bank = ease((len - 40) / 24) * ease((p - 0.28) / 0.20) * (1 - ease((p - off) / 0.20));
   } else if (s.chapter === 'build') {
     const again = Math.min(s.drops, 1);
     // how far: the moon moves on every beat (this beat's step is what one beat is of the way), and stops at the last
@@ -189,6 +196,10 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     o.front = mix(FAR, 0, ease((u - 0.33) / 0.62)); o.shadow = 1; o.town = 1;
     o.rings = 0.7 + 0.4 * u; o.rush = 0.6 * u + 2.2 * u * u * u; o.meteors = 0.1; o.aurora = Math.max(0.75 * again, night ? 0 : 0.5) * (1 - u);
     o.valley = 0.2; o.relief = 1.3; o.reach = 0.10; o.crown = 0.2;
+    // the shadow takes the monument: it sinks into the ground as the dark comes over it, and the drop bursts it out again
+    // in a cloud of its own dust
+    o.lift = SUNK * ease((u - 0.40) / 0.26);
+    o.bank = 0.46 * ease((u - 0.34) / 0.12) * (1 - ease((u - 0.60) / 0.18));
     o.shake = Math.max(0, p - 0.6) * 0.012;                              // its last bars shake
     // it holds its breath: in the last beat before a drop that is known only the last bead of the sun is left
     const near = s.toDrop !== null ? s.toDrop : s.beatsLeft;
@@ -271,6 +282,7 @@ uniform vec4 uRingAge;  // beats since each of the last four kicks
 uniform vec4 uRingAmp;
 uniform float uTurn;    // where on the moon's edge this phrase's bead breaks out (an angle)
 uniform float uLift;    // its eruption on a drop: the monument's height over its place (< 0 still in the ground)
+uniform float uBank;    // the bank of cloud before it: how high it stands (0: none, 1: over the letters)
 
 #define MW 80.0          // half width of the monument (logo x -1..1)
 #define MY 16.0          // height of its centre: the letters stand on the ground
@@ -950,6 +962,42 @@ vec4 mist(vec3 ro, vec3 rd, float tmax, float onStone) {
   return vec4(acc, tr);
 }
 
+// The bank: the mist wells up at the valley's end, between us and the monument, until the letters stand in it. Four
+// curtains of it one behind the other, each with its own crown. The same light as the sea's, so it grows out of it.
+vec4 bank(vec3 ro, vec3 rd) {
+  float fwd = max(-rd.z, 1e-3), tr = 1.0;
+  vec3 acc = vec3(0.0);
+  float lamp = MOON_UP * clamp(0.3 + 0.7 * uMoon.w, 0.0, 1.0), dusk = uSky.y * (1.0 - DARK);
+  float az = atan(rd.x, -rd.z), azs = az - uSun.x, azm = az - uMoon.x;
+  vec3 low = mix(nC, nB, 0.3) * (0.012 + 0.10 * dusk);
+  vec3 top = mix(nB, nW, 0.5) * (0.014 + 0.12 * lamp * (0.5 + 0.5 * exp(-azm * azm * 3.0)) + 0.10 * dusk) + mix(nB, nA, 0.45) * 0.34 * exp(-azs * azs * 9.0) * SUN_UP * (1.0 - DARK);
+  vec3 hor = air(0.0, az) * 0.8;
+  float up = uBank * (1.4 - 0.4 * uBank);
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i), T = D * (0.60 + 0.10 * fi);
+    vec2 w = vec2(ro.x + rd.x / fwd * T, ro.y + rd.y / fwd * T) * 0.03125;
+    if (w.y > 2.8) continue;
+    vec2 q = vec2(w.x + fi * 11.0 + uTime * (0.020 + 0.012 * fi), fi * 7.0);
+    float big = vnoise(vec2(q.x * 0.55, q.y + uTime * 0.02)), mid = vnoise(vec2(q.x * 1.7, q.y + 3.0 - uTime * 0.03));
+    float crown = mix(-1.9, 1.42, up) + 0.85 * big + 0.28 * mid;               // its height here, in cells of 32: as ragged when it is low
+    vec2 c = vec2(q.x, w.y - 0.7 * crown + fi * 5.0);
+    float a = vnoise(c * 2.1), b = vnoise(c * 5.3 + vec2(uTime * 0.03, 40.0)), e = vnoise(c * 13.0 + vec2(-uTime * 0.05, 90.0));
+    float n = a * 0.55 + b * 0.30 + e * 0.15;
+    float in1 = crown - w.y + (n - 0.5) * 0.85;                                  // how deep in it this is; its edge is made of billows
+    float al = smoothstep(0.0, 0.20, in1) * (0.66 + 0.33 * smoothstep(0.15, 0.7, in1)) * smoothstep(0.0, 0.62, up);   // (it goes thin all over as it sinks)
+    // the side of a billow that faces the light, above and toward the sun and the moon
+    vec2 l = normalize(vec2(mix(uMoon.x, uSun.x, 0.35) - az, 0.55));
+    float side = (a - vnoise(c * 2.1 + l * 0.42)) * 0.9 + (b - vnoise(c * 5.3 + vec2(uTime * 0.03, 40.0) + l * 0.42)) * 0.6;
+    float lit = clamp(0.95 * exp(-max(in1, 0.0) * 1.1) + 0.18 + side, 0.0, 1.0);
+    // toward its foot it is the haze over the sea, and has no edge there
+    vec3 c3 = mix(mix(low, top, lit), hor, max(0.10 + 0.08 * fi, 0.9 * smoothstep(0.75, 0.0, w.y)));
+    c3 *= 1.0 - 0.72 * uLife.w * smoothstep(-6.0, 6.0 + 0.05 * T, T - uLife.z) * (1.0 - DARK);   // the moon's shadow lies on it
+    acc += tr * al * c3;
+    tr *= 1.0 - al;
+  }
+  return vec4(acc, tr);
+}
+
 void main() {
   nA = atLum(uColA); nB = atLum(uColB); nC = atLum(uColC);
   nW = mix(nA, vec3(0.6), 0.6);
@@ -1173,6 +1221,15 @@ void main() {
     col += shC * sh * (0.26 + 0.13 * uBass + 0.13 * uKick * uInt) * uCam2.w;
   }
 
+  // ---- the bank of cloud: over the letters, the light through them and the sky behind; behind the land that is near
+  float past = smoothstep(FAR * 0.5, FAR, tg) * (1.0 - hitT);   // (it lies on the far end of the sea, not on a hill)
+  if (tg >= FAR) past = 1.0;
+  if (uBank > 0.002 && past > 0.0) {
+    vec4 bk = mix(vec4(0.0, 0.0, 0.0, 1.0), bank(ro, rd), past);
+    col = col * bk.a + bk.rgb * uCam2.w;
+    covHere *= bk.a;                                // what comes after knows nothing of a letter that stands in it
+  }
+
   if (uLand.w > 0.01) {
     vec4 ms = mist(ro, rd, covHere > 0.5 ? tm : tg < FAR ? tg : 6000.0, covHere);
     col = mix(col, col * ms.a + ms.rgb, min(uLand.w, 1.0));
@@ -1293,6 +1350,7 @@ class Horizon implements Scene {
     uRingAmp: { value: new THREE.Vector4() },
     uTurn: { value: 0 },
     uLift: { value: 0 },
+    uBank: { value: 0 },
     uNoise: { value: noiseTexture() },
     uMoonMap: { value: this.stock.picture('moon.webp', { colour: true }) },
     uMoonN: { value: this.stock.picture('moon-n.webp') },
@@ -1422,6 +1480,7 @@ class Horizon implements Scene {
     u.uSky.value.set(Math.max(L.night, nightK), L.violet * dim, L.glow * dim, dark);
     u.uEcl.value.set(total * L.crown, L.reach, Math.max(bead, total * L.glint), L.burst * dim);
     u.uLand.value.set(L.valley, L.relief, L.wire * (1 - 0.6 * nightK), L.mist * dim);
+    u.uBank.value = clamp(L.bank, 0, 1) * dim;
     u.uLife.value.set(L.river * dim, L.town * (leaving ? 1 : dim), L.front, L.shadow * dim);
     u.uShow.value.set(L.rays, L.meteors * dim, L.aurora * dim, L.planets * dim);
     u.uShow2.value.set(L.beams * dim, L.stake, L.embers * dim, L.lake);
