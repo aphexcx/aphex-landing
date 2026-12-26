@@ -1442,7 +1442,7 @@ export class Lattice implements Scene {
       const ends = lerp(ss(0, 7, ZH - az0), 1, ss(0.3, 0.6, out));      // while they stream past, the layers grow in and out at the two ends
       const ga = gear * (odd ? 1 : -1) + twist * z0, gc = Math.cos(ga), gs = Math.sin(ga);
       const runS = az0 / ZH, run = Math.exp(-Math.max(0, runS - (1 - phase)) * 9) * (runS >= 1 - phase ? 1 : 0); // the light on the rails goes by
-      const behind = sheetZ - z0, sheet = sheetK * (behind > 0 ? Math.exp(-behind * 0.45) : Math.exp(behind * 3));
+      const behind = sheetZ - z0, sheet = sheetK * (behind > 0 ? Math.exp(-behind * 0.45) : Math.exp(behind * 3)) * (1 - 0.8 * shut);   // (a door is across the whole picture: it does not light up at once)
       for (let iy = 0; iy < NY; iy++) {
         const y0 = (iy - (NY - 1) / 2) * CY + (odd ? CY / 2 * shut : 0);
         for (let ix = 0; ix < NX; ix++, i++) {
@@ -1459,7 +1459,7 @@ export class Lattice implements Scene {
             sc = d <= 0 ? 0 : d >= soft ? 1 : d / soft; sc = sc * sc * (3 - 2 * sc) * ends;
             if (a1 < 0.06) sc *= out;                        // a wall has gaps
             if (d > deepest) sc *= 1 - ss(deepest, deepest + 3, d);   // nobody sees that deep into the walls
-            const wall = lerp(Math.exp(-(d > 0 ? d : 0) * 0.5), 0.7, shut);
+            const wall = lerp(Math.exp(-(d > 0 ? d : 0) * 0.5), 0.5, shut);
             dim = wall;
             sc *= 1 + 0.42 * shut;
             // ---- its turn: the walls look into the tunnel and at us ----
@@ -1529,7 +1529,7 @@ export class Lattice implements Scene {
             // ---- its light, chapter by chapter ----
             if (wI > 0.003) { L += wI * ((0.22 + 0.25 * kick) * wall + 1.7 * click * (0.15 + 0.85 * wall)); F += wI * click * 0.7 * wall; }
             if (wG > 0.003) {
-              const blink = DICE[(i * 7 + beat * 131) & (DICE_N - 1)] > 0.965 ? Math.exp(-phase * 3) : 0;
+              const blink = DICE[(i * 7 + beat * 131) & (DICE_N - 1)] > 0.965 ? Math.exp(-phase * 3) * (1 - 0.8 * shut) : 0;
               const by2 = 0.55 + 1.0 * (1 - ss(5, 26, ez - z0)) + 0.35 * far01;      // brighter as they come by, and the nearer we are to the end
               L += wG * by2 * ((0.55 + 2.0 * kick * drive) * (0.05 + 0.95 * wall) + (run * 2.2 + sheet * 1.8) * (0.2 + 0.8 * wall));
               F += wG * by2 * ((0.04 + 0.24 * kick * drive) * wall + blink * 1.2 + sheet * 0.35 * wall + run * 0.25 * wall);

@@ -329,7 +329,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.tube = 0.72 + 0.04 * breath; o.soft = 0.5; o.swell = 0.04; o.wave = 0.04;
       o.skin = lerp(0.3, 0.12, q); o.lamp = 0.7 + 0.5 * breath; o.vein = 0.04; o.out = lerp(0.7, 0.4, q); o.slow = 0.1; o.awake = lerp(1.2, 0.5, q) + 0.22 * breath; o.drain = lerp(0.6, 1, q);
       o.haze = 0.3 + 0.2 * breath; o.dust = 0.6; o.cells = 0.15; o.pace = lerp(0.6, 0.35, q); o.mid = lerp(-0.25, 0.27, p); o.spread = lerp(0.31, 0.15, p);
-      o.shut = step(0.6, 0.85, p) * (1 - 0.3 * breath);                 // at last the valve closes over it, and only gives a little on each breath
+      o.shut = step(0.6, 0.85, p) * (1 - 0.4 * breath);                 // at last the valve closes over it, and only gives a little on each breath
       break;
     }
   }
@@ -414,19 +414,6 @@ float vessels(vec3 q) {
   return min(min(v.z * uMore.y - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
 vec3 warped(vec3 q) { return q + distort(q * distort(q)) * uBody.z * (1.0 - uBody.y); }
-// The valve: three leaves across the eye's way to the lamp, as in a heart. x: how far it is (above 0 in the open), y: how
-// thick it is here (thin where two leaves meet: there the lamp shines through), z: how far in from its open edge
-vec3 valve(vec3 p) {
-  vec3 r = p - uCamPos, v = normalize(uLogoPos - uCamPos), c = r - v * dot(r, v);
-  vec2 q = vec2(dot(c, uLogoRot[0]), dot(c, uLogoRot[1]));
-  q += 0.045 * sin(q.yx * 6.0 + vec2(uFlow * TAU, 1.0)) + 0.012 * sin(q.yx * 19.0 + 2.0);          // (soft: no edge of it is straight)
-  float a = q.y, b = 0.866 * q.x - 0.5 * q.y, e = -0.866 * q.x - 0.5 * q.y, wide = max(uValve.y, 0.0), k = 0.05 + 0.9 * wide;
-  float hi = max(a, max(b, e)), seam = (2.0 * hi + min(a, min(b, e))) * 0.577;                      // (how far from where it meets the next leaf)
-  float in_ = smax(smax(a, b, k), e, k) - uValve.y;                                                 // (the hole is round when it is wide)
-  float plump = 1.0 - exp(-seam * 9.0), thick = uValve.z * (0.25 + 0.75 * plump) * (0.3 + 0.7 * smoothstep(0.0, 0.16, in_));
-  float at = uValve.x - uValve.w * plump + 0.35 * wide * smoothstep(0.0, 0.6, hi);                  // (they fold away from us as they open)
-  return vec3(max(abs(dot(r, v) - at) - thick, -in_) * 0.7, thick, in_);
-}
 // How far the walls are: above 0 in the open
 float map(vec3 p) {
   vec3 q = p; q.z += .2;
@@ -447,8 +434,7 @@ float map(vec3 p) {
   float h = clamp(dot(r, v) / max(dot(v, v), 1e-8), 0.0, 1.0);
   r -= v * h;
   r -= uLogoRot[0] * dot(r, uLogoRot[0]) * (1.0 - uSwell.z / (uSwell.z + uLogoScale * h));
-  d = smax(d, max(uSwell.z - length(r), room), 0.26);
-  return uValve.z > 0.0 ? -smax(-d, -valve(p).x, 0.12) : d;
+  return smax(d, max(uSwell.z - length(r), room), 0.26);
 }
 float trapAt(vec3 p) {
   vec3 q = p; q.z += .2;
@@ -460,16 +446,52 @@ vec3 calcNormal(vec3 p, float e) {
   vec3 g = k.xyy * map(p + k.xyy * e) + k.yyx * map(p + k.yyx * e) + k.yxy * map(p + k.yxy * e) + k.xxx * map(p + k.xxx * e);
   return g / max(length(g), 1e-9);
 }
-float trace(vec3 r, vec3 d, float start, int steps) {
+// The valve: three leaves across the eye's way to the lamp, as in a heart. It is no part of map(): the eye's ray meets it once,
+// and nothing else is traced through it. At q across that way: x: how far from the eye its front is, y: how thick it is (thin
+// where two leaves meet: there the lamp shines through), z: how far in from its open edge (under 0: in the hole)
+vec3 leaves(vec2 q) {
+  q += 0.045 * sin(q.yx * 6.0 + vec2(uFlow * TAU, 1.0)) + 0.012 * sin(q.yx * 19.0 + 2.0);          // (soft: no edge of it is straight)
+  float a = q.y, b = 0.866 * q.x - 0.5 * q.y, e = -0.866 * q.x - 0.5 * q.y, wide = max(uValve.y, 0.0), k = 0.05 + 0.9 * wide;
+  float hi = max(a, max(b, e)), seam = (2.0 * hi + min(a, min(b, e))) * 0.577;                      // (how far from where it meets the next leaf)
+  float in_ = smax(smax(a, b, k), e, k) - uValve.y;                                                 // (the hole is round when it is wide)
+  float plump = 1.0 - exp(-seam * 9.0), thick = uValve.z * (0.25 + 0.75 * plump) * (0.3 + 0.7 * smoothstep(0.0, 0.16, in_));
+  return vec3(uValve.x - uValve.w * plump - thick + 0.35 * wide * smoothstep(0.0, 0.6, hi), thick, in_);   // (they fold away from us as they open)
+}
+// Where the eye's ray meets it (far: nowhere), and which way it faces there
+float valve(vec3 rd, out vec3 n, out vec3 l) {
+  vec3 v = normalize(uLogoPos - uCamPos), across = rd - v * dot(rd, v);
+  float c = dot(rd, v);
+  n = -v; l = vec3(0.0, uValve.z, -1.0);
+  if (c < 0.1) return far;
+  vec2 q = vec2(dot(across, uLogoRot[0]), dot(across, uLogoRot[1]));
+  float from = (uValve.x - uValve.w - uValve.z) / c, to = (uValve.x + 0.35 * max(uValve.y, 0.0)) / c, t = from, was = from, fw = -1.0, f = -1.0;
+  for (int i = 0; i <= 5; i++) {                            // through its depth, to the first place behind its front
+    t = mix(from, to, float(i) / 5.0);
+    f = t * c - leaves(q * t).x;
+    if (f >= 0.0) break;
+    was = t; fw = f;
+  }
+  for (int i = 0; i < 3; i++) {                             // and back to the front itself
+    float m = mix(was, t, clamp(fw / min(fw - f, -1e-5), 0.05, 0.95));
+    float g = m * c - leaves(q * m).x;
+    if (g < 0.0) { was = m; fw = g; } else { t = m; f = g; }
+  }
+  l = leaves(q * t);
+  if (l.z < 0.0) return far;
+  vec2 h = vec2(0.006, 0.0);
+  n = normalize(uLogoRot[0] * (leaves(q * t + h.xy).x - l.x) / h.x + uLogoRot[1] * (leaves(q * t + h.yx).x - l.x) / h.x - v);
+  return t;
+}
+float trace(vec3 r, vec3 d, float start, float end, int steps) {
   float m, was = 0.0, t = start;
   for (int i = 0; i < steps; i++) {
     m = map(r + d * t);
-    if (m < eps * (0.2 + 0.4 * t) || t > far) break;
+    if (m < eps * (0.2 + 0.4 * t) || t > end) break;
     was = m;
     t += m * 0.93;
   }
   // the last two samples point at the wall itself: without it a wall seen at a slant shows a band for every step
-  if (was > 0.0 && t < far) t += clamp(m * was * 0.93 / max(was - m, 1e-5), -0.05, 0.06);
+  if (was > 0.0 && t < end) t += clamp(m * was * 0.93 / max(was - m, 1e-5), -0.05, 0.06);
   return t;
 }
 
@@ -753,12 +775,15 @@ void main() {
 
   // ---- the body ----
   vec3 col = vec3(0.0);
-  float t = trace(r, d, min(uSwell.z, 0.1), 80);
-  float leaf = 0.0;                                          // on the valve: the lamp is behind it
+  float leaf = 0.0, end = far;                               // on the valve: the lamp is behind it
+  vec3 vn = back, vl = vec3(0.0);
+  if (uValve.z > 0.0) end = valve(d, vn, vl);
+  float t = trace(r, d, min(uSwell.z, 0.1), end, 80);
+  if (end < far && t >= end - 0.02) { t = end; leaf = 1.0; }
   if (t < far) {
     vec3 p = r + d * t;
     float foot = t * 2.0 / (uRes.y * uFocal);
-    vec3 n = calcNormal(p, max(0.0025, foot));
+    vec3 n = leaf > 0.0 ? vn : calcNormal(p, max(0.0025, foot));
     vec3 q = p; q.z += .2;
     float rho = length(q.xz);
     vec3 l = toLamp(p);
@@ -859,11 +884,10 @@ void main() {
     lights += (veinC * (c1 * 1.7 + g1 * 0.35 + c2 * 0.5) + vec3(1.0) * core * 0.7 + flesh * 0.5) * uAwake.w;
     col += lights * awake * gain;
 
-    if (uValve.z > 0.0) {                                    // the lamp behind the valve: through its flesh, and white hot in its seams
-      vec3 vl = valve(p);
-      leaf = 1.0 - smoothstep(0.01, 0.05, vl.x);
+    if (leaf > 0.0) {                                        // the lamp behind the valve: through its flesh, and white hot in its seams
       float seam = clamp((vl.y / uValve.z / (0.3 + 0.7 * smoothstep(0.0, 0.16, vl.z)) - 0.25) / 0.75, 0.0, 1.0), rim = exp(-max(vl.z, 0.0) * 26.0);
-      col += leaf * lampPow * fall * gain * (flesh * (0.9 * exp(-seam * 1.6) + 1.2 * rim) + lampC * (0.9 * exp(-seam * seam * 30.0) * (0.4 + 0.6 * smoothstep(0.0, 0.2, vl.z)) + 0.12 * rim));
+      float near_ = 1.0 / (1.0 + ld * ld * uLight.z * 0.3);    // (it hangs in the lamp's own light, however far that reaches along the walls)
+      col += lampPow * near_ * gain * (flesh * (0.9 * exp(-seam * 1.6) + 1.2 * rim) + lampC * (0.7 * exp(-seam * seam * 36.0) * (0.4 + 0.6 * smoothstep(0.0, 0.2, vl.z)) + 0.12 * rim));
     }
 
     // the colour drains out of what is not awake
@@ -926,7 +950,7 @@ void main() {
       float fres = pow(clamp(1.0 - ndv, 0.0, 1.0), 3.0);
       // chrome: the tunnel reflected
       vec3 rr = reflect(d, nw);
-      float trf = trace(pw, rr, 0.01, 40);
+      float trf = trace(pw, rr, 0.01, far, 40);
       vec3 pr = pw + rr * trf;
       vec3 refl = PM * clamp(objColor(trapAt(pr)) * 0.9, 0.0, 1.0) * mix(0.6, 0.34, smoothstep(0.4, 1.0, uLogoScale)) * min(uLight.x + 0.25, 1.0);
       if (uMove > 0.0) refl *= reach(pr).x;     // the chrome reflects the tunnel as lit

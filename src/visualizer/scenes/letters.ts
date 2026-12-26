@@ -562,8 +562,8 @@ void main() {
     float up = (vL.y + 0.5) * vLift, py = fwidth(up) + 1e-4, side = 0.5 - max(abs(vL.x) * abs(N.z), abs(vL.z) * abs(N.x)), ps = fwidth(side) + 1e-4;
     float edge = max(1.0 - smoothstep(0.012, 0.012 + 1.5 * ps, side), 1.0 - smoothstep(0.03, 0.03 + 1.5 * py, vLift - up)) * (1.0 - top);
     float rung = smoothstep(0.10 - py, 0.10 + py, abs(fract(up * 3.0) - 0.5)) * smoothstep(0.08, 0.08 + ps, side) * abs(N.z);
-    float level = vLift * (0.18 + (0.3 + 0.5 * own1(floor(vWP.x * 0.5))) * uMeter);
-    col += uShockCol * on * (max(edge, top * rim) * 0.8 + rung * (1.0 - smoothstep(level - 0.15, level + 0.15, up)) * 0.42 + 0.04 * (1.0 - top));
+    float level = vLift * (0.34 + (0.28 + 0.45 * own1(floor(vWP.x * 0.5))) * uMeter);
+    col += uShockCol * on * (max(edge, top * rim) * 0.8 + rung * (1.0 - smoothstep(level - 0.3, level + 0.3, up)) * 0.27 + 0.04 * (1.0 - top));
   }
   gl_FragColor = vec4(fogged(col, dist), 1.0);
 }`;
@@ -2394,7 +2394,7 @@ export class Letters extends Base {
     this.rips.forEach(function (r) { r.amt = 0; r.at = -99; });
     this.waves.forEach(function (w) { w.h = 0; w.at = -99; });
     (this.ghostU.uMissing.value as number[]).fill(0);
-    this.blast = this.whirl = this.wall = 0;
+    this.blast = this.whirl = this.wall = this.meter.value = 0;
     this.shake = this.knock = this.lift = this.pace = this.dist = this.gateD = this.gateLit = this.hallD = this.stride = 0;
     this.knockAt = this.dropAt = this.sweepAt = -99;
     this.slot = this.rip = this.wave = 0;
@@ -2760,7 +2760,10 @@ export class Letters extends Base {
     // (what it wants may jump with the music: then it goes there in a few beats)
     const rise = wallFor(s, m.pos - this.bars.start), pace = Math.max(0, db) * 0.9;
     this.wall += Math.max(-pace, Math.min(pace, rise - this.wall));
-    this.slabU.uRise.value = this.wall * mv.home; this.slabU.uBeatK.value = this.meter.value = a.beat * amp;
+    this.slabU.uRise.value = this.wall * mv.home;
+    // (the meter climbs over a few frames: the wall is across the whole picture, and must not light up at once)
+    this.meter.value += (beat - this.meter.value) * (1 - Math.exp(-dt * 16));
+    this.slabU.uBeatK.value = this.meter.value;
     this.wallMesh.visible = this.slabU.uRise.value > 0.002;
     this.slabU.uRow.value = Math.floor(dist / SLAB);
     glowNorm((this.slabU.uShockCol.value as THREE.Color).copy(edge), 0.4);

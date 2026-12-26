@@ -404,19 +404,6 @@ float vessels(vec3 q) {
   return min(min(v.z * uMore.y - length(vec2(z, off)), out_), uBody.x + 1.3 - out_);
 }
 vec3 warped(vec3 q) { return q + distort(q * distort(q)) * uBody.z * (1.0 - uBody.y); }
-// The valve: three leaves across the eye's way to the lamp, as in a heart. x: how far it is (above 0 in the open), y: how
-// thick it is here (thin where two leaves meet: there the lamp shines through), z: how far in from its open edge
-vec3 valve(vec3 p) {
-  vec3 r = p - uCamPos, v = normalize(uLogoPos - uCamPos), c = r - v * dot(r, v);
-  vec2 q = vec2(dot(c, uLogoRot[0]), dot(c, uLogoRot[1]));
-  q += 0.045 * sin(q.yx * 6.0 + vec2(uFlow * TAU, 1.0)) + 0.012 * sin(q.yx * 19.0 + 2.0);          
-  float a = q.y, b = 0.866 * q.x - 0.5 * q.y, e = -0.866 * q.x - 0.5 * q.y, wide = max(uValve.y, 0.0), k = 0.05 + 0.9 * wide;
-  float hi = max(a, max(b, e)), seam = (2.0 * hi + min(a, min(b, e))) * 0.577;                      
-  float in_ = smax(smax(a, b, k), e, k) - uValve.y;                                                 
-  float plump = 1.0 - exp(-seam * 9.0), thick = uValve.z * (0.25 + 0.75 * plump) * (0.3 + 0.7 * smoothstep(0.0, 0.16, in_));
-  float at = uValve.x - uValve.w * plump + 0.35 * wide * smoothstep(0.0, 0.6, hi);                  
-  return vec3(max(abs(dot(r, v) - at) - thick, -in_) * 0.7, thick, in_);
-}
 // How far the walls are: above 0 in the open
 float map(vec3 p) {
   vec3 q = p; q.z += .2;
@@ -437,11 +424,20 @@ float map(vec3 p) {
   float h = clamp(dot(r, v) / max(dot(v, v), 1e-8), 0.0, 1.0);
   r -= v * h;
   r -= uLogoRot[0] * dot(r, uLogoRot[0]) * (1.0 - uSwell.z / (uSwell.z + uLogoScale * h));
-  d = smax(d, max(uSwell.z - length(r), room), 0.26);
-  return uValve.z > 0.0 ? -smax(-d, -valve(p).x, 0.12) : d;
+  return smax(d, max(uSwell.z - length(r), room), 0.26);
+}`;
+/** The valve's leaves in the shader, as valved() below has them. */
+const LEAVES = `
+vec3 leaves(vec2 q) {
+  q += 0.045 * sin(q.yx * 6.0 + vec2(uFlow * TAU, 1.0)) + 0.012 * sin(q.yx * 19.0 + 2.0);          
+  float a = q.y, b = 0.866 * q.x - 0.5 * q.y, e = -0.866 * q.x - 0.5 * q.y, wide = max(uValve.y, 0.0), k = 0.05 + 0.9 * wide;
+  float hi = max(a, max(b, e)), seam = (2.0 * hi + min(a, min(b, e))) * 0.577;                      
+  float in_ = smax(smax(a, b, k), e, k) - uValve.y;                                                 
+  float plump = 1.0 - exp(-seam * 9.0), thick = uValve.z * (0.25 + 0.75 * plump) * (0.3 + 0.7 * smoothstep(0.0, 0.16, in_));
+  return vec3(uValve.x - uValve.w * plump - thick + 0.35 * wide * smoothstep(0.0, 0.6, hi), thick, in_);   
 }`;
 type P3 = [number, number, number];
-function walls(s: Shaderlamp, valve = true): (x: number, y: number, z: number) => number {
+function walls(s: Shaderlamp): (x: number, y: number, z: number) => number {
   const u = s.material.uniforms, flow = u.uFlow.value as number, B = u.uBody.value, S = u.uSwell.value, W = u.uWave.value, L = u.uLogoPos.value, C = u.uCamPos.value;
   const R = (u.uLogoRot.value as THREE.Matrix3).elements, size = u.uLogoScale.value as number, b = size * 0.8;
   const g = function (x: number): number { const a = x + flow, t = Math.abs(a - Math.floor(a) - 0.5); return t + Math.sin(t); };
@@ -484,22 +480,12 @@ function walls(s: Shaderlamp, valve = true): (x: number, y: number, z: number) =
     const px = x - C.x, py = y - C.y, pz = z - C.z, h = Math.min(1, Math.max(0, (px * vx + py * vy + pz * vz) / vv));
     const rx = px - vx * h, ry = py - vy * h, rz = pz - vz * h, k = (rx * R[0] + ry * R[1] + rz * R[2]) * (1 - S.z / (S.z + size * h));
     const o = Math.max(S.z - Math.hypot(rx - R[0] * k, ry - R[1] * k, rz - R[2] * k), size * 0.42 - segment(x, y, z, e0, e1));
-    const wall = smax(d, o, 0.26), A = u.uValve.value;
-    if (!valve || !(A.z > 0)) return wall;
-    // the valve's three leaves
-    const l = Math.sqrt(vv), al = (px * vx + py * vy + pz * vz) / l, cx = px - vx / l * al, cy = py - vy / l * al, cz = pz - vz / l * al;
-    const sx = cx * R[0] + cy * R[1] + cz * R[2], sy = cx * R[3] + cy * R[4] + cz * R[5];
-    const qx = sx + 0.045 * Math.sin(sy * 6 + flow * TAU) + 0.012 * Math.sin(sy * 19 + 2), qy = sy + 0.045 * Math.sin(sx * 6 + 1) + 0.012 * Math.sin(sx * 19 + 2);
-    const a = qy, b2 = 0.866 * qx - 0.5 * qy, e2 = -0.866 * qx - 0.5 * qy, wide = Math.max(A.y, 0), k2 = 0.05 + 0.9 * wide;
-    const hi = Math.max(a, b2, e2), into = smax(smax(a, b2, k2), e2, k2) - A.y, plump = 1 - Math.exp(-(2 * hi + Math.min(a, b2, e2)) * 0.577 * 9);
-    const ss = function (lo: number, up: number, z: number): number { const f = Math.min(1, Math.max(0, (z - lo) / (up - lo))); return f * f * (3 - 2 * f); };
-    const thick = A.z * (0.25 + 0.75 * plump) * (0.3 + 0.7 * ss(0, 0.16, into)), at = A.x - A.w * plump + 0.35 * wide * ss(0, 0.6, hi);
-    return -smax(-wall, -Math.max(Math.abs(al - at) - thick, -into) * 0.7, 0.12);
+    return smax(d, o, 0.26);
   };
 }
-/** How far the eye is from a wall or the valve, and whether anything but the valve stands between it and any part of the lamp. */
+/** How far the eye is from a wall, and whether a wall stands between it and any part of the lamp (the valve is no wall). */
 function sight(s: Shaderlamp): { clear: number; hidden: boolean } {
-  const map = walls(s, false), u = s.material.uniforms, C = u.uCamPos.value, L = u.uLogoPos.value, R = (u.uLogoRot.value as THREE.Matrix3).elements, size = u.uLogoScale.value as number;
+  const map = walls(s), u = s.material.uniforms, C = u.uCamPos.value, L = u.uLogoPos.value, R = (u.uLogoRot.value as THREE.Matrix3).elements, size = u.uLogoScale.value as number;
   let hidden = false;
   for (const k of [-1, -0.5, 0, 0.5, 1]) {
     const v = [L.x + R[0] * size * k - C.x, L.y + R[1] * size * k - C.y, L.z + R[2] * size * k - C.z], l = Math.hypot(v[0], v[1], v[2]);
@@ -509,7 +495,7 @@ function sight(s: Shaderlamp): { clear: number; hidden: boolean } {
       t += m * 0.8;
     }
   }
-  return { clear: walls(s)(C.x, C.y, C.z), hidden: hidden };
+  return { clear: map(C.x, C.y, C.z), hidden: hidden };
 }
 
 for (const from of CHAPTERS) {
@@ -980,14 +966,21 @@ test('Shaderlamp: the vein map repeats both ways round, covers the skin, and is 
   assert.ok(Buffer.compare(Buffer.from(v), Buffer.from(growVeins())) === 0, 'the same map again');
 });
 
-/** How much of the lamp the valve hides (0..1): rays from the eye to places all over its letters. */
+/** How much of the lamp the valve hides (0..1): rays from the eye to places all over its letters, and whether each goes through the hole. */
 function valved(s: Shaderlamp): number {
-  const map = walls(s), u = s.material.uniforms, C = u.uCamPos.value, L = u.uLogoPos.value, R = (u.uLogoRot.value as THREE.Matrix3).elements, size = u.uLogoScale.value as number;
+  const u = s.material.uniforms, A = u.uValve.value as THREE.Vector4, C = u.uCamPos.value as THREE.Vector3, L = u.uLogoPos.value as THREE.Vector3, size = u.uLogoScale.value as number, flow = u.uFlow.value as number;
+  if (!(A.z > 0)) return 0;
+  const e = (u.uLogoRot.value as THREE.Matrix3).elements, R = [0, 3, 6].map((i) => new THREE.Vector3(e[i], e[i + 1], e[i + 2])), v = L.clone().sub(C), far = v.length();
+  v.divideScalar(far);
+  assert.ok(A.x + 0.35 * Math.max(A.y, 0) < far + 0.35 && A.x - A.w - A.z > 0.05, 'the valve hangs between the eye and the lamp: ' + A.toArray());
+  const smax = function (a: number, c: number, k: number): number { const h = Math.max(k - Math.abs(a - c), 0) / k; return Math.max(a, c) + h * h * k * 0.25; };
   let n = 0, hit = 0;
   for (let i = -4; i <= 4; i++) for (const j of [-0.2, 0, 0.2]) {
-    const a = size * i / 4.2, b = size * j, v = [L.x + R[0] * a + R[3] * b - C.x, L.y + R[1] * a + R[4] * b - C.y, L.z + R[2] * a + R[5] * b - C.z], l = Math.hypot(v[0], v[1], v[2]);
+    const to = v.clone().multiplyScalar(far).addScaledVector(R[0], size * i / 4.2).addScaledVector(R[1], size * j), t = A.x / to.dot(v), at = to.multiplyScalar(t).addScaledVector(v, -A.x);
+    const x = at.dot(R[0]), y = at.dot(R[1]), qx = x + 0.045 * Math.sin(y * 6 + flow * Math.PI * 2) + 0.012 * Math.sin(y * 19 + 2), qy = y + 0.045 * Math.sin(x * 6 + 1) + 0.012 * Math.sin(x * 19 + 2);
+    const k = 0.05 + 0.9 * Math.max(A.y, 0);
     n++;
-    for (let t = 0.02, k = 0; t < l && k < 120; k++) { const m = map(C.x + v[0] / l * t, C.y + v[1] / l * t, C.z + v[2] / l * t); if (m < 0.003) { hit++; break; } t += Math.max(m * 0.8, 0.002); }
+    if (smax(smax(qy, 0.866 * qx - 0.5 * qy, k), -0.866 * qx - 0.5 * qy, k) > A.y) hit++;
   }
   return hit / n;
 }
@@ -1021,5 +1014,6 @@ test('Shaderlamp: the walls worked out here are the shader\'s', function () {
     const th = 0.9 * Math.sin(i * 1.9 + 0.6) + 0.5;
     return 'vec3(' + [Math.cos(th), Math.sin(th), 0.17 + 0.05 * Math.sin(i * 2.7)].map(function (x) { return x.toFixed(5); }).join(', ') + ')';
   }).join(', ');
+  assert.equal(line(cut('vec3 leaves(', '// Where the eye')), line(LEAVES));
   assert.equal(line(cut('vec3 tri(', '// ---------------- end of lherm') + cut('float smax(', 'float trapAt(')), line(WALLS.replace('@TABLE@', table)));
 });
