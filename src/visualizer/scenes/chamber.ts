@@ -22,6 +22,7 @@
 import * as THREE from 'three';
 import { logoGeometry } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
+import { Stock } from '../stock';
 import { Chapter } from '../story';
 
 // ---- The corridor (world units) ----
@@ -54,6 +55,8 @@ const CANDLES = 430;
 const RINGS = 4;
 const BEAMS = 14;
 const CROWD = 900;
+const KINDS = 8;          // of people
+const NEAR = 20;          // up to here from the camera they are drawn with all their points
 /** A deck that goes back less than this inside a chapter loops; further back is a jump. */
 const LOOP_BEATS = 16.5;
 
@@ -275,7 +278,8 @@ const HALL_LIB = /* glsl */ `
 #define WX ${WALL_X.toFixed(1)}
 #define PX ${PILLAR_X.toFixed(1)}
 #define HS ${SPRING_Y.toFixed(1)}
-uniform sampler2D uGlass, uRose;      // the windows' panes and the rose's, as shares of the three glass colours
+#define GLASS 1.6 // how much brighter the clearest pane is than its picture can say
+uniform sampler2D uGlass, uRose;      // the windows (five bays side by side) and the rose, photographed: each pane as a share of one of the three glass colours
 uniform vec3 uGA, uGB, uGC;           // the glass colours
 uniform vec3 uSun;                    // towards the light outside: up and along the hall for 1 outwards; its strength
 uniform vec2 uSides;                  // how much light falls in from the left and from the right
@@ -292,6 +296,12 @@ uniform vec3 uSkyCol;
 uniform float uLift;                  // how far the ruins have risen out of the sky
 
 vec3 glassCol(vec3 w) { return uGA * w.r + uGB * w.g + uGC * w.b; }
+// Where a place of a bay (0..1 across and up) lies in the picture of the five. They follow each other as the letters in them do, and
+// the word reads from the left on either side
+vec2 bayUv(vec2 uv, float id, float side) {
+  return vec2((floor(mod(side * id + 0.5, 5.0)) + 0.5 + (clamp(uv.x, 0.0, 1.0) - 0.5) * side) / 5.0, 1.0 - uv.y);
+}
+vec3 bayLod(vec2 uv, float id, float side, float lod) { return glassCol(textureLod(uGlass, bayUv(uv, id, side), lod + 1.0).rgb * GLASS); }
 float winLevel(float k, float side) {
   float ahead = -((k + 0.5) * BAY + uHScroll);
   float x = (ahead + side * 2.5 - uWin.y) / 5.0;
@@ -325,17 +335,17 @@ vec3 winLight(vec3 p, float side, float lod) {
     float z2 = mod(p.z + uSun.y * kp - uHScroll + 0.5 * BAY, BAY) - 0.5 * BAY;
     sh = smoothstep(0.60 - 0.004 * exp2(lod), 0.72 + 0.008 * exp2(lod), abs(z2));
   }
-  return glassCol(textureLod(uGlass, uv, lod).rgb) * (m * sh * winLevel(id, side) * sunLevel(id, side));
+  return bayLod(uv, id, side, lod) * (m * sh * winLevel(id, side) * sunLevel(id, side));
 }
 vec3 roseSeen(vec2 q, float lod) {
   vec2 d = q - vec2(0.0, 24.0);
   vec2 e = vec2(uRoseAt.z * d.x - uRoseAt.w * d.y, uRoseAt.w * d.x + uRoseAt.z * d.y) / 7.6;
   vec3 c = vec3(0.0);
   float r = length(e);
-  if (r < 1.0) c = glassCol(textureLod(uRose, e * 0.5 + 0.5, lod).rgb) * 1.5;
+  if (r < 1.0) c = glassCol(textureLod(uRose, vec2(e.x, -e.y) * 0.5 + 0.5, lod + 1.0).rgb * GLASS) * 1.5;
   c += mix(uGA, uGB, 0.4) * exp(-max(r - 0.95, 0.0) * 5.0) * 0.05;
-  // a row of lancets below it
-  if (q.y > 2.5 && q.y < 13.5 && abs(q.x) < 7.2) c += glassCol(textureLod(uGlass, vec2(fract(q.x / 4.8 + 0.5), (q.y - 2.5) / 16.0 + 0.02), lod + 3.2).rgb) * 0.4;
+  // three windows of the hall, small, below it
+  if (q.y > 2.5 && q.y < 13.5 && abs(q.x) < 7.2) c += bayLod(vec2(fract(q.x / 4.8 + 0.5), (q.y - 2.5) / 17.3), floor(q.x / 4.8 + 0.5), 1.0, lod + 1.2) * 0.4;
   return c * uRoseAt.y;
 }
 vec3 sky(vec3 rd) {
@@ -371,7 +381,7 @@ vec3 hallSeen(vec3 p, vec3 r, float lod) {
     float zc = h.z - uHScroll, id = floor(zc / BAY);
     vec2 uv = vec2((zc - (id + 0.5) * BAY) / 7.8 + 0.5, (h.y - 4.0) / 34.0);
     float inside = step(abs(uv.x - 0.5), 0.5) * step(abs(uv.y - 0.5), 0.5);
-    c = glassCol(textureLod(uGlass, uv, lod + log2(1.0 + t * 0.03)).rgb) * inside * winLevel(id, sx) * 1.1 + uHazeCol * 0.012;
+    c = bayLod(uv, id, sx, lod + log2(1.0 + t * 0.03)) * inside * winLevel(id, sx) * 1.1 + uHazeCol * 0.012;
     float tp = (PX - sx * p.x) / ax;
     if (tp > 0.0) {
       float z2 = mod(p.z + r.z * tp - uHScroll + 0.5 * BAY, BAY) - 0.5 * BAY;
@@ -792,6 +802,16 @@ uniform float uBeamOn, uSteps;       // 0 none, 1 they sweep, 2 they point at th
 uniform vec2 uTile;      // the dance floor: which tiles, the beat's decay
 varying vec3 vRay;
 
+// The openings of a window's stone, as its picture has them: one broad pointed window, over it a wheel of round ones, one more in the
+// head and two at its sides. q: along the wall from the window's middle (0 and up), and up. How far inside an opening it is
+float opening(vec2 q) {
+  float o = max(min(4.5645 - length(vec2(q.x + 1.2145, max(q.y - 22.5, 0.0))), q.y - 4.35), 0.58 - length(q - vec2(2.85, 27.10)));
+  if (q.y < 25.0) return o;
+  vec2 w = abs(vec2(q.x, q.y - 30.05));
+  if (w.y > w.x) w = w.yx;
+  float c = max(0.93 - length(w), max(0.565 - min(length(w - vec2(1.62, 0.0)), length(w - vec2(1.1455))), 0.38 - length(w - vec2(2.171, 0.8993))));
+  return max(o, max(c, 1.05 - length(q - vec2(0.0, 34.10))));
+}
 // x: distance, y: material. 0 floor, 1 pillar, 2 vault, 3 rib, 4 wall, 5 glass
 vec2 hall(vec3 p) {
   float x = abs(p.x), zc = p.z - uHScroll;
@@ -831,6 +851,9 @@ vec2 hall(vec3 p) {
   dw = min(dw, max(WX + 0.4 - x, min(d2 - 1.35, p.y - 4.3)));
   dw = min(dw, length(vec2(x - WX, zl)) - 0.5);
   dw = min(dw, max(sdBox2(vec2(x - WX, p.y - 3.7), vec2(0.35, 0.14)), 0.0) - 0.03); // the sill
+  // the window's own stone: a pierced slab before the panes (thin about the small round ones: they are seen from far aside)
+  if (x < WX - 0.6) dw = min(dw, WX + 0.5 - x);
+  else { float th = 0.11 - 0.07 * smoothstep(25.6, 26.6, p.y); vec2 k = vec2(opening(vec2(zb, p.y)) + 0.05, abs(x - WX - 0.85 + th) - th); dw = min(dw, length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - 0.05); }
   if (dw < r.x) r = vec2(dw, 4.0);
   float dg = WX + 0.85 - x;
   if (dg < r.x) r = vec2(dg, 5.0);
@@ -908,23 +931,13 @@ void main() {
     float zc = pos.z - uHScroll, id = floor(zc / BAY);
     vec2 uv = vec2((zc - (id + 0.5) * BAY) / 7.8 + 0.5, (pos.y - 4.0) / 34.0);
     float fp = t * uPix;
-    vec4 g = textureGrad(uGlass, uv, vec2(fp / max(abs(rd.x), 0.05) / 7.8, 0.0), vec2(0.0, fp / 34.0));
-    g.rgb *= step(abs(uv.x - 0.5), 0.5) * step(uv.y, 1.0);
+    vec4 g = textureGrad(uGlass, bayUv(uv, id, sx), vec2(fp / max(abs(rd.x), 0.05) / 39.0, 0.0), vec2(0.0, fp / 34.0));
+    g.rgb *= GLASS * step(abs(uv.x - 0.5), 0.5) * step(uv.y, 1.0);
     float lv = winLevel(id, sx);
     float shine = 0.8 + 0.5 * smoothstep(-0.2, 0.9, dot(rd, normalize(vec3(sx, uSun.x, uSun.y)))); // brighter towards the sun
     float tw = 1.0 + 0.35 * sin(uClock * (0.6 + 2.0 * g.a) + g.a * 60.0) * (1.0 - 0.6 * uWin.w);     // each pane breathes on its own
-    { // the word: in two round pictures of every window, at the height we float past, a letter; it reads from the left on either side
-      float k = mod(sx * id, 5.0);
-      vec2 e = vec2(((uv.x - 0.5) * 7.8 - 0.98 * sign(uv.x - 0.5)) * sx, uv.y * 34.0 - 11.875);
-      float r = length(e), dark = 1.0 - smoothstep(0.60 - fp, 0.60 + fp, r);
-      if (dark > 0.0) {
-        float w = clamp(log2(fp * 0.46 * 1024.0), 0.0, 6.0);
-        float l = abs(e.x) < 0.44 ? logoLod(vec2((k - 2.0) * 0.41166 + e.x * 0.46, e.y * 0.46), w).x : 0.0;
-        g.rgb = mix(g.rgb, vec3(1.35 * l, 0.16 * (1.0 - l), 0.0), dark);
-      }
-    }
     if (uWinBeat.z > 1.5) { // columns of light: each window filled to its own height, falling back until the next beat
-      float lx = floor(uv.x * 4.0), top = (0.25 + 0.75 * hash21(vec2(mod(id, ${HALL_CELLS}.0) * 4.0 + lx, uWinBeat.y + sx * 70.0))) * (0.35 + 0.65 * uWinBeat.x);
+      float top = (0.25 + 0.75 * hash21(vec2(mod(id, ${HALL_CELLS}.0), uWinBeat.y + sx * 70.0))) * (0.35 + 0.65 * uWinBeat.x);
       lv *= mix(1.0, 0.22 + 1.5 * (1.0 - smoothstep(top - 0.02, top + 0.02, uv.y)), uWin.w);
     }
     col = glassCol(g.rgb) * (lv * shine * tw * 1.25) + uHazeCol * 0.008;
@@ -1354,196 +1367,98 @@ void main() {
   gl_FragColor = vec4(c * vCol.a * edge, 1.0);
 }`;
 
-// The crowd: people on the floor after the drop, dark against the light, each jumping with the beat and landing on it
-const CROWD_VS = /* glsl */ `
+// The crowd: people on the floor after the drop, each jumping with the beat and landing on it. They are eight, dressed and
+// combed (live/chamber/people.bin.gz), each in three poses with the same points: arms down, a hand raised before the chest, arms up
+const PERSON = /* glsl */ `
 uniform float uCrowd, uHop, uCandle;
 uniform vec3 uFlame;
 attribute vec4 aRand;
-attribute vec2 aCorner;
-varying vec2 vC;
-varying vec4 vWho;
-varying vec3 vRim;
-varying float vFar;
+float pBeat() { return fract(uPhase + 0.10 * (aRand.z - 0.5) + 1.0); }
+float pHolds() { return step(0.5, fract(aRand.x * 91.0)) * uCandle; }
+/** How far the arms are up: 0 down, 1 a hand before the chest (it holds the candle), 2 over the head. */
+float pArms() {
+  float ph = pBeat(), dance = step(0.35, fract(aRand.x * 57.0)) * smoothstep(0.05, 0.6, uHop);
+  return mix(dance * (2.0 - 0.26 * sq(2.0 * ph - 1.0)), 1.0, pHolds());
+}
+/** How far they have come: they walk in out of the dark of the side aisles, one after another, as the floor fills. */
+float pHere() { return smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, uCrowd); }
+vec3 pFoot() { // where they stand, and how high off the floor
+  float ph = pBeat(), x = aRand.x * 2.0 - 1.0;
+  return vec3(x * 6.9 + (x < 0.0 ? -7.0 : 7.0) * (1.0 - pHere()), uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w), -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0);
+}
+/** Nothing for one who is not here yet, or who would stand in the camera's face. */
+float pSize(vec3 foot) {
+  float ahead = -(modelViewMatrix * vec4(foot, 1.0)).z;
+  return (0.94 + 0.16 * aRand.w) * smoothstep(0.0, 0.1, pHere()) * (1.0 - smoothstep(47.0, 58.0, -foot.z)) * step(5.0, ahead);
+}
+float pTurn() { return ${Math.PI.toFixed(6)} + (fract(aRand.z * 37.0) - 0.5) * 1.3; } // all of them look down the hall, more or less
+vec3 pTurned(vec3 v) { float a = pTurn(), c = cos(a), k = sin(a); return vec3(c * v.x + k * v.z, v.y, c * v.z - k * v.x); }
+/** A point of the body, in its own metres, to where it is: turned, swaying, giving at the knees as it lands. */
+vec3 pPlace(vec3 q, vec3 foot, float size) {
+  float sway = sin(uClock * (1.1 + aRand.x) + aRand.y * 40.0), land = uHop * sq(sq(2.0 * pBeat() - 1.0));
+  q.x *= 1.0 - 0.5 * fract(aRand.w * 23.0) * (1.0 - smoothstep(0.25, 0.95, q.y)); // each with its own stand
+  q = pTurned(q);
+  q.x += 0.035 * sway * q.y;
+  q.y *= 1.0 - 0.05 * land;
+  return foot + q * size;
+}
+`;
+const CROWD_VS = PERSON + /* glsl */ `
+attribute vec4 aP0, aP1, aP2; // the poses, 12000 to a metre; and how light its cloth, its skin, its hair is
+attribute vec3 aN0, aN1, aN2;
+varying vec3 vN, vP, vW;
+varying float vTone, vHeld;
 void main() {
-  float z = -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0;
-  float x = (aRand.x * 2.0 - 1.0) * 6.9;
-  float ph = fract(uPhase + 0.10 * (aRand.z - 0.5) + 1.0);
-  float hop = uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w);
-  float here = smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, uCrowd);
-  float size = (0.92 + 0.22 * aRand.w) * here * (1.0 - smoothstep(47.0, 58.0, -z));
-  vec4 mv = modelViewMatrix * vec4(x, hop, z, 1.0);
-  mv.xy += vec2(aCorner.x * 0.75, (aCorner.y * 0.5 + 0.5) * 2.5) * size;
-  gl_Position = size < 0.02 || mv.z > -5.0 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
-  vC = vec2(aCorner.x * 0.75, (aCorner.y * 0.5 + 0.5) * 2.5);
-  float sway = sin(uClock * (1.1 + aRand.x) + aRand.y * 40.0);
-  float holds = step(0.5, fract(aRand.x * 91.0)) * uCandle;
-  vWho = vec4(aRand.z, holds, sway, max(step(0.35, fract(aRand.x * 57.0)) * uHop, 0.7 * holds));
-  vec2 o = vec2(x, z) - uColAt.xz;
-  float side = x > 0.0 ? 1.0 : 0.0;
-  vRim = uColCol * uCol.x * 40.0 / (30.0 + dot(o, o)) + mix(uGA, side > 0.5 ? uGB : uGC, 0.6) * (0.10 + 0.55 * uWinBeat.x * uWin.w) + uFlame * 0.10 * (1.0 - uHop);
-  vFar = -mv.z;
+  float w = pArms(), a = min(w, 1.0), b = max(w - 1.0, 0.0);
+  vec3 foot = pFoot(), q = mix(mix(aP0.xyz, aP1.xyz, a), aP2.xyz, b) / 12000.0;
+  float size = pSize(foot);
+  vN = pTurned(mix(mix(aN0, aN1, a), aN2, b));
+  vW = pPlace(q, foot, size);
+  vec4 mv = modelViewMatrix * vec4(vW, 1.0);
+  vP = mv.xyz;
+  vTone = aP0.w / 32767.0;
+  vHeld = pHolds() * exp(-dot(q - vec3(-0.2, 1.36, 0.36), q - vec3(-0.2, 1.36, 0.36)) * 16.0); // its candle shines on its hand and face
+  gl_Position = size < 0.02 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
 }`;
 const CROWD_FS = /* glsl */ `
 uniform vec3 uFlame;
-varying vec2 vC;
-varying vec4 vWho;
-varying vec3 vRim;
-varying float vFar;
-float limb(vec2 p, vec2 a, vec2 b, float r) {
-  vec2 d = b - a, e = p - a;
-  return length(e - d * clamp(dot(e, d) / max(dot(d, d), 1e-6), 0.0, 1.0)) - r;
-}
-float body(vec2 p) {
-  float up = vWho.w;
-  float d = length((p - vec2(0.02 * vWho.z, 1.60)) * vec2(1.12, 1.0)) - 0.125;
-  d = min(d, limb(p, vec2(0.0, 1.30), vec2(0.0, 0.85), 0.17));
-  d = min(d, limb(p, vec2(-0.13, 1.33), vec2(0.13, 1.33), 0.085));
-  d = min(d, min(limb(p, vec2(-0.07, 0.85), vec2(-0.10, 0.0), 0.085), limb(p, vec2(0.07, 0.85), vec2(0.10, 0.0), 0.085)));
-  for (int i = 0; i < 2; i++) {
-    float s = i == 0 ? -1.0 : 1.0;
-    vec2 sh = vec2(s * 0.20, 1.34);
-    vec2 el = sh + mix(vec2(s * 0.06, -0.30), vec2(s * (0.13 + 0.05 * vWho.x), 0.24), up);
-    vec2 ha = el + mix(vec2(-s * 0.03, -0.27), vec2(-s * 0.04 + 0.10 * vWho.z, 0.32), up);
-    d = min(d, min(limb(p, sh, el, 0.05), limb(p, el, ha, 0.042)));
-  }
-  return d;
-}
+uniform float uHop, uDance;
+uniform vec2 uTile;
+varying vec3 vN, vP, vW;
+varying float vTone, vHeld;
 void main() {
-  float d = body(vC);
-  float w = max(fwidth(d), 1e-4);
-  float a = clamp(0.5 - d / w, 0.0, 1.0);
-  vec2 hand = vec2(0.20, 1.34) + mix(vec2(0.06, -0.30), vec2(0.13 + 0.05 * vWho.x, 0.24), vWho.w) + mix(vec2(-0.03, -0.27), vec2(-0.04 + 0.10 * vWho.z, 0.32), vWho.w);
-  vec2 q = (vC - hand - vec2(0.0, 0.10)) * vec2(1.4, 1.0);
-  float fl = vWho.y * exp(-dot(q, q) * 420.0);
-  float solid = a;
-  a = max(a, smoothstep(0.15, 0.5, fl));
-  if (a < 0.02) discard;
-  // lit from above and behind: an edge of light on heads, shoulders and hands
-  float above = body(vC + vec2(0.0, 0.05));
-  float rim = smoothstep(-0.02, 0.03, above) * smoothstep(0.5, 1.5, vC.y);
-  vec3 col = vRim * (0.012 + 0.34 * rim * smoothstep(4.0, 16.0, vFar)) + uHazeCol * 0.006;
-  col = mix(uHazeCol * 0.02, col, exp(-max(vFar, 0.0) * 0.016));
-  col += uFlame * fl * 2.4 + uFlame * vWho.y * exp(-dot(q, q) * 14.0) * 0.18 * solid;
-  gl_FragColor = vec4(col, a);
+  vec3 rd = uHallRot * safeNorm(vP), n = safeNorm(vN);
+  if (dot(n, rd) > 0.0) n = safeNorm(n - rd * dot(n, rd)); // at the very edge
+  // the shaft of light from over the middle, the windows of either side on the beat, the floor's tiles from below
+  vec3 lc = vec3(uColAt.x - vW.x, 7.0, uColAt.z - vW.z);
+  float far = -vP.z, near = smoothstep(4.0, 16.0, far);
+  vec3 top = uColCol * uCol.x * 40.0 / (30.0 + dot(lc.xz, lc.xz)), beat = vec3(0.10 + 0.55 * uWinBeat.x * uWin.w);
+  vec3 sides = mix(uGA, uGC, 0.6) * max(-n.x, 0.0) + mix(uGA, uGB, 0.6) * max(n.x, 0.0);
+  vec3 lit = top * (max(dot(n, safeNorm(lc)), 0.0) + 0.04) + sides * beat * 0.8 + uFlame * 0.10 * (1.0 - uHop) * max(n.y, 0.0);
+  lit += mix(uGA, uGB, 0.5) * uTile.y * uDance * 0.35 * max(-n.y, 0.0);
+  float rim = pow(clamp(1.0 + dot(n, rd), 0.0, 1.0), 3.0) * (0.35 + 0.65 * max(n.y, 0.0));
+  vec3 col = lit * vTone * 0.17 + (top + mix(uGA, n.x > 0.0 ? uGB : uGC, 0.6) * beat) * rim * 0.42 * near + uHazeCol * 0.006;
+  col += uFlame * vHeld * (0.10 + 0.5 * vTone);
+  col = mix(uHazeCol * 0.02, col, exp(-max(far, 0.0) * 0.016));
+  gl_FragColor = vec4(col, 1.0);
 }`;
-
-// ---- The windows, painted once ----
-
-/** The panes of one window, 7.8 wide and 34 high, and its tracery: r, g and b are the shares of the three glass colours, a a number of the pane's own. */
-export function glassTexture(): THREE.DataTexture {
-  const W = 512, H = 2048, sx = 7.8 / W, sy = 34 / H;
-  const data = new Uint8Array(W * H * 4);
-  const hash = function (a: number, b: number): number { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
-  const step = function (e: number, w: number): number { const t = e / w + 0.5; return t < 0 ? 0 : t > 1 ? 1 : t; }; // 0 outside, 1 inside, w wide
-  const px = 0.022;
-  for (let j = 0; j < H; j++) {
-    const y = (j + 0.5) * sy;
-    for (let i = 0; i < W / 2; i++) {
-      const x = 3.9 - (i + 0.5) * sx; // the window is its own mirror image: 0 the middle
-      let r = 0, g = 0, b = 0, n = 0;
-      if (y < 22.7) {
-        // Four lancets with pointed heads: panels of a mosaic with a round picture in each
-        const k = x < 1.95 ? 0 : 1, cx = k ? 2.92 : 0.98, lx = x - cx, ax = Math.abs(lx);
-        const yh = Math.max(y - 20.4, 0);
-        const inside = Math.min(y - 0.35, 2.99 - Math.sqrt((ax + 2.13) * (ax + 2.13) + yh * yh));
-        if (inside > 0) {
-          const cy = (y - 0.4) / 2.55, row = Math.floor(cy), my = (cy - row - 0.5) * 2.55;
-          const rad = Math.sqrt(lx * lx + my * my);
-          let lead = inside;
-          if (inside < 0.15) { // a border of beads
-            const q = y / 0.34, c = Math.floor(q);
-            n = hash(c, 7 + k);
-            lead = Math.min(lead, (0.5 - Math.abs(q - c - 0.5)) * 0.34, 0.15 - inside);
-            if ((c & 1) === 0) { r = 0.55 + 0.3 * n; } else if (k) { b = 0.9; } else { g = 0.9; }
-          } else if (rad < 0.60) { // the round pictures: a flower of eight, or a star
-            const a8 = Math.atan2(my, lx) / (Math.PI / 4) + (row & 1 ? 0.5 : 0), pet = Math.floor(a8 + 0.5), da = Math.abs(a8 - pet) * (Math.PI / 4) * rad;
-            n = hash(pet + row * 9, 3 + k);
-            lead = Math.min(lead, 0.60 - rad);
-            if (rad < 0.17) { lead = Math.min(lead, 0.17 - rad); r = 1; g = 0.1; } else {
-              lead = Math.min(lead, rad - 0.17, Math.PI / 8 * rad - da);
-              const inner = rad < 0.40;
-              lead = Math.min(lead, Math.abs(rad - 0.40));
-              if (inner) { if (k) g = 0.75 + 0.35 * n; else b = 0.8 + 0.3 * n; } else r = 0.5 + 0.45 * n;
-            }
-          } else if (rad < 0.70) { // its ring
-            lead = Math.min(lead, rad - 0.60, 0.70 - rad); r = 0.35; if (k) b = 0.5; else g = 0.5; n = hash(row, 5);
-          } else { // the ground: small diamonds
-            const u = (lx + my) / 0.30, v = (lx - my) / 0.30, iu = Math.floor(u), iv = Math.floor(v);
-            n = hash(iu + row * 31, iv + k * 17);
-            lead = Math.min(lead, rad - 0.70, (0.5 - Math.abs(u - iu - 0.5)) * 0.21, (0.5 - Math.abs(v - iv - 0.5)) * 0.21);
-            const tone = 0.35 + 0.65 * n;
-            const alt = (iu + iv) & 1;
-            if (alt) { if (k) b = tone; else g = tone; } else if (n > 0.86) r = 0.8; else if (k) { g = tone * 0.55; b = tone * 0.35; } else { b = tone * 0.8; g = tone * 0.2; }
-          }
-          const s = step(lead - 0.022, px);
-          r *= s; g *= s; b *= s;
-        }
-      } else {
-        // Above them two quatrefoils and a great flower
-        const two = x > 1.0 && y < 26.1;
-        const ox = two ? x - 1.95 : x, oy = two ? y - 24.55 : y - 28.0, R = two ? 1.28 : 1.95, petals = two ? 4 : 8;
-        const rad = Math.sqrt(ox * ox + oy * oy);
-        if (rad < R) {
-          const a = Math.atan2(oy, ox) / (2 * Math.PI / petals), p = Math.floor(a + 0.5), da = (a - p) * (2 * Math.PI / petals);
-          const c = R * (two ? 0.50 : 0.62), rr = R * (two ? 0.42 : 0.29);
-          const dx = rad * Math.cos(da) - c, dy = rad * Math.sin(da), pr = Math.sqrt(dx * dx + dy * dy);
-          n = hash(p + 40, two ? 2 : 1);
-          let lead = -1;
-          if (rad < R * 0.26) { lead = R * 0.26 - rad; r = 1; g = two ? 0.2 : 0; } else if (pr < rr) {
-            lead = Math.min(rr - pr, Math.abs(pr - rr * 0.55));
-            if (pr < rr * 0.55) { r = 0.7; if (two) b = 0.3; else g = 0.3; } else if ((p & 1) === 0 || two) g = 0.95; else b = 1;
-          } else if (rad > R * 0.93) { lead = Math.min(R - rad, rad - R * 0.93); b = 0.7; r = 0.15; } else if (rad < R * 0.9 && pr > rr + 0.05) { lead = Math.min(R * 0.9 - rad, pr - rr - 0.05); b = 0.45; g = 0.1; }
-          const s = step(lead - 0.025, px);
-          r *= s; g *= s; b *= s;
-        }
-      }
-      for (let m = 0; m < 2; m++) {
-        const o = (j * W + (m ? W - 1 - i : i)) * 4;
-        data[o] = Math.min(255, r * 230); data[o + 1] = Math.min(255, g * 230); data[o + 2] = Math.min(255, b * 230); data[o + 3] = n * 255;
-      }
-    }
-  }
-  return painted(data, W, H);
-}
-
-/** The rose window, on the square that holds it: rings of petals round an eight-sided heart. The shares are as above. */
-export function roseTexture(): THREE.DataTexture {
-  const N = 512;
-  const data = new Uint8Array(N * N * 4);
-  const TAU = Math.PI * 2;
-  // each ring: from, to, how many panes round, the shares of the three colours for even and odd panes
-  const rings: Array<[number, number, number, number[], number[]]> = [
-    [0.17, 0.40, 8, [0.1, 1, 0], [0, 0.2, 1]], [0.42, 0.50, 32, [0.9, 0.1, 0], [0.1, 0.1, 0.8]],
-    [0.52, 0.80, 16, [0, 0.15, 1], [0.15, 0.9, 0]], [0.83, 0.955, 32, [0.75, 0.2, 0], [0, 0.3, 0.8]],
-  ];
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = (i + 0.5) / N * 2 - 1, y = (j + 0.5) / N * 2 - 1, rad = Math.sqrt(x * x + y * y), ang = Math.atan2(y, x);
-    let c = [0, 0, 0], lead = -1, n = 0.5;
-    if (rad < 0.15) { lead = 0.15 - rad; c = [1, 0.15, 0]; } else for (const [r0, r1, k, even, odd] of rings) {
-      if (rad < r0 || rad > r1) continue;
-      const a = ang / TAU * k, p = Math.floor(a), across = (0.5 - Math.abs(a - p - 0.5)) * TAU / k * rad;
-      // round heads on the petals
-      const w = TAU / k * r1 * 0.5, head = rad > r1 - w ? w - Math.sqrt(Math.pow((0.5 - Math.abs(a - p - 0.5)) * TAU / k * rad - w, 2) + Math.pow(rad - r1 + w, 2)) : 1;
-      lead = Math.min(across - 0.006, rad - r0, r1 - rad, head);
-      c = ((p % 2) + 2) % 2 === 0 ? even : odd;
-      n = Math.abs(Math.sin(p * 12.9 + r0 * 78.2) * 43758.5) % 1;
-      if (Math.abs(rad - (r0 + r1) / 2) < 0.006 || (k <= 16 && Math.abs(across - 0.035) < 0.004)) lead = 0;
-    }
-    const s = Math.min(1, Math.max(0, (lead - 0.003) * N * 0.4)) * (0.65 + 0.35 * n) * 230, o = (j * N + i) * 4;
-    data[o] = c[0] * s; data[o + 1] = c[1] * s; data[o + 2] = c[2] * s; data[o + 3] = n * 255;
-  }
-  return painted(data, N, N);
-}
-
-function painted(data: Uint8Array, w: number, h: number): THREE.DataTexture {
-  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.generateMipmaps = true;
-  t.anisotropy = 8;
-  t.needsUpdate = true;
-  return t;
-}
+// The candles that some of them hold (drawn by CANDLE_FS)
+const HELD_VS = PERSON + /* glsl */ `
+attribute vec2 aCorner;
+attribute vec3 aHand;
+varying vec2 vC;
+varying vec4 vCol;
+void main() {
+  vec3 foot = pFoot();
+  float h = pHolds(), size = pSize(foot) * step(0.01, h);
+  vec4 mv = modelViewMatrix * vec4(pPlace(aHand + vec3(0.02, 0.24, 0.04), foot, size), 1.0);
+  mv.xy += aCorner * 0.40 * size;
+  mv.z += 0.05;
+  gl_Position = size < 0.02 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
+  float flick = 0.82 + 0.18 * sin(uClock * (5.0 + 4.0 * aRand.x) + aRand.y * 90.0) * sin(uClock * 3.1 + aRand.z * 50.0);
+  vCol = vec4(1.0, 1.0, 1.0, h * flick * exp(mv.z * 0.016));
+  vC = aCorner;
+}`;
 
 /**
  * A palette colour as neon: the hue at full strength, then evened out by luminance so that a white
@@ -1738,7 +1653,10 @@ export class Chamber implements Scene {
   private hallGroup = new THREE.Group();  // and in the hall's
   private stones: THREE.Mesh;
   private candles: THREE.Mesh[] = [];
-  private crowd: THREE.Mesh;
+  /** The people: each of the eight twice, fine for those near us and light for those far off; and who they are (their aRand). */
+  private crowd: THREE.Mesh[] = [];
+  private held: THREE.Mesh;
+  private who = random(CROWD * 4);
   private rings: THREE.InstancedMesh;
   private ringGlow: THREE.InstancedBufferAttribute;
   private logo: THREE.Mesh;
@@ -1814,10 +1732,13 @@ export class Chamber implements Scene {
   private beamLight = 0;
   private dim = 1;
   private lamp = 0.85;
+  private stock = new Stock('chamber');
+
+  load(): Promise<void> { return this.stock.load(); }
 
   constructor() {
-    this.u.uGlass.value = glassTexture();
-    this.u.uRose.value = roseTexture();
+    this.u.uGlass.value = this.stock.picture('windows.webp');
+    this.u.uRose.value = this.stock.picture('rose.webp');
     const all = Object.assign({}, U, this.u);
     const world = (fragment: string, side: { value: number }): THREE.Mesh => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -1888,11 +1809,32 @@ export class Chamber implements Scene {
     this.rings = new THREE.InstancedMesh(rg, light(RING_VS, RING_FS), RINGS);
     put(this.hallGroup, this.rings);
 
-    // The crowd: cut out by their own shape, so they stand in the depth like the rest
-    this.crowd = new THREE.Mesh(quads([-1, -1, 1, -1, 1, 1, -1, 1], CROWD), new THREE.ShaderMaterial({
-      uniforms: all, vertexShader: H + CROWD_VS, fragmentShader: CROWD_FS, side: THREE.DoubleSide, alphaToCoverage: true,
-    }));
-    put(this.hallGroup, this.crowd);
+    // The crowd, and the candles in their hands
+    for (const lod of ['near', 'far']) for (let i = 0; i < KINDS; i++) {
+      const g = new THREE.InstancedBufferGeometry(), at = lod + i;
+      g.setAttribute('aRand', new THREE.InstancedBufferAttribute(new Float32Array(Math.ceil(CROWD / KINDS) * 4), 4).setUsage(THREE.DynamicDrawUsage));
+      g.instanceCount = 0;
+      this.stock.model('people.bin.gz', function (p) {
+        for (let k = 0; k < 3; k++) {
+          g.setAttribute('aP' + k, new THREE.BufferAttribute(p.numbers(at + '.p' + k) as Int16Array, 4));
+          g.setAttribute('aN' + k, new THREE.BufferAttribute(p.numbers(at + '.n' + k) as Int8Array, 4, true));
+        }
+        g.setIndex(new THREE.BufferAttribute(p.numbers(at + '.i') as Uint16Array, 1));
+      });
+      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: all, vertexShader: H + CROWD_VS, fragmentShader: HALL_LIB + CROWD_FS, side: THREE.DoubleSide }));
+      this.crowd.push(m);
+      put(this.hallGroup, m);
+    }
+    const hg = quads([-1, -1, 1, -1, 1, 1, -1, 1], CROWD), hands = new THREE.InstancedBufferAttribute(new Float32Array(CROWD * 3), 3);
+    hg.setAttribute('aRand', new THREE.InstancedBufferAttribute(this.who, 4));
+    hg.setAttribute('aHand', hands);
+    this.stock.model('people.bin.gz', function (p) {
+      const h = p.numbers('hands');
+      for (let i = 0; i < CROWD; i++) hands.setXYZ(i, h[i % KINDS * 3], h[i % KINDS * 3 + 1], h[i % KINDS * 3 + 2]);
+      hands.needsUpdate = true;
+    });
+    this.held = new THREE.Mesh(hg, light(H + HELD_VS, CANDLE_FS, { side: THREE.DoubleSide }));
+    put(this.hallGroup, this.held);
 
     // The candles, and their reflections: those are laid on what the two full pictures say is floor, before anything that
     // stands on it is drawn
@@ -2015,6 +1957,19 @@ export class Chamber implements Scene {
     this.fresh = false;
     this.lastChapter = c;
     this.lastDrops = drops;
+  }
+
+  /** Who of the crowd is near and drawn fine, who is far and drawn light. */
+  private people(there: boolean): void {
+    for (const m of this.crowd) { m.visible = there; (m.geometry as THREE.InstancedBufferGeometry).instanceCount = 0; }
+    this.held.visible = there && this.u.uCandle.value > 0.01;
+    if (!there) return;
+    const w = this.who, at = this.u.uHScroll.value;
+    for (let i = 0; i < CROWD; i++) {
+      const g = this.crowd[(mod(w[i * 4 + 1] * 60 - at, 60) < NEAR ? 0 : KINDS) + i % KINDS].geometry as THREE.InstancedBufferGeometry, a = g.getAttribute('aRand') as THREE.InstancedBufferAttribute;
+      a.setXYZW(g.instanceCount++, w[i * 4], w[i * 4 + 1], w[i * 4 + 2], w[i * 4 + 3]);
+    }
+    for (const m of this.crowd) (m.geometry.getAttribute('aRand') as THREE.InstancedBufferAttribute).needsUpdate = true;
   }
 
   /** Which palette colour lights what: in the corridor it changes with the phrase, in the hall with the drops. */
@@ -2197,7 +2152,7 @@ export class Chamber implements Scene {
     u.uCandle.value = L.candle;
     u.uCrowd.value = L.crowd;
     u.uHop.value = L.pattern * n.inten; // the crowd dances as long as the windows beat
-    this.crowd.visible = L.crowd > 0.01;
+    this.people(L.crowd > 0.01);
     this.candles.forEach(function (m) { m.visible = L.candle > 0.01; });
     u.uRise.value = mod(u.uRise.value + de * 0.42 + n.db * 0.25 * n.pulse, 3200);
     // The page's colour split tears thin lights apart: a little of it, all of it only as the drop hits
