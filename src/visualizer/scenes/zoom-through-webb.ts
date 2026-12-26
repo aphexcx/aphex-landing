@@ -51,7 +51,7 @@ function mix(a: number, b: number, k: number): number { return a + (b - a) * k; 
  *  tangents), how far off, how large (1: ten metres of it), how far its mirror is turned away from us (radians). */
 export function webbAt(p: number, round: number, side: number, aside: number): { x: number; y: number; off: number; size: number; turn: number; roll: number } {
   const k = clamp01(p), rise = 1 - Math.pow(1 - k, 3), near = Math.min(2, Math.max(0, round));
-  return { x: side * 0.49 + aside, y: mix(-0.62, 0.22, rise), off: 2.3, size: (0.56 + 0.07 * near) * (1 + 0.16 * k), turn: side * mix(1.75, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
+  return { x: side * 0.49 + aside, y: mix(-0.62, 0.22, rise), off: 2.3, size: (0.51 + 0.04 * near) * (1 + 0.16 * k), turn: side * mix(1.30, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
 }
 
 export class Webb {
@@ -191,8 +191,8 @@ void main() {
     vec3 gold = mix(vec3(1.0, 0.68, 0.26), neon(mix(uColA, vec3(1.0, 0.68, 0.26), 0.5)), 0.34);
     // the sky in it, and far below the light we fell towards: bright on one side, dark on the other, each of its panes a little its own
     vec2 u = vec2(r.x + 0.3 * r.y, -r.z) * 0.42 + vec2(0.5, 0.42);
-    vec3 sky = texture2D(uNight, u, 1.0).rgb;
-    seen += sky * sky * 5.0 * mix(vec3(1.0), above, 0.4) + lamp * 1.1 * exp(-5.0 * dot(r - vec3(-0.35, 0.45, -0.82), r - vec3(-0.35, 0.45, -0.82)));
+    vec3 sky = texture2D(uNight, u, 4.0).rgb;
+    seen += ladderIn(vP, r, 0.012 + turn * 1.6) * 0.9 + sky * 0.9 * mix(vec3(1.0), above, 0.4) + lamp * 1.1 * exp(-5.0 * dot(r - vec3(-0.35, 0.45, -0.82), r - vec3(-0.35, 0.45, -0.82)));
     c = gold * (seen * 1.35 + (soft * 0.55 + lamp * 0.06 * uLad.x) * (0.30 + 0.80 * smoothstep(-0.5, 0.9, r.z + 0.5 * r.x))) * (0.55 + 0.45 * vLit) + edge * lamp * 0.25;
   } else if (vKind == 1) c = vec3(0.86, 0.88, 0.95) * (soft * 0.62 + seen * 0.85 * lit) + edge * lamp * 0.18 * lit;
   else if (vKind == 2) c = mix(vec3(0.86, 0.62, 0.72), neon(uColC), 0.35) * (soft * 0.55 + seen * 0.55 * lit) + edge * lamp * 0.15 * lit;

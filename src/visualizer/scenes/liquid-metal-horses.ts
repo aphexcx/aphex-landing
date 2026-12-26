@@ -129,6 +129,8 @@ export class Herd {
   draw(from: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, ahead: THREE.Vector3, w: number, h: number): void {
     const r = pageRenderer, c = this.camera;
     if (!r || (!this.uniforms.lmHerds.value && this.made)) return; // (once at the page's opening: a first draw in the show would hold it up)
+    // (with none to draw that one time draws one of no size: a draw of nothing would not make its program ready)
+    this.geometry.instanceCount = Math.max(1, this.uniforms.lmHerds.value);
     this.made = true;
     if (this.target.width !== w || this.target.height !== h) this.target.setSize(w, h);
     c.aspect = w / h; c.updateProjectionMatrix();

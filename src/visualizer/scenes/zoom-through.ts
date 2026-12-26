@@ -807,11 +807,11 @@ void main() {
       vec3 q = vec3(rd.x, dot(rd.yz, vec2(${Math.cos(2.79).toFixed(5)}, ${Math.sin(2.79).toFixed(5)})), dot(rd.yz, vec2(${Math.sin(2.79).toFixed(5)}, ${(-Math.cos(2.79)).toFixed(5)})));
       vec2 u = vec2(q.x, -q.y) / (max(q.z, 0.2) * vec2(2.50, 1.016)) + 0.5, e = smoothstep(vec2(0.0), vec2(0.10), u) * smoothstep(vec2(1.0), vec2(0.90), u);
       float on = e.x * e.y * smoothstep(0.2, 0.5, rd.z) * uLad.x;
-      vec3 night = textureLod(uNight, u, max(0.0, log2(4096.0 / 2.50 * pix / uFoc) + 0.3)).rgb, wide = textureLod(uNight, u, 5.0).rgb;
-      float l = dot(night, vec3(0.3, 0.5, 0.2)), cloud = min(l, 1.5 * dot(wide, vec3(0.3, 0.5, 0.2)) + 0.02), star = l - cloud;
+      vec3 night = textureLod(uNight, u, max(0.0, log2(4096.0 / 2.50 * pix / uFoc) + 0.7)).rgb, wide = textureLod(uNight, u, 5.0).rgb;
+      float l = dot(night, vec3(0.3, 0.5, 0.2)), cloud = min(l, 1.5 * dot(wide, vec3(0.3, 0.5, 0.2)) + 0.02), star = max(l - cloud - 0.05, 0.0);
       float body = smoothstep(0.015, 0.22, cloud) * cloud;
       vec3 tint = mix(even(neon(route(uRoute.z + 0.5))), even(mix(uColA, neon(uColB), 0.3)), smoothstep(0.04, 0.26, cloud));
-      col += T * on * deep * (mix(tint * body, night * smoothstep(0.015, 0.22, cloud), 0.25) * 0.95 + mix(vec3(1.0), night / max(l, 1e-3), 0.6) * star * 0.70);
+      col += T * on * deep * (mix(tint * body, night * smoothstep(0.015, 0.22, cloud), 0.25) * 0.95 + mix(vec3(1.0), night / max(l, 1e-3), 0.6) * star * 0.62) * (1.0 - 0.6 * smoothstep(uNeb.x, 0.6 * uNeb.x, length(rd.xy) / rd.z) * step(1e-3, uNeb.z)); // (behind the nebula's light only the brightest)
       col += T * nebulaAt(rd, pix / uFoc) * deep;
       drawn = 1.0 - on;
     }

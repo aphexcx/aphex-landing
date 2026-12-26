@@ -550,7 +550,7 @@ float splash(vec3 p, vec4 f){
     float finger = length(vec3(rf, side, p.z - clamp(p.z, 0., tip))) - S*mix(.15, .05, sqrt(q));
     float bead = length(vec3(r - rt, side, p.z - tip)) - S*(.075 + .06*fract(rnd*9.1));
     float grown = smoothstep(.0, .25, H/S);
-    return smin(smin(wall, finger, S*.16), bead, S*.10) + S*.12*(1. - grown);
+    return smin(smin(wall, finger, S*.16), bead, S*.10) + S*.9*(1. - grown); // (nothing of it at either end of its time)
 }
 // all the small crowns, at p, and how softly they grow out of the pool; big when there is none near
 float splashes(vec3 p, out float soft){
@@ -692,7 +692,7 @@ vec3 steed(vec3 pos, vec3 rd, vec3 n, float deep){
     float edge = clamp(1. - dot(n, -rd), 0., 1.), th = pos.z*.9 + edge*.35 + iTime*.05;
     // polished chrome under an open sky: bright where it looks up, a hard line of light at the horizon, dark below it
     vec3 pale = mix(film(th), vec3(1), .45);
-    vec3 sky = pale*(.62*smoothstep(.10, .95, r.z) + .50*smoothstep(-.02, .05, r.z)*exp(-max(r.z - .05, 0.)*7.));
+    vec3 sky = pale*(.62*smoothstep(.10, .95, r.z) + .50*smoothstep(-.02 - gBlur, .05 + gBlur, r.z)*exp(-max(r.z - .05, 0.)*7.));
     vec3 col = (metal(rd, n, th, c) + sky*2.7)*(.20 + .80*open*open);
     // the light behind them runs along their edges, and lightning flares in it
     col += disp(mix(aphexColB, aphexColA, .35 + .65*n.z*n.z))*(.05 + .85*pow(edge, 2.6))*open*(1. + 1.6*lmBolt.y + .5*aphexBeat*aphexInt);
@@ -879,6 +879,7 @@ void mainImage(out vec4 O, in vec2 fc){
         }
         if(dot(n, rd) > -.02) n = normalize(n - rd*(dot(n, rd) + .02)); // a slope the light sees steeper than it is
     }
+    if(tL <= 0. && tP <= 0. && tS < FAR) n = normalize(steedAt.xyz + vec3(0, 0, 1e-6));
     // how far the mirror turns from this pixel to the next (nothing across an edge)
     vec3 nx = dFdx(n), ny = dFdy(n);
     float turn = max(dot(nx, nx), dot(ny, ny));
@@ -896,7 +897,7 @@ void mainImage(out vec4 O, in vec2 fc){
         vec2 e = vec2(.012, 0);
         vec2 gs = vec2(heightAt(pos.xy + e) - heightAt(pos.xy - e), heightAt(pos.xy + e.yx) - heightAt(pos.xy - e.yx))/(2.*e.x);
         vec3 m = normalize(mix(steedAt.xyz/length(steedAt.xyz), normalize(vec3(-gs*lmTune.x, 1)), k*.6));
-        gBlur = .02;
+        gBlur = clamp(gBlur, .02, .6);
         col = steed(pos, rd, m*mix(length(steedAt.xyz), 1., k), 1.);
         float fog = (1. - exp(-max(tS - 1.7, 0.)*.5))*lmTune.z;
         col = mix(col, hz, fog);
@@ -948,8 +949,9 @@ void mainImage(out vec4 O, in vec2 fc){
         tHit = tP;
     } else {
         // past the pool: the studio itself, sunk in haze
-        float low = .09 + .55*exp(-rd.z*10.);
-        gBars = .8/low; gSky = 1.4;
+        float low = .09 + .55*exp(-rd.z*10.), day = min(lmDawn*1.4, 1.);
+        low = mix(low, 1., .8*day); // the dawn is as bright as the metal shows it, and takes the light bars' place
+        gBars = .8/low*mix(1., .3, day); gSky = 1.9;
         col = mix(env(rd)*low, hz, .35*lmTune.z*smoothstep(.2, 0., rd.z));
     }
 
@@ -1631,7 +1633,9 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
           herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean });
         };
         // (once each, however short a loop the DJ holds over their beat)
-        if (at16 === 1 && !strikes && a.beatPos - rode >= 7.5) {
+        // (none in the look from above: its picture ends under their heads)
+        const room = at(PEAK, f.variant).pitch! > 1.2;
+        if (room && at16 === 1 && !strikes && a.beatPos - rode >= 7.5) {
           rode = Math.floor(a.beatPos);
           const side = k % 4 < 2 ? 1 : -1, len = 5.4;
           go(-0.62 * side, 1.58, 0, len, 0.62, 0.30, 0.21, -0.60 * side);
@@ -1639,7 +1643,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
           go(0.72 * side, 1.52, 0.5, len, 0.60, 0.34, 0.21, 0.70 * side);
           if (s.drops > 1) { go(-1.30 * side, 1.9, 0.5, len, 0.60, 0.26, 0.21, -0.50 * side); go(1.34 * side, 2.0, 0.25, len, 0.62, 0.30, 0.21, 0.55 * side); }
         }
-        if ((at16 === 8 || at16 === 11) && a.beatPos - reared >= 2.5) {
+        if (room && (at16 === 8 || at16 === 11) && a.beatPos - reared >= 2.5) {
           reared = Math.floor(a.beatPos);
           const side = (at16 === 8 ? 1 : -1) * (k % 2 ? 1 : -1);
           go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.62, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
