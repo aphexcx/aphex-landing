@@ -12,13 +12,10 @@ import { FOIL } from './zoom-through-webb';
 
 /** The eye looks from this far: there a unit is a height of the picture. */
 const FAR = 5;
-// All of it stands in the upper corners, over the slope of the A and over the X of the largest words there are (test/hint-words.ts:
-// Cyber Fuji's, Solines', Nixie's). There is less room at 16 to 10 than at 16 to 9
-/** The telescope: how large ten metres of it are where the picture is `wide` to each side of its middle, its place from the upper left corner in those, and the part of the screen it is drawn in. */
-export function webbSize(wide: number): number { return Math.min(0.095, Math.max(0.045, 0.064 + 0.29 * (wide - 0.8))); }
-const WEBB_X = 0.85, WEBB_Y = -0.70, PART = { w: 0.20, h: 0.165 };
+/** The telescope: how large ten metres of it are, its place from the upper left corner, and the part of the screen it is drawn in. */
+const SIZE = 0.205, WEBB_X = 0.205, WEBB_Y = -0.150, PART = { w: 0.44, h: 0.36 };
 /** The point of light from the upper right corner, and how far out the nebula reaches. */
-export const STAR_X = -0.042, STAR_Y = -0.040, REACH = 0.044;
+const STAR_X = -0.155, STAR_Y = -0.145, REACH = 0.200;
 /** How much larger each nebula is than the next one in it, and how many are drawn. */
 const NEST = 2.7, SHELLS = 3;
 const MOTES = 44;
@@ -66,8 +63,8 @@ uniform vec3 uTrip;      // how far we have fallen in all; how fast; which way
 varying vec2 vQ; flat varying vec2 vHow;
 void main() {
   // it flies out of the star, and is seen near it and where it passes the edges, not before the middle
-  float wide = 0.5 * uHintRes.x / uHintRes.y, u = fract(aWay.y + uTrip.x * 0.5), out_ = 0.05 * exp(3.64 * u); vec2 d = vec2(cos(aWay.x), sin(aWay.x)), at = vec2(wide + ${STAR_X.toFixed(3)}, 0.5 + ${STAR_Y.toFixed(3)}) + d * out_;
-  float edge = max(abs(at.x) / wide, abs(at.y) * 2.0), on = max(smoothstep(0.66, 0.92, edge), smoothstep(0.22, 0.10, out_)) * smoothstep(0.0, 0.12, u) * smoothstep(0.0, 0.10, 1.0 - u) * smoothstep(aWay.y * 0.7, aWay.y * 0.7 + 0.2, uHint);
+  float wide = 0.5 * uHintRes.x / uHintRes.y, u = fract(aWay.y + uTrip.x * 0.5), out_ = 0.10 * exp(2.95 * u); vec2 d = vec2(cos(aWay.x), sin(aWay.x)), at = vec2(wide + ${STAR_X.toFixed(3)}, 0.5 + ${STAR_Y.toFixed(3)}) + d * out_;
+  float edge = max(abs(at.x) / wide, abs(at.y) * 2.0), on = max(smoothstep(0.66, 0.92, edge), smoothstep(0.42, 0.24, out_)) * smoothstep(0.0, 0.12, u) * smoothstep(0.0, 0.10, 1.0 - u) * smoothstep(aWay.y * 0.7, aWay.y * 0.7 + 0.2, uHint);
   float px = 1.0 / uHintRes.y, r = max(aWay.z * (0.5 + u), 0.8 * px), l = r + min(out_, 0.9) * (0.010 + 0.060 * uTrip.y);
   vQ = vec2(position.x * (uTrip.z < 0.0 ? -1.0 : 1.0), position.y); vHow = vec2(on * min(1.0, aWay.z * (0.5 + u) / r), aWay.w);
   vec2 s = at + d * position.x * l * 1.6 + vec2(-d.y, d.x) * position.y * r * 2.2;
@@ -129,7 +126,7 @@ function near(x: number): number { return x - Math.round(x); }
 export class ZoomThroughHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private inset = new Inset(700, 576);
+  private inset = new Inset(800, 656);
   private uFall = { value: new THREE.Vector4() };
   private uTrip = { value: new THREE.Vector3() };
   private uGlint = { value: new THREE.Vector2(-2, 0) };
@@ -178,8 +175,8 @@ export class ZoomThroughHint implements Hint {
 
     // The telescope: in from beyond the left edge, its back to us at first, then its mirror
     const come = landing((h.level - 0.36) / 0.50), off = 1 - come;   // (it is gone when the hint only lingers: never one half of it at the edge)
-    const size = webbSize(wide), m = this.webb.matrix.makeRotationZ(-0.10 + 0.05 * Math.sin(t * 0.17) - 0.20 * off).multiply(this.turn.makeRotationX(0.40)).multiply(this.pose.makeRotationY(0.42 - 1.9 * off + 0.10 * Math.sin(t * 0.13))).multiply(this.own).multiply(this.turn.makeScale(size, size, size));
-    m.setPosition(-wide + WEBB_X * size - 0.22 * off, 0.5 + WEBB_Y * size + 0.002 * Math.sin(t * 0.29), -FAR);
+    const m = this.webb.matrix.makeRotationZ(-0.10 + 0.05 * Math.sin(t * 0.17) - 0.20 * off).multiply(this.turn.makeRotationX(0.40)).multiply(this.pose.makeRotationY(0.42 - 1.9 * off + 0.10 * Math.sin(t * 0.13))).multiply(this.own).multiply(this.turn.makeScale(SIZE, SIZE, SIZE));
+    m.setPosition(-wide + WEBB_X - 0.50 * off, 0.5 + WEBB_Y + 0.006 * Math.sin(t * 0.29), -FAR);
     this.webb.matrixWorldNeedsUpdate = true;
     this.inset.draw(-wide, 0.5 - PART.h, PART.w, PART.h, 1 / FAR, come > 0 ? 1 : 0);
   }
