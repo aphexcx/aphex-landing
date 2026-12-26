@@ -1,0 +1,102 @@
+// Neon Echo on the decks (long-track.ts: the bridge's messages, Decks, the Director): the sign goes away from time to time
+// and comes back: a bank of fog swallows it in the groove, in a long breakdown it sinks to the drowned street and comes up
+// before the far shore, in the peak its tubes die and lightning strikes them again. It is wholly gone at moments, there for
+// most of the track, and neither goes nor comes in one frame, in a track that plays and after ONE hot cue.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { Look, WireEcho, fogFor, outFor, sinkFor } from '../src/visualizer/scenes/neon-echo';
+import { STORY_AT_REST, Story } from '../src/visualizer/story';
+import { TrackAnalysis } from '../src/visualizer/story/map';
+import { chapters, play, track } from './long-track';
+
+const GROUND = -2.25;
+type Inner = { look: Look; body: THREE.Mesh; uTubeOn: { value: Float32Array }; uFog: { value: THREE.Vector2 } };
+/** How much of the sign is seen, 0 to 1: how many of its tubes are on, how much of it is over the water, how much the fog leaves. */
+function seen(s: WireEcho, v: THREE.Vector3): number {
+  const I = s as unknown as Inner, on = I.uTubeOn.value.reduce(function (n, x) { return n + x; }, 0) / I.uTubeOn.value.length;
+  let over = 0;
+  for (let k = 0; k < 11; k++) for (let r = 0; r < 9; r++) if (v.set(k - 5, r / 4 - 1, 0).applyMatrix4(I.body.matrix).y > GROUND) over++;
+  return on * over / 99 * (1 - I.uFog.value.x);
+}
+
+interface Seen { ch: string; b: number; beat: number; see: number }
+/** The sign through the track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. */
+function through(a: TrackAnalysis, from: number, to: number, cue: [number, number] | null = null): Seen[] {
+  const s = new WireEcho(), out: Seen[] = [], v = new THREE.Vector3();
+  play(s, 'neonecho', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s, v) }); });
+  return out;
+}
+/** Where more of it goes or comes in one frame than two of its fourteen tubes (a drop is a cut; in an intro they catch as they always did). */
+function jumps(run: Seen[]): string[] {
+  const bad: string[] = [];
+  for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && run[i].ch !== 'intro' && Math.abs(run[i].see - run[i - 1].see) > 0.15) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
+  return bad;
+}
+/** From beat a to beat b of the track: the least and the most of it that was seen. */
+function range(run: Seen[], a: number, b: number): [number, number] {
+  const v = run.filter(function (x) { return x.beat >= a && x.beat < b; }).map(function (x) { return x.see; });
+  assert.ok(v.length > 10, 'seen between ' + a + ' and ' + b);
+  return [Math.min.apply(null, v), Math.max.apply(null, v)];
+}
+
+const A = track('a long one', [['intro', 32], ['groove', 96], ['breakdown', 240], ['build', 32], ['drop', 112], ['outro', 48]]);
+const CH = chapters(A), first = function (ch: string): { from: number; to: number } { return CH.filter(function (c) { return c.ch === ch; })[0]; };
+const G = first('groove'), B = first('breakdown'), P = first('peak'), D = first('drop'), O = first('outro');
+
+test('Neon Echo, on the decks: the track of these tests has the chapters they name', function () {
+  assert.deepEqual(CH.map(function (c) { return c.ch + ' ' + (c.to - c.from); }), ['intro 32', 'groove 96', 'breakdown 240', 'build 32', 'drop 16', 'peak 96', 'outro 48']);
+});
+
+test('Neon Echo, on the decks: in the groove a bank of fog swallows the sign and lets it go', function () {
+  const run = through(A, G.from + 30, G.to);
+  assert.ok(range(run, G.from + 52, G.from + 56)[1] < 0.08, 'gone: ' + range(run, G.from + 52, G.from + 56));
+  assert.ok(range(run, G.from + 31, G.from + 40)[0] > 0.95 && range(run, G.from + 68, G.to - 1)[0] > 0.95, 'there before it and after');
+  assert.deepEqual(jumps(run), []);
+});
+test('Neon Echo, on the decks: over the drowned street the sign sinks to it, and comes up again before the far shore', function () {
+  const run = through(A, B.from, B.to);
+  assert.ok(range(run, B.from + 76, B.from + 120)[1] === 0, 'gone: ' + range(run, B.from + 76, B.from + 120));
+  assert.ok(range(run, B.from + 10, B.from + 58)[0] > 0.95 && range(run, B.from + 146, B.to - 1)[0] > 0.95, 'there before that and after');
+  assert.deepEqual(jumps(run), []);
+});
+test('Neon Echo, on the decks: in the peak the sign\'s tubes die one after another, and the strike of the next phrase lights them', function () {
+  const run = through(A, P.from + 20, P.to);
+  assert.ok(range(run, P.from + 42, P.from + 47)[1] < 0.02, 'gone: ' + range(run, P.from + 42, P.from + 47));
+  assert.ok(range(run, P.from + 21, P.from + 35)[0] > 0.95 && range(run, P.from + 51, P.to - 1)[0] > 0.95, 'there before that, and lit again within three beats');
+  assert.deepEqual(jumps(run), []);
+});
+test('Neon Echo, on the decks: the sign is there for most of the track', function () {
+  const run = through(A, 0, A.beats.length - 2).filter(function (x) { return x.ch !== 'intro'; });   // (there its tubes catch one by one)
+  const there = run.filter(function (x) { return x.see > 0.5; }).length / run.length, gone = run.filter(function (x) { return x.see < 0.05; }).length / run.length;
+  assert.ok(there > 0.7 && gone > 0.08 && gone < 0.25, (100 * there).toFixed(0) + '% there, ' + (100 * gone).toFixed(0) + '% gone');
+});
+
+const CUES: Array<[string, number, number]> = [
+  ['out of the fog back to the groove\'s first beat', G.from + 52, G.from], ['out of the fog onto the breakdown', G.from + 52, B.from], ['out of the fog onto the drop', G.from + 52, D.from],
+  ['with the sign under water back to the breakdown\'s first beat', B.from + 90, B.from], ['with the sign under water back into the groove', B.from + 90, G.from], ['with the sign under water onto the drop', B.from + 90, D.from],
+  ['with the sign dark back to the peak\'s first beat', P.from + 44, P.from], ['with the sign dark onto the outro', P.from + 44, O.from], ['with the sign dark back to the track\'s first beat', P.from + 44, 0],
+];
+for (const [what, at, to] of CUES) test('Neon Echo, on the decks: a cue ' + what + ': the sign neither goes nor comes in one frame', function () {
+  const run = through(A, at - 10, to + 20, [at, to]);
+  assert.deepEqual(jumps(run), []);
+  const cued = run.findIndex(function (x, i) { return i > 0 && Math.abs(x.beat - run[i - 1].beat) > 2; }), after = range(run.slice(cued), to + 12, to + 19);
+  if (to) assert.ok(after[0] > 0.9, 'and it is there again within three bars: ' + after);
+});
+
+/** The story `b` beats into a chapter of `len` beats (null: nobody knows). */
+function tale(chapter: Story['chapter'], b: number, len: number | null): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter, beatsIn: b, p: len ? b / len : 0.5, beatsLeft: len === null ? null : len - b });
+}
+test('Neon Echo: however long a chapter is, the sign is home before it ends', function () {
+  for (let len = 8; len <= 480; len += 4) for (let b = 0; b <= len; b += 0.5) {
+    const k = sinkFor(tale('breakdown', b, len)), f = fogFor(tale('groove', b, len));
+    assert.ok(k >= 0 && k <= 1 && f >= 0 && f <= 1);
+    if (b <= 60 || b > len - 12 || len < 120) assert.equal(k, 0, 'a breakdown of ' + len + ' beats, at ' + b);
+    if (b <= 40 || b > len - 2) assert.equal(f, 0, 'a groove of ' + len + ' beats, at ' + b);
+  }
+  for (const c of ['intro', 'groove', 'build', 'drop', 'peak', 'outro'] as const) assert.equal(sinkFor(tale(c, 90, 240)), 0, c);
+  for (const c of ['intro', 'breakdown', 'build', 'drop', 'peak', 'outro'] as const) assert.equal(fogFor(tale(c, 52, 240)), 0, c);
+  // the peak: dark only between the strikes of two phrase lines, and never as a peak begins
+  for (let b = 0; b < 640; b += 0.25) { const x = b % 64; if (x <= 36 || x >= 48) assert.ok(outFor(b) >= 15, 'at ' + b); else assert.ok(outFor(b) < 15); }
+});
