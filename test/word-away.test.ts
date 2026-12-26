@@ -12,6 +12,7 @@ import { Frame } from '../src/visualizer/scene';
 import { Chapter } from '../src/visualizer/story';
 import { NixieDriver } from '../src/visualizer/scenes/nixie';
 import { Particles } from '../src/visualizer/scenes/particles';
+import { Chamber } from '../src/visualizer/scenes/chamber';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
 
 /** What a test sees of a scene: it takes a frame, and says how much of each letter is to be seen (0..1). */
@@ -86,6 +87,51 @@ function particlesSeen(): Seen {
   };
 }
 
+/** Chamber: the word before the camera, the steam before it in the corridor, the pillars between us and it in the hall. */
+interface Hall { u: Record<string, { value: unknown }>; logo: THREE.Mesh; camera: THREE.PerspectiveCamera }
+const clear = function (a: number, b: number, x: number): number { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+let hall: Chamber | null = null;
+function num(k: string): number { return (hall as unknown as Hall).u[k].value as number; }
+function vec(k: string): THREE.Vector3 { return (hall as unknown as Hall).u[k].value as THREE.Vector3; }
+/** How far the camera is from the nearest pillar's axis. */
+function toPillar(): number {
+  const at = vec('uHallPos'), past = num('uHScroll') % 10;
+  return Math.min(...[-8.5, 8.5].map(function (x) { return Math.hypot(at.x - x, Math.min(past, 10 - past)); }));
+}
+function chamberSeen(): Seen {
+  const c = hall || (hall = new Chamber());
+  c.resize(1920, 1080); c.enter();
+  const h = c as unknown as Hall, p = new THREE.Vector3(), m = new THREE.Matrix3();
+  return {
+    name: 'Chamber',
+    update: function (f) { c.update(f); },
+    letters: function () {
+      h.camera.updateMatrixWorld();
+      const steam = h.u.uSteam.value as THREE.Vector2, eye = vec('uHallPos'), share = num('uInHall'), half = num('uLogoS'), past = num('uHScroll') % 10;
+      m.copy(h.u.uLogoHallRot.value as THREE.Matrix3).transpose();
+      return AT.map(function (x) {
+        p.set((x - 0.2) * 5, -1, 0).applyMatrix4(h.logo.matrix).project(h.camera); const x0 = p.x, y0 = p.y;
+        p.set((x + 0.2) * 5, 1, 0).applyMatrix4(h.logo.matrix).project(h.camera);
+        let seen = inside(Math.min(x0, p.x), Math.max(x0, p.x), Math.min(y0, p.y), Math.max(y0, p.y));
+        p.set(x * 5, 0, 0).applyMatrix4(h.logo.matrix); // from the eye
+        const rr = Math.hypot(p.x, p.y) / Math.max(-p.z, 0.1);
+        seen *= 1 - steam.x * (1 - share) * (steam.y > 0 ? clear(1.9 * steam.y - 0.55, 1.9 * steam.y, rr) : 1);
+        if (share > 0) { // (in a passage the hall is a part of the picture)
+          let between = 1;
+          p.set(x * half, 0, 0).applyMatrix3(m).add(vec('uLogoHall')).sub(eye); // in the hall, from the eye
+          const far = Math.hypot(p.x, p.z), dx = p.x / far, dz = p.z / far, wide = 0.2 * half / far;
+          for (const side of [-8.5, 8.5]) for (let k = 0; k < 9; k++) {
+            const qx = side - eye.x, qz = past - 10 * k, along = qx * dx + qz * dz;
+            if (along > 1 && along < far - 1) between *= clear(0.75 - wide * along, 0.75 + wide * along, Math.abs(qx * dz - qz * dx));
+          }
+          seen *= 1 - share + share * between;
+        }
+        return seen;
+      });
+    },
+  };
+}
+
 /** Of one play through a chapter: the word's share a frame, by the beat of the chapter. */
 interface Look { b: number; whole: number; letters: number[] }
 function through(make: () => Seen, c: Chapter, nth: number): Look[] {
@@ -94,11 +140,12 @@ function through(make: () => Seen, c: Chapter, nth: number): Look[] {
   assert.ok(out.length > at.long * 20, c + ': ' + out.length + ' frames of ' + at.long + ' beats');
   return out;
 }
-/** Asks that the word is away between two beats, whole on others, and that no letter comes or goes in fewer than about ten frames. */
-function asks(name: string, l: Look[], away: Array<[number, number]>, whole: Array<[number, number]>): void {
+/** Asks that the word is away between two beats, whole on others, and that no letter comes or goes in one frame (where a pillar goes by close to us, `word`: no fifth of the word). */
+function asks(name: string, l: Look[], away: Array<[number, number]>, whole: Array<[number, number]>, word = false): void {
   for (const [a, b] of away) for (const x of l) if (x.b >= a && x.b <= b) assert.ok(x.whole < 0.02, name + ': at beat ' + x.b.toFixed(1) + ' there is still ' + (x.whole * 100).toFixed(0) + '% of the word');
   for (const [a, b] of whole) for (const x of l) if (x.b >= a && x.b <= b) assert.ok(x.whole > 0.97, name + ': at beat ' + x.b.toFixed(1) + ' there is only ' + (x.whole * 100).toFixed(0) + '% of the word');
-  l.forEach(function (x, i) { if (i && x.b > 1) x.letters.forEach(function (v, n) { assert.ok(Math.abs(v - l[i - 1].letters[n]) < 0.13, name + ': letter ' + n + ' goes from ' + l[i - 1].letters[n].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame at beat ' + x.b.toFixed(2)); }); });
+  if (word) l.forEach(function (x, i) { if (i && x.b > 1) assert.ok(Math.abs(x.whole - l[i - 1].whole) < 0.2, name + ': the word goes from ' + l[i - 1].whole.toFixed(2) + ' to ' + x.whole.toFixed(2) + ' in one frame at beat ' + x.b.toFixed(2)); });
+  else l.forEach(function (x, i) { if (i && x.b > 1) x.letters.forEach(function (v, n) { assert.ok(Math.abs(v - l[i - 1].letters[n]) < 0.13, name + ': letter ' + n + ' goes from ' + l[i - 1].letters[n].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame at beat ' + x.b.toFixed(2)); }); });
 }
 /** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going), onto the first beat of each: the word goes and comes over frames there too. */
 function cues(make: () => Seen, most: number, also: Array<[Chapter, number, number]>): void {
@@ -137,3 +184,37 @@ test('Particles: in the peak the phoenix closes its wings before the word and th
   for (const nth of [0, 1]) asks('peak ' + nth, through(particlesSeen, 'peak', nth), [[58.5, 64], [103.5, 112], [186.5, 192]], [[1, 52], [68, 96], [118, 180], [196, 223]]);
 });
 test('Particles: after a hot cue the word goes and comes over frames', function () { cues(particlesSeen, 0.2, [['groove', 0, 45], ['peak', 0, 55], ['peak', 0, 62], ['peak', 0, 101], ['peak', 0, 108]]); });
+
+test('Chamber: in a groove steam comes before the word and tears open again; in a long breakdown we turn to the windows, and later float up the side aisle', function () {
+  asks('the groove', through(chamberSeen, 'groove', 0), [[45, 53.5], [109, 117.5]], [[4, 36], [60, 100], [124, 127]]);
+  const b = through(chamberSeen, 'breakdown', 0);
+  asks('the breakdown', b, [[47, 60]], [[12, 34], [76, 92]], true);
+  // in the aisle the pillars pass before it: again and again much of it is hidden, and much of it seen
+  const aisle = b.filter(function (x) { return x.b > 108 && x.b < 132; }).map(function (x) { return x.whole; });
+  let turns = 0, low = false;
+  for (const w of aisle) { if (!low && w < 0.45) { low = true; turns++; } if (low && w > 0.8) low = false; }
+  assert.ok(turns >= 3, 'pillars before it: ' + turns + ', ' + Math.min(...aisle).toFixed(2) + ' to ' + Math.max(...aisle).toFixed(2));
+});
+test('Chamber: on the way into the side aisle and out of it, also after a cue, the camera never comes near a pillar', function () {
+  const away = function (f: Frame): void { if (num('uInHall') > 0) assert.ok(toPillar() > 1.6, 'only ' + toPillar().toFixed(2) + ' from a pillar\'s middle at beat ' + f.story.beatsIn.toFixed(1) + ' of the ' + f.story.chapter); };
+  const at = line('breakdown');
+  const whole = new Booth(chamberSeen(), at.from - 4);
+  let most = 0;
+  whole.play(at.long + 40, function (f) { away(f); most = Math.max(most, vec('uHallPos').x); });
+  assert.ok(most > 10.5, 'it was in the aisle: ' + most.toFixed(1));
+  for (const from of [98, 101, 104, 120, 136, 141]) for (const to of ['build', 'peak', 'outro'] as Chapter[]) {
+    const b = new Booth(chamberSeen(), at.from + from - 14);
+    b.play(14, away);
+    b.deck.ms = msOf(line(to).from);
+    b.play(16, away);
+    assert.ok(Math.abs(vec('uHallPos').x) < 2, 'cued out of the aisle to the ' + to + ' it is back in the nave: ' + vec('uHallPos').x.toFixed(1));
+  }
+});
+test('Chamber: in the outro the word goes out with the windows for a while, among the candles, and lights up again', function () {
+  const at = line('outro'), b = new Booth(chamberSeen(), at.from - 6), l: Array<[number, number]> = [];
+  b.play(at.long + 5, function (f) { if (f.story.chapter === 'outro') l.push([f.story.beatsIn, num('uLogoLight')]); });
+  assert.ok(l.every(function (x) { return x[0] < 38 || x[0] > 43 || x[1] < 0.12; }), 'dark');
+  assert.ok(l.every(function (x) { return x[0] > 18 && x[0] < 62 || x[1] > 0.55; }), 'lit');
+  l.forEach(function (x, i) { if (i) assert.ok(Math.abs(x[1] - l[i - 1][1]) < 0.03, 'in one frame from ' + l[i - 1][1].toFixed(2) + ' to ' + x[1].toFixed(2)); });
+});
+test('Chamber: after a hot cue the word goes and comes over frames', function () { cues(chamberSeen, 0.6, [['groove', 0, 50], ['breakdown', 0, 53], ['breakdown', 0, 120]]); });
