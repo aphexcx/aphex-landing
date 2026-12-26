@@ -30,6 +30,7 @@ import { logoGeometry, LOGO_WIDTH } from '../logo';
 import { Frame, GLSL_COMMON, Moves, Scene, U } from '../scene';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { GREAT_SCANS, inside, man, MAN_FS, MAN_VS, NEAR_ROCK_FS, NEAR_VS, ROCK_FS, rockA, rockB, SCANS, Spot, STANDS_VS, SURFACE, VISOR_FS } from './chillwave-planet/near';
+import { ChillwaveHint } from './chillwave-planet/hint';
 import { Packed, Stock } from '../stock';
 import { pageRenderer } from './kit';
 
@@ -1418,6 +1419,8 @@ export class ChillwavePlanet implements Scene {
   private stock = new Stock('chillwave-planet'); // live/chillwave-planet/
   private stones: THREE.Object3D[] = []; private shades: THREE.Object3D[] = []; // (the shades: what is only on the plain)
   private rocks: THREE.Mesh[] = []; private man = new THREE.Group(); private watcher = new THREE.Group();
+  /** Its hint over another scene (hints.ts). */
+  hint!: ChillwaveHint;
   private spray: THREE.Mesh; private sheets: THREE.Mesh; private walls: THREE.Mesh; private moon: THREE.Mesh;
 
   constructor(private getRenderer: () => THREE.WebGLRenderer | null = function () { return pageRenderer; }) {
@@ -1473,7 +1476,12 @@ export class ChillwavePlanet implements Scene {
       return new THREE.ShaderMaterial(Object.assign({ uniforms: Object.assign({}, all, own), vertexShader: GLSL_COMMON + inside(vs), fragmentShader: GLSL_COMMON + inside(fs) }, how));
     };
     const face = function (name: string): Record<string, THREE.IUniform> { return { uSkin: { value: stock.picture(name + '.webp') }, uSkinN: { value: stock.picture(name + '-n.webp') } }; };
-    const scan = function (g: THREE.BufferGeometry, file: string, name: string, more?: (p: Packed) => void): THREE.BufferGeometry { stock.model(file, function (p) { p.into(g, name); if (more) more(p); }); return g; };
+    const packs: Record<string, Array<(p: Packed) => void>> = {}; // (each file is unpacked once, for all that is taken out of it)
+    const scan = function (g: THREE.BufferGeometry, file: string, name: string, more?: (p: Packed) => void): THREE.BufferGeometry {
+      if (!packs[file]) { const all: Array<(p: Packed) => void> = packs[file] = []; stock.model(file, function (p) { for (const take of all) take(p); }); }
+      packs[file].push(function (p) { p.into(g, name); if (more) more(p); });
+      return g;
+    };
     const worn = function (name: string): THREE.BufferGeometry { const g = new THREE.BufferGeometry(); return scan(g, 'suit.bin.gz', name, function (p) { g.setAttribute('limb', new THREE.BufferAttribute(p.numbers(name + '.w') as Uint8Array, 1)); }); };
     const loose = looseSeeds(), great = greatSeeds();
     // the specks take the lightest mesh of a scan, what one sees as a stone the middle one, a boulder the whole
@@ -1497,6 +1505,7 @@ export class ChillwavePlanet implements Scene {
     this.man.add(add(suit, made(MAN_VS, NOISE + LIT_FS + SURFACE + MAN_FS, dress, both), 0), add(visor, made(MAN_VS, mirror, {}, both), 0));
     this.watcher.add(add(suit, made(NOISE + LAND + STANDS_VS, NOISE + LIT_FS + SURFACE + MAN_FS, Object.assign({}, dress, still), both), 0), add(visor, made(NOISE + LAND + STANDS_VS, mirror, still, both), 0));
     this.scene.add(this.man, this.watcher);
+    this.hint = new ChillwaveHint({ suit, visor, dress }, ['05', '02'].map((name, i) => ({ shape: this.rocks[i].geometry, face: face('rock' + name) })), { uSkin: all.uSoil, uSkinN: all.uSoilN });
   }
 
   /** The files it is made of (live/chillwave-planet/). */

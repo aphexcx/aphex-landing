@@ -10,9 +10,8 @@ export const GREAT_SCANS = ['02', '05', '07'];
 /** What the corners of a triangle hand on is taken inside the triangle: with four samples a pixel's middle can lie beside it, and a normal there is no number (Rain Window's black frame). */
 export const inside = function (glsl: string): string { return glsl.replace(/\bvarying\b/g, 'centroid varying'); };
 
-export const SURFACE = /* glsl */ `
-vec3 unit(vec3 v) { return v / max(length(v), 1e-6); }
-/** A picture of bumps in the frame that the surface gives at p with the picture's place t (Mikkelsen's way: no tangents). */
+/** (Goes after a unit(): the scene and its hint have one each.) */
+export const BUMPED = /* glsl */ `/** A picture of bumps in the frame that the surface gives at p with the picture's place t (Mikkelsen's way: no tangents). */
 vec3 bumped(vec3 n, vec3 p, vec2 t, vec2 b) {
   vec3 px = dFdx(p), py = dFdy(p); vec2 tx = dFdx(t), ty = dFdy(t);
   vec3 a = cross(py, n), c = cross(n, px), u = a * tx.x + c * ty.x, w = a * tx.y + c * ty.y;
@@ -21,7 +20,10 @@ vec3 bumped(vec3 n, vec3 p, vec2 t, vec2 b) {
 }
 /** A scan's picture is even grey: more of its light and dark. */
 float stoneOf(float x) { return 0.5 * pow(max(x * 2.0, 0.0), 2.4); }
-/** The light on a thing at its face n, seen along V. L: toward the lamp (the planet over the plain, the sun up here), k: its strength; aside: the light of the stars on the side we see. */
+`;
+export const SURFACE = /* glsl */ `
+vec3 unit(vec3 v) { return v / max(length(v), 1e-6); }
+` + BUMPED + /* glsl */ `/** The light on a thing at its face n, seen along V. L: toward the lamp (the planet over the plain, the sun up here), k: its strength; aside: the light of the stars on the side we see. */
 vec3 lightOn(vec3 n, vec3 V, vec3 L, float k, float aside) {
   vec3 lamp = mix(uColB, uColA, 0.55);
   float wide = sat(dot(n, L) * 0.84 + 0.16);                                   // the lamp is wide: its light reaches a little round the edge
