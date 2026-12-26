@@ -37,7 +37,7 @@ const ROWS: Row[] = [
       let u: Uniforms = {};
       s.scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.uniforms) u = Object.assign(u, m.uniforms); });
       return { update: function (f) { s.update(f); }, see: function () {
-        const m = v4(u, 'uSmother'), size = s.logo.scale.x * 2; // (its height)
+        const m = u.uSmother.value as THREE.Vector3, size = s.logo.scale.x * 2; // (its height)
         // how far it stands over the water, in its own height, the bank of mist before it, and the smoke
         return { over: Math.min(1, Math.max(0, s.logo.position.y / size + 0.5)), mist: u.uBank.value as number, smoke: m.x < 0.03 ? 0 : m.x, lifted: m.x < 0.03 ? 0 : m.x * m.y };
       } };

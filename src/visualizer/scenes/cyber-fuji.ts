@@ -992,7 +992,7 @@ void main() {
 const SMOTHER_VS = 'varying vec3 vL, vE; void main() { vL = position; vE = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const SMOTHER_FS = WORLD + /* glsl */ `
 uniform sampler2D uSdf;
-uniform vec4 uSmother;   // x how far it has spread, y how far it has lifted off, z its rise (integrated, tiles at 1), w 0 a volcano's smoke, 1 a cloud of snow
+uniform vec3 uSmother;   // x how far it has spread, y how far it has lifted off, z its rise (integrated, tiles at 1)
 varying vec3 vL, vE;
 const vec3 LO = vec3(-8.4, -2.8, 0.72), HI = vec3(8.4, 3.0, 3.4);
 float dens(vec3 p) {
@@ -1028,8 +1028,7 @@ void main() {
       vec3 ash = hot((0.02 + 0.8 * fire) * (0.02 + sh) * 0.5) * (0.2 + 0.4 * uHeat.x) + (uDeep * 0.07 + uWarm * 0.035 * uSky.z + uCool * 0.025) * (0.2 + 0.8 * sh);
       ash += white(uPale, 0.4) * uHeat.y * exp(-length(p.xz) * 1.4 - max(p.y, 0.0)) * 0.8;
       ash += hot(0.8) * 0.7 * exp(-word * 16.0 - (p.z - 0.7) * 2.2);
-      vec3 snow = (uCool * 0.16 + uPale * 0.10) * (0.25 + 0.75 * sh) + white(uCool, 0.5) * 0.35 * exp(-word * 12.0 - (p.z - 0.7) * 1.6);
-      sum += tr * o * mix(ash, snow, uSmother.w);
+      sum += tr * o * ash;
       tr *= 1.0 - o;
       if (tr < 0.02) break;
     }
@@ -2204,7 +2203,7 @@ export class CyberFuji extends Base {
   private bodyU = v4(0, 0, 1, 1);
   private auraU = v4(1, 0.7, 0, 1);
   private smother: THREE.Mesh;
-  private smotherU = v4();
+  private smotherU = { value: new THREE.Vector3() };
   private faceU = { value: new THREE.Vector3(0, 0, 1) };
   private pills: Array<{ mesh: THREE.Mesh; u: { value: THREE.Vector4 }; home: [number, number, number, number, number, number] }> = [];
   private beams: Array<{ base: { value: THREE.Vector4 }; beam: { value: THREE.Vector4 } }> = [];
@@ -2669,7 +2668,7 @@ export class CyberFuji extends Base {
     this.floorU.uRingAt.value.set(x, SHORE_Z + 4, Math.floor(a.beatPos) % 4096, l.petals * (1 - clamp01(l.rise * 2)));
     this.bodyU.value.set(clamp01(l.logoHeat + 0.8 * bang.flash), l.frost, l.logoLight * dim, mix(1, 0.3, risen));
     this.auraU.value.set(l.logoLight * dim * (0.75 - 0.42 * risen + 0.5 * bang.flash), 0.55 + 0.25 * l.fire + 0.35 * l.tremble * (1 - risen), clamp01(l.fire * 0.9 + l.logoHeat), ramp(1 - risen, 0, 0.5));
-    this.smotherU.value.set(l.smother, l.lifted, this.ashRise * 2 % 1, l.snowing);
+    this.smotherU.value.set(l.smother, l.lifted, this.ashRise * 2 % 1);
     this.smother.visible = l.smother > 0.03;
 
     // the clouds: they drift, and bob on the bar
