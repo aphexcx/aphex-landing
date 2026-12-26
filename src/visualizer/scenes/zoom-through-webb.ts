@@ -67,12 +67,14 @@ export class Webb {
   /** The same shape drawn first, for its depth alone: then only what one sees of it is lit. */
   private hull: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private made = false; // drawn once since the GPU knows of it
+  /** The telescope alone (its faces and aKind are there once the files are in): the scene's hint draws it too. */
+  readonly shape = new THREE.BufferGeometry();
 
   /** `shared`: the scene's own uniforms that light it (uFine, uRoute, uLad, uFall, uFoc). */
   constructor(stock: Stock, shared: { [name: string]: THREE.IUniform }) {
     this.uniforms.uNebula.value = stock.picture('southern-ring.webp', { colour: true });
     this.uniforms.uWebb.value = this.target.texture;
-    const g = new THREE.BufferGeometry();
+    const g = this.shape;
     stock.model('webb.bin.gz', function (p) {
       p.into(g, 'webb');
       g.setAttribute('aKind', new THREE.BufferAttribute(p.numbers('webb.k') as Uint8Array, 2, true));
@@ -139,6 +141,15 @@ void main() {
   vLit = aKind.x; vKind = int(aKind.y * 255.0 / 40.0 + 0.5);
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
+/** Foil drawn tight: how it is creased at p. */
+export const FOIL = /* glsl */ `
+float hash31(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 crumple(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); // foil: soft creases
+  vec3 o = vec3(0.0);
+  for (int k = 0; k < 8; k++) { vec3 c = vec3(k & 1, (k >> 1) & 1, (k >> 2) & 1), w = mix(1.0 - f, f, c); float h = hash31(i + c); o += w.x * w.y * w.z * vec3(h, fract(h * 17.3), fract(h * 71.9)); }
+  return o - 0.5;
+}
+`;
 const WEBB_FS = /* glsl */ `
 uniform vec3 uColA, uColB, uColC;
 uniform vec2 uRes;
@@ -150,13 +161,7 @@ centroid varying vec3 vN;
 varying float vLit;
 flat varying int vKind;
 ${COLOURS}${NEBULA}
-float hash31(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
-vec3 crumple(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); // foil: soft creases
-  vec3 o = vec3(0.0);
-  for (int k = 0; k < 8; k++) { vec3 c = vec3(k & 1, (k >> 1) & 1, (k >> 2) & 1), w = mix(1.0 - f, f, c); float h = hash31(i + c); o += w.x * w.y * w.z * vec3(h, fract(h * 17.3), fract(h * 71.9)); }
-  return o - 0.5;
-}
-// The ladder as something beside it sees it along r: its logos, each in its own colour, one above the other. blur: in logo units
+${FOIL}// The ladder as something beside it sees it along r: its logos, each in its own colour, one above the other. blur: in logo units
 vec3 ladderIn(vec3 p, vec3 r, float blur) {
   vec2 to = vec2(0.0, 1.5) - p.xy;
   float a = dot(r.xy, r.xy);
