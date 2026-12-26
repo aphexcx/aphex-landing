@@ -446,7 +446,9 @@ function looped(chapter: Chapter, into: number, len: number, hold: number, slip:
   const r = new Rig({ 'A|nobody|167': 'horizon' }), c = new Cdj(1, packets), s = fresh();
   const from = MAP.chapters.filter(function (x) { return x.chapter === chapter; })[0].fromBeat;
   r.send({ t: 'track', deck: 1, analysis: named('A') });
-  c.ms = ms(from - 6); c.playing = c.onAir = true; c.precisePhase = phase; r.cdjs = [c];
+  // (a scene that comes in close before the groove has an intro of its own over it: this one is there from well before)
+  const lead = chapter === 'groove' ? Math.min(from, 22) : 6;
+  c.ms = ms(from - lead); c.playing = c.onAir = true; c.precisePhase = phase; r.cdjs = [c];
   let now: 'before' | 'held' | 'after' = 'before', since = 0, was = 0;
   r.each = function () {
     const story = r.director.cur.clock.story;
@@ -455,7 +457,7 @@ function looped(chapter: Chapter, into: number, len: number, hold: number, slip:
     was = r.a.beatPos;
   };
   const go = function (beats: number): void { r.run(beats * BEAT / 1000); };
-  if (begun > 0) { go(5 + begun); c.ms = ms(from); go(into); } else go(6 + into);
+  if (begun > 0) { go(lead - 1 + begun); c.ms = ms(from); go(into); } else go(lead + into);
   const end = c.ms;
   c.loop = [end - len * BEAT, end]; now = 'held'; since = r.t;
   go(hold);

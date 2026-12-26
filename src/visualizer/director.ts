@@ -142,7 +142,8 @@ export class Director {
   private recent: Scene[] = [];
   /** The shared effect the last drop plays over the show, while it plays. */
   private bang: { style: number; seed: number; beats: number; p: number } | null = null;
-  private broken = new Set<Scene>();
+  /** The scenes that will not play any more, each with why (as the opening page says it, warmup.ts). */
+  readonly broken = new Map<Scene, string>();
   private pal = 0;
   private colors = makeColors();
   private target = makeColors();
@@ -192,6 +193,12 @@ export class Director {
     return this.prev ? of(this.prev.scene) + (to - of(this.prev.scene)) * this.mix : to;
   }
 
+  /** A hand-over of the decks brings its scene in: no lock and no rehearsal holds the screen. */
+  get follows(): boolean { return this.open && !this.locked && !this.look; }
+
+  /** The scene of this name (as the URL writes it, spaces and capitals do not matter), unless it is broken. */
+  named(name: string): Scene | undefined { return this.scenes.filter((s) => nameKey(s.name) === nameKey(name) && !this.broken.has(s))[0]; }
+
   /** What the mixer draws this frame. */
   get view(): MixView {
     const v = this.mixView;
@@ -224,7 +231,7 @@ export class Director {
   private enter(scene: Scene): boolean {
     if (this.broken.has(scene)) return false;
     try { scene.enter(); return true; } catch (e) {
-      this.broken.add(scene);
+      this.broken.set(scene, 'it would not run');
       if (this.locked === scene) this.locked = null; // a key or ?scene= lock lets go at once
       console.error(e);
       return false;
@@ -320,7 +327,7 @@ export class Director {
    */
   handOver(sceneName: string | null, a: AudioFrame, drop = false): boolean {
     if (this.locked || this.look) return false;
-    const named = sceneName === null ? undefined : this.scenes.filter((s) => nameKey(s.name) === nameKey(sceneName) && !this.broken.has(s))[0];
+    const named = sceneName === null ? undefined : this.named(sceneName);
     if (!this.open) { // nobody has seen a show yet (the decks are found while the scenes are made ready): it opens with the track's
       if (named && named !== this.cur.scene && this.enter(named)) { this.settle(this.slot(named, a.time, a.beatPos)); this.shownNow(named); }
       return true;
@@ -459,10 +466,11 @@ export class Director {
     this.shownNow(s);
     this.nextPalette();
     this.settle(slot);
+    this.fill(slot, a, 'in'); // whole at once: this frame may still draw with it (the warm-up's round goes on)
   }
 
-  markBroken(s: Scene, a: AudioFrame): void {
-    this.broken.add(s);
+  markBroken(s: Scene, a: AudioFrame, why = 'it would not run'): void {
+    if (!this.broken.has(s)) this.broken.set(s, why);
     if (this.locked === s) this.locked = null;
     if (this.next && this.next.scene === s) this.next = null; // a key's or a lock's change waiting to bring it in
     if (this.prev && this.prev.scene === s) this.settle(this.cur);

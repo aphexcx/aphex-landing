@@ -62,6 +62,7 @@ export class Booth {
   data(n: number, analysis: TrackAnalysis): void { this.on[n].analysis = analysis; this.tells(n, analysis); }
   /** The deck holds another track from now on; nobody has said so yet but its positions. */
   puts(n: number, analysis: TrackAnalysis | null, more: Partial<Play> = {}): void {
+    if (more.master) this.masters(n);
     this.on[n] = Object.assign({ ref: 'track ' + ++this.refs, analysis, ms: 0, pitch: 1, playing: false, onAir: false, master: false, from: 0 }, more);
   }
   /** The bridge's word on what the deck holds: its name, and its data or none yet. */
@@ -70,7 +71,9 @@ export class Booth {
   later(sec: number, what: () => void): void { this.todo.push({ at: this.t + sec, what }); }
   private refs = 0;
   private todo: { at: number; what: () => void }[] = [];
-  set(n: number, more: Partial<Play>): void { Object.assign(this.on[n], more); this.say(); }
+  /** One deck is the tempo master: `master` on one takes it from the others, as the button on a player does. */
+  set(n: number, more: Partial<Play>): void { if (more.master) this.masters(n); Object.assign(this.on[n], more); this.say(); }
+  private masters(n: number): void { for (const k of Object.keys(this.on)) if (Number(k) !== n) this.on[Number(k)].master = false; }
   /** Puts a deck at a beat of its track. */
   cue(n: number, beat: number): void { this.set(n, { ms: at(beat) }); }
   say(): void {

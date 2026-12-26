@@ -10,11 +10,12 @@
 // through the director, like one that fails in the show, and the others go on.
 //
 // A scene made of files (Scene.load) is fetched as the page opens and joins the round when every one of them is in; the
-// round waits for it, for LOAD_WAIT at most. So no show starts with a scene that is not whole, and one whose files
-// cannot be had goes the way of any other that cannot be made ready.
+// round waits until its load() has ended, which it does within LOAD_WAIT. So no show starts with a scene that is not whole,
+// and one whose files cannot be had goes the way of any other that cannot be made ready.
 //
 // The same round runs again whenever the GPU's state is new: after a restored context, and when the scene
-// targets come back of another kind (other samples or format: other pipelines).
+// targets come back of another kind (other samples or format: other pipelines). What is out by then stays out, and stays
+// said: the director's list of it is the one the opening page reads, whatever lost the scene, and in whichever round.
 //
 // Every scene: the round takes the director's own list, so a scene the show can play is one it makes ready,
 // without a line of its own. Every part of a scene: the one draw shows what the scene's first frame hides (a
@@ -37,20 +38,20 @@ export interface WarmGpu {
   draw(s: Scene): boolean;
   /** Draws the page's own passes once (the mix, the bloom, the final pass). */
   shared(): void;
-  /** Drops a scene that cannot be made ready (the director marks it broken). */
-  drop(s: Scene): void;
+  /** Drops a scene that cannot be made ready (the director marks it broken, with why). */
+  drop(s: Scene, why: string): void;
 }
 
 /** How long a round waits for programs compiling side by side before it draws the rest anyway (seconds). */
 export const COMPILE_WAIT = 10;
-/** How long a round waits for a scene's files (seconds). */
+/** How long a scene's load() may take (seconds): it ends by itself by then, the round has no clock of its own for it. */
 export const LOAD_WAIT = 60;
 
 /** How far a round has come. */
 export interface Readiness {
   /** Every scene is ready or dropped, and the page's own passes are drawn: the picture may be shown. */
   done: boolean;
-  /** Scenes made ready, and scenes dropped, in this round. */
+  /** Scenes made ready in this round, and scenes left out, in whichever. */
   ready: number;
   dropped: number;
   total: number;
@@ -60,31 +61,26 @@ export interface Readiness {
 }
 
 export class Warmup implements Readiness {
-  ready = 0;
-  dropped = 0;
-  left: string[] = [];
+  private made = new Set<Scene>();                         // ready, in this round
   private cold: Array<{ s: Scene; since: number }> = [];   // compiling since
   private started = -1;   // when this round's compiles began; -1: not yet
   private waiting: Scene[] = [];                           // for their files
   private files = new Map<Scene, 'coming' | 'in' | 'lost'>();
-  private asked = -1;     // when the first round began: the files were asked for then
   private passes = true;  // the page's own passes are still to be drawn
 
-  /** `show` is the director: its list is the one this round makes ready (read at each round's start). */
-  constructor(private show: { scenes: Scene[] }) {
+  /** `show` is the director: its list is the one this round makes ready (read at each round's start), but for what is broken. */
+  constructor(private show: { scenes: Scene[]; broken: ReadonlyMap<Scene, string> }) {
     show.scenes.forEach((s) => {
       if (!s.load) return;
       this.files.set(s, 'coming');
-      s.load().then(() => { if (this.files.get(s) === 'coming') this.files.set(s, 'in'); }, (e) => { this.lose(s, e); });
+      s.load().then(() => { this.files.set(s, 'in'); }, (e) => { this.files.set(s, 'lost'); console.error('the files of a scene could not be had', s.name, e); });
     });
     this.reset();
   }
-  private lose(s: Scene, why: unknown): void {
-    if (this.files.get(s) !== 'coming') return;
-    this.files.set(s, 'lost');
-    console.error('the files of a scene could not be had', s.name, why);
-  }
 
+  get ready(): number { return this.show.scenes.filter((s) => this.made.has(s) && !this.show.broken.has(s)).length; }
+  get dropped(): number { return this.show.broken.size; }
+  get left(): string[] { return Array.from(this.show.broken, function (b) { return b[0].name + ' (' + b[1] + ')'; }); }
   get total(): number { return this.show.scenes.length; }
   get done(): boolean { return this.started >= 0 && !this.cold.length && !this.waiting.length && !this.passes; }
   get fetching(): string[] { return this.waiting.filter((s) => this.files.get(s) === 'coming').map(function (s) { return s.name; }); }
@@ -92,11 +88,10 @@ export class Warmup implements Readiness {
   /** Everything cold again: a new round. */
   reset(): void {
     this.cold = [];
-    this.waiting = this.show.scenes.slice();
+    this.waiting = this.show.scenes.filter((s) => !this.show.broken.has(s));
     this.started = -1;
     this.passes = true;
-    this.ready = this.dropped = 0;
-    this.left = [];
+    this.made.clear();
   }
 
   /**
@@ -108,9 +103,7 @@ export class Warmup implements Readiness {
     if (this.done) return;
     const first = this.started < 0;
     if (first) this.started = now;
-    if (this.asked < 0) this.asked = now;
     this.waiting = this.waiting.filter((s) => {
-      if (now - this.asked >= LOAD_WAIT) this.lose(s, 'not all in after ' + LOAD_WAIT + ' s');
       const files = this.files.get(s);
       if (files === 'coming') return true;
       if (files === 'lost') this.out(s, gpu, 'its files could not be had');
@@ -122,7 +115,7 @@ export class Warmup implements Readiness {
       const s = this.cold[i].s, late = now - this.cold[i].since >= COMPILE_WAIT;
       if (!late && !this.attempt(s, null, function () { return gpu.compiled(s); })) continue;
       this.cold.splice(i, 1);
-      if (this.attempt(s, gpu, function () { return gpu.draw(s); })) this.ready++;
+      if (this.attempt(s, gpu, function () { return gpu.draw(s); })) this.made.add(s);
       return;
     }
     if (!this.cold.length && !this.waiting.length) {
@@ -144,9 +137,7 @@ export class Warmup implements Readiness {
 
   private out(s: Scene, gpu: WarmGpu, why: string): void {
     console.error('scene dropped before it was shown', s.name, why);
-    this.dropped++;
-    this.left.push(s.name + ' (' + why + ')');
-    gpu.drop(s);
+    gpu.drop(s, why);
   }
 }
 
@@ -255,16 +246,21 @@ export function warmFrame(like: Frame): Frame {
   return Object.assign({ audio, t: WARM_T, beats, travel: like.travel, dt: 0, colors: like.colors, variant: like.variant, story: STORY_AT_REST }, AT_REST); // it simply plays
 }
 
-/** A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). */
-export function showStarts(mode: Mode, asked: boolean, ready: boolean): boolean {
-  return mode === 'setup' && asked && ready;
+/**
+ * A click or key asked for the show: it starts once the scenes are ready (a page in the show stays). When one of them
+ * was `lost`, only a click made `now` starts it: one that waited for the scenes has not seen which one will not play.
+ */
+export function showStarts(mode: Mode, asked: boolean, ready: boolean, lost = false, now = false): boolean {
+  return mode === 'setup' && asked && ready && (now || !lost);
 }
 
-/** What the intro says while the page sets up. */
-export function readyText(r: Readiness, asked: boolean): string {
+/** What the intro says while the page sets up. `silent`: the scenes that play, but whose hint (Scene.hint) would not run. */
+export function readyText(r: Readiness, asked: boolean, silent: string[] = []): string {
   if (!r.done) {
-    return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (r.fetching.length ? ' · fetching ' + r.fetching.join(', ') : '') + (asked ? ' · the show starts when they are' : '');
+    return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (r.fetching.length ? ' · fetching ' + r.fetching.join(', ') : '') +
+      (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + (asked ? ' · the show then waits for another click or key' : '') : asked ? ' · the show starts when they are' : '');
   }
   return r.ready + (r.ready === 1 ? ' scene' : ' scenes') + ' ready' +
-    (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + ' · reload the page to try again' : '');
+    (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + ' · reload the page to try again' : '') +
+    (silent.length ? ' · WITHOUT THEIR HINTS: ' + silent.join(', ') : '');
 }

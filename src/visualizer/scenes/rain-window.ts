@@ -39,6 +39,7 @@ import { CameraWay, metresAt, poseFor } from './rain-window/camera';
 import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
 import { Air } from './rain-window/air';
 import { Glass } from './rain-window/glass';
+import { RainHint } from './rain-window/hint';
 import { Lake } from './rain-window/lake';
 import { Land } from './rain-window/land';
 import { Leaves } from './rain-window/leaves';
@@ -524,6 +525,8 @@ export class RainWindow extends Base {
   private lens = new Lens(this.kit, this.glass.uniforms, this.view.texture, this.glass.uCentre);
   private parts: Part[] = [this.sky, this.lake, this.land, this.tree, this.air, this.rain, this.leaves, this.glass, this.inside, this.photo, this.lens];
   private room = new THREE.Group();   // all that stands on our side of the glass
+  /** What it teases itself with over another scene. */
+  hint = new RainHint(this.kit);
 
   private bolt: THREE.Mesh;
 
