@@ -11,6 +11,7 @@ import { buildMap } from '../src/visualizer/story/map';
 import { Frame } from '../src/visualizer/scene';
 import { Chapter } from '../src/visualizer/story';
 import { NixieDriver } from '../src/visualizer/scenes/nixie';
+import { Particles } from '../src/visualizer/scenes/particles';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
 
 /** What a test sees of a scene: it takes a frame, and says how much of each letter is to be seen (0..1). */
@@ -65,6 +66,26 @@ function nixieSeen(): Seen {
   };
 }
 
+/** Particles: the letters made of sparks (gone to ash, or into the wheel, each at its turn; behind the closed wings, from above). One scene for all: making its sparks takes a while. */
+let sparks: Particles | null = null;
+function particlesSeen(): Seen {
+  const p = sparks || (sparks = new Particles());
+  p.enter();
+  const S = (p as unknown as { u: { uS: { value: THREE.Vector4[] } } }).u.uS.value;
+  const step = function (a: number, b: number, x: number): number { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  return {
+    name: 'Particles',
+    update: function (f) { p.update(f); },
+    letters: function () {
+      return AT.map(function (x) { // sparks up the letter's middle, of the middling kind, as ashOf(), wheelShare() and hiddenAt() have it
+        const o = 0.7 * (0.15 + 0.7 * (0.5 - x / 2)), gone = Math.max(step(o, o + 0.3, S[5].x), step(o, o + 0.3, S[9].y)), front = 6.5 - 13 * step(0.4, 1, S[9].x);
+        const open = [-2, -1, 0, 1, 2].reduce(function (n, y) { return n + 1 - step(front - 1.4, front + 1.4, y); }, 0) / 5; // from its foot to its top
+        return (1 - gone) * (S[9].x > 0 ? open : 1);
+      });
+    },
+  };
+}
+
 /** Of one play through a chapter: the word's share a frame, by the beat of the chapter. */
 interface Look { b: number; whole: number; letters: number[] }
 function through(make: () => Seen, c: Chapter, nth: number): Look[] {
@@ -108,3 +129,11 @@ test('Nixie: in the second peak its letters give their places to numbers, one af
   asks('the second peak', through(nixieSeen, 'peak', 1), [[21.5, 26.5]], [[9, 15.5], [33, 190]]);
 });
 test('Nixie: after a hot cue the word goes and comes over frames', function () { cues(nixieSeen, 0.2, [['peak', 0, 47], ['peak', 0, 54], ['peak', 0, 108], ['peak', 1, 24], ['peak', 1, 29]]); });
+
+test('Particles: in a groove the letters go into a small wheel of sparks for a phrase, and are back before the next', function () {
+  asks('the groove', through(particlesSeen, 'groove', 0), [[42.5, 48], [106.5, 112]], [[8, 34], [54, 98], [118, 127]]);
+});
+test('Particles: in the peak the phoenix closes its wings before the word and throws them open on a phrase line; later the word goes up into a wheel of fire and is wound out of it', function () {
+  for (const nth of [0, 1]) asks('peak ' + nth, through(particlesSeen, 'peak', nth), [[58.5, 64], [103.5, 112], [186.5, 192]], [[1, 52], [68, 96], [118, 180], [196, 223]]);
+});
+test('Particles: after a hot cue the word goes and comes over frames', function () { cues(particlesSeen, 0.2, [['groove', 0, 45], ['peak', 0, 55], ['peak', 0, 62], ['peak', 0, 101], ['peak', 0, 108]]); });
