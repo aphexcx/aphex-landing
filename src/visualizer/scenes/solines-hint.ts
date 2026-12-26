@@ -51,7 +51,7 @@ void main() {
   vec3 fire = mix(mid * 1.15, hot, smoothstep(0.22, 0.80, g) * exp(-s * 5.0)) * (0.50 * g + 1.5 * g * g) * 1.9;
   float a = atan(vP.x, vP.y + (vP.y == 0.0 ? 1e-6 : 0.0)), beams = 0.35 + 1.1 * vnoise(vec2(a * 9.0, uHintT * 0.10 + s * 0.6)) * vnoise(vec2(a * 23.0 + 5.0, 3.0));
   fire += mix(B, hot, 0.30) * (exp(-s * 3.8) * 0.09 * beams + exp(-s * 15.0) * 0.16);
-  float glare = 1.0 + 0.9 * min(lum(behind(vec2(0.5), 7.0)), 1.6);                    // over a bright picture it burns brighter
+  float glare = 0.50 + 1.1 * min(lum(behind(vec2(0.5), 7.0)), 1.6);                   // over a dark picture it glows, over a bright one it burns
   face *= glare; fire *= glare;
   float disc = smoothstep(1.0 + px, 1.0 - px, r), up = smoothstep(0.0, 0.10, uHint);
   vec3 col = mix(fire * window, face * (1.0 + 0.06 * uHintBeat), disc);
@@ -86,7 +86,7 @@ void main() {
     float d = abs(vP.y - w.x) / sqrt(1.0 + w.y * w.y), core = (i < 5 ? 0.00125 : 0.0008) + 0.0008 * h, c = smoothstep(core + px, core - 0.5 * px, d);
     vec3 tint = mix(mix(hue(uHintB), hue(uHintA), 0.25 + 0.5 * h), vec3(0.36), 0.30), white = mix(tint, vec3(0.36), 0.55);
     float on = l.x * (i < 5 ? 1.0 : 0.55) * ends;
-    col += (white * c * (1.5 + 4.0 * pulse) + tint * (exp(-d * 260.0) * 0.34 + exp(-d * 80.0) * 0.035) * (1.0 + 3.0 * pulse)) * on;
+    col += (white * c * (0.95 + 3.0 * pulse) + tint * (exp(-d * 260.0) * 0.22 + exp(-d * 80.0) * 0.020) * (1.0 + 3.0 * pulse)) * on;
     al = max(al, (0.65 * c + 0.35 * exp(-d * 200.0)) * on);
   }
   float window = smoothstep(-0.27, -0.31, vP.y);
