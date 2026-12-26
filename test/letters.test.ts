@@ -547,13 +547,23 @@ test('Letters: the drop carries the word down the hall and out', () => {
 });
 
 /** What goes through the word in the drops and the peaks, and on which beat of the music's count: gates, rows of the hall, the A of light. */
+/** Where the rows of pillars stand, read from what is drawn. */
+function hallRows(s: Letters): number[] {
+  const at: number[] = [];
+  s.scene.traverse((o) => {
+    const m = o as THREE.Mesh, u = m.material && (m.material as THREE.ShaderMaterial).uniforms;
+    if (u && u.uChaseAt) { const a = m.geometry.getAttribute('aPos'); for (let i = 0; i < a.count; i++) if (a.getY(i) === 0 && !at.includes(a.getZ(i))) at.push(a.getZ(i)); }
+  });
+  assert.equal(at.length, 9, 'the hall has nine rows');
+  return at;
+}
 interface Pass { what: 'gate' | 'between' | 'row' | 'the A'; chapter: Chapter; inn: number; at: number }
 function passes(tr: Track, off: number, bpm: number, fps = FPS): Pass[] {
   const s = new Letters(), out: Pass[] = [], dt = 1 / fps, step = dt * bpm / 60;
   s.resize(1920, 1080);
   s.enter();
   const o = s as unknown as { lightU: Record<string, THREE.IUniform>; gateU: Array<Record<string, THREE.IUniform>> };
-  const was = new Map<string, number>();
+  const was = new Map<string, number>(), rows = hallRows(s);
   let last: Story | null = null;
   const total = tr.reduce((n, c) => n + c[1], 0);
   for (let n = 0; n * step < total; n++) {
@@ -569,7 +579,7 @@ function passes(tr: Track, off: number, bpm: number, fps = FPS): Pass[] {
     inside(s).gates.forEach((g, i) => through('gate' + i, i % 2 ? 'between' : 'gate', g.position.z, (o.gateU[i].uAmt.value as number) > 0.03));
     through('A', 'the A', o.lightU.uDoorZ.value as number, (o.lightU.uDoor.value as number) > 0.03);
     const run = o.lightU.uHallD.value as number;
-    for (let k = 1; k < 7; k++) through('row' + k, 'row', run - 16 * k, inside(s).up > 0.99);
+    rows.forEach((z, k) => through('row' + k, 'row', z + run, inside(s).up > 0.99));
   }
   return out;
 }
@@ -589,6 +599,39 @@ test('Letters: in the drops and the peaks whatever goes through the word goes th
     // the drop: faster and faster
     const drop = all.filter((p) => p.chapter === 'drop');
     for (const what of ['gate', 'between', 'row', 'the A']) assert.ok(drop.some((p) => p.what === what), name + 'in the drops there is: ' + what);
+    assert.deepEqual(drop.filter((p) => p.what === 'row').map((p) => Math.round(p.inn + off % 1)), [8, 10, 12, 13, 14], name + 'every row that stood before the word went through it in the first drop, the last one with the A');
+  }
+});
+
+test('Letters: a peak entered by a jump of the music, and not out of its drop, has its gates on the bar line from its first beat', () => {
+  // the chapters begin at 0, 16, 48, 64, 80, 144, 168, 184, 200 and 248
+  const tr: Track = [['intro', 16], ['groove', 32], ['build', 16], ['drop', 16], ['peak', 64], ['breakdown', 24], ['build', 16], ['drop', 16], ['peak', 48], ['outro', 40]];
+  // from where to where, in beats of the track: a hot cue lands on a whole beat or a hair beside it
+  const ways: Array<[string, number, number]> = [
+    ['the breakdown, back to the peak\'s first beat', 160, 80], ['the breakdown, a hair late', 160.3, 80.05], ['the second build', 176, 80], ['the outro', 260, 200], ['the intro, before any drop', 10, 80],
+    ['the groove', 40, 80], ['the first build', 58, 200], ['the middle of the drop', 70, 80], ['the end of the other drop', 198, 80], ['the breakdown, into the middle of a bar', 160, 97], ['the breakdown, into the middle of the other peak', 160, 230],
+  ];
+  for (const bpm of [138, 150]) for (const [name, from, to] of ways) {
+    const s = new Letters(), lit = (s as unknown as { gateU: Array<Record<string, THREE.IUniform>> }).gateU, step = DT * bpm / 60;
+    s.resize(1920, 1080);
+    s.enter();
+    let last: Story | null = null, was: number[] = [], pos = Math.max(0, from - 30), since = -1, first = 0;
+    for (let n = 0; since < 24; n++) {
+      if (since < 0 && pos >= from) { pos = to; since = 0; was = []; }
+      const st = storyAt(tr, pos, last);
+      s.update(frameOf(st, pos, n ? DT : 0, bpm, pos - n * step));
+      last = st;
+      const now = inside(s).gates.map((g) => g.position.z);
+      if (since >= 0 && was.length && st.chapter === 'peak') now.forEach((z, i) => {
+        if (i % 2 || !(was[i] < 0 && z >= 0) || z - was[i] > 8 || (lit[i].uAmt.value as number) < 0.05) return;
+        const at = pos - step * z / (z - was[i]), off = at - 4 * Math.round(at / 4);
+        assert.ok(Math.abs(off) < 0.1, bpm + ' BPM, from ' + name + ': a gate goes through ' + off.toFixed(2) + ' beats beside the bar line, ' + since.toFixed(1) + ' beats after the jump');
+        first = first || since;
+      });
+      was = now; pos += step;
+      if (since >= 0) since += step;
+    }
+    assert.ok(first > 0 && first < 12, bpm + ' BPM, from ' + name + ': the first gate is seen going through ' + first.toFixed(1) + ' beats after the jump');
   }
 });
 

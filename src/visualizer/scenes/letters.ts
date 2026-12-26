@@ -2111,6 +2111,7 @@ export class Letters extends Base {
   private pace = 0;
   private gateD = 0;                 // the gates' own way: the world's, held to the music's bars in the drop and the peak
   private gateLit = 0;               // how brightly they stood there on the last frame
+  private lastPos = 0;               // where the music's count was on it
   private hallD = 0;                 // how far the hall has run past
   private up = 1;                    // how far it stands
   private farA = 0;                  // how far the A outside is lit, and where it stands
@@ -2204,11 +2205,11 @@ export class Letters extends Base {
     this.slabU = Object.assign({ uWave: { value: wv }, uShiftZ: { value: 0 }, uRow: { value: 0 }, uNear: { value: 0.22 }, uShockCol: { value: new THREE.Color() }, uBody: this.barU.uBody }, this.lightU);
     this.add(slabGeo, { uniforms: this.slabU, vertexShader: SLAB_VS, fragmentShader: SLAB_FS }, 0);
 
-    // ---- The hall: pillars, and a frame across each pair of them ----
+    // ---- The hall: pillars, and a frame across each pair of them, in line with the A at its end (as LIGHT mirrors them) ----
     const hp = new Float32Array(HALL_ROWS * 3 * 4), hs = new Float32Array(HALL_ROWS * 3 * 3);
     for (let i = 0; i < HALL_ROWS * 3; i++) {
       const row = Math.floor(i / 3), k = i % 3;
-      hp.set([k === 0 ? -HALL_X : k === 1 ? HALL_X : 0, k === 2 ? HALL_H - 5 : 0, 24 - HALL_GAP * row, row], i * 4);
+      hp.set([k === 0 ? -HALL_X : k === 1 ? HALL_X : 0, k === 2 ? HALL_H - 5 : 0, 16 - HALL_GAP * row, row], i * 4);
       hs.set(k === 2 ? [HALL_X * 2 - 4, 3, 2.4] : [4, HALL_H, 4], i * 3);
     }
     this.hallU = Object.assign({
@@ -2348,7 +2349,7 @@ export class Letters extends Base {
     this.thud[0] = this.thud[1] = this.thud[2] = false;
     this.lastChapter = null;
     this.lastShotKey = -1;
-    this.lastIn = 0;
+    this.lastIn = this.lastPos = 0;
     this.runShot = 99;
   }
 
@@ -2430,6 +2431,7 @@ export class Letters extends Base {
 
     this.lastChapter = s.chapter;
     this.lastIn = s.beatsIn;
+    this.lastPos = m.pos;
     this.wasEntering = mv.entering;
   }
 
@@ -2452,11 +2454,15 @@ export class Letters extends Base {
       go = this.pace * db;
     }
     this.dist = mod(this.dist + go, DIST_WRAP);
-    this.gateD += go;
+    // (the world takes a few beats to come up to speed where the music has jumped into a peak: the gates have it at once)
+    const step = s.chapter === 'peak' ? PEAK_SPEED * db : go;
+    this.gateD += step;
     if (way === way) {
-      // every second gate on the bar line: put there with the hit and while nobody sees them, else they slide there
-      const put = fresh || this.gateLit < 0.01 || (turned && s.chapter === 'drop');
-      this.gateD += toLine(this.gateD, way, 2 * GATE_GAP, put ? Infinity : go);
+      // every second gate on the bar line: put there with the hit, where the music itself has jumped into the peak, and
+      // while nobody sees them; else (a drop that was cut short) they slide there
+      const jumped = this.lastChapter !== 'drop' || Math.abs(m.pos - this.lastPos - db) > 0.4;
+      const put = fresh || this.gateLit < 0.01 || (turned && (s.chapter === 'drop' || jumped));
+      this.gateD += toLine(this.gateD, way, 2 * GATE_GAP, put ? Infinity : step);
     }
     this.gateD = mod(this.gateD, GATE_LOOP);
     if (inside) {
