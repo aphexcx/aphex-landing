@@ -2047,8 +2047,9 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
   } else {
     // slowly away from it, from its side, so that the A of light stands beside the word and not behind a letter of it
     const e = 1 - Math.exp(-s.beatsIn / 150), z = mix(12, 23, e);
-    // (and once it looks away from the word, out over the water, and comes back to it)
-    const off = smooth(28, 38, s.beatsIn) * (1 - smooth(46, 58, s.beatsIn));
+    // (and once it looks away from the word, out over the water, and comes back to it: where the outro is long enough for that)
+    const long = s.beatsLeft === null ? 1 : smooth(56, 64, s.beatsIn + s.beatsLeft);
+    const off = long * smooth(28, 38, s.beatsIn) * (1 - smooth(46, 58, s.beatsIn));
     setShot(out, 0.54 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, mix(0.7, 0.54 * z + 6, off), mix(0.6, 1.6, e) + 0.8 * off, mix(0, -2, off), 42 - 10 * off, 0.02 * off);
   }
   if (wide > 1) { out.x *= wide; out.z = out.lz + (out.z - out.lz) * wide; }

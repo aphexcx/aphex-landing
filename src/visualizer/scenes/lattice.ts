@@ -4,10 +4,10 @@
 // The story (story.ts): a few dark logos hang in space over Italy at night, and more click into place on every beat until
 // they are walls around us (intro); we fly down the tunnel, light running along its rails to the logo on every beat
 // (groove); we slip out between the logos and the whole crystal hangs in the dawn, turning, its thousand lamps blinking,
-// closed at first, a glow in it, until it opens on its heart (breakdown); the orbit gets lower and faster, all the lights run to the mouth, and we dive in (build); every logo
-// lights up at once around one as wide as the screen, and the layers begin to turn like gears (drop); the walls let go:
-// the logos fly round us like a flock of birds that turns on the bar (peak); the flock settles into calm, wide rows,
-// the big logo glowing between them (outro).
+// closed at first, a glow in it, until it opens on its heart (breakdown); the orbit gets lower and faster, all the
+// lights run to the mouth, and we dive in (build); every logo lights up at once around one as wide as the screen, and
+// the layers begin to turn like gears (drop); the walls let go: the logos fly round us like a flock of birds that turns
+// on the bar (peak); the flock settles into calm, wide rows, the big logo glowing between them (outro).
 //
 // The small logos cover the big one from time to time, and give it back: doors of them close across the tunnel and are
 // open on a phrase's first beat, the crystal is shut for its first third, the flock winds round it in every third phrase
