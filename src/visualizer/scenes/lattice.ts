@@ -812,7 +812,10 @@ interface Tale {
   p: number;              // how far through the chapter: held while a loop repeats its last beats
   b: number;              // beats in it, running on through a loop and a cue
   at: number;             // beats in it by the track's own count: what comes round in a chapter (a door, a swell, the flock's phrases) comes by this one
-  cued: boolean;          // the DJ has just gone to another place in it (no loop: farther than one)
+  cued: boolean;          // the DJ has gone to another place in it: farther than a loop, or no farther and the deck has since played on past where it was
+  back: number;           // so many beats back it went, and it may be a loop (0: it did not)
+  since: number;          // beats since then
+  shut: number;           // how far the crystal is closed over its heart: over beats, also where p leaps
   len: number;            // its whole length in beats; NaN: not known
   toDrop: number;         // beats to the next drop; Infinity: not known
   drops: number;
@@ -878,7 +881,7 @@ export class Lattice implements Scene {
   private since = 1e9;                          // beats since the chapter began
   private turnFrom = -2.5 * Math.PI;            // a build's way round the crystal: from here, to the line of the mouth
   private turnTo = 0;
-  private tale: Tale = { chapter: 'groove', p: 0, b: 0, at: 0, cued: false, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
+  private tale: Tale = { chapter: 'groove', p: 0, b: 0, at: 0, cued: false, back: 0, since: 0, shut: 1, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
   private look = new Float64Array(NLOOK);
   private seedLook = 0;
   private fresh = true;                         // nothing has been drawn since enter()
@@ -1080,7 +1083,7 @@ export class Lattice implements Scene {
       case 'breakdown':
         // first the whole of it, small in open space, closed all round: of the big logo only the light between the others.
         // Then we come nearer, its lamps come on, the sun comes up, and it opens on its heart
-        w[K.SHUT] = 1 - Math.max(ss(0.24, 0.38, p), ss(44, 62, b));   // (in the longest breakdown too it is open by beat 62)
+        w[K.SHUT] = s.shut;
         w[K.OUT] = 1; w[K.SPACE] = 1; w[K.MOUTH] = 7; w[K.FOG] = 0.0008; w[K.CLEAR] = 12; w[K.NEAR] = 0.85;
         w[K.PHI] = 0.75 + b * 0.024; w[K.EL] = 0.40 - 0.18 * p + 0.05 * Math.sin(b * 0.045); w[K.R] = 152 - 50 * ss(0.15, 1, p) - 8 * again;
         w[K.HW] = 13 - 7.5 * w[K.SHUT]; w[K.CHX] = 13; w[K.CHY] = 8; w[K.CHL] = 34; w[K.LAMPS] = 0.10 + 0.75 * p; w[K.SUNH] = -0.32 + 0.26 * p;
@@ -1129,7 +1132,11 @@ export class Lattice implements Scene {
     const chapter = FORM[s.chapter] === undefined ? 'groove' : s.chapter;
     const len = s.beatsLeft === null || s.beatsLeft === undefined ? NaN : b + finite(s.beatsLeft, NaN);
     const begins = !this.fresh && (chapter !== T.chapter || p < T.p - 0.3);
-    T.cued = !this.fresh && chapter === T.chapter && (b < T.at - LOOP_BEATS || b > T.at + db + 2);
+    const step = this.fresh || chapter !== T.chapter ? 0 : b - T.at - db;
+    T.since += db;
+    if (step < -0.5 && step >= -LOOP_BEATS) { T.back = -step; T.since = 0; }
+    T.cued = step < -LOOP_BEATS || step > 2 || (T.back > 0 && T.since > T.back + 1);
+    if (T.cued || this.fresh || chapter !== T.chapter) T.back = 0;
     T.at = b;
     if (this.fresh || begins) { T.b = b; T.p = p; }
     else {
@@ -1138,6 +1145,8 @@ export class Lattice implements Scene {
       // held; only the intro builds on meanwhile, each logo to its beat
       T.p = Math.max(p, loops && chapter === 'intro' && len > 1 ? Math.min(1, T.p + db / len) : T.p);
     }
+    const shut = 1 - Math.max(ss(0.24, 0.38, T.p), ss(44, 62, T.b));      // (in the longest breakdown too it is open by beat 62)
+    T.shut = this.fresh || begins ? shut : Math.max(T.shut - db / 4, Math.min(T.shut + db / 4, shut));
     T.chapter = chapter;
     T.len = len;
     T.toDrop = s.toDrop === null || s.toDrop === undefined ? Infinity : Math.max(0, finite(s.toDrop, Infinity));

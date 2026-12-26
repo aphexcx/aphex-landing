@@ -156,3 +156,68 @@ for (const [name, chapter, cue, from, to] of CUED) {
     assert.deepEqual(wrong.slice(0, 6), []);
   });
 }
+
+/** Every frame of the scene as the page shows it: what steps farther than it may, and the stretches (beats in the chapter) in which the logo is away. */
+function watched(name: string): { rig: Rig; go: (from: () => boolean) => void; wrong: string[]; gone: Array<{ chapter: string; from: number; to: number }> } {
+  const [, make, look, most, away] = SCENES.find((s) => s[0] === name)!, rig = new Rig(), s = make(), dice = Math.random;
+  Math.random = () => 0.3;
+  try { s.enter(); s.resize(1920, 1080); } finally { Math.random = dice; }
+  const out = { rig, go: (f: () => boolean): void => { on = f; }, wrong: [] as string[], gone: [] as Array<{ chapter: string; from: number; to: number }> };
+  let on = (): boolean => true, was: Look | null = null, begun = true, last = '', cut = 0;
+  rig.each = function () {
+    const a = rig.a, st = rig.director.cur.clock.story;
+    s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos * 0.9, dt: a.dt, colors: colors(), variant: Math.floor((a.beatIndex + a.beatPhase) / 16), story: begun ? Object.assign({}, st, { entered: true, from: null }) : st }, AT_REST) as Frame);
+    begun = false;
+    const now = look(s);
+    if (st.chapter !== last) { if (st.chapter === 'drop') cut = rig.t + 0.6; last = st.chapter; }
+    if (on()) {
+      if (was && rig.t > cut) for (const k of Object.keys(now)) if (Math.abs(now[k] - was[k]) > (k === 'grown' ? RUSH : most[k])) out.wrong.push(st.chapter + ' beat ' + st.beatsIn.toFixed(1) + ': ' + k + ' goes from ' + was[k].toFixed(3) + ' to ' + now[k].toFixed(3));
+      const g = out.gone[out.gone.length - 1];
+      if (away(now)) { if (g && g.chapter === st.chapter && Math.abs(st.beatsIn - g.to) < 3) g.to = st.beatsIn; else out.gone.push({ chapter: st.chapter, from: st.beatsIn, to: st.beatsIn }); }
+    }
+    was = now;
+  };
+  return out;
+}
+
+/**
+ * [the scene, the chapter, a cue eight beats back from this beat of it, the logo next begins to be away from beat, to beat]
+ * (Lattice's door that is on its way as the cue comes goes its way to the end; its crystal that has opened stays open: 0, 0.)
+ */
+const SHORT: Array<[string, string, number, number, number]> = [
+  ['Shaderlamp', 'peak', 46, 42, 46], ['Letters', 'groove', 90, 80, 88], ['Letters', 'peak', 30, 25, 30], ['Lattice', 'groove', 28, 18, 30], ['Lattice', 'peak', 26, 33, 47], ['Lattice', 'breakdown', 14, 0, 0],
+];
+for (const [name, chapter, cue, from, to] of SHORT) {
+  test(name + ', a hot cue of eight beats back from beat ' + cue + ' of a ' + chapter + ': nothing of the logo or of what hides it is switched, and it goes when the track\'s own count says', function () {
+    const w = watched(name), deck = new Cdj(1), first = Math.round(LONG_MAP.find((x) => x.chapter === chapter)!.fromBeat);
+    let cued = false;
+    w.go(() => cued);
+    deck.load(LONG, 0.05, ms(first + cue - 24), true); deck.onAir = true;
+    w.rig.cdjs.push(deck);
+    w.rig.run(24 * BEAT / 1000);
+    assert.ok(w.rig.lead && w.rig.director.cur.clock.story.chapter === chapter && Math.abs(w.rig.director.cur.clock.story.beatsIn - cue) < 1.5, 'at the cue: ' + JSON.stringify(w.rig.director.cur.clock.story));
+    cued = true;
+    deck.ms = ms(first + cue - 8);
+    w.rig.run(Math.max(24, to - cue + 16) * BEAT / 1000);
+    assert.deepEqual(w.wrong.slice(0, 6), []);
+    // (neither the frame before the page has heard the cue, nor what was still away as it came)
+    const early = w.gone.filter((g) => g.from > cue - 7 && g.from < from - 0.5 && Math.abs(g.from - cue) > 0.6);
+    if (to) assert.ok(early.length === 0 && w.gone.some((g) => g.from >= from && g.from <= to), 'the logo is next away from a beat between ' + from + ' and ' + to + ': ' + JSON.stringify(w.gone));
+  });
+}
+
+for (const name of ['Shaderlamp', 'Letters', 'Lattice']) {
+  test(name + ' by the microphone, which knows no chapter\'s length: a groove of 150 beats, a breakdown of 90: the logo goes over beats and comes back, nothing is switched', function () {
+    const w = watched(name), ear = w.rig.ear;
+    Object.assign(ear, { micState: 'live', hasSignal: true, locked: true, confidence: 1, level: 0.5 });
+    w.rig.run(166 * BEAT / 1000);
+    assert.equal(w.rig.director.cur.clock.story.source, 'microphone');
+    assert.equal(w.rig.director.cur.clock.story.chapter, 'groove');
+    ear.breakdown = true;
+    w.rig.run(90 * BEAT / 1000);
+    assert.equal(w.rig.director.cur.clock.story.chapter, 'breakdown');
+    assert.deepEqual(w.wrong.slice(0, 6), []);
+    assert.ok(w.gone.some((g) => g.chapter === 'groove'), 'in the groove: ' + JSON.stringify(w.gone));
+    assert.ok(name === 'Letters' || w.gone.some((g) => g.chapter === 'breakdown' && g.to < 80), 'and in the breakdown, and it is back: ' + JSON.stringify(w.gone));
+  });
+}
