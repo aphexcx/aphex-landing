@@ -107,7 +107,8 @@ export class LogoTunnelHint implements Hint {
   private x = 0;           // where she is, in heights of the picture from its middle
   private way = 1;         // to the right, or to the left
   private rest = 0;        // beats until she comes again, once she is out of the picture
-  private hoop = false;    // one is on its way since the last bar line
+  private beat = 0;        // of their swimming: it begins where their track is and runs on at its tempo, whatever is cued
+  private since = PASS;    // beats since the last hoop set off
   private euler = new THREE.Euler(0, 0, 0, 'ZYX');
 
   /** The scene's own whale and her skin: they are there once the scene is loaded. */
@@ -125,10 +126,11 @@ export class LogoTunnelHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.fresh = true; this.way = 1; this.rest = 0; this.hoop = false; this.uHoop.value.set(1, 0); }
+  enter(): void { this.fresh = true; this.way = 1; this.rest = 0; this.since = PASS; this.uHoop.value.set(1, 0); }
 
   update(h: HintFrame): void {
     const o = h.own, beats = h.dt * o.bpm / 60, wide = 0.5 * this.size.x / Math.max(1, this.size.y), out = wide + 0.5 * LONG + 0.03;
+    this.beat = this.fresh ? o.beatPos % 16 : (this.beat + beats) % 16;
     if (this.fresh) { this.x = h.dt <= 0 ? 0 : h.side === 'leaving' ? 0.42 * wide : -out; this.fresh = false; }   // (as it leaves she is past the middle already: a word may stand high)
 
     // she swims along the upper edge, over whatever stands in the middle, and comes back the other way
@@ -141,7 +143,7 @@ export class LogoTunnelHint implements Hint {
     const at = this.both.position.set(this.x - 0.10 * this.way, y - 0.02, -FAR);
     this.uSong.value.set((o.beatInBar + o.beatPhase) / 4, clamp01(o.mid));
     this.swim.forEach((w, i) => {
-      const size = i ? CALF : LONG, stroke = o.beatPos * Math.PI / (i ? 2 : 4) + i * 1.9, lean = Math.sin(h.t * 0.23 + i);
+      const size = i ? CALF : LONG, stroke = this.beat * Math.PI / (i ? 2 : 4) + i * 1.9, lean = Math.sin(h.t * 0.23 + i);
       w.stroke.value = stroke % (4 * Math.PI);
       w.turn.value = 0.10 * lean;
       const m = w.mesh;
@@ -150,11 +152,10 @@ export class LogoTunnelHint implements Hint {
       m.position.set(this.way * (i ? -0.27 : 0.09), i ? -0.072 + 0.010 * Math.sin(h.t * 0.53) : 0.02, i ? 1 : 0);
     });
 
-    // a hoop sets off on a bar line of its own track
-    if (o.onBar) this.hoop = true;
-    const u = (o.beatInBar + o.beatPhase) / PASS;
-    if (u >= 1) this.hoop = false;
-    this.uHoop.value.set(0.60 / (1 - 0.42 * clamp01(u)), this.hoop ? clamp01(u * 6) * clamp01((1 - u) * 5) * clamp01(h.level * 1.4) * 0.6 : 0);
+    // a hoop sets off on a bar line of its own track, and then it passes, whatever is cued
+    this.since = o.onBar && this.since >= PASS ? o.beatPhase : Math.min(PASS, this.since + beats);
+    const u = this.since / PASS;
+    this.uHoop.value.set(0.60 / (1 - 0.42 * u), clamp01(u * 6) * clamp01((1 - u) * 5) * clamp01(h.level * 1.4) * 0.6);
     this.pod.draw(at.x - WIDE, at.y - HIGH, 2 * WIDE, 2 * HIGH, LENS, clamp01(h.level / 0.22));
   }
 }

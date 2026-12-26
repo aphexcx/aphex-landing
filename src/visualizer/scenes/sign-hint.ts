@@ -153,6 +153,8 @@ export class SignHint implements Hint {
   private size: THREE.Vector2;
   private loud = 0;         // how hard they pump: as its track is heard
   private kick = 0;
+  private fresh = true;
+  private beat = 0;         // of what sways: it begins where the track is and runs on at its tempo, whatever is cued
 
   /** `fur`: the pole's locks and those of most of the bar. The things and their pictures are there once the scene is loaded. */
   constructor(bar: Bar, fur: THREE.InstancedBufferGeometry, duck: THREE.BufferGeometry, gnome: THREE.BufferGeometry, pictures: { [name: string]: THREE.IUniform }) {
@@ -185,13 +187,14 @@ export class SignHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.loud = 0; this.kick = 0; }
+  enter(): void { this.loud = 0; this.kick = 0; this.fresh = true; }
 
   update(h: HintFrame): void {
     const o = h.own, near = 1 - Math.exp(-h.dt * 2), wide = 0.5 * this.size.x / Math.max(1, this.size.y);
     this.loud += (clamp01(o.low * 1.4) - this.loud) * near;
     this.kick = o.onKick ? 1 : this.kick * Math.exp(-h.dt * 7);
-    const hard = 0.25 + 0.75 * this.loud, C = h.colors, turn = 2 * Math.PI * o.beatPos;
+    this.beat = this.fresh ? o.beatPos % 16 : (this.beat + h.dt * o.bpm / 60) % 16; this.fresh = false;
+    const hard = 0.25 + 0.75 * this.loud, C = h.colors, turn = 2 * Math.PI * this.beat;
     const bob = pumped(o.beatPhase), late = pumped((o.beatPhase + 0.86) % 1);      // (the fur's tips are a seventh of a beat behind)
 
     // the sign: in from beyond the right edge, held aslant, so that its pole runs out of the picture there

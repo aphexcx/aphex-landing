@@ -237,7 +237,7 @@ export class CyberFujiHint implements Hint {
   private uTo = { value: new THREE.Vector4() };
   private fresh = true;
   private up = 1;           // how far the lake has come up since the scene's own mountain has gone, 0 to 1
-  private from = NaN;       // the beat of its own track the last stone was thrown at
+  private age = LIFE;       // beats since the last stone was thrown
   private calm = 0;         // beats until the next one
   private heat = 0;         // of the crater
   private gust = 0;
@@ -278,7 +278,7 @@ export class CyberFujiHint implements Hint {
   private share: () => void;
 
   enter(): void {
-    this.fresh = true; this.from = NaN; this.calm = 3; this.heat = 0; this.gust = 0; this.uWind.value = 0;
+    this.fresh = true; this.age = LIFE; this.calm = 3; this.heat = 0; this.gust = 0; this.uWind.value = 0;
     this.uAir.value.x = 0; this.uStone.value.set(0, 0, 0.43, 0); this.uFall.value.set(0, 0, 0, 0);
   }
 
@@ -293,20 +293,18 @@ export class CyberFujiHint implements Hint {
     this.uFujiAt.value.x = x; this.uFujiAt.value.y = shore - 0.022 + PLACE_H;
     this.fuji.position.set(x, shore, -FAR);
 
-    // a stone: thrown on the second beat of a bar, so that it goes into the lake as the next one begins
-    this.calm -= beats;
-    if (o.onBeat && o.beatInBar === 1 && this.calm <= 0.5 && h.level > 0.35) { this.from = Math.floor(o.beatPos); this.calm = APART; }
-    const age = o.beatPos - this.from, flies = age >= 0 && age <= LIFE, s = this.uStone.value;
-    if (flies) s.x = age; else this.from = NaN;           // (its track jumped, or it is over: what is left goes out where it is)
-    s.y += ((flies ? 1 : 0) * clamp01(h.level * 2.5) - s.y) * (flies && age < 0.3 ? 1 : 1 - Math.exp(-h.dt * 6)); s.z = 60 / Math.max(60, o.bpm);
+    // a stone: thrown on the second beat of a bar, so that it goes into the lake as the next one begins; then it flies, whatever is cued
+    this.calm -= beats; this.age = Math.min(LIFE, this.age + beats);
+    if (o.onBeat && o.beatInBar === 1 && this.calm <= 0.5 && h.level > 0.35) { this.age = o.beatPhase; this.calm = APART; }
+    const age = this.age, s = this.uStone.value.set(age, age < LIFE ? clamp01(h.level * 2.5) : 0, 60 / Math.max(60, o.bpm), 0), sinks = Math.max(0, age - FLIGHT);
     const u = clamp01(s.x / FLIGHT), y0 = shore + HIGH, y1 = shore + INTO_Y, bulge = 0.088;
     this.uFrom.value.set(x, y0, bulge, 0); this.uTo.value.set(x + INTO_X, y1, 0, 0);
-    const at = this.stone.position.set(x + INTO_X * u, y0 + (y1 - y0) * u + bulge * 4 * u * (1 - u), -FAR);
+    const at = this.stone.position.set(x + INTO_X * u, y0 + (y1 - y0) * u + bulge * 4 * u * (1 - u) - 0.06 * sinks, -FAR);
     this.stone.scale.setScalar(0.014 + 0.024 * u);
     this.stone.rotation.set(0.7 + 2.1 * s.x, 0.4 + 1.3 * s.x, 0.3 * s.x);
     this.uHeat.value = 1.15 - 0.45 * u;
     this.uFall.value.set(x + INTO_X, y1, Math.max(0, s.x - FLIGHT), s.x >= FLIGHT ? s.y : 0);
-    this.heat += ((flies && age < 1.5 ? 1.25 : 0.42) - this.heat) * (1 - Math.exp(-h.dt * (flies && age < 1.5 ? 14 : 1.6)));
+    this.heat += ((age < 1.5 ? 1.25 : 0.42) - this.heat) * (1 - Math.exp(-h.dt * (age < 1.5 ? 14 : 1.6)));
     this.uCrater.value.set(this.heat, clamp01(o.low) * Math.exp(-3 * o.beatPhase));
 
     // the bough reaches in from the corner; a breath of wind on every fourth bar line moves it and takes the petals along
@@ -321,6 +319,6 @@ export class CyberFujiHint implements Hint {
     const seen = clamp01(h.level / 0.08);
     this.place.draw(x - PLACE_W, this.uFujiAt.value.y - PLACE_H, 2 * PLACE_W, 2 * PLACE_H, LENS, seen);
     this.branch.draw(wide - 0.225 - BOUGH_W, 0.355 - BOUGH_H, 2 * BOUGH_W, 2 * BOUGH_H, LENS, seen);
-    this.thrown.draw(at.x - STONE_R, at.y - STONE_R, 2 * STONE_R, 2 * STONE_R, LENS, h.dt <= 0 && h.t <= 0 ? 1 : s.x < FLIGHT ? s.y * clamp01(s.x * 6) : 0);   // (the warm-up sees one too)
+    this.thrown.draw(at.x - STONE_R, at.y - STONE_R, 2 * STONE_R, 2 * STONE_R, LENS, h.dt <= 0 && h.t <= 0 ? 1 : s.y * clamp01(age * 1.8) * clamp01(1 - sinks / 0.5));   // (the warm-up sees one too)
   }
 }
