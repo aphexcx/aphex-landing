@@ -778,6 +778,8 @@ test('Fractal Pyramid: the page\'s warm-up draws every pass of its own, also the
   s.update(live);
   assert.deepEqual(asked, [true, false]);
   assert.equal(s.passScenes().length, 3);
+  // and nothing in them waits hidden for its chapter: the GPU would make it ready in the middle of the show
+  s.passScenes().forEach(function (g) { g.traverse(function (o) { if (o !== (s as unknown as { logoTwin: THREE.Object3D }).logoTwin) assert.ok(o.visible, 'a hidden thing in a pass of its own: ' + o.type); }); });
 });
 
 test('Fractal Pyramid comes in on a drop with its bang: the flash and the opening gift, from the first frame', function () {

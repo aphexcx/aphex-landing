@@ -1529,8 +1529,7 @@ export class FractalPyramid implements Scene {
     this.logoThru.matrix.copy(logo.matrixWorld);
     this.logoThru.matrixWorldNeedsUpdate = true;
     u.uKeep.value = clamp01(L.keep); u.uShut.value = clamp01(L.shut); u.uRose.value = clamp01(L.rose);
-    u.uThru.value = clamp01(L.glass) * (1 - u.uKeep.value);
-    this.logoThru.visible = u.uThru.value > 0.002;
+    u.uThru.value = clamp01(L.glass) * (1 - u.uKeep.value);   // (it is always drawn, mostly with no light: hidden, it would be made ready only as the first breakdown begins)
     u.uLogoRot.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(logo.quaternion));
     u.uCut.value = clamp01(L.cut); u.uHot.value = Math.max(0, L.hot);
     u.uSweep.value = -1.0 + 2.6 * clamp01(f.audio.barPhase || 0);
