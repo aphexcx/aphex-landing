@@ -811,7 +811,7 @@ void main() {
       float l = dot(night, vec3(0.3, 0.5, 0.2)), cloud = min(l, 1.5 * dot(wide, vec3(0.3, 0.5, 0.2)) + 0.02), star = l - cloud;
       float body = smoothstep(0.015, 0.22, cloud) * cloud;
       vec3 tint = mix(even(neon(route(uRoute.z + 0.5))), even(mix(uColA, neon(uColB), 0.3)), smoothstep(0.04, 0.26, cloud));
-      col += T * on * deep * (mix(tint * body, night * smoothstep(0.015, 0.22, cloud), 0.25) * 1.15 + mix(vec3(1.0), night / max(l, 1e-3), 0.6) * star * 1.3);
+      col += T * on * deep * (mix(tint * body, night * smoothstep(0.015, 0.22, cloud), 0.25) * 0.95 + mix(vec3(1.0), night / max(l, 1e-3), 0.6) * star * 0.70);
       col += T * nebulaAt(rd, pix / uFoc) * deep;
       drawn = 1.0 - on;
     }
@@ -924,7 +924,7 @@ void main() {
       vec2 dp = p - sv.xy * uFoc / sv.z;
       float rl = length(dp);
       float on = uLad.x * uBody.z * (0.75 + 0.25 * sin(uTime * 0.7)) * litAt(3.2, 0.25);
-      col += coreCol * on * (1.6 * farLight(dp, uTime * 0.03) + 0.9 * exp(-sq(rl / 0.012)) + 0.05 * exp(-rl * 9.0) + 0.02 / (0.06 + rl * rl * 30.0));
+      col += coreCol * on * (1.6 * farLight(dp, uTime * 0.03) + 0.9 * exp(-sq(rl / 0.012)) + 0.02 * exp(-rl * 9.0) + 0.006 / (0.06 + rl * rl * 30.0)); // (the wide glow round it is the nebula's)
     }
   }
 
@@ -1400,7 +1400,7 @@ class ZoomThrough extends ShaderScene {
       else this.hung += (st.p - this.hung) * (1 - Math.exp(-db / 1.5));
     }
     this.u.uLad.value.set(o.ladder, this.climb, o.wide * o.ladder, bpm > 0 ? 9.5 - 14 * (beat / 32 - Math.floor(beat / 32)) : -9);
-    this.webb.uniforms.uNeb.value.set((0.40 + 0.20 * this.hung) * (1 + 0.10 * Math.min(2, this.round)), 0.4 + 0.012 * f.t, 0.62 * o.ladder, 0);
+    this.webb.uniforms.uNeb.value.set((0.40 + 0.20 * this.hung) * (1 + 0.10 * Math.min(2, this.round)), 0.4 + 0.012 * f.t, 0.60 * o.ladder, 0);
     this.webb.place(webbAt(this.hung, this.round, this.side, this.aside), TURN, o.ladder > 0.01);
     this.webb.draw(this.u.uRo.value, this.u.uCamM.value, this.u.uFoc.value, Math.max(1, U.uRes.value.x), Math.max(1, U.uRes.value.y));
     this.fresh = false;

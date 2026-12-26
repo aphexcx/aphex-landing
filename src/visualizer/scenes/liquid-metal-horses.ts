@@ -176,7 +176,7 @@ uniform sampler2D uShape; // its fine shape (x, y) and how much light reaches it
 varying vec3 vP, vN;
 varying vec2 vUvs;
 void main() {
-  vec3 n = normalize(vN), t = texture2D(uShape, vUvs).xyz;
+  vec3 n = normalize(vN + vec3(0.0, 0.0, 1e-5)), t = texture2D(uShape, vUvs).xyz;
   vec2 m = t.xy * 2.0 - 1.0;
   vec3 dx = dFdx(vP), dy = dFdy(vP), px = cross(n, dx), py = cross(dy, n);
   vec2 ux = dFdx(vUvs), uy = dFdy(vUvs);

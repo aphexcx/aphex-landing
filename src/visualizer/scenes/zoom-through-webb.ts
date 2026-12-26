@@ -37,8 +37,10 @@ vec3 nebulaAt(vec3 d, float px) { // px: how wide a pixel sees, as a tangent
   float l = max(t.r, max(t.g, t.b)), warm = smoothstep(-0.25, 0.30, (t.r - t.b) / max(l, 0.02));
   // the palette's colours at their purest, so that no dark part turns to brown smoke; white only at its brightest
   vec3 c = mix(even(mix(uColA, neon(uColC), 0.45)), even(neon(uColB)), warm);
-  c = mix(c * l, vec3(1.0) * l, smoothstep(0.55, 1.0, l) * 0.55);
-  return mix(c, t * 1.1, 0.22) * uNeb.z;
+  // its threads stand out of the dark, the light inside the shell stays under the shell's own
+  float k1 = pow(l, 1.7) * mix(0.42, 1.25, smoothstep(0.35, 0.80, warm));
+  c = mix(c, vec3(1.0), smoothstep(0.80, 1.0, l) * 0.6) * k1;
+  return mix(c, t * k1, 0.20) * uNeb.z;
 }
 `;
 
@@ -49,7 +51,7 @@ function mix(a: number, b: number, k: number): number { return a + (b - a) * k; 
  *  tangents), how far off, how large (1: ten metres of it), how far its mirror is turned away from us (radians). */
 export function webbAt(p: number, round: number, side: number, aside: number): { x: number; y: number; off: number; size: number; turn: number; roll: number } {
   const k = clamp01(p), rise = 1 - Math.pow(1 - k, 3), near = Math.min(2, Math.max(0, round));
-  return { x: side * 0.50 + aside, y: mix(-0.62, 0.22, rise), off: 2.3, size: (0.46 + 0.07 * near) * (1 + 0.16 * k), turn: side * mix(1.75, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
+  return { x: side * 0.49 + aside, y: mix(-0.62, 0.22, rise), off: 2.3, size: (0.56 + 0.07 * near) * (1 + 0.16 * k), turn: side * mix(1.75, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
 }
 
 export class Webb {
@@ -163,24 +165,25 @@ vec3 ladderIn(vec3 p, vec3 r, float blur) {
   return col * (smoothstep(blur, -blur, d) * (0.9 + 0.8 * glint) + 0.16 * exp(-max(d, 0.0) * 7.0)) * uLad.x;
 }
 void main() {
-  vec3 v = normalize(vP - cameraPosition), n = normalize(vN);
+  vec3 v = normalize(vP - cameraPosition), n = normalize(vN + vec3(0.0, 0.0, 1e-5));
   if (dot(n, v) > 0.0) n = -n;
   float lit = 0.12 + 0.88 * vLit;
-  if (vKind == 1 || vKind == 2) n = normalize(n + 0.30 * crumple(vO * vec3(46.0, 46.0, 90.0)) + 0.16 * crumple(vO * 130.0));
+  if (vKind == 1 || vKind == 2) n = normalize(n + 0.13 * crumple(vO * vec3(7.0, 12.0, 30.0)) + 0.05 * crumple(vO * vec3(34.0, 34.0, 90.0))); // (film drawn tight: long soft creases)
   vec3 r = reflect(v, n);
   float edge = pow(clamp(1.0 + dot(v, n), 0.0, 1.0), 4.0), turn = length(fwidth(r));
   // its light: the neon ladder beside it, a tall soft lamp; the nebula over us; a little from everywhere
   vec3 to = normalize(vec3(vec2(0.0, 1.5) - vP.xy, 0.5));
   vec3 lamp = even(mix(uColA, neon(uColB), 0.45)), above = even(mix(uColA, neon(uColC), 0.45));
   float side = max(dot(n, to) * 0.8 + 0.2, 0.0);
-  vec3 soft = (lamp * side * 1.15 + above * (0.5 + 0.5 * n.z) * 0.16) * uLad.x * lit;
+  float front = max(-dot(n, v), 0.0); // the logos round us light what looks our way
+  vec3 soft = (lamp * (side * 1.25 + front * 0.55) + above * (0.5 + 0.5 * n.z) * 0.20) * uLad.x * lit;
   vec3 seen = ladderIn(vP, r, 0.012 + turn * 1.6) + nebulaAt(r, max(turn, 1.0 / (uRes.y * uFoc))) * 1.6 + above * (0.03 + 0.25 * smoothstep(0.6, 1.0, r.z));
   vec3 c;
   if (vKind == 0) { // the mirror: gold, and all the light round it in it
     vec3 gold = mix(vec3(1.0, 0.68, 0.26), neon(mix(uColA, vec3(1.0, 0.68, 0.26), 0.5)), 0.45);
-    c = gold * (seen * 1.25 + soft * 0.42 + 0.02) * (0.45 + 0.55 * vLit) + edge * lamp * 0.25;
-  } else if (vKind == 1) c = vec3(0.80, 0.82, 0.88) * (soft * 0.55 + seen * 0.60 * lit) + edge * lamp * 0.18 * lit;
-  else if (vKind == 2) c = mix(vec3(0.86, 0.62, 0.72), neon(uColC), 0.35) * (soft * 0.50 + seen * 0.45 * lit) + edge * lamp * 0.15 * lit;
+    c = gold * (seen * 1.35 + (soft + lamp * 0.30 * uLad.x) * (0.55 + 0.35 * smoothstep(-0.6, 0.9, r.z))) * (0.55 + 0.45 * vLit) + edge * lamp * 0.25;
+  } else if (vKind == 1) c = vec3(0.86, 0.88, 0.95) * (soft * 0.62 + seen * 0.85 * lit) + edge * lamp * 0.18 * lit;
+  else if (vKind == 2) c = mix(vec3(0.86, 0.62, 0.72), neon(uColC), 0.35) * (soft * 0.55 + seen * 0.55 * lit) + edge * lamp * 0.15 * lit;
   else if (vKind == 3) c = vec3(0.10) * soft + (0.05 + 0.5 * edge) * seen * lit;
   else if (vKind == 5) c = vec3(0.05, 0.07, 0.16) * soft + (0.12 + edge) * seen * lit;
   else c = vec3(0.60) * soft + (0.10 + 0.6 * edge) * seen * lit;

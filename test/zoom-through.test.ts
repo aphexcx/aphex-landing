@@ -925,3 +925,7 @@ test('Zoom Through: the telescope never jumps, also when a deck cues inside the 
   }
   assert.ok([0, 0.5, 1].every(function (k) { return Object.values(webbAt(k, 9, 1, 0)).every(Number.isFinite); }));
 });
+test('Zoom Through: the page\'s warm-up compiles and checks the telescope too', function () {
+  const s = infiniteZoom() as unknown as { webb: Webb; passScenes(): THREE.Object3D[] };
+  assert.deepEqual(s.passScenes(), [s.webb.scene]);
+});

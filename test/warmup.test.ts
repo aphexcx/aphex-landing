@@ -456,11 +456,12 @@ for (const row of TEXT_ROWS) {
 // ---- Follow-up of the gate's minors (r2): every graph a show draws, a lost context, a missing element ----
 
 test('warm-up checks every graph a show draws: a kit show\'s passes with its own scene', function () {
-  const kits: Array<[string, ShadertoyScene]> = [['Liquid Metal', liquidMetal()], ['Black Hole', blackHole()], ['Nixie', nixie()]];
-  for (const [name, s] of kits) {
+  const metal = liquidMetal();
+  const kits: Array<[string, ShadertoyScene, THREE.Object3D[]]> = [['Liquid Metal', metal, [metal.herd.scene]], ['Black Hole', blackHole(), []], ['Nixie', nixie(), []]];
+  for (const [name, s, more] of kits) { // more: what it draws besides its passes (the horses)
     const gs = graphsOf(s);
     assert.equal(gs[0], s.scene, name + ': its own scene first');
-    assert.deepEqual(gs.slice(1), s.passes.map(function (p) { return p.scene; }), name + ': then every pass, in order');
+    assert.deepEqual(gs.slice(1), (s.passes.map(function (p) { return p.scene; }) as THREE.Object3D[]).concat(more), name + ': then every pass, in order, and what else it draws');
     const mats = new Set<THREE.Material>();
     gs.forEach(function (g) { g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) mats.add(m); }); });
     s.passes.forEach(function (p) { assert.ok(mats.has(p.material), name + ': pass ' + p.id + '\'s program is compiled and checked'); });

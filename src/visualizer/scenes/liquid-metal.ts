@@ -524,7 +524,7 @@ float jet(vec3 p, vec4 f){
 }
 // The crown a drop throws up as it hits: a thin wall that runs out with the ring, drawn up into fine points with a bead on
 // each, and sinks back before the column stands. By the drop's age, in its own size; nothing of it at 0 and from 1.6 on.
-float wallHigh(float a){ return 2.3*pow(sin(3.1416*clamp(a/1.6, 0., 1.)), .8); }
+float wallHigh(float a){ return 2.3*pow(max(sin(3.1416*clamp(a/1.6, 0., 1.)), 0.), .8); }
 float splash(vec3 p, vec4 f){
     float a = f.z, S = f.w, H = S*wallHigh(a);
     vec2 d = p.xy - f.xy;
@@ -1293,7 +1293,7 @@ interface Splash { x: number; y: number; age: number; amp: number; size: number;
  *  frame, and is gone in 0.12 s (the closest the detector says two kicks), so its place is free for the next one. */
 function spent(left: number, dt: number): number { return Math.max(0, (left + 0.054) * Math.exp(-dt / 0.0387) - 0.054); }
 
-export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' }; load: () => Promise<void> } {
+export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' }; load: () => Promise<void>; herd: Herd } {
   const own = new Stock('liquid-metal'), rain = new Stock('rain-window'); // (the storm's sky is Rain Window's)
   const herd = new Herd(own);
   const v4 = function (): THREE.Vector4 { return new THREE.Vector4(); };
@@ -1389,6 +1389,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
 
   let pushes = 0, beads = 0;
   const spot = { x: 0, y: 0 };
+  let rode = -Infinity, reared = -Infinity; // the beats (beatPos) the last herd and the last single horse came on
   function push(x: number, y: number, hard: number, wide: number): void {
     if (pushes < PUSHES && hard > 0) u.lmPush.value[pushes++].set(x, y, hard, wide);
   }
@@ -1422,7 +1423,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         u.lmSpin.value = 0;
         line = -Infinity; tall0 = 0;
         splashes.forEach(function (n) { n.x = n.y = 0; n.age = 9; n.amp = n.size = n.seed = 0; n.left = 1; });
-        herd.clear();
+        herd.clear(); rode = reared = -Infinity;
       }
       flowStep(f, entered); // first: the sea, the camera and the clouds move by it
       const int = Math.min(1, Math.max(0, a.intensity));
@@ -1617,14 +1618,17 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         const go = function (across: number, out: number, wait: number, len: number, size: number, lean: number, on: number, turn: number): void {
           herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean });
         };
-        if (at16 === 1 && !strikes) {
+        // (once each, however short a loop the DJ holds over their beat)
+        if (at16 === 1 && !strikes && a.beatPos - rode >= 7.5) {
+          rode = Math.floor(a.beatPos);
           const side = k % 4 < 2 ? 1 : -1, len = 5.4;
           go(-0.62 * side, 1.58, 0, len, 0.66, 0.30, 0.21, -0.60 * side);
           go(0.04 * side, 1.78, 0.25, len, 0.68, 0.12, 0.21, 0.45 * side);
           go(0.72 * side, 1.52, 0.5, len, 0.64, 0.34, 0.21, 0.70 * side);
           if (s.drops > 1) { go(-1.30 * side, 1.9, 0.5, len, 0.68, 0.26, 0.21, -0.50 * side); go(1.34 * side, 2.0, 0.25, len, 0.70, 0.30, 0.21, 0.55 * side); }
         }
-        if (at16 === 8 || at16 === 11) {
+        if ((at16 === 8 || at16 === 11) && a.beatPos - reared >= 2.5) {
+          reared = Math.floor(a.beatPos);
           const side = (at16 === 8 ? 1 : -1) * (k % 2 ? 1 : -1);
           go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.66, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
         }
