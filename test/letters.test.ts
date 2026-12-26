@@ -6,7 +6,8 @@
 // 2. The picture (Letters): every number of it stays finite through a whole track from the decks and from the
 //    microphone, with jumps, a frame of dt 0 and a stall; whatever happens on a beat happens on the music's, wherever
 //    between two beats the scene was first seen; no bar goes into the floor, the camera never into a bar; the
-//    word is as wide as the screen at the drop, on every shape of screen; a gate passes the word on the bar line.
+//    word is as wide as the screen at the drop, on every shape of screen; in the drops and the peaks whatever goes
+//    through the word does so on a beat, the gates of the peak on the bar line.
 // 3. Its own exit and entrance (OwnMove, from any chapter): with no own move, or at exit 0 and arrive 1, the scene is
 //    its usual one; a move run part way and back leaves it where it would be had it never moved, frame for frame; every
 //    level is monotone in the move and exact at its ends.
@@ -528,28 +529,94 @@ test('Letters: at the drop the word is as wide as the screen and never cut, on e
   }
 });
 
-test('Letters: the drop carries the word down the hall and out; in the peak a gate passes the word on every bar line', () => {
+test('Letters: the drop carries the word down the hall and out', () => {
   const s = new Letters();
   s.resize(1920, 1080);
   s.enter();
-  let last: Story | null = null, bars = 0;
+  let last: Story | null = null, gone = NaN;
   const tr: Track = [['build', 16], ['drop', 16], ['peak', 80]];
-  let gone = NaN;
-  for (let n = 0; n < 112 / (140 / 60) * FPS; n++) {
+  for (let n = 0; n < 60 / (140 / 60) * FPS; n++) {
     const b = n * DT * 140 / 60;
     const st = storyAt(tr, b, last);
     s.update(frameOf(st, b, n ? DT : 0, 140, 0));
     last = st;
     if (st.chapter === 'build') assert.ok(inside(s).up === 1 && inside(s).hallD === 0, 'the hall stands');
     if (gone !== gone && inside(s).up === 0) gone = b - 16;
-    if (st.chapter === 'peak' && st.beatsIn > 32 && Math.floor(b / 4) !== Math.floor((b - DT * 140 / 60) / 4)) {
-      const z = Math.min(...inside(s).gates.filter((_, i) => i % 2 === 0).map((g) => Math.abs(g.position.z)));
-      assert.ok(z < 1.5, 'beat ' + b.toFixed(1) + ': the nearest gate is ' + z.toFixed(1) + ' from the word');
-      bars++;
-    }
   }
   assert.ok(gone > 13 && gone < 24, 'the hall is behind us ' + gone.toFixed(1) + ' beats after the hit');
-  assert.ok(bars >= 11);
+});
+
+/** What goes through the word in the drops and the peaks, and on which beat of the music's count: gates, rows of the hall, the A of light. */
+interface Pass { what: 'gate' | 'between' | 'row' | 'the A'; chapter: Chapter; inn: number; at: number }
+function passes(tr: Track, off: number, bpm: number, fps = FPS): Pass[] {
+  const s = new Letters(), out: Pass[] = [], dt = 1 / fps, step = dt * bpm / 60;
+  s.resize(1920, 1080);
+  s.enter();
+  const o = s as unknown as { lightU: Record<string, THREE.IUniform>; gateU: Array<Record<string, THREE.IUniform>> };
+  const was = new Map<string, number>();
+  let last: Story | null = null;
+  const total = tr.reduce((n, c) => n + c[1], 0);
+  for (let n = 0; n * step < total; n++) {
+    const b = n * step, st = storyAt(tr, b, last);
+    s.update(frameOf(st, b, n ? dt : 0, bpm, 0, {}, b + off));
+    last = st;
+    const through = (key: string, what: Pass['what'], z: number, seen: boolean): void => {
+      const w = was.get(key);
+      was.set(key, z);
+      if (w === undefined || w >= 0 || z < 0 || z - w > 8 || !seen || (st.chapter !== 'drop' && st.chapter !== 'peak')) return;
+      out.push({ what, chapter: st.chapter, inn: st.beatsIn, at: b + off - step * z / (z - w) });
+    };
+    inside(s).gates.forEach((g, i) => through('gate' + i, i % 2 ? 'between' : 'gate', g.position.z, (o.gateU[i].uAmt.value as number) > 0.03));
+    through('A', 'the A', o.lightU.uDoorZ.value as number, (o.lightU.uDoor.value as number) > 0.03);
+    const run = o.lightU.uHallD.value as number;
+    for (let k = 1; k < 7; k++) through('row' + k, 'row', run - 16 * k, inside(s).up > 0.99);
+  }
+  return out;
+}
+
+test('Letters: in the drops and the peaks whatever goes through the word goes through it on a beat, from the first one on', () => {
+  const tr: Track = [['build', 16], ['drop', 16], ['peak', 64], ['breakdown', 24], ['build', 16], ['drop', 16], ['peak', 48]];
+  // (the story and the music count from different places: the scene may be first seen anywhere between two beats)
+  for (const [off, bpm, fps] of [[0, 140, 60], [0.4, 140, 60], [16.4, 122, 60], [64, 174, 30]]) {
+    const all = passes(tr, off, bpm, fps), name = bpm + ' BPM, ' + fps + ' frames, ' + off + ' beats apart: ';
+    for (const p of all) assert.ok(Math.abs(p.at - Math.round(p.at)) < 0.07, name + p.what + ' goes through ' + (p.at - Math.floor(p.at)).toFixed(2) + ' into a beat, ' + p.inn.toFixed(1) + ' beats into the ' + p.chapter);
+    // in the peak the first five on the bar line, every one of them; from the second drop on the others half way between
+    const gates = all.filter((p) => p.chapter === 'peak' && p.what === 'gate'), between = all.filter((p) => p.chapter === 'peak' && p.what === 'between');
+    for (const p of gates) assert.equal(Math.round(p.at) % 4, 0, name + 'a gate on the bar line, ' + p.inn.toFixed(1) + ' beats into the peak');
+    for (const p of between) assert.equal(Math.round(p.at) % 4, 2, name + 'one between two bar lines, ' + p.inn.toFixed(1) + ' beats into the peak');
+    assert.ok(gates.length >= 26, name + 'a gate on every bar line of both peaks: ' + gates.length);
+    assert.ok(between.length >= 11, name + 'and one between them after the second drop: ' + between.length);
+    // the drop: faster and faster
+    const drop = all.filter((p) => p.chapter === 'drop');
+    for (const what of ['gate', 'between', 'row', 'the A']) assert.ok(drop.some((p) => p.what === what), name + 'in the drops there is: ' + what);
+  }
+});
+
+test('Letters: a drop that is cut short, or a loop held in the peak: the gates slide back on to the bar line, and never backwards', () => {
+  const s = new Letters();
+  s.resize(1920, 1080);
+  s.enter();
+  const lit = (s as unknown as { gateU: Array<Record<string, THREE.IUniform>> }).gateU;
+  let last: Story | null = null, was: number[] = [], pos = 0, loops = 0, clean = 0, passed = 0;
+  const tr: Track = [['build', 16], ['drop', 9], ['peak', 200]], step = DT * 140 / 60;
+  for (let n = 0; n < 150 / step; n++) {
+    // the music's place: from beat 60 on the last 3 beats six times over
+    if (pos >= 63 && loops < 6) { pos -= 3; loops++; clean = 0; }
+    const st = storyAt(tr, pos, last);
+    if (last && last.chapter !== st.chapter) clean = 0;
+    s.update(frameOf(st, pos, n ? DT : 0, 140, pos - n * step));
+    last = st;
+    const now = inside(s).gates.map((g) => g.position.z);
+    if (was.length && st.chapter === 'peak') now.forEach((z, i) => {
+      const d = z - was[i];
+      if (d < -80 || (lit[i].uAmt.value as number) < 0.02) return;   // (behind us: it begins again far ahead; or not seen yet)
+      assert.ok(d > -1e-6 && d < 24 * step, 'beat ' + pos.toFixed(2) + ': gate ' + i + ' goes ' + (d / step).toFixed(1) + ' units a beat');
+      if (i % 2 === 0 && was[i] < 0 && z >= 0 && clean > 8) { assert.ok(Math.abs(pos - 4 * Math.round(pos / 4)) < 0.2, 'beat ' + pos.toFixed(2) + ': off the bar line ' + clean.toFixed(1) + ' beats later'); passed++; }
+    });
+    was = now;
+    pos += step; clean += step;
+  }
+  assert.ok(loops === 6 && passed > 20, 'it was played: ' + loops + ', ' + passed);
 });
 
 test('Letters: a cue back before the first drop, or a drop that was none: the hall stands again, and nothing of it jumps', () => {
@@ -1143,7 +1210,7 @@ function vnoiseT(x: number, y: number, per: number): number {
 }
 
 test('Letters: every pattern the wrapped way feeds repeats across the wrap', () => {
-  for (const [what, period] of [['the floor', FLOOR_WRAP], ['the gates', 160], ['the dust', 64], ['the trails', 96], ['the slabs', 2]] as Array<[string, number]>) {
+  for (const [what, period] of [['the floor', FLOOR_WRAP], ['the dust', 64], ['the trails', 96], ['the slabs', 2]] as Array<[string, number]>) {
     assert.equal(DIST_WRAP % period, 0, what);
   }
   for (const cell of FLOOR_GRID) assert.equal(FLOOR_WRAP % cell, 0, 'a grid of ' + cell);
