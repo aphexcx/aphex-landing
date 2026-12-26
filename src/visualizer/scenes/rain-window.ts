@@ -52,7 +52,7 @@ import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
 import { Tree } from './rain-window/tree';
-import { bankFor, bendAt, climbAt, Come, FASTEST, fewBeats, FINALE, FROM_THE_LAKE, gathering, headingAt, heightAt, highAt, INTO, NOTCH, PHOTO_AT, revealFor, riseFor, scudFor, sinkAt, speedFor, sunHigh, UNIT, wayIn } from './rain-window/way';
+import { bankFor, bendAt, climbAt, Come, FASTEST, fewBeats, FINALE, FROM_THE_LAKE, gathering, headingAt, heightAt, highAt, INTO, NOTCH, PHOTO_AT, revealFor, riseFor, scudFor, sinkAt, speedFor, sunHigh, TEASE, UNIT, wayIn } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
 
 
@@ -473,6 +473,7 @@ export class RainWindow extends Base {
   private innBy = 0;
   private come: Come = FROM_THE_LAKE;
   private here = 0;
+  private tease = TEASE;     // (a field, so that a test can say another one)
   private from: number | undefined;   // and how far it was as this chapter began (none: a cue brought us into the round)
   private penSeen = 0;       // how much is written, as the camera follows it
   private hand = 0;          // how much of the hand on the glass is there
@@ -774,7 +775,7 @@ export class RainWindow extends Base {
   private wayThere(s: Readonly<Story>, anew: boolean, back: boolean, beats: number): number {
     if (anew) this.come = s.chapter === 'groove' && s.source === 'decks' ? FROM_THE_LAKE : { at: 1, p: 0, by: 0 };
     else if (s.chapter !== this.was) this.come = { at: this.inn, p: c01(s.p), by: this.innBy };
-    const told = wayIn(s, this.come), was = this.inn;
+    const told = wayIn(s, this.come, this.tease), was = this.inn;
     this.inn = anew || back ? told : Math.min(Math.max(was, told), was + beats / 8);
     if (anew || back) this.innBy = 0; else if (beats > 0) this.innBy = (this.inn - was) / beats;
     this.here = this.inn < 1 ? 0 : anew ? s.beatsIn : this.here + beats;

@@ -74,7 +74,7 @@ export const FROM_THE_LAKE: Readonly<Come> = { at: OVER_THE_LAKE, p: 0, by: DRIF
  * How far on the way in we are. An intro of 32 beats leaves the slow half of it to the groove. One of 16 (the scene comes in late in
  * its track, or by ear) goes all of it, and so does the beginning of a breakdown that no groove came before: never cut off out there.
  */
-export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE): number {
+export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE, tease = TEASE): number {
   if (s.drops > 0 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return 1;
   const p = c01(s.p), len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
   if (s.chapter === 'intro') {
@@ -85,9 +85,9 @@ export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE):
   if (from.at > 0.995) return 1;                           // (as good as there: the last hair of it is nobody's to wait for)
   let w = 0, beats = 64;                                   // how far through what is left of it, and how many beats that takes
   if (s.chapter === 'groove') {
-    const end = len ? Math.max(from.p + 0.02, 1 + TEASE / len) : 1;
+    const end = len ? Math.max(from.p + 0.02, 1 + tease / len) : 1;
     w = c01((p - from.p) / (end - from.p)); if (len) beats = len * (end - from.p);
-  } else { beats = TEASE > 0 ? TEASE : Math.min(24, Math.max(3, 0.2 * (len || 48))) * c01((1 - from.at) / (1 - OVER_THE_LAKE)); w = c01(s.beatsIn / Math.max(0.01, beats)); }
+  } else { beats = tease > 0 ? tease : Math.min(24, Math.max(3, 0.2 * (len || 48))) * c01((1 - from.at) / (1 - OVER_THE_LAKE)); w = c01(s.beatsIn / Math.max(0.01, beats)); }
   const a = Math.min(2, from.by * beats / Math.max(1e-6, 1 - from.at));   // (it goes on as fast as it went)
   return from.at + (1 - from.at) * (a * w + (1 - a) * w * w);
 }
