@@ -168,7 +168,8 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     o.aurora = Math.max(0.75 * again, 0.5 * ease((p - 0.45) / 0.5)); o.valley = 0.2; o.relief = 1.35;
     // in the middle of a long one the mist rises over the monument: it goes under, and comes out again before the end
     const len = s.beatsLeft !== null ? beats + s.beatsLeft : p > 0.02 ? beats / p : 0;
-    o.bank = ease((len - 40) / 24) * ease((p - 0.28) / 0.20) * (1 - ease((p - 0.66) / 0.20));
+    const off = Math.min(0.66, 0.48 + 32 / Math.max(1, len));             // it stands over the letters for eight bars at most
+    o.bank = ease((len - 40) / 24) * ease((p - 0.28) / 0.20) * (1 - ease((p - off) / 0.20));
   } else if (s.chapter === 'build') {
     const again = Math.min(s.drops, 1);
     // how far: the moon moves on every beat (this beat's step is what one beat is of the way), and stops at the last
@@ -196,7 +197,9 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     o.rings = 0.7 + 0.4 * u; o.rush = 0.6 * u + 2.2 * u * u * u; o.meteors = 0.1; o.aurora = Math.max(0.75 * again, night ? 0 : 0.5) * (1 - u);
     o.valley = 0.2; o.relief = 1.3; o.reach = 0.10; o.crown = 0.2;
     // the shadow takes the monument: it sinks into the ground as the dark comes over it, and the drop bursts it out again
+    // in a cloud of its own dust
     o.lift = SUNK * ease((u - 0.40) / 0.26);
+    o.bank = 0.46 * ease((u - 0.34) / 0.12) * (1 - ease((u - 0.60) / 0.18));
     o.shake = Math.max(0, p - 0.6) * 0.012;                              // its last bars shake
     // it holds its breath: in the last beat before a drop that is known only the last bead of the sun is left
     const near = s.toDrop !== null ? s.toDrop : s.beatsLeft;
@@ -976,18 +979,19 @@ vec4 bank(vec3 ro, vec3 rd) {
     if (w.y > 2.8) continue;
     vec2 q = vec2(w.x + fi * 11.0 + uTime * (0.020 + 0.012 * fi), fi * 7.0);
     float big = vnoise(vec2(q.x * 0.55, q.y + uTime * 0.02)), mid = vnoise(vec2(q.x * 1.7, q.y + 3.0 - uTime * 0.03));
-    float crown = mix(-0.5, 1.42 + 0.85 * big + 0.28 * mid, up);               // its height here, in cells of 32
+    float crown = mix(-1.9, 1.42, up) + 0.85 * big + 0.28 * mid;               // its height here, in cells of 32: as ragged when it is low
     vec2 c = vec2(q.x, w.y - 0.7 * crown + fi * 5.0);
     float a = vnoise(c * 2.1), b = vnoise(c * 5.3 + vec2(uTime * 0.03, 40.0)), e = vnoise(c * 13.0 + vec2(-uTime * 0.05, 90.0));
     float n = a * 0.55 + b * 0.30 + e * 0.15;
     float in1 = crown - w.y + (n - 0.5) * 0.85;                                  // how deep in it this is; its edge is made of billows
-    float al = smoothstep(0.0, 0.20, in1) * (0.66 + 0.33 * smoothstep(0.15, 0.7, in1));
+    float al = smoothstep(0.0, 0.20, in1) * (0.66 + 0.33 * smoothstep(0.15, 0.7, in1)) * smoothstep(0.0, 0.62, up);   // (it goes thin all over as it sinks)
     // the side of a billow that faces the light, above and toward the sun and the moon
     vec2 l = normalize(vec2(mix(uMoon.x, uSun.x, 0.35) - az, 0.55));
     float side = (a - vnoise(c * 2.1 + l * 0.42)) * 0.9 + (b - vnoise(c * 5.3 + vec2(uTime * 0.03, 40.0) + l * 0.42)) * 0.6;
     float lit = clamp(0.95 * exp(-max(in1, 0.0) * 1.1) + 0.18 + side, 0.0, 1.0);
     // toward its foot it is the haze over the sea, and has no edge there
     vec3 c3 = mix(mix(low, top, lit), hor, max(0.10 + 0.08 * fi, 0.9 * smoothstep(0.75, 0.0, w.y)));
+    c3 *= 1.0 - 0.72 * uLife.w * smoothstep(-6.0, 6.0 + 0.05 * T, T - uLife.z) * (1.0 - DARK);   // the moon's shadow lies on it
     acc += tr * al * c3;
     tr *= 1.0 - al;
   }

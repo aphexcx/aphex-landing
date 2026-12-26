@@ -1570,9 +1570,10 @@ interface Levels {
   veil: number;   // the tails' glow
   waves: number;  // how much the kick's waves show
   grow: number;   // how far out the disc has grown
+  fell: number;   // the giant's heart has fallen in on itself, and the logo with it
   set: number;    // over the moon: the heart, and the logo in it, has gone under the horizon
 }
-const LEVELS: Array<keyof Levels> = ['form', 'born', 'cloud', 'glow', 'disc', 'merge', 'burn', 'gas', 'moon', 'crack', 'rise', 'deep', 'heart', 'blaze', 'pops', 'river', 'neb', 'spin', 'drift', 'burst', 'veil', 'waves', 'grow', 'set'];
+const LEVELS: Array<keyof Levels> = ['form', 'born', 'cloud', 'glow', 'disc', 'merge', 'burn', 'gas', 'moon', 'crack', 'rise', 'deep', 'heart', 'blaze', 'pops', 'river', 'neb', 'spin', 'drift', 'burst', 'veil', 'waves', 'grow', 'fell', 'set'];
 
 /** The most lines the disc's and the sheets' own layers have. */
 const FINE = 1152;
@@ -1594,7 +1595,7 @@ const PASS_SEEN = 3;
 /** Its size, and where on it the record of gold is (and which way that looks). */
 const PROBE = 0.21, RECORD_AT = [0.97, 0, 0], RECORD_N = [1, 0, 0];
 /** Where in a long breakdown the heart goes under the moon's horizon (from, to), and where it rises again; how far it goes (radians). */
-const SET = [0.50, 0.66, 0.74, 0.90], SET_BY = 0.46;
+const SET = [0.50, 0.66, 0.74, 0.90], SET_BY = 0.37;
 /** The peak's collapses: how far into it the first comes, how many beats one takes (it ends on a phrase line), how often. */
 const FALL_AT = 64, FALL_LONG = 32, FALL_EVERY = 128;
 /** How many beats the camera takes into each chapter. */
@@ -2041,7 +2042,7 @@ export class Galaxy implements Scene {
   private chapterLevels(f: Frame, w: Levels): number {
     const s = f.story, c = s.chapter, p = this.far, inn = this.inn, after = num(s.drops, 0) > 0, more = Math.min(2, Math.max(0, num(s.drops, 0) - 1));
     w.form = 1; w.born = 1.1; w.cloud = 0; w.glow = 0; w.disc = 1; w.merge = 0; w.burn = 0; w.gas = 0.35; w.moon = 0; w.crack = after ? 1 : 0; w.rise = 0; w.deep = 0;
-    w.heart = 0.58; w.blaze = 0; w.pops = 0; w.river = 0.25; w.neb = 0.75; w.spin = 1; w.drift = 1; w.burst = 0; w.veil = 0; w.waves = 1; w.grow = 1; w.set = 0;
+    w.heart = 0.58; w.blaze = 0; w.pops = 0; w.river = 0.25; w.neb = 0.75; w.spin = 1; w.drift = 1; w.burst = 0; w.veil = 0; w.waves = 1; w.grow = 1; w.fell = 0; w.set = 0;
     let enc = after ? ENC_END : ENC_FAR;
     if (after) { w.merge = 1; w.burn = 0.55; w.gas = 1; w.heart = 1.05; w.pops = 0.5; w.veil = 0.6; }
     if (c === 'intro') {
@@ -2063,7 +2064,8 @@ export class Galaxy implements Scene {
       enc = ENC_HIT + (ENC_END * 0.74 - ENC_HIT) * (1 - Math.pow(1 - clamp01(inn / 16), 1.7));
     } else if (c === 'peak') {
       w.merge = 1; w.burn = 0.7; w.gas = 1.4; w.heart = 1.5; w.pops = 1; w.spin = 2.6 + 0.6 * more; w.drift = 1.3; w.burst = 0.22; w.veil = 1;
-      w.pops = 0.6 + 0.6 * p; w.heart = (1.25 + 0.5 * p) * (1 - this.fallen(inn, s.beatsLeft));
+      w.fell = this.fallen(inn, s.beatsLeft);
+      w.pops = 0.6 + 0.6 * p; w.heart = (1.25 + 0.5 * p) * (1 - w.fell);
       enc = ENC_END * (0.74 + 0.1 * (1 - Math.exp(-inn / 40)) + 0.16 * p); // the tails draw out as long as it lasts
     } else {
       w.deep = 1; w.pops = 0; w.river = 0.12; w.neb = 0.4; w.waves = 0.3; w.drift = 0.15; w.spin = after ? 2 : 1;
@@ -2298,6 +2300,7 @@ export class Galaxy implements Scene {
     const wide = 0.92 * 2 * D1 * tanH * cam.aspect / (2 * LOGO_HW) * (1 + 0.09 * Math.exp(-this.hitAge * 2.2) * smooth(0, 0.12, this.hitAge));
     const ls = Math.max(1e-3, Math.exp(mix(Math.log(Math.max(0.02, size)), Math.log(Math.max(0.02, wide)), lv.blaze))) * (1 + 0.012 * (this.breath - 1) + 0.02 * pulse);
     this.logo.scale.set(ls, ls, ls * mix(1, 0.3, lv.blaze)); // so large, its depth would push its ends off the screen
+    if (lv.fell > 0) this.logo.rotateZ(2.4 * lv.fell * lv.fell); // it winds in
     this.logo.updateMatrixWorld();
     const m = this.logo.matrixWorld.elements;
     u.uLogoX.value.set(m[0], m[1], m[2]).normalize();
@@ -2394,9 +2397,9 @@ export class Galaxy implements Scene {
     u.uTails.value = lv.merge; u.uGrow.value = lv.grow;
     u.uMerge.value = lv.merge; u.uBurn.value = lv.burn + 0.25 * bang;
     // the logo blazes against a darker galaxy, whose torn arms come up behind it as the drop goes on; over the moon it is quieter
-    u.uDim.value = (1 - lv.blaze * (0.6 - 0.8 * smooth(0, 14, since))) * (1 - 0.36 * lv.moon * (1 - lv.rise));
+    u.uDim.value = (1 - lv.blaze * (0.6 - 0.8 * smooth(0, 14, since))) * (1 - 0.36 * lv.moon * (1 - lv.rise)) * (1 - 0.5 * lv.fell); // (nothing stands before the bare heart, so it is less)
     // (from the moon one looks along the tails' sheets: large flat shards, where the stars alone tell it better)
-    u.uVeil.value = 0.9 * lv.veil * (1 + 0.35 * kick * int1) * (1 - 0.9 * lv.moon); u.uWaveI.value = lv.waves; u.uShade.value = u.uLogoOn.value;
+    u.uVeil.value = 0.9 * lv.veil * (1 + 0.35 * kick * int1) * (1 - 0.9 * lv.moon) * (1 - 0.6 * lv.fell); u.uWaveI.value = lv.waves; u.uShade.value = u.uLogoOn.value;
     u.uCrackCol.value.copy(this.colOth).lerp(WHITE, 0.25).multiplyScalar(1.1);
     u.uNebI.value = lv.neb * (1 + 0.25 * voice + 0.15 * more); u.uRiver.value = lv.river * (1 + 0.5 * voice);
     this.farLift.value = 0.9 + 3.6 * lv.river * lv.moon + 0.5 * voice;

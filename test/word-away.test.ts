@@ -47,12 +47,12 @@ const SHOWS: Show[] = [
     }, 0);
     const at = new THREE.Vector3().setFromMatrixPosition(g.logo.matrixWorld).project(cam);
     return { away: shown === 0 || size < 0.12, there: shown === 6 && size > 0.4,
-      steps: { 'how wide it is': [20 * size * 540 / (ro.length() * Math.tan(cam.fov * Math.PI / 360)), 36 + 120 * g.lv.blaze], 'how far the heart has set': [g.lv.set || 0, 0.03], 'its height in the picture': [540 * at.y, 16], 'its place across the picture': [960 * at.x, 24] } };
+      steps: { 'how wide it is': [20 * size * 540 / (ro.length() * Math.tan(cam.fov * Math.PI / 360)), 60 + 120 * g.lv.blaze], 'how far the heart has set': [g.lv.set || 0, 0.03], 'its height in the picture': [540 * at.y, 16], 'its place across the picture': [960 * at.x, 24] } };
   } },
   { name: 'Black Hole', make: function () { const h = new Hole(); return Object.assign(h, { story: { drop: 'own' }, enter() { /* */ }, resize() { /* */ } }) as unknown as Scene; }, see: function (s) {
     const u = (s as unknown as { u: Uniforms }).u, veil = num(u, 'uVeil'), glow = num(u, 'uSignGlow'), at = v4(u, 'uCrown');
     return { away: veil > 0.95 || glow < 0.02, there: veil < 0.02 && glow > 0.3 && at.z < 0.8,
-      steps: { 'the gas before it': [veil, 0.03], 'its light': [glow, 0.06], 'how far round the hole it lies': [Math.log(at.z), 0.07], 'how high its letters are': [at.y / at.w, 0.02], 'how far off the ring it stands': [at.x / at.w, 0.03] } };
+      steps: { 'the gas before it': [veil, 0.03], 'its light': [glow, 0.07], 'how far round the hole it lies': [Math.log(at.z), 0.07], 'how high its letters are': [at.y / at.w, 0.02], 'how far off the ring it stands': [at.x / at.w, 0.03] } };
   } },
 ];
 

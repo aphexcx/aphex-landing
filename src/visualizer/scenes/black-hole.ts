@@ -668,11 +668,13 @@ vec4 traceHole(vec2 fragCoord, float seed) {
     if (uVeil > 0.0) { // a cloud of the disk's gas drifts over the letters, from their one end to the other, and off them again
       vec3 q = vec3(slp * vec2(1.6, 4.2) + vec2(iTime * 0.05, 0.0), iTime * 0.04);
       float w = fbm2(q), n = fbm(q * 2.3 + w * 1.4);
-      float thick = smoothstep(-0.24, 0.24, uVeil * 3.4 - 1.7 - 0.9 * slp.x - 0.9 * w - 0.35 * n) * exp(-pow(abs(slp.x) / 1.5, 4.0) - pow(abs(slp.y) / 0.55, 4.0));
+      float front = uVeil * 5.4 - 2.7 - 0.9 * slp.x - 1.6 * w - 0.7 * n;   // (its edge is torn: tongues of it go ahead)
+      float thick = smoothstep(-0.45, 0.45, front) * exp(-pow(abs(slp.x) / 1.5, 4.0) - pow(abs(slp.y) / 0.55, 4.0));
       float lane = 1.0 - min(1.0, abs(n) * 3.4);
       s.rgb *= 1.0 - thick;
       s.a *= 1.0 - thick;
       vec3 g = mix(aphexColC * 0.5, mix(aphexColB, aphexColA, 0.25), clamp(0.35 + 0.9 * w, 0.0, 1.0)) * (0.07 + 0.26 * lane * lane + 0.12 * max(w, 0.0));
+      g += mix(aphexColB, aphexColA, 0.3) * 0.30 * exp(-front * front * 3.0) * (0.35 + 0.65 * lane);   // where it comes in, the letters' own light is on it
       s += vec4(g * uVeilLit, 0.85) * thick;
     }
     FinalColor.rgb += s.rgb * (1.0 - 0.8 * sA); // it glows through the disk's thin outer haze
