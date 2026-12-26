@@ -2,6 +2,8 @@
 // picture behind them.
 
 import * as THREE from 'three';
+import { hintMaterial } from '../hints';
+import { pageRenderer } from './kit';
 
 /** One quad from -1 to 1, drawn `count` times; `per`: numbers of each copy's own. */
 export function quads(count: number, per: Record<string, [Float32Array, number]> = {}): THREE.InstancedBufferGeometry {
@@ -41,3 +43,72 @@ vec3 chrome(vec2 at, vec3 n, float lod) {
   return see * dark * 0.85 + (min(room, 1.2) * 0.75 + 0.095) * lamp + 0.010;
 }
 `;
+
+/** For the shaders of what stands in an Aside: its place on the screen (0..1), for the picture behind it. */
+export const ASIDE = /* glsl */ `
+uniform vec4 uAside;   // the aside's middle on the screen and half its size, in heights of the picture from the picture's middle
+vec2 onScreen(vec3 w) { return (uAside.xy + w.xy) * vec2(uHintRes.y / uHintRes.x, 1.0) + 0.5; }
+`;
+const ASIDE_VS = ASIDE + /* glsl */ `
+uniform float uOn;
+varying vec2 vAt;
+void main() {
+  vAt = position.xy * 0.5 + 0.5;
+  gl_Position = uOn > 0.0 ? vec4((onScreen(vec3(position.xy * uAside.zw, 0.0)) - 0.5) * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const ASIDE_FS = /* glsl */ `
+uniform sampler2D uDrawn;
+uniform float uOn;
+varying vec2 vAt;
+void main() { gl_FragColor = texture2D(uDrawn, vAt) * uOn; }`;
+
+/**
+ * Solid things. A hint has no depth, so they are drawn into a picture of their own first, with depth and smooth edges, and
+ * that is laid on a part of the screen: `sheet` goes into the hint's scene. In `scene` a unit is a height of the picture,
+ * from the aside's middle, x right, y up, z towards us.
+ */
+export class Aside {
+  readonly scene = new THREE.Scene();
+  readonly sheet: THREE.Mesh;
+  /** Its middle on the screen and half its size (ASIDE). */
+  readonly at: THREE.Vector4;
+  /** How much of it there is, 0 to 1. */
+  readonly on = { value: 0 };
+  private uAside: THREE.IUniform;
+  private eye: THREE.OrthographicCamera;
+  private drawn: THREE.WebGLRenderTarget;
+  private clear = new THREE.Color();
+
+  /** Half its width and height, in heights of the picture, and how many pixels a height of the picture has in it. */
+  constructor(wide: number, high: number, sharp: number) {
+    this.at = new THREE.Vector4(0, 0, wide, high);
+    this.uAside = { value: this.at };
+    this.eye = new THREE.OrthographicCamera(-wide, wide, high, -high, 0.1, 20);
+    this.eye.position.z = 10;
+    this.drawn = new THREE.WebGLRenderTarget(Math.round(2 * wide * sharp), Math.round(2 * high * sharp), { type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    this.sheet = new THREE.Mesh(quads(1), hintMaterial(ASIDE_VS, ASIDE_FS, { uAside: this.uAside, uOn: this.on, uDrawn: { value: this.drawn.texture } }));
+    this.sheet.frustumCulled = false;
+  }
+
+  /** One more thing in it. `light`: it only adds light, and hides nothing. */
+  add(shape: THREE.BufferGeometry, vertex: string, fragment: string, own: { [name: string]: THREE.IUniform }, light = false): THREE.Mesh {
+    const m = hintMaterial(ASIDE + vertex, ASIDE + fragment, Object.assign({ uAside: this.uAside }, own));
+    m.depthTest = true;
+    if (!light) { m.depthWrite = true; m.transparent = false; m.blending = THREE.NoBlending; }
+    const mesh = new THREE.Mesh(shape, m);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  /** Draws it, as it is now (a hint's update() ends with this). */
+  draw(): void {
+    const r = pageRenderer;
+    if (!r || this.on.value <= 0) return; // (a test has no page)
+    const back = r.getRenderTarget(), alpha = r.getClearAlpha(), auto = r.autoClear;
+    r.getClearColor(this.clear);
+    r.setRenderTarget(this.drawn); r.setClearColor(0x000000, 0); r.autoClear = true;
+    r.render(this.scene, this.eye);
+    r.setRenderTarget(back); r.setClearColor(this.clear, alpha); r.autoClear = auto;
+  }
+}

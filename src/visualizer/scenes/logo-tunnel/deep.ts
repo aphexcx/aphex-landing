@@ -39,7 +39,7 @@ float lampOn(vec3 n, vec3 w) {
 float groundAt(vec2 w) { return hillAt(w) - 3.5 - mix(60.0, 9.5, uDepth); }
 `;
 /** For a fragment shader: the bumps of a picture (red to the right, green up it; v runs down it) put on a normal. */
-const BUMPED = /* glsl */ `
+export const BUMPED = /* glsl */ `
 vec3 bumped(vec3 n, vec3 p, vec2 uv, vec2 b) {
   vec3 px = dFdx(p), py = dFdy(p);
   vec2 ux = dFdx(uv), uy = dFdy(uv);
@@ -52,8 +52,24 @@ vec3 bumped(vec3 n, vec3 p, vec2 uv, vec2 b) {
 `;
 
 // ---- What swims: the whales and the mantas ---------------------------------------------------------------------------
-const WHALE_VERT = /* glsl */ `
+/** How a humpback swims: its shape (q, n; one unit from nose to tail, its nose ahead) bent as `stroke` and `turn` have it. */
+export const WHALE_SWIM = /* glsl */ `
 attribute vec4 aPart;   // along the body (0 nose, 1 tail), round it (0 the back, 1 the belly), out along a long fin, out along a fluke
+void swims(inout vec3 q, inout vec3 n, float stroke, float turn) {
+  float s = aPart.x, side = q.x < 0.0 ? -1.0 : 1.0;
+  float an = side * (0.10 + 0.36 * sin(stroke * 0.5 - aPart.z * 0.9)) * aPart.z;   // the long fins row slowly
+  float ca = cos(an), sa = sin(an);
+  vec2 root = vec2(side * 0.10, -0.03), d = q.xy - root;
+  if (aPart.z > 0.0) { q.xy = root + vec2(ca * d.x - sa * d.y, sa * d.x + ca * d.y); n.xy = vec2(ca * n.x - sa * n.y, sa * n.x + ca * n.y); }
+  float amp = 0.008 + 0.075 * s * s;                  // and the tail beats up and down
+  float ph = stroke - s * 3.0;
+  q.y += amp * sin(ph) - 0.012 * sin(stroke);
+  float slope = -(0.15 * s * sin(ph) - 3.0 * amp * cos(ph));
+  n.z -= slope * n.y;
+  q.x += turn * (s - 0.35) * (s - 0.35);
+}
+`;
+const WHALE_VERT = WHALE_SWIM + /* glsl */ `
 uniform mat4 uPose;
 uniform float uSwim, uTurn;
 varying vec3 vN, vW;
@@ -62,17 +78,7 @@ varying vec2 vUv;
 ${TO_CLIP}
 void main() {
   vec3 q = position, n = normal;
-  float s = aPart.x, side = q.x < 0.0 ? -1.0 : 1.0;
-  float an = side * (0.10 + 0.36 * sin(uSwim * 0.5 - aPart.z * 0.9)) * aPart.z;   // the long fins row slowly
-  float ca = cos(an), sa = sin(an);
-  vec2 root = vec2(side * 0.10, -0.03), d = q.xy - root;
-  if (aPart.z > 0.0) { q.xy = root + vec2(ca * d.x - sa * d.y, sa * d.x + ca * d.y); n.xy = vec2(ca * n.x - sa * n.y, sa * n.x + ca * n.y); }
-  float amp = 0.008 + 0.075 * s * s;                  // and the tail beats up and down
-  float ph = uSwim - s * 3.0;
-  q.y += amp * sin(ph) - 0.012 * sin(uSwim);
-  float slope = -(0.15 * s * sin(ph) - 3.0 * amp * cos(ph));
-  n.z -= slope * n.y;
-  q.x += uTurn * (s - 0.35) * (s - 0.35);
+  swims(q, n, uSwim, uTurn);
   vec4 w = uPose * vec4(q, 1.0);
   vW = w.xyz;
   vN = mat3(uPose) * n;
@@ -390,6 +396,8 @@ function beast(p: Packed, g: THREE.BufferGeometry, name: string): void {
 
 export class Deep {
   readonly whales: Beast[] = [];
+  /** A whale's shape and its skin, for the scene's hint: filled as the files come in. */
+  readonly whale: { shape: THREE.BufferGeometry; hide: THREE.Texture };
   readonly mantas: Beast[] = [];
   private bottom: THREE.Mesh[] = [];
   private ship = new THREE.Matrix4();
@@ -448,6 +456,7 @@ export class Deep {
     const whale = new THREE.BufferGeometry(), manta = new THREE.BufferGeometry();
     stock.model('beasts.bin.gz', function (p) { beast(p, whale, 'whale'); beast(p, manta, 'manta'); });
     const hide = { whale: { value: stock.picture('whale.webp') }, manta: { value: stock.picture('manta.webp') } };
+    this.whale = { shape: whale, hide: hide.whale.value };
     for (let i = 0; i < whales + mantas; i++) {
       const w = i < whales, pose = new THREE.Matrix4(), glow = new THREE.Vector4(0, 0, i, 0), swim = { value: 0 }, turn = { value: 0 };
       const mesh = add(w ? whale : manta, 1, { vertexShader: DEEP + (w ? WHALE_VERT : MANTA_VERT), fragmentShader: DEEP + (w ? WHALE_FRAG : MANTA_FRAG) },

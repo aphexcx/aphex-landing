@@ -379,7 +379,7 @@ test('hints: the opening page names a scene whose hint would not run, beside the
 // What every scene's hint has to keep to
 
 /** The scenes that have no hint yet. A scene that gets one leaves this list; nothing is ever added to it. */
-const OWED = ['Flythrough', 'Logo Tunnel', 'Zoom Through', 'Neon Echo', 'Iso City', 'Chillwave Planet',
+const OWED = ['Flythrough', 'Zoom Through', 'Neon Echo', 'Iso City', 'Chillwave Planet',
   'Solines', 'Cyber Fuji', 'Dancing Cubes', 'Liquid Metal', 'Sign'];
 
 test('hints: the scenes here are the ones the page builds, and each has a hint or is still owed one', function () {
