@@ -2109,6 +2109,10 @@ export class Hero extends Base {
     for (const k of KEYS) P[k] = rest > 0 ? W[k] + (this.held[k] - W[k]) * rest : W[k];
     // over the floor or under it, and how far from its surface (0: right in it)
     const up = P.side >= 0, away = Math.min(1, Math.abs(P.side)), pitch = ease(away);
+    // The frame that turns the picture over shows the logo where the one before had it, and that holds only for a logo right
+    // in the surface. So what takes it from its place, down through the mirror or up into the ball, belongs to the hall over
+    // the floor: it is let go on the way down to the surface and comes on the way up from it, whenever the chapter is left.
+    const over = ease(P.side), dip = P.dip * over, inball = P.inball * over;
 
     const inten = Math.min(1, Math.max(0, a.intensity, P.drive));
     const calm = 1 - Math.min(1, Math.max(0, (inten - 0.2) / 0.6)); // 1 in a breakdown, 0 at full tilt
@@ -2182,7 +2186,7 @@ export class Hero extends Base {
     const came = fr.own ? Math.min(1, fr.arrive * Math.max(1, fr.moveBeats / (4 - 3 * P.rush))) : fr.arrive;
     const moved = !fr.own ? 0 : fr.exit > 0 ? fr.exit : 1 - came;
     // (and the story's own dip through it, in the groove: the same way down and up, with a splash as it goes through)
-    const gone = P.dip > 0 ? 1 - (1 - moved) * (1 - P.dip) : moved;
+    const gone = dip > 0 ? 1 - (1 - moved) * (1 - dip) : moved;
     const dEase = gone * gone * (3 - 2 * gone);            // slow out of its place, slow into the floor
     // on a drop it bursts up through the surface: fast out of the floor, a tenth of the way over its place, then
     // home (a back-out ease of arrive, written in `gone` so that it is exactly 0 at arrive 1)
@@ -2239,11 +2243,11 @@ export class Hero extends Base {
       if (((a.beatIndex % len) + len) % len === 0 && (s.toDrop === null || s.toDrop - len > 1.5)) { this.turnLen = len; this.turnAt = a.beatPhase; }
     }
     const spin = this.turnLen > 0 ? TAU * ease((this.turnAt / this.turnLen - 0.2) / 0.8) : 0;
-    const L = this.logoRig, size = P.logoS * (1 + kick * 0.012) * (1 - 0.38 * P.inball);   // (small enough for the ball it goes into)
+    const L = this.logoRig, size = P.logoS * (1 + kick * 0.012) * (1 - 0.38 * inball);   // (small enough for the ball it goes into)
     const swing = 1 - 0.6 * P.ball;
     // (the nod on the kick slides every reflection down the letters and back)
     this.eul.set(Math.sin(this.drift * 0.31) * 0.05 * swing - kick * 0.035, yaw * 0.5 + Math.sin(this.drift * 0.23) * 0.10 * swing + spin + SINK.TURN * dEase, Math.sin(this.drift * 0.19) * 0.02);
-    const h = P.logoY * away + Math.sin(this.drift * 0.5) * 0.10 * Math.min(1, P.logoY) * away - depth * sk, lift = BALL_UP * P.logoS * P.inball;
+    const h = P.logoY * away + Math.sin(this.drift * 0.5) * 0.10 * Math.min(1, P.logoY) * away - depth * sk, lift = BALL_UP * P.logoS * inball;
     L.matrix.compose(this.nil, this.tmpQ.setFromEuler(this.eul), this.one.set(size, size, size));
     // (under the floor the picture is turned over, so the logo is too: it stays upright)
     if (!up) { const e = L.matrix.elements; e[1] = -e[1]; e[5] = -e[5]; e[9] = -e[9]; }
@@ -2257,8 +2261,8 @@ export class Hero extends Base {
 
     // ---- the mirror ball behind it ----
     // (it rolls forward over the letters until they are in the middle of it, just as large as that takes, and back again)
-    const face = yaw * 0.5, bz = BALL_BACK * P.logoS * (1 - P.inball), whole = BALL_R * P.ballS * P.logoS, br = whole + (Math.min(whole, BALL_IN * P.logoS) - whole) * P.inball;
-    S.uInBall.value = ease(P.inball * 2.2);
+    const face = yaw * 0.5, bz = BALL_BACK * P.logoS * (1 - inball), whole = BALL_R * P.ballS * P.logoS, br = whole + (Math.min(whole, BALL_IN * P.logoS) - whole) * inball;
+    S.uInBall.value = ease(P.inball * 2.2);   // (its shade, as all the light, takes the whole glide: let go with the place it would come back in a flash)
     S.uBallC.value.set(-Math.sin(face) * bz, FLOOR_Y + h + BALL_UP * P.logoS, -Math.cos(face) * bz, br);
     this.ballSpin = (this.ballSpin + db * TAU / 48 * (1 + 0.35 * Math.min(2, Math.max(0, s.drops - 1))) * (1 - 0.6 * P.inball)) % SPIN_WRAPS.laser;
     S.uBall.value.set(this.ballSpin, P.ball);
@@ -2312,9 +2316,9 @@ export class Hero extends Base {
     // ---- rings on the mirror: every kick, the drops that fall in, the drop ----
     for (const q of S.uRip.value) { q.z = Math.min(RIPPLE_LIFE, q.z + dt); if (q.z >= RIPPLE_LIFE) q.w = 0; }
     this.ringAge += dt;
-    if ((this.sunk < 0.5) !== (gone < 0.5) && P.dip > 0) this.ring(0, 0, 2.2);   // (the splash)
+    if ((this.sunk < 0.5) !== (gone < 0.5) && dip > 0) this.ring(0, 0, 2.2);   // (the splash)
     this.sunk = gone;
-    S.uDrowned.value = P.dip > 0 ? ease((gone - 0.55) / 0.4) * (1 - moved) : 0;
+    S.uDrowned.value = dip > 0 ? ease((gone - 0.55) / 0.4) * (1 - moved) : 0;
     if (dropped) this.ring(0, 0, 3.0);
     // (a kick can be heard a little before its beat: one ring for the two)
     else if ((a.onKick || (a.onBeat && a.kick > 0.6)) && this.ringAge > 0.2) { this.ringAge = 0; this.ring(0, S.uBallC.value.z * P.ball, P.ripple * (0.5 + 0.5 * inten)); }

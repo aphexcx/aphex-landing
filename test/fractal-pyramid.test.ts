@@ -925,18 +925,22 @@ test('Fractal Pyramid, the logo is covered or away from time to time, by the cha
 
 test('Fractal Pyramid, one hot cue onto any chapter\'s first beat while the logo is covered: nothing before it comes or goes in one frame', function () {
   const at = function (chapter: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[0].fromBeat; };
-  const covered = [at('groove') + 53.4, at('build') + 26.4, at('peak') + 40.4, at('breakdown') + 20.4], faults: string[] = [];
+  // the beat the cue leaves, and what is before the logo there: the swarm, the shut gift, the rosette, the glass of the flower
+  // (28 beats before the cue: a scene brought in in the middle of a groove has 16 beats of its own intro first)
+  const covered: Array<[number, number]> = [[at('groove') + 53.4, 0], [at('build') + 26.4, 1], [at('peak') + 40.4, 2], [at('breakdown') + 20.4, 3]], faults: string[] = [];
   let looked = 0;
-  for (const from of covered) for (const to of CHAPTERS) {
-    let last: number[] | null = null;
-    onDeck(from - 6, 6, at(to), 9, function (s, story, beat, cued) {
+  for (const [from, what] of covered) for (const to of CHAPTERS) {
+    let last: number[] | null = null, there = 0;
+    onDeck(from - 28, 28, at(to), 9, function (s, story, beat, cued) {
       const now = [1 - s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value, s.u.uThru.value];
+      if (!cued) there = now[what];
       if (cued && last && !(story.chapter === 'drop' && story.beatsIn < 1.5)) {
         looked++;
         now.forEach(function (v, i) { if (Math.abs(v - last![i]) > 0.08 && faults.length < 8) faults.push('from beat ' + from + ' to the ' + to + ', at its beat ' + story.beatsIn.toFixed(2) + ': ' + ['the swarm', 'the gift', 'the rosette', 'the light in the glass'][i] + ' ' + last![i].toFixed(2) + ' to ' + v.toFixed(2)); });
       }
       last = now;
     });
+    assert.ok(there > 0.95, 'the logo is covered before the cue from beat ' + from + ': ' + there.toFixed(2));
   }
   assert.ok(looked > 4000);
   assert.deepEqual(faults, []);

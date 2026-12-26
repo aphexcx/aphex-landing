@@ -751,6 +751,8 @@ function hiddenBy(h: Hero): { floor: number; ball: number; bead: number } {
   const bead = ph >= 1 || up > 0 || beads.x < 0.3 ? 0 : Math.max(0, 1 - Math.abs(seenAt - y) / wide);
   return { floor: under, ball: inBall, bead: Math.min(1, bead * 2) * (S.uGreatS.value as unknown as number) };   // (as much of it as it has of its size)
 }
+/** The row of 1080 the middle of the logo stands on, as the picture shows it (turned over, under the floor). */
+const row = function (h: Hero): number { return 540 - 540 * onScreen(h, 0, 0, 0).y; };
 /** From beat `from` of the made-up track on, and after `lead` beats a hot cue onto beat `cue`: a deck, through the page's own deck code. */
 function onDeck(from: number, lead: number, cue: number | null, beats: number, each: (h: Hero, s: Story, cued: boolean) => void): void {
   const r = new Rig({ 'A|nobody|167': 'chrome' }), c = new Cdj(1), h = make();
@@ -813,21 +815,56 @@ test('the logo is away from time to time, by the chapter\'s own beats, and is ba
 test('one hot cue onto any chapter\'s first beat while the logo is away: it comes back over beats, and nothing that hid it jumps', function () {
   const faults: string[] = [];
   let looked = 0;
-  for (const from of [begins('groove') + 53.4, begins('groove') + 45.6, begins('breakdown') + 23.4, begins('peak') + 37.4, begins('peak') + 29.6]) for (const to of CHAPTERS) {
-    let last: { [n: string]: number } | null = null, great = 2, height0 = NaN;
-    onDeck(from - 6, 6, begins(to), 9, function (h, s, cued) {
-      const g = glides(h), way = (h as unknown as { great: number }).great, y = Math.abs(inside(h).logoRig.matrix.elements[13] - FLOOR_Y);
+  // (28 beats before the cue: a scene brought in in the middle of a groove has 16 beats of its own intro first, and the great bead sets out on the 8th)
+  for (const [from, what, least] of [[begins('groove') + 53.4, 'dip', 0.99], [begins('groove') + 45.6, 'dip', 0.4], [begins('breakdown') + 23.4, 'bead', 0.6], [begins('peak') + 37.4, 'inball', 0.99], [begins('peak') + 29.6, 'inball', 0.6]] as Array<[number, 'dip' | 'bead' | 'inball', number]>) for (const to of CHAPTERS) {
+    let last: { [n: string]: number } | null = null, great = 2, size = 0, height0 = NaN, there = 0;
+    onDeck(from - 28, 28, begins(to), 9, function (h, s, cued) {
+      const g = glides(h), way = (h as unknown as { great: number }).great, wide = (h as unknown as { greatS: number }).greatS * Math.min(1, inside(h).shown.beads / 0.3), y = row(h);
+      if (!cued) there = what === 'bead' ? hiddenBy(h).bead : inside(h).shown[what];
       if (cued && last && !(s.chapter === 'drop' && s.beatsIn < 1.5)) {
         looked++;
         for (const k of Object.keys(g)) if (Math.abs(g[k] - last[k]) > 0.08 && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': ' + k + ' ' + last[k].toFixed(2) + ' to ' + g[k].toFixed(2));
-        if (Math.abs(y - height0) > 0.45 && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': the logo leapt from ' + height0.toFixed(2) + ' to ' + y.toFixed(2));
-        if (great < 1 && !(way >= great && way - great < 0.02)) faults.push(from + ' to the ' + to + ': the great bead jumped');
+        // (the fastest it goes by itself is 22 rows: out of the dip into the peak, whose logo is twice as large, and there it is still under the mirror)
+        if (Math.abs(y - height0) > 30 && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': the logo leapt from row ' + height0.toFixed(0) + ' to ' + y.toFixed(0));
+        // (cued out of its round it dwindles where it is, and is taken away when nothing is left of it)
+        if (great < 1 && size > 0.05 && !(way >= great && way - great < 0.02)) faults.push(from + ' to the ' + to + ': the great bead jumped');
+        if (great < 1 && way < 1 && Math.abs(wide - size) > 0.12) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': the great bead has ' + size.toFixed(2) + ' of its size, then ' + wide.toFixed(2));
       }
-      last = g; great = way; height0 = y;
+      last = g; great = way; size = wide; height0 = y;
     });
+    assert.ok(there > least, 'what takes the logo away is there before the cue from beat ' + from + ': ' + what + ' ' + there.toFixed(2));
   }
   assert.ok(looked > 5000);
   assert.deepEqual(faults, []);
+});
+
+test('the picture turns over as the camera goes through the mirror, and the logo is where it was: from any moment that has it away, and into any', function () {
+  const faults: string[] = [], per = 128 / 3600, h = make();
+  let crossed = 0;
+  /** Chapter `a` until its beat `leaves`, then `b` from its beat `on`: a chapter that simply ends (on 0), or a cue into the middle of one. */
+  const go = function (a: Chapter, leaves: number, b: Chapter, on: number): void {
+    const p = new Player(h, 128), name = a + ' left on ' + leaves + ', to beat ' + on + ' of the ' + b, sideOf = function (): number { return inside(h).S.uSide.value; };
+    p.play(a === 'intro' ? 'groove' : 'intro', 5);
+    for (let x = Math.max(0, leaves - 12); x < leaves; x += per) h.update(p.frame(a, x, x / 96));
+    let last = row(h), side = sideOf(), times = 0;
+    for (let x = on; x < on + 9; x += per) {
+      h.update(p.frame(b, x, x / 96));
+      const y = row(h), over = sideOf() !== side;
+      if (over) times++;
+      // (on a drop it comes up through the floor within a beat; elsewhere nothing moves it faster than this)
+      if (Math.abs(y - last) > (over ? 8 : 16) && !(b === 'drop' && x < 1.5)) faults.push(name + (over ? ', as the picture turns over' : ', at beat ' + x.toFixed(1)) + ': from row ' + last.toFixed(0) + ' to ' + y.toFixed(0));
+      last = y; side = sideOf();
+    }
+    assert.equal(times, 1, name + ': through the mirror once');
+    crossed += times;
+  };
+  for (const under of ['breakdown', 'build'] as Chapter[]) {
+    for (const over of ['intro', 'groove', 'drop', 'peak', 'outro'] as Chapter[]) { go(over, 12, under, 0); go(under, 20, over, 0); }
+    for (let x = 43; x <= 64; x += 1.5) { go('groove', x, under, 0); go(under, 20, 'groove', x); }      // (down through the mirror, under it, and coming up)
+    for (let x = 24; x <= 48; x += 1.5) { go('peak', x, under, 0); go(under, 20, 'peak', x); }          // (into the ball, in it, and out again)
+  }
+  assert.ok(crossed > 100, 'it went through ' + crossed + ' times');
+  assert.deepEqual(faults.slice(0, 8), [], faults.length + ' faults');
 });
 
 test('after one hot cue back to a long chapter\'s own first beat, each moment comes again where the track\'s count says', function () {

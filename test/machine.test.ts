@@ -1237,13 +1237,29 @@ test('the logo is covered or gone from time to time, by the chapter\'s own beats
 test('one hot cue onto any chapter\'s first beat while the logo is covered or gone: nothing of it switches in a frame', function () {
   const faults: string[] = [];
   let looked = 0;
-  for (const from of [begins('groove') + 45.4, begins('groove') + 30.3, begins('build') + 27.4, begins('build') + 16.4]) for (const to of CHAPTERS) {
-    let last: { [k: string]: number } | null = null;
-    onDeck(from - 6, 6, begins(to), 9, function (m, s, cued) {
+  // (28 beats before the cue: a scene brought in in the middle of a groove has 16 beats of its own intro first)
+  for (const [from, what, least] of [[begins('groove') + 45.4, 'gimbals', 0.95], [begins('groove') + 30.3, 'gimbals', 0.3], [begins('build') + 27.4, 'core', 0.95], [begins('build') + 16.4, 'core', 0.3]] as Array<[number, 'gimbals' | 'core', number]>) for (const to of CHAPTERS) {
+    let last: { [k: string]: number } | null = null, there = 0;
+    onDeck(from - 28, 28, begins(to), 9, function (m, s, cued) {
       const h = hides(m), logo = logoOf(m), R = u(m, 'uGimR') as THREE.Vector3, at = new THREE.Vector3().setFromMatrixPosition(u(m, 'uGimM')[0]);
       const now: { [k: string]: number } = { core: h.core, gimbals: h.gimbals, 'the logo\'s size': logo.scale.x, 'the logo\'s place': logo.position.z / 6, 'the rings\' size': R.x / 6, 'the rings\' place': at.z / 6 };
-      if (cued && last && !(s.chapter === 'drop' && s.beatsIn < 2)) { looked++; for (const k of Object.keys(now)) if (Math.abs(now[k] - last[k]) > 0.08 && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': ' + k + ' ' + last[k].toFixed(2) + ' to ' + now[k].toFixed(2)); }
+      if (!cued) there = h[what];
+      // (the rings go home round the core, seven units back, in a quarter of a second at the fastest: half a unit in the middle frame, and as much in the ones beside it)
+      if (cued && last && !(s.chapter === 'drop' && s.beatsIn < 2)) { looked++; for (const k of Object.keys(now)) if (Math.abs(now[k] - last[k]) > (k === 'the rings\' place' ? 0.1 : 0.08) && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': ' + k + ' ' + last[k].toFixed(2) + ' to ' + now[k].toFixed(2)); }
       last = now;
+    });
+    assert.ok(there > least, 'the logo is covered before the cue from beat ' + from + ': the ' + what + ' ' + there.toFixed(2));
+  }
+  // the two bands swing over only in a peak longer than the made-up track's
+  for (const leaves of [150, 135]) for (const to of CHAPTERS) {
+    const peak = stretch('peak', 208, 0, leaves, 145, 'drop', 2), next = stretch(to, 32, 0, 9, 145, 'peak', 2);
+    let last = 0;
+    drive(peak.concat(next), 145, function (m, k) {
+      const x = hides(m).bands, name = 'beat ' + leaves + ' of a long peak to the ' + to;
+      if (k === peak.length - 1) assert.ok(x > (leaves === 150 ? 0.95 : 0.3), name + ': the bands are there before the cue: ' + x.toFixed(2));
+      const on = k < peak.length ? -1 : next[k - peak.length].s.beatsIn!;
+      if (on >= 0 && !(to === 'drop' && on < 2) && Math.abs(x - last) > 0.08 && faults.length < 8) faults.push(name + ', ' + on.toFixed(2) + ' beats on: the bands ' + last.toFixed(2) + ' to ' + x.toFixed(2));
+      last = x;
     });
   }
   assert.ok(looked > 4000);
