@@ -6,12 +6,13 @@
 //   intro      a black, still mirror; drops fall one at a time, and their rings run out over it
 //   groove     the pool wakes: every kick is a splash that throws beads, small chrome letters stand in the shallows
 //   breakdown  down close to the surface: drops fall in slow motion, the oil's colours slide over the metal, and a
-//              photographed dawn grows over the horizon
+//              photographed dawn grows over the horizon; seen from above the letters melt away for a while
 //   build      the metal stands up in thousands of spikes, taller every bar, leaning in to the middle, where a great
 //              drop gathers in the air
 //   drop       it falls: a crown of metal as wide as the screen, and the giant letters rise inside it, dripping
 //   peak       a storm at sea, in chrome: heavy waves round the giant letters, spikes that dance on the kick, and
-//              horses of the same metal that ride the great waves in (liquid-metal-horses.ts)
+//              horses of the same metal that ride the great waves in (liquid-metal-horses.ts); every second great wave
+//              goes over the letters and takes them down, and a horse rears up in their place until they come back
 //   outro      the sea lies down, the letters melt until only their outline shows on it; now and then one more drop
 //
 // Its own exit and entrance, in any chapter: the metal drains away to the middle of the pool, and pours back out
@@ -938,7 +939,7 @@ void mainImage(out vec4 O, in vec2 fc){
         if(lmFront.x < 2.) col = mix(bareFloor(rd), col, wet);
         // the letters hide the studio from the metal beside them
         float S = lmLetA.x;
-        col *= mix(.3, 1., smoothstep(0., .10*S, ld));
+        col *= mix(1. - .7*min(lmLetB.w, 1.), 1., smoothstep(0., .10*S, ld)); // (as they go under they let go of it)
         // light leaks from under the letters
         col += disp(aphexColA)*exp(-max(ld, 0.)/(.014*S))*(.18 + .5*aphexBeat)*lmLetB.w*wet;
         col += disp(aphexColB)*exp(-max(ld, 0.)/(.1*S))*.05*(.5 + aphexBeat)*lmLetB.w*wet;

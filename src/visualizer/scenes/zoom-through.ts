@@ -1383,7 +1383,8 @@ class ZoomThrough extends ShaderScene {
 
     // ---- the story's own light ----
     this.u.uLight.value.set(o.front, 0.4, o.stars, o.haze);
-    this.u.uBody.value.set(o.solid, o.fire, o.far, Math.min(1, Math.max(0.5, 1080 / Math.max(1, U.uRes.value.y))));
+    this.u.uBody.value.set(o.solid, Math.max(o.fire, 0.55 * this.u.uGone.value), o.far, // (while no giant logo stands before us the hall itself takes light)
+      Math.min(1, Math.max(0.5, 1080 / Math.max(1, U.uRes.value.y))));
     this.u.uCore.value.set(o.core * (1 + 0.10 * kick * inten) * (1 - 0.9 * ge), o.glow, 1.3 * Math.exp(-hit * 2.4), hit < 20 ? hit : 99);
     this.ring(st, inn, db, bang);
     // the hall flows towards us, a push on every beat, and the kick's wave runs out through it, ring by ring
@@ -1491,7 +1492,7 @@ class ZoomThrough extends ShaderScene {
       if (o.hold === 1) this.base = this.fall = this.shown; // from here it falls on
     } else this.stand = NaN;
     const dark = o.hold > 0 && this.standFrom !== this.stand ? darkOf(this.standAge) : 0;
-    this.u.uGone.value = this.fresh || bang ? dark : this.u.uGone.value + (dark - this.u.uGone.value) * (1 - Math.exp(-2.5 * db));
+    this.u.uGone.value = this.fresh || bang ? dark : this.u.uGone.value + (dark - this.u.uGone.value) * (1 - Math.exp(-1.6 * db));
     if (dt > 0 && !this.fresh) this.speed += (Math.min(3, Math.abs(this.shown - before) / dt) - this.speed) * (1 - Math.exp(-dt * 12));
   }
 }

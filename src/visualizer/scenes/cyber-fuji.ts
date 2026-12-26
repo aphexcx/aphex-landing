@@ -3,10 +3,13 @@
 //   intro      before dawn: mist over black water, the mountain showing through it and hiding again
 //   groove     the striped sun comes up beside Fuji; light runs over the grid and up the mountain on every beat
 //   breakdown  night: the grid lets go into a still lake full of stars; blossom falls, lanterns float out
-//              (a long one takes us out over the lake: its last third stands among them)
-//   build      the lake trembles, cracks of light climb the mountain, the lanterns lift off, the snow glows
+//              (a long one takes us out over the lake, through a bank of mist in which the far shore and the word are lost:
+//              its last third stands among them)
+//   build      the lake trembles and takes the word down, cracks of light climb the mountain, the lanterns lift off, the
+//              snow glows
 //   drop       Fuji erupts: a pillar of light, and the logo rises out of it, wider than the mountain
-//   peak       a burning sky, rivers of light down to the grid, embers on every kick
+//   peak       a burning sky, rivers of light down to the grid, embers on every kick; every 64 beats the crater's smoke
+//              swallows the word for a while
 //              (a long one takes us round the mountain: the sun rises behind the fire and Fuji passes before it)
 //   outro      the ash turns to snow; the mountain stands white and quiet under a thin moon
 //

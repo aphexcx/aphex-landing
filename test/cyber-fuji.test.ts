@@ -266,8 +266,9 @@ test('the moon keeps clear of the logo, in every look, while a chapter holds', f
   }
 });
 interface Built { gates: THREE.Mesh[]; torii: THREE.Mesh }
-/** How much of a torii is there, 0..1 (nothing of one that lies under the water). */
-function there(m: THREE.Mesh): number { return m.visible && m.position.y > -10.2 * m.scale.y ? ((m.material as THREE.ShaderMaterial).uniforms.uPaint.value as THREE.Vector4).w : 0; }
+/** How much of a torii is drawn, and how much of it is seen: the share of it over the water. */
+function painted(m: THREE.Mesh): number { return m.visible ? ((m.material as THREE.ShaderMaterial).uniforms.uPaint.value as THREE.Vector4).w : 0; }
+function there(m: THREE.Mesh): number { return painted(m) * Math.min(1, Math.max(0, 1 + m.position.y / (10.2 * m.scale.y))); }
 test('while a chapter holds every torii is whole, also before the word; between two chapters none comes or goes in less than three frames', function () {
   const s = pinned(), built = s as unknown as Built;
   for (const c of ['intro', 'groove', 'breakdown', 'outro'] as Chapter[]) for (let look = 0; look < 4; look++) {
@@ -277,7 +278,7 @@ test('while a chapter holds every torii is whole, also before the word; between 
       const n = i * 0.1 * 138 / 60;
       s.update(frame(138, 64 + n, i ? 0.1 : 0, story(c, { beatsIn: 60 + n, p: Math.min(1, i / 2400) })));
       if (c !== 'groove') { assert.equal(there(built.torii), 1, c + ' look ' + look + ' at beat ' + n); seen++; } else {
-        for (const g of built.gates) if (g.position.z < s.camera.position.z && g.position.y > -17) { assert.equal(there(g), 1, 'look ' + look + ', a gate at ' + g.position.z.toFixed(1)); seen++; }
+        for (const g of built.gates) if (g.position.z < s.camera.position.z) { assert.equal(painted(g), 1, 'look ' + look + ', a gate at ' + g.position.z.toFixed(1)); seen++; }
       }
     }
     assert.ok(seen > 400, c + ': ' + seen);
@@ -1249,4 +1250,23 @@ test('the scene stands at the page\'s sizes: the mirror follows the frame', func
   s.resize(3840, 2160);
   assert.ok(Math.abs(s.camera.aspect - 16 / 9) < 1e-6);
   assert.ok(CENTRE_Z + FOOT < -40, 'the lake has room before the mountain');
+});
+
+// ---------------------------------------------------------------- the word goes away for a while, and comes back
+test('the mist, the lake and the smoke hide the word for a while, each in its chapter, and it stands free again', function () {
+  const at = function (c: Chapter, n: number, of: number): Look { return lookOf(story(c, { beatsIn: n, p: Math.min(1, n / of) })); };
+  // a long breakdown: half way over the lake the far shore is lost in a bank of mist; one that stays on the shore has none
+  const bank = Array.from({ length: 240 }, function (_, n) { return at('breakdown', n, 240).bank; }), lost = bank.filter(function (x) { return x > 0.8; }).length;
+  assert.ok(bank.slice(0, 80).every(function (x) { return x === 0; }) && bank.slice(190).every(function (x) { return x < 0.02; }), 'free on the shore and out on the lake');
+  assert.ok(lost > 10 && lost < 60, 'lost for ' + lost + ' beats');
+  for (let n = 0; n < 32; n++) assert.ok(at('breakdown', n, 32).bank < 0.1, 'a short breakdown, beat ' + n);
+  // a build: the lake takes it, and the drop gives it back at once
+  assert.ok(at('build', 6, 32).sunk < 0.01 && at('build', 21, 32).sunk > 0.99 && at('drop', 0, 16).sunk === 0);
+  // a peak: the smoke comes after the pillar, once in 64 beats, and is gone before the next one
+  for (let n = 0; n < 256; n++) {
+    const l = at('peak', n, 256), m = n % 64, thick = l.smother * (1 - l.lifted);
+    if (m < 33) assert.ok(thick < 0.01, 'beat ' + n + ': free, ' + thick);
+    if (m >= 45 && m <= 48) assert.ok(thick > 0.95, 'beat ' + n + ': hidden, ' + thick);
+    if (m >= 60) assert.ok(thick < 0.05, 'beat ' + n + ': it has lifted off, ' + thick);
+  }
 });
