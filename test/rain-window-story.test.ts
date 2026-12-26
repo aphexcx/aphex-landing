@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { Chapter } from '../src/visualizer/story';
 import { dayFor } from '../src/visualizer/scenes/rain-window';
 import { BAR, POST, WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
+import { CUPS } from '../src/visualizer/scenes/rain-window/indoors';
 import { PHOTO_AT, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
 import { strokeTexture } from '../src/visualizer/scenes/rain-window/writing';
 import { begins, dry, faster, Gait, inside, length, ONE_ROUND, Part, Player, seen, show, Showing, standing, Thing, THREE_ROUNDS, v4, wordIn, written } from './rain-window-player';
@@ -278,11 +279,20 @@ test('Rain Window, the story: the second drop finds the whole word as wide as th
     assert.ok((w.right - w.left) / 2 > 0.75 && w.left > -0.99 && w.right < 0.99, what + ': as wide as the picture: from ' + w.left.toFixed(2) + ' to ' + w.right.toFixed(2));
     assert.ok(l.day > 0.85 && l.sun > 0.7 && l.rain < 0.01 && l.crack === 0 && l.aloft < 0.001, what + ': the open day: ' + l.day.toFixed(2) + ', the sun ' + l.sun.toFixed(2) + ', rain ' + l.rain.toFixed(3));
     assert.ok(v4(SCENE, 'uSunAt').z > 0.7, what + ': it is what the shaders get: ' + v4(SCENE, 'uSunAt').z.toFixed(2));
+    // white on white nobody can read it: the sun stands clear over the word, and the word is a light of its own
+    const S = v4(SCENE, 'uSunAt'), sun = new THREE.Vector3(S.x, S.y, -1).multiplyScalar(1000).add(SCENE.camera.position).project(SCENE.camera), top = new THREE.Vector3(1.0, WORD_Y + 0.25 * WORD_W, 0).project(SCENE.camera);
+    assert.ok(sun.y > top.y + 0.12 && sun.y < 0.95 && Math.abs(sun.x) < 0.9, what + ': the sun over the word and in the picture: at ' + sun.x.toFixed(2) + ', ' + sun.y.toFixed(2) + ', the word up to ' + top.y.toFixed(2));
+    assert.ok(l.burn > 0.7, what + ': the word burns: ' + l.burn.toFixed(2));
   };
   for (const [name, track] of [['three rounds', THREE_ROUNDS], ['a breakdown of 80', LONG_REVEAL], ['short breakdowns', SHORT], ['no groove', NO_GROOVE], ['no breakdown', NO_BREAKDOWN]] as Array<[string, Part[]]>) for (const ear of EARS) for (const bpm of [124, 174]) for (const clock of [0, 21]) {
     const drop = begins(track, 'drop', 2);
     let on = 0;
-    show(track, { ear, bpm, clock, scene: SCENE, from: begins(track, 'peak'), until: drop + 4 }, function (s, _b, p) { if (s.chapter === 'drop') { check(p, name + by(ear) + ', ' + bpm + ', frame ' + on); on++; } });
+    let before = 99;
+    show(track, { ear, bpm, clock, scene: SCENE, from: begins(track, 'peak'), until: drop + 4 }, function (s, b, p) {
+      if (s.chapter === 'drop') { check(p, name + by(ear) + ', ' + bpm + ', frame ' + on); on++; } else if (b > drop - 1) before = Math.min(before, v4(SCENE, 'uSunAt').z);
+    });
+    // (a build of 8 beats or more: a cloud passes before the sun, so that the drop is the sun that breaks out of it)
+    assert.ok(before < 0.75 * v4(SCENE, 'uSunAt').z, name + by(ear) + ', ' + bpm + ': the sun a beat before the drop: ' + before.toFixed(2));
     assert.ok(on > 60);
     on = 0;
     show(track, { ear, bpm, clock, scene: SCENE, from: drop, until: drop + 4 }, function (_s, _b, p) { check(p, name + by(ear) + ', a cue onto it, frame ' + on++); });
@@ -293,12 +303,13 @@ test('Rain Window, the story: the second drop finds the whole word as wide as th
 test('Rain Window, the story: at the third drop we go out through the window and up, faster and faster until the clouds have closed', function () {
   for (const [name, track] of [['three rounds', THREE_ROUNDS], ['a build of 32', LONG_REVEAL.concat([['breakdown', 32], ['build', 32], ['drop', 16], ['peak', 48]])]] as Array<[string, Part[]]>) for (const ear of EARS) for (const bpm of [124, 150, 174]) {
     const drop = begins(track, 'drop', 3), what = name + by(ear) + ', ' + bpm, eye = PRIVATE.outside.position, was = new THREE.Vector3();
-    let speed = 0, top = 0, slower = 0, when = '', z = 99, up = 0, out = -1, closed = -1, y = 0, low = 0;
+    let glow = 99, speed = 0, top = 0, slower = 0, when = '', z = 99, up = 0, out = -1, closed = -1, y = 0, low = 0;
     show(track, { ear, bpm, scene: SCENE, from: drop - 24, until: drop + 16 }, function (s, b) {
       if (s.chapter === 'drop') {
         if (z === 99) { z = inside(SCENE).at.z; assert.ok(z > 3, what + ': it begins in the room: ' + z.toFixed(1)); y = eye.y; }
         assert.ok(inside(SCENE).at.z < z + 1e-6, what + ': it only goes out'); z = inside(SCENE).at.z;
         if (out < 0 && z < 0) out = b - drop;
+        if (b - drop > 0.4 && b - drop < 6.5) glow = Math.min(glow, inside(SCENE).uCloudWord.value.w);
         if (closed < 0) {
           speed = eye.distanceTo(was) * 60; top = Math.max(top, speed);
           if (top - speed > slower) { slower = top - speed; when = (b - drop).toFixed(1); }
@@ -309,10 +320,29 @@ test('Rain Window, the story: at the third drop we go out through the window and
       }
       was.copy(eye);
     });
+    assert.ok(glow > 0.8, what + ': the word burns from the hit until the clouds take us in: ' + glow.toFixed(2));
     assert.ok(out > 0 && out < 8, what + ': out through the window by beat ' + out.toFixed(1));
     assert.ok(closed > out && closed <= 16, what + ': the clouds have closed by beat ' + closed.toFixed(1));
     assert.ok(up > 20 && low < 0.1, what + ': up to ' + up.toFixed(0) + ' m, and never down again: ' + low.toFixed(2));
     assert.ok(slower < 0.05 * top, what + ': faster and faster: by beat ' + when + ' it is ' + slower.toFixed(1) + ' m a second slower than it was, of ' + top.toFixed(1));
+  }
+});
+
+test('Rain Window, the story: the way to the photograph is one long breath: nothing on the sill shoots through the picture, and the whole word stays in it', function () {
+  const q = new THREE.Vector3();
+  for (const [calm, build] of [[64, 32], [80, 64], [96, 32]]) for (const bpm of [124, 150]) {
+    const track: Part[] = [['intro', 16], ['groove', 32], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 32], ['breakdown', calm], ['build', build], ['drop', 16]], from = begins(track, 'breakdown', 2), what = 'a breakdown of ' + calm + ', ' + bpm;
+    let last = NaN, most = 0, when = 0, cut = 0;
+    show(track, { bpm, scene: SCENE, from: from - 8, until: from + calm }, function (_s, b) {
+      const r = PRIVATE.reveal;
+      if (r < TEA_AT || r > PHOTO_AT + 0.02) return;
+      q.set(CUPS[1][0], WIN[2], CUPS[1][1]).project(SCENE.camera);
+      const fast = Number.isNaN(last) ? 0 : Math.abs(q.x - last) / 2 * 3600 / bpm; last = q.x;       // (picture widths a beat)
+      if (fast > most) { most = fast; when = b - from; }
+      if (r < PHOTO_AT - 0.06) cut = Math.min(cut, 1 + wordIn(SCENE).left);
+    });
+    assert.ok(most < 0.12, what + ': a cup goes ' + most.toFixed(3) + ' of the picture in a beat (at beat ' + when.toFixed(1) + ')');
+    assert.ok(cut > -0.16, what + ': of the word there is so much beyond the edge: ' + cut.toFixed(2));
   }
 });
 

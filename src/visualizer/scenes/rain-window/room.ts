@@ -39,8 +39,9 @@ vec3 varnished(vec3 n, vec3 v, vec3 base, float rough, float f0, float ao, float
   vec3 s = sunIn(), r = reflect(-v, n), rays = sunlight() * sun;
   // (a casement that stands open hangs in the day itself)
   float outdoors = smoothstep(-0.10, -0.5, vP.z);
-  vec3 e = (mix(windowOn(vP, n) * day, skyLight(n) + uSunC * uSunAt.z * 1.6 * max(dot(n, sunWay()), 0.0), outdoors) + around(vP, n, day)) * ao + firelit(vP, n) * fire * mix(ao, 1.0, 0.35) + rays * max(dot(n, s), 0.0);
-  vec3 col = base * e;
+  vec3 e = (mix(windowOn(vP, n) * day, skyLight(n) + uSunC * uSunAt.z * 1.6 * max(dot(n, sunWay()), 0.0), outdoors) + around(vP, n, day)) * ao + rays * max(dot(n, s), 0.0);
+  // (red light on red wood: all of it would be the strongest colour of the storm)
+  vec3 col = base * e + mix(base, vec3(lum(base)), 0.40) * firelit(vP, n) * fire * 0.62 * mix(ao, 1.0, 0.35);
   col += mirrored(vP, r, rough, day) * fresnel(dot(n, v), f0) * (1.0 - 0.45 * rough) * sqrt(ao);
   return col + rays * glint(n, v, s, rough) * fresnel(dot(unit(s + v), v), f0);
 }

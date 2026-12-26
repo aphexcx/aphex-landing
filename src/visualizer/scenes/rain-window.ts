@@ -139,8 +139,8 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     o.find = falls * (1 - ease((r - 1.15) / 0.35));
     if (s.chapter === 'build') {
       // over its last beats a cloud passes before the sun, and the word begins to burn: so the drop is the sun that breaks out
-      const over = ease((r - 1.87) / 0.09);
-      o.sun *= 1 - 0.55 * over; o.ray *= 1 - 0.70 * over; o.shaft *= 1 - over; o.dark = 0.95 * over; o.burn = 0.95 * over;
+      const over = ease((r - 1.83) / 0.09);
+      o.sun *= 1 - 0.62 * over; o.ray *= 1 - 0.70 * over; o.shaft *= 1 - over; o.dark = 0.95 * over; o.burn = 0.95 * over;
     }
     if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
@@ -158,7 +158,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   } else if (s.chapter === 'drop') {
     o.rain = 0; o.sun = 0.8; o.ray = 0.9; o.mist = 0.5; o.blaze = 0.8; o.shaft = 1; o.wind = 0.3; o.burn = 0.95; o.dark = 0.5;   // (the sun stands over the word, not behind it: it is a light of its own, before a deeper sky)
   } else if (s.chapter === 'peak') {
-    o.burn = lerp(0.95, 0.45, ease(lastWay(s) / 0.7)); o.dark = 0.5 * (1 - ease(lastWay(s) / 0.7));
+    o.burn = lerp(0.95, 0.75, ease(lastWay(s) / 0.7)); o.dark = 0.5 * (1 - ease(lastWay(s) / 0.7));
     o.rain = 0; o.sun = 0.9; o.ray = 0.9; o.mist = lerp(0.62, 0.16, day); o.blaze = 1; o.shaft = 0.85; o.open = ease((lastWay(s) - 0.25) / 0.3); o.climb = 0.7 * lastWay(s);
   } else if (s.chapter === 'outro') {
     o.rain = 0; o.sun = 0.85; o.ray = 0.8; o.mist = 0.3; o.blaze = 0.8; o.shaft = 0.6; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 + 0.3 * p;
@@ -207,7 +207,7 @@ export function penMost(s: Readonly<Story>): number {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.6, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -659,7 +659,7 @@ export class RainWindow extends Base {
     cam.fov = lerp(40, 52, L.aloft) + 7 * L.aloft * c01((this.fast - INTO) / (FASTEST - INTO));   // (the faster, the wider)
     cam.updateProjectionMatrix();
     cam.lookAt(TV.set(this.at.x + e[3], this.at.y + e[4], this.at.z - 1));
-    cam.rotateZ(0.004 * Math.sin(t * 0.21) + L.aloft * (0.025 * Math.sin(t * 0.31) - 1.3 * bendAt(this.way) * this.fast / UNIT));   // (it leans into its bends)
+    cam.rotateZ(0.004 * Math.sin(t * 0.21) + L.aloft * (0.025 * Math.sin(t * 0.31) - 1.0 * bendAt(this.way) * this.fast / UNIT));   // (it leans into its bends)
     cam.updateMatrixWorld();
 
     // ---- The weather

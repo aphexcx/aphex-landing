@@ -60,7 +60,7 @@ const NOSE: Array<[number, Pose]> = [[1.5, WHOLE], [6.2, [0, 0, 0, 0, 0.05]], [1
 
 /**
  * The reveal's way: back from the right, the cups and the pot, and further; then one long breath to the left, slowly at first,
- * the photograph still just beyond the picture's edge; at its moment that comes in too, and on we go, down to it: we stand at the
+ * the word whole and the photograph still just beyond the picture's edge; at its moment that comes in too, and on we go, down to it: we stand at the
  * sill's left end and look along it, the photograph before us, then the word's light on the wood, and the cups. Up again into
  * the open day, and into the word for the drop.
  */
@@ -68,7 +68,7 @@ function revealWay(few: number): Array<[number, Pose]> {
   const comes = PHOTO_AT - 0.95 * few, down = Math.min(1, PHOTO_AT + 2.4 * few);
   return [
     [0, see(1.4, 0.5, 6.4, 1.2, 0.5)], [0.5 * TEA_AT, see(3.2, 0.1, 8.3, 2.55, -0.4)], [TEA_AT, see(5.8, -0.5, 9.7, 3.95, -1.88)],
-    [lerp(TEA_AT, comes, 0.42), see(6.9, -0.4, 11.7, 6.5, -1.7)], [lerp(TEA_AT, comes, 0.80), see(5.5, 0.0, 12.8, 6.6, -1.8)], [comes, see(3.0, 0.5, 13.2, 5.35, -1.9)],
+    [lerp(TEA_AT, comes, 0.42), see(6.9, -0.4, 11.7, 5.5, -1.7)], [lerp(TEA_AT, comes, 0.74), see(5.7, -0.05, 12.7, 5.6, -1.8)], [comes, see(3.0, 0.5, 13.2, 5.35, -1.9)],
     [PHOTO_AT + 0.10 * few, see(-1.15, 0.85, 12.9, 0.45, -1.75)], [lerp(PHOTO_AT, down, 0.52), see(-3.0, 0.85, 11.0, -1.0, -2.5)], [down, see(-4.3, 0.8, 8.4, -2.5, -3.4, 2.0)], [1.11, see(-5.1, 0.6, 8.0, -2.6, -3.6, 2.1)],
     [1.26, see(-2.8, 0.8, 10.8, -1.5, -2.45)], [1.4, see(0, 0.1, 13.4, 0, -0.7)], [1.97, WHOLE_2],
   ];

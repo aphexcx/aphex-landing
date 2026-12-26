@@ -535,6 +535,8 @@ void main() {
       vec3 lit_ = clear_ * 1.20 + mix(uGlow, vec3(1.0), 0.45 * exp(-in_ * 7.0)) * own * skin + fireOn(vec3(g, 0.0), vec3(-0.5, -0.2, 0.84)) * 0.45 * exp(-in_ * 5.0);
       bright = mix(bright, lit_, min(uBurn, 1.0));
     }
+    // (by day the eye that looks at it sees the rest darker, most of all close to it: so it stands clear of the sun's road on the lake)
+    if (uBurn > 0.0) col *= 1.0 - 0.50 * min(uBurn, 1.0) * uSky.x * uWord.y * exp(-max(st.x, 0.0) * 6.0);
     col = mix(col, mix(bright, fog, 0.8 * left_ * (1.0 - 0.7 * min(uBurn, 1.0))), word);
 
     // and round it the water stands up in a low wall: bright on its under side, dark on the upper one, as a drop is
