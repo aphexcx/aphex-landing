@@ -160,9 +160,9 @@ function backToItsStart(make: () => Seen, c: Chapter, nth: number, at: number, b
   assert.ok(out.length > beats * 20 && out[0].b < 1 && Math.abs(out[out.length - 1].b - beats) < 1, c + ' again from its first beat: ' + out.length + ' frames, beat ' + out[0].b.toFixed(1) + ' to ' + out[out.length - 1].b.toFixed(1));
   return out;
 }
-/** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going, with at most so much of it there still), onto the first beat of each and into each of those places: the word goes and comes over frames there too. */
 /** Beats a show plays before such a cue: what covers the word closes in eight. */
 const LEAD = 10;
+/** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going, with at most so much of it there still), onto the first beat of each and into each of those places: the word goes and comes over frames there too. */
 function cues(make: () => Seen, most: number, also: Array<[c: Chapter, nth: number, beat: number, there: number]>, word = false): void { // word: of the whole word (a pillar that whips by at the peak's pace covers a letter in two frames)
   const CH: Array<[Chapter, number]> = [['groove', 0], ['breakdown', 0], ['build', 0], ['drop', 0], ['peak', 0], ['breakdown', 1], ['peak', 1], ['outro', 0]];
   const from1 = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, line(c, n).long / 2]; }).concat(also.map(function (x): [Chapter, number, number] { return [x[0], x[1], x[2]]; }));
@@ -260,7 +260,8 @@ test('Chamber: after one hot cue inside a peak its places to stand come on the c
   const plain = crowd(-10, null, 96);
   assert.ok(plain.split(' ').length >= 3, 'in plain play: ' + plain);
   for (const cue of [[88, 0.02], [70, 0.02], [24, 0.02], [40, 4]] as Array<[number, number]>) assert.equal(crowd(-10, cue, 96), plain, 'cued from beat ' + cue[0] + ' to ' + Math.floor(cue[1]));
-  for (const cue of [[6, 14], [6, 12], [6, 22]] as Array<[number, number]>) assert.equal(crowd(-10, cue, 96), plain.split(' ').filter(function (x) { return Number(x) + 3 > cue[1]; }).join(' '), 'cued on from beat ' + cue[0] + ' to ' + cue[1]);
+  // (cued on so many beats, and the first beat on which we are down there after it: from beat 1 we had not come down yet)
+  for (const [from, to, first] of [[6, 14, 12], [6, 12, 12], [6, 22, 64], [1, 17, 64]]) assert.equal(crowd(-10, [from, to], 96), plain.split(' ').filter(function (x) { return Number(x) >= first; }).join(' '), 'cued on from beat ' + from + ' to ' + to);
 });
 
 // A moment that comes round in a long chapter begins where the track's own count says, whatever cue came before

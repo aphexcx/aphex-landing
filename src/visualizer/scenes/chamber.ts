@@ -1746,8 +1746,8 @@ export class Chamber implements Scene {
   /** How far the chapter has come (a loop on the deck does not take it back), and the beats into it. */
   private p = 0;
   private into = 0;
-  private first = NaN;   // the show's count of the phrases as the chapter began
-  private cued = false;  // a hot cue has moved us inside this chapter
+  private ahead = 0;     // how many phrases the show's count of them is ahead of the chapter's own
+  private cued = false;  // the chapter's place has jumped (a hot cue, or a loop longer than LOOP_BEATS): `ahead` stays what it was before that
   private run = 0;
   private straight = 99;
   private since = 99;
@@ -1991,9 +1991,9 @@ export class Chamber implements Scene {
     // The show's count of the phrases runs on through a hot cue. After one inside a chapter its places to stand go by the
     // chapter's own beats, as they come where it simply plays
     const at = Math.floor(this.into / 16), inn = this.into - 16 * at;
-    if (back === Infinity) { this.first = NaN; this.cued = false; } else if (back >= LOOP_BEATS || -back - de > 2) this.cued = true;
-    if (!this.cued && inn > 2 && inn < 14) this.first = variant - at;
-    const stand = this.cued && this.first === this.first ? this.first + at : variant;
+    if (back === Infinity) this.cued = false; else if (back >= LOOP_BEATS || -back - de > 2) this.cued = true;
+    if (!this.cued && (back === Infinity || (inn > 2 && inn < 14))) this.ahead = variant - at;   // (round a line the two may turn some frames apart)
+    const stand = this.cued ? this.ahead + at : variant;
     this.p = held ? Math.max(this.p, pNow) : pNow;
     const p = this.p, into = this.into;
 

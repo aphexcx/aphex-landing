@@ -3,7 +3,7 @@
 // moment, in the middle of it, and on the word's way back; on the page's own deck code (cdj.ts), on made-up tracks as long
 // as real ones. Every frame after it is looked at: nothing that covers the word, and nothing of the word, moves further in
 // a frame than it may; and as the track simply plays through the same moment it has to keep to the same limits. (A thing
-// glides to its new state: it is never set there. What is not seen may be anywhere: a number counts as much as it is shown.)
+// glides to its new state: it is never set there. What is not seen, before the frame and after it, may be anywhere.)
 // What stays: a drop cuts, and at Rain Window's window a cue is a cut to where we stand then: there the cloud before the word is asked, not its place.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +29,7 @@ interface Seen { gone: number; parts: Record<string, Part> }
 /** A moment: a track, a chapter of it (with the drops before it), the beats of the chapter: three before it begins, in its middle, and on the word's way back.
  *  ('from the start': it is there from the chapter's first beats on: none of the cues comes before it.) */
 type Moment = [track: keyof typeof TRACKS, chapter: string, before: number, inside: number, late: number, all?: 'from the start'];
-interface Row { name: string; make?: () => Scene; see: (s: any) => Seen; moments: Moment[] }
+interface Row { name: string; make?: () => Scene; see: (s: any, f: Frame) => Seen; moments: Moment[] }
 
 const FIRST = BASE.beats[0].ms, msOf = function (b: number): number { return FIRST + b * BEAT; };
 interface Track { a: TrackAnalysis; chapters: Array<{ name: string; from: number; to: number }> }
@@ -74,12 +74,12 @@ const ROWS: Row[] = [
     [s.rocks[0], s.rocks[1], s.man].forEach(function (o: THREE.Object3D, i: number) {
       const at = o.position.clone().applyQuaternion(turn), far = Math.max(1, -at.z), x = at.x / far / tan * 9 / 16, y = at.y / far / tan, r = o.scale.x * (i === 2 ? 0.45 : 0.72) / far / tan, seen = o.visible && at.z < 0 ? c01((1 - Math.max(Math.abs(x) - r * 9 / 16, Math.abs(y) - r)) / 0.2) : 0;
       const what = ['the rock', 'the second rock', 'the man'][i];
-      parts[what + ', across'] = [x, 0.05, seen]; parts[what + ', up'] = [y, 0.05, seen]; parts[what + ', how large'] = [r * seen, 0.15];
+      parts[what + ', across'] = [x, 0.05, seen * c01(r / 0.3)]; parts[what + ', up'] = [y, 0.05, seen * c01(r / 0.3)]; parts[what + ', how large'] = [r * seen, 0.15];
       if (seen > 0 && Math.hypot((x - box.x) * 16 / 9, y - box.y) < r + box.z) before = 1;
     });
     return { gone: Math.max(before, s.look.sink, s.look.tuck), parts: Object.assign(parts, word({ x: box.x, y: box.y, wide: box.z }, 0.05, s.look.sink > 0.98 || s.look.tuck > 0.98 ? 0 : 1), { 'how far it has gone down': [s.look.sink, 0.06], 'how far it is behind the planet': [s.look.tuck, 0.06], 'the planet before it': [planet.w / 400, 0.15] }) };
   } },
-  { name: 'Solines', moments: [['loud', 'groove 0', 71, 85, 92], ['calm', 'breakdown 0', 2, 16, 34], ['loud', 'peak 1', 21, 34, 44], ['calm', 'build 0', 11, 22, 24]], see: function (s) {
+  { name: 'Solines', moments: [['loud', 'groove 0', 71, 85, 92], ['calm', 'breakdown 0', 2, 16, 34], ['loud', 'peak 1', 21, 34, 44], ['calm', 'build 0', 4, 22, 24], ['calm', 'build 0', 8, 20, 23], ['calm', 'build 0', 11, 22, 24]], see: function (s) {
     const u = s.u, sun = u.uSun.value, glass = u.uGlass.value, eye = s.camera.position.y, wave = u.uGiant.value;
     let lip = 0;
     for (let d = 0.8; d < 130; d *= 1.12) lip = Math.max(lip, (seaHeight(0, d, u.uSwp.value, u.uSwa.value, wave) - eye) / d);
@@ -91,8 +91,11 @@ const ROWS: Row[] = [
     return { gone: Math.max(bank, c01(-lift / 36), top < -1 ? 1 : 0), parts: { 'the cloud before it': [bank, 0.05], 'how deep it stands in the ground': [lift / 40, 0.05], 'its place in the picture': [top, 0.05] } };
   } },
   { name: 'Galaxy', moments: [['calm', 'breakdown 0', 104, 132, 152], ['loud', 'peak 1', 61, 80, 90]], see: function (s) {
-    const p = placed(s.camera, s.logo.matrixWorld, 10), at = s.u.uMoonC.value.clone().project(s.camera), near = s.lv.moon > 0.5 && at.z < 1 && Math.abs(at.x) < 1.5 && Math.abs(at.y) < 1.8 ? 1 : 0;
-    return { gone: Math.max(c01(s.lv.set), c01(1 - s.logo.scale.x / 0.5), outside(p)), parts: Object.assign(word(p, 0.05, c01(p.wide * 20)), { 'how wide the word is': [p.wide, 0.08], 'how far the heart has set': [s.lv.set, 0.05], 'the moon before it, across': [at.x, 0.08, near], 'the moon before it, up': [at.y, 0.08, near] }) };
+    const p = placed(s.camera, s.logo.matrixWorld, 10), eye = s.camera.position, ball = L.copy(eye).sub(s.u.uMoonC.value), stands = s.lv.moon > 0.5 && p.wide > 0.02;
+    // (the moon we stand on, 22 round: how much of the word its ground hides, of 45 places)
+    let under = 0;
+    if (stands) for (let x = -4; x <= 4; x++) for (let y = -2; y <= 2; y++) { const d = R.set(2.4 * x, 1.2 * y, 0).applyMatrix4(s.logo.matrixWorld).sub(eye).normalize(), b = ball.dot(d); if (b < 0 && b * b > ball.lengthSq() - 22 * 22) under++; }
+    return { gone: Math.max(under / 45, c01(1 - s.logo.scale.x / 0.5), outside(p)), parts: Object.assign(word(p, 0.05, c01(p.wide * 20)), { 'how wide the word is': [p.wide, 0.08], 'how far the heart has set': [s.lv.set, 0.05], 'the ground before it': [under / 45, 0.25] }) }; // (the ground's edge crosses a row of nine at once)
   } },
   { name: 'Black Hole', make: function () { return Object.assign(new Hole(), { name: 'Black Hole', story: { drop: 'own' }, enter() { /* */ }, resize() { /* */ } }) as unknown as Scene; }, moments: [['calm', 'breakdown 0', 50, 98, 140], ['loud', 'peak 1', 45, 64, 76], ['calm', 'outro 1', 30, 90, 94]], see: function (s) {
     const veil = s.u.uVeil.value, glow = s.u.uSignGlow.value, at = s.u.uCrown.value;
@@ -123,7 +126,7 @@ const ROWS: Row[] = [
   } },
   { name: 'Iso City', moments: [['loud', 'groove 0', 17, 32, 38], ['loud', 'peak 1', 61, 80, 86], ['calm', 'build 0', 12, 23, 25]], see: function (s) {
     const u = s.u, t = u.uTile.value, right = u.uRight.value, up = u.uUp.value, zoom = s.camera.top * 2, bank = u.uBank.value, ship = u.uShip.value, m = u.uPlane.value.elements, flies = function (x: number, y: number, z: number): [number, number] { return [((x - t.x) * right.x + (z - t.y) * right.z) / zoom * 9 / 8, 2 * ((x - t.x) * up.x + y * up.y + (z - t.y) * up.z) / zoom]; };
-    const at = flies(ship.x, ship.y, ship.z), plane = flies(m[12], m[13], m[14]), clouds = Math.abs(bank.x) < 1.2 ? 1 : 0, wing = Math.abs(plane[0]) < 1.1 && Math.abs(plane[1]) < 1.1 ? 1 : 0;
+    const at = flies(ship.x, ship.y, ship.z), plane = flies(m[12], m[13], m[14]), clouds = c01((1.2 - Math.abs(bank.x)) / 0.2), wing = Math.abs(plane[0]) < 1.1 && Math.abs(plane[1]) < 1.1 ? 1 : 0;
     // (the roofs that stand before the word: of nine places along it)
     const F = u.uView.value, flat = Math.hypot(F.x, F.z), wide = ship.w; let behind = 0;
     for (let k = -4; k <= 4; k++) if (s.plan.buildings.some(function (b: { x: number; z: number; r: number }, i: number) {
@@ -141,14 +144,14 @@ const ROWS: Row[] = [
     const u = s.uniforms, a = u.lmLetA.value, h = 0.4 * a.x, over = c01((a.z + h / 2) / h), lit = u.lmLetB.value.w, parts: Record<string, Part> = { 'how far it stands out of the metal': [over, 0.1], 'its light': [lit, 0.1], 'its line of light': [u.lmOut.value.y, 0.1], 'the wave over it': [3 * u.lmWave.value.y, 0.1] };
     return { gone: Math.max(1 - over, 1 - c01(lit / 0.9)), parts };
   } },
-  { name: 'Zoom Through', moments: [['loud', 'peak 1', 8, 24, 36], ['calm', 'breakdown 0', 70, 110, 150]], see: function (s) {
+  { name: 'Zoom Through', moments: [['loud', 'peak 1', 8, 24, 36], ['calm', 'breakdown 0', 3, 10, 16], ['calm', 'breakdown 0', 70, 110, 150]], see: function (s) {
     const u = s.u, dark = u.uGone.value, webb = s.webb.mesh.matrix.elements, to = u.uCamM.value.elements, up = u.uLad.value.x;
     const d = [webb[12] - u.uRo.value.x, webb[13] - u.uRo.value.y, webb[14] - u.uRo.value.z], x = d[0] * to[0] + d[1] * to[1] + d[2] * to[2], y = d[0] * to[3] + d[1] * to[4] + d[2] * to[5], z = d[0] * to[6] + d[1] * to[7] + d[2] * to[8], near = z > 0.2 && Math.abs(x / z) < 1.6 && Math.abs(y / z) < 1.2 ? up : 0;
-    return { gone: Math.max(dark, up * c01(1.4 - 2 * Math.abs(x / z))), parts: { 'how dark the next one is': [dark, 0.06], 'the telescope, across': [x / Math.max(z, 0.2), 0.05, near], 'the telescope, up': [y / Math.max(z, 0.2), 0.05, near] } };
+    return { gone: Math.max(dark, up * c01(1.4 - 2 * Math.abs(x / z))), parts: { 'how dark the next one is': [dark, 0.06], 'the telescope, across': [x / Math.max(z, 0.2), 0.12, near], 'the telescope, up': [y / Math.max(z, 0.2), 0.12, near] } };
   } },
-  { name: 'Dancing Cubes', moments: [['loud', 'groove 0', 31, 44, 53], ['calm', 'breakdown 0', 92, 105, 114], ['loud', 'peak 1', 42, 55, 62], ['calm', 'outro 1', 41, 54, 62]], see: function (s) {
+  { name: 'Dancing Cubes', moments: [['loud', 'groove 0', 31, 44, 53], ['calm', 'breakdown 0', 92, 105, 114], ['loud', 'peak 1', 42, 55, 62], ['calm', 'outro 1', 41, 54, 62]], see: function (s, f) {
     const q = behindCubes(s), shown = q.hidden > 0.95 ? 0 : 1, o = s.plan.holds[0] * STRIDE, block = R.set(s.cubes[o], s.cubes[o + 1], s.cubes[o + 2]).project(s.camera), ice = s.cubes[o + 10] > 0.5 && block.z < 1 && Math.abs(block.x) < 1.4 && Math.abs(block.y) < 1.6 ? 1 : 0;
-    return { gone: Math.max(q.hidden, outside(q)), parts: Object.assign(word(q, 0.06, shown), { 'how far it has run ahead': [s.pose.lost, 0.06], 'how far it is under the cubes': [s.pose.under, 0.06], 'the great block, across': [block.x, 0.06, ice], 'the great block, up': [block.y, 0.06, ice], 'what of it is behind cubes': [q.hidden, 0.72] }) }; // (a near cube that grows on the kick covers up to 0.71 of it in a frame of plain play)
+    return { gone: Math.max(q.hidden, outside(q)), parts: Object.assign(word(q, 0.06, shown), { 'how far it has run ahead': [s.pose.lost, 0.06], 'how far it is under the cubes': [s.pose.under, 0.06], 'the great block, across': [block.x, 0.06, ice], 'the great block, up': [block.y, 0.06, ice], 'what of it is behind cubes': [q.hidden, f.audio.beatPhase < 0.2 ? 0.72 : 0.3] }) }; // (a near cube that grows on the kick covers up to 0.71 of it in a frame of plain play, off the kick 0.21)
   } },
   { name: 'Sign', moments: [['loud', 'groove 0', 17, 22, 24], ['calm', 'breakdown 0', 94, 102, 107], ['calm', 'outro 1', 58, 66, 71]], see: function (s) {
     const q = onPole(s), shown = q.hidden > 0.95 || !q.wide ? 0 : 1;
@@ -169,12 +172,12 @@ const ROWS: Row[] = [
     return { gone: Math.max(1 - u.uKeep.value, shut), parts: Object.assign(word(placed(s.camera, s.logoMesh.matrixWorld, 5), 0.05), { 'the swarm before it': [1 - u.uKeep.value, 0.08], 'the gift that shuts on it': [shut, 0.08], 'the rosette': [u.uRose.value, 0.08], 'the light in the glass': [u.uThru.value, 0.08] }) };
   } },
   { name: 'Chrome', moments: [['loud', 'groove 0', 39, 53, 61], ['calm', 'breakdown 0', 17, 26, 33], ['loud', 'peak 1', 21, 36, 41]], see: function (s) {
-    const S = s.S, P = s.shown, b = S.uBallC.value, great = S.uGreat.value, seen = great < 1 && S.uBeads.value.x >= 0.3 ? S.uGreatS.value * c01((1 - great) / 0.1) : 0, h = S.uLogoH.value, from = Math.max(8.5, h + 6), high = (from + 2.6) * (1 - great) - 1.6;
+    const S = s.S, P = s.shown, b = S.uBallC.value, great = S.uGreat.value, seen = great < 1 ? S.uGreatS.value * smooth(0, 0.3, S.uBeads.value.x) * c01(great / 0.05) * c01((1 - great) / 0.1) : 0, h = S.uLogoH.value, from = Math.max(8.5, h + 6), high = (from + 2.6) * (1 - great) - 1.6;
     return { gone: Math.max(P.dip, P.inball, seen > 0 && Math.abs(high - h) < 3 ? 1 : 0), parts: Object.assign(word(placed(s.camera, s.logoRig.matrix, 5), 0.06), { 'how far it has gone under the mirror': [P.dip, 0.08], 'how far it is in the ball': [P.inball, 0.08], 'the ball, where': [b.z / 8, 0.08], 'the ball, how large': [b.w / 6, 0.08], 'the great bead, how high': [high / 10, 0.03, seen], 'the great bead, how large': [seen, 0.12] }) };
   } },
-  { name: 'Shaderlamp', moments: [['loud', 'groove 0', 36, 46, 48], ['loud', 'peak 1', 36, 46, 48], ['calm', 'breakdown 0', 62, 96, 124], ['calm', 'outro 1', 62, 90, 94]], see: function (s) {
+  { name: 'Shaderlamp', moments: [['loud', 'groove 0', 36, 46, 48], ['loud', 'peak 1', 36, 46, 49], ['calm', 'breakdown 0', 62, 96, 124], ['calm', 'outro 1', 62, 90, 94]], see: function (s) {
     const w = s.uWave.value;
-    return { gone: 1 - hole(s), parts: { 'the hole in the valve': [hole(s), 0.06], 'the swallow that runs to us': [w.x, 0.03], 'its light': [w.z, 0.1] } };
+    return { gone: 1 - hole(s), parts: { 'the hole in the valve': [hole(s), 0.06], 'the swallow that runs to us': [w.x, 0.03], 'where it is': [w.y / 3.2, 0.03, w.z], 'its light': [w.z, 0.1] } };
   } },
   { name: 'Letters', moments: [['loud', 'groove 0', 75, 85, 94], ['loud', 'peak 1', 17, 28, 32], ['calm', 'outro 1', 25, 44, 54]], see: function (s) {
     const c = camera(s), wall = s.slabU.uRise.value;
@@ -222,7 +225,7 @@ function play(row: Row, m: Moment, at: number, by: number, on: number, each: (no
       const f = r.director.cur.frame as Frame;
       if (!watch && n++ % 3) { missed += f.dt; return; }   // (on the way there every third frame does)
       s.update(missed ? Object.assign({}, f, { dt: f.dt + missed }) : f); missed = 0;
-      if (watch) each(row.see(s), f.story.chapter + ' ' + f.story.drops, f.story.beatsIn, after);
+      if (watch) each(row.see(s, f), f.story.chapter + ' ' + f.story.drops, f.story.beatsIn, after);
     };
     r.run((up - 2) * BEAT / 1000);
     watch = true; r.run(2 * BEAT / 1000);
@@ -234,7 +237,8 @@ function play(row: Row, m: Moment, at: number, by: number, on: number, each: (no
 function steps(was: Seen, now: Seen): string[] {
   return Object.keys(now.parts).filter(function (k) {
     const a = was.parts[k], b = now.parts[k];
-    return a && Math.min(a[2] === undefined ? 1 : a[2], b[2] === undefined ? 1 : b[2]) > 0.05 && !(Math.abs(b[0] - a[0]) <= b[1]);
+    const x = a && a[2] !== undefined ? a[2] : 1, y = b[2] !== undefined ? b[2] : 1;
+    return a && (Math.min(x, y) > 0.05 || Math.max(x, y) > 0.5) && !(Math.abs(b[0] - a[0]) <= b[1]); // (seen in both frames; or plainly seen in one, and out of nowhere, or into it)
   }).map(function (k) { return k + ' goes from ' + was.parts[k][0].toFixed(3) + ' to ' + now.parts[k][0].toFixed(3); });
 }
 

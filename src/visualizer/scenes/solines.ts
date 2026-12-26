@@ -1533,7 +1533,7 @@ export class Solines implements Scene {
     // The build's wave after a cue on into it: it comes over some beats, until it is where the build has it
     else if (this.sought && s.chapter === 'build') {
       const high = was.giant + Math.max(-4 * beats, Math.min(4 * beats, to.giant - was.giant)), far = was.crest + Math.max(-12 * beats, Math.min(12 * beats, to.crest - was.crest));
-      this.sought = high !== to.giant || far !== to.crest;
+      this.sought = high !== to.giant || far !== to.crest || this.high - this.p > 0.005;   // (its progress is still on its way there, too)
       to.giant = high; to.crest = far;
     }
     // (a new view of the same chapter eases by itself: the numbers aimed at follow the chapter's softly)
