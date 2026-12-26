@@ -142,6 +142,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
       const over = ease((r - 1.83) / 0.09);
       o.sun *= 1 - 0.62 * over; o.ray *= 1 - 0.70 * over; o.shaft *= 1 - over; o.dark = 0.95 * over; o.burn = 0.95 * over;
     }
+    if (s.chapter === 'peak' || s.chapter === 'outro') o.burn = Math.max(o.burn, 0.75 * ease((r - 1.12) / 0.26));   // (no second drop: the wide view is the end, and the word is read in it)
     if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
