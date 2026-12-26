@@ -2,6 +2,9 @@
 // picture behind them.
 
 import * as THREE from 'three';
+import { hintMaterial } from '../hints';
+import { HintFrame } from '../scene';
+import { pageRenderer } from './kit';
 
 /** One quad from -1 to 1, drawn `count` times; `per`: numbers of each copy's own. */
 export function quads(count: number, per: Record<string, [Float32Array, number]> = {}): THREE.InstancedBufferGeometry {
@@ -23,6 +26,26 @@ export function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0;
 /** 0 to 1, quick at first and soft at the end. */
 export function landing(x: number): number { const y = 1 - clamp01(x); return 1 - y * y * y; }
 
+/**
+ * The beats that what travels goes by: a turn, a weave, a lap. It runs on at its track's tempo and takes no step when he cues the
+ * track to another place. (What is struck on a beat goes by the track's own: HintFrame.own.)
+ */
+export class Travel {
+  /** How many beats it has come. */
+  at = 0;
+  /** The whole beats of it, that change as the track's own beats do. */
+  beat = 0;
+  private was = NaN;
+  private leapt = 0;        // what a cue leapt over, taken back
+  private whole = 0;
+  enter(): void { this.was = NaN; this.leapt = this.whole = 0; }
+  go(h: HintFrame): void {
+    const now = h.own.beatPos, leap = now - this.was - Math.max(0, h.dt) * h.own.bpm / 60;
+    if (Math.abs(leap) > 0.15) { this.leapt -= leap; this.whole -= Math.round(leap); }
+    this.was = now; this.at = now + this.leapt; this.beat = Math.floor(now) + this.whole;
+  }
+}
+
 /** The colours of the show on the screen for things that glow, and the picture as polished metal shows it. */
 export const PARTS = /* glsl */ `
 /** A colour at full strength, its light held back, so that every palette glows alike. */
@@ -41,3 +64,67 @@ vec3 chrome(vec2 at, vec3 n, float lod) {
   return see * dark * 0.85 + (min(room, 1.2) * 0.75 + 0.095) * lamp + 0.010;
 }
 `;
+
+const LAY_VS = /* glsl */ `
+uniform vec4 uPart;   // its part of the screen: the lower left corner from the middle, how wide and how high, in heights of the picture
+uniform float uSeen;
+varying vec2 vAt;
+void main() {
+  vAt = position.xy * 0.5 + 0.5;
+  vec2 at = uPart.xy + uPart.zw * vAt;
+  gl_Position = uSeen > 0.0 ? vec4(at.x * 2.0 * uHintRes.y / uHintRes.x, at.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const LAY_FS = /* glsl */ `
+uniform sampler2D uPicture;
+uniform float uSeen;
+varying vec2 vAt;
+void main() { vec2 e = min(vAt, 1.0 - vAt); gl_FragColor = texture2D(uPicture, vAt) * uSeen * smoothstep(0.0, 0.004, min(e.x, e.y)); }`;
+
+/** A solid thing of a hint. A hint has no depth: the thing is drawn into a picture of its own first, that of the part of the screen it stands in, and laid over the screen from there. */
+export class Inset {
+  readonly scene = new THREE.Scene();
+  /** What lays it over the screen: the hint's own scene holds it. */
+  readonly lay: THREE.Mesh;
+  /** Where the eye stands. It looks along -z. */
+  readonly eye = new THREE.Camera();
+  private uPart = { value: new THREE.Vector4() };
+  private uSeen = { value: 0 };
+  /** What is drawn. (A thing that only another one of the hint looks at is not laid over the screen.) */
+  readonly picture: THREE.WebGLRenderTarget;
+  private clear = new THREE.Color();
+
+  /** `wide`, `high`: its picture's size in pixels. */
+  constructor(wide: number, high: number) {
+    this.picture = new THREE.WebGLRenderTarget(wide, high, { type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    this.lay = new THREE.Mesh(quads(1), hintMaterial(LAY_VS, LAY_FS, { uPicture: { value: this.picture.texture }, uPart: this.uPart, uSeen: this.uSeen }));
+    this.lay.frustumCulled = false;
+  }
+
+  /** A thing in it: `geometry` drawn by a hint's shaders, with depth. */
+  add(geometry: THREE.BufferGeometry, vertex: string, fragment: string, own: { [name: string]: THREE.IUniform } = {}): THREE.Mesh {
+    const m = hintMaterial(vertex, fragment, own);
+    m.depthTest = m.depthWrite = true; m.transparent = false; m.blending = THREE.NoBlending; m.side = THREE.FrontSide;
+    const mesh = new THREE.Mesh(geometry, m);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  /**
+   * Draws it. x, y: the lower left corner of its part of the screen from the middle; w, h: its size, all in heights of the picture.
+   * lens: how much of the world, a unit before the eye, is as high as the picture. seen: how much of it there is, 0 to 1.
+   */
+  draw(x: number, y: number, w: number, h: number, lens: number, seen: number): void {
+    this.uPart.value.set(x, y, w, h);
+    this.uSeen.value = seen;
+    const n = 0.1, k = lens * n, p = this.eye.projectionMatrix.makePerspective(x * k, (x + w) * k, (y + h) * k, y * k, n, 400);
+    this.eye.projectionMatrixInverse.copy(p).invert();
+    const r = pageRenderer;
+    if (!r || seen <= 0) return; // (a test has no page, and no picture)
+    const was = r.getRenderTarget(), alpha = r.getClearAlpha(), auto = r.autoClear;
+    r.getClearColor(this.clear);
+    r.setRenderTarget(this.picture); r.setClearColor(0x000000, 0); r.autoClear = true;
+    r.render(this.scene, this.eye);
+    r.setRenderTarget(was); r.setClearColor(this.clear, alpha); r.autoClear = auto;
+  }
+}

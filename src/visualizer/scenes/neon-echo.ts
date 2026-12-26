@@ -36,6 +36,7 @@ import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { LETTERS, LETTER_CENTERS, letterGeometries, logoGeometry } from '../logo';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Stock } from '../stock';
+import { NeonEchoHint } from './neon-echo-hint';
 import { Base, ease, journey, mod, pageRenderer, persp } from './kit';
 
 const TAU = Math.PI * 2;
@@ -2075,6 +2076,8 @@ export class WireEcho extends Base {
   /** The files it is made of, in live/neon-echo/: they are in before its first frame. */
   private stock = new Stock('neon-echo');
   load(): Promise<void> { return this.stock.load(); }
+  /** Its hint over another scene (hints.ts). */
+  hint!: NeonEchoHint;
 
   private look: Look = lookFor({ chapter: 'groove', p: 0, beatsIn: 0, beatsLeft: null, toDrop: null, drops: 0, vocal: 0, source: 'microphone', entered: false, from: null }, {} as Look);
   private want: Look = Object.assign({}, this.look);
@@ -2225,12 +2228,16 @@ export class WireEcho extends Base {
       add(new THREE.Mesh(g, mat(common + CAR_VS, common + MIST + CAR_FS, lot, Object.assign({ defines: own }, d[4]))), d[2] === 'PANES' ? -57 : -58, d[3]);
       return g;
     });
+    const car = new THREE.BufferGeometry(), panes = new THREE.BufferGeometry();
+    this.hint = new NeonEchoHint(car, panes);
     this.stock.model('cars.bin.gz', function (p) {
       defs.forEach(function (d, i) {
         p.into(shapes[i], d[1]);
         if (d[2] === 'COVER') shapes[i].setAttribute('aAlong', new THREE.BufferAttribute(p.numbers('cover.g'), 4, true));
         else shapes[i].setAttribute('aPart', new THREE.BufferAttribute(p.numbers(d[1] + '.x'), 4));
       });
+      // (the hint draws one of them, from the same buffers)
+      [car, panes].forEach(function (g, i) { g.setIndex(shapes[i].getIndex()); for (const k of ['position', 'normal', 'aPart']) g.setAttribute(k, shapes[i].getAttribute(k)); });
     });
     const shade = instanced(SHEET, {}, 1, function () { /* the cars' places are written each frame */ });
     shade.setAttribute('aCar', this.shades.at);

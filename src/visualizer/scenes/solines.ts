@@ -32,6 +32,7 @@ import * as THREE from 'three';
 import { Chapter, Story } from '../story';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
 import { Stock } from '../stock';
+import { SolinesHint } from './solines-hint';
 import { Burning, FIRE_AT, WordFire } from './fire';
 import { pageRenderer } from './kit';
 
@@ -1317,6 +1318,8 @@ export class Solines implements Scene {
     uCrest: { value: 0 }, uFirst: { value: 3 }, uReach: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
   };
   private stock = new Stock('solines');
+  /** Its hint over another scene (hints.ts). */
+  hint: SolinesHint;
   /** The flames on the word, and how they burn. */
   private fire = new WordFire();
   private burning: Burning = { t: 0, tall: 0.3, power: [1, 1, 1, 1, 1], low: 0.1 };
@@ -1377,6 +1380,7 @@ export class Solines implements Scene {
       this.sun.push(t);
     }
     this.lapse(0);
+    this.hint = new SolinesHint(this.sun, { side: SUN_SIDE, top: SUN_TOP, foot: SUN_FOOT });
     add(quad, QUAD_VS, SKY + SKY_FS, 0, Object.assign({ depthTest: false }, solid)).onBeforeRender = (r) => {
       if (this.sent) return;
       this.sent = true;
