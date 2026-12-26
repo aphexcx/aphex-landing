@@ -3,12 +3,16 @@
 //
 //   intro      we stand still in a black tunnel. Far away the logo in front of a small light. On every beat a pulse
 //              runs along the lamps toward us, and bank by bank they come on
-//   groove     we move. A ring of light passes on every beat, the tunnel winds, the logo stays ahead, out of reach
+//   groove     we move. A ring of light passes on every beat, the tunnel winds, the logo stays ahead, out of reach; now and
+//              then it runs off round a bend, only the lamps are left, and we come round after it
 //   breakdown  the plates turn to glass: deep sea outside. We coast. Light falls from far above, whales of light swim by,
-//              mantas fly over the glass, and we sink to the seabed, where a great ship lies on her side
+//              mantas fly over the glass, and we sink to the seabed, where a great ship lies on her side. In the dark down
+//              there the power goes: beat by beat the lamps go out along the tunnel, away from us, and with the last of them
+//              the logo. Only what lives glows. Then they come on again, the logo first, and run back to us
 //   build      we speed up, the water turns to streaks, the logo comes nearer with every bar, the glass cracks
 //   drop       the tunnel ends. The glass bursts, we shoot out into the light and catch the logo: giant, right ahead
-//   peak       no walls now. The logo flies just ahead, rolling on the bar, the whales with it, rings race past
+//   peak       no walls now. The logo flies just ahead, rolling on the bar, the whales with it, rings race past; it gets
+//              away from us, a whale crosses between us and it, and we catch it again
 //   outro      we slow down together. The logo turns just ahead, one soft ring passes on every beat
 //
 // Every chapter is a state that holds as long as the music stays, and any chapter can follow any other: each is one
@@ -28,6 +32,7 @@
 import * as THREE from 'three';
 import { Colors, Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
+import { Moment } from './logo-away';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Deep } from './logo-tunnel/deep';
 import { LogoTunnelHint } from './logo-tunnel/hint';
@@ -308,6 +313,7 @@ uniform vec4 uLight;    // the light behind the logo: its size, its strength, th
 uniform vec2 uShock;      // the ring thrown out from the logo: how wide, how bright
 uniform float uWindows;  // how far the windows have taken over (0..1)
 uniform float uGround;  // how quiet it is behind the letters
+uniform float uMurk;    // how much of the logo has gone out
 uniform vec3 uFlash;    // the drop's one flash (x), how solid the logo's face is lit (y), the dust (z)
 varying vec2 vUv;
 
@@ -898,6 +904,7 @@ void main() {
   }
 
   // --- the logo ---
+  vec4 without = vec4(col, alpha);
   vec3 qh; float dmin;
   float tl = traceLogo(ro, rd, qh, dmin);
   if (tl < hitT) {
@@ -943,8 +950,10 @@ void main() {
   } else if (dmin < 0.03) {
     // just missed: soft neon spill and an antialiased edge
     float pxl = length(uLogoPos - ro) * pxAng / uLogoSize;
-    col += uCLogo * (ss(pxl, 0.0, dmin) * 0.5 + ss(0.03, 0.0, dmin) * 0.12) * (1.0 + uGlow) * (1.0 - min(1.0, uFlash.x * 1.3));
+    col += uCLogo * (ss(pxl, 0.0, dmin) * 0.5 + ss(0.03, 0.0, dmin) * 0.12) * (1.0 + uGlow) * (1.0 - min(1.0, uFlash.x * 1.3)) * step(uLogoPos.z, hitT);
   }
+  col = mix(col, without.rgb, uMurk);
+  alpha = mix(alpha, without.a, uMurk);
 
   // --- light shafts streaming from behind the logo ---
   {
@@ -1071,6 +1080,8 @@ export interface Look {
   roll: number; turn: number;
   /** How quiet it is behind the letters. */
   ground: number;
+  /** How far the way bends off to one side ahead (at 1 the logo is out of sight behind the wall); how much of the logo has gone out. */
+  curve: number; murk: number;
   bloom: number; split: number;
 }
 
@@ -1078,7 +1089,7 @@ const GROOVE: Look = {
   pace: 2, shove: 0.75, dist: 7.6, size: LOGO_W, face: 0.45, open: 0, glass: 0, crack: 0, windows: 1, lamps: 1, banks: 1,
   sea: 0.7, air: 0, rush: 0, dusk: 0, depth: 0, motes: 0.6, streak: 0.02, moteIn: 3.4, wake: 0.55, fish: 0.6, ring: 1, soft: 0, ringR: 2.62,
   sunSize: 1, sun: 1, mouth: 0, portal: 1, dust: 1, fov: 0.72, bend: 1, sway: 1, shake: 0, lookX: 0, lookY: 0,
-  pod: 0, escort: 0, ahead: 0, cross: 1, rays: 0, alive: 1, more: 0, roll: 0, turn: 0, ground: 0.6, bloom: 0.85, split: 0.7,
+  pod: 0, escort: 0, ahead: 0, cross: 1, rays: 0, alive: 1, more: 0, roll: 0, turn: 0, ground: 0.6, curve: 0, murk: 0, bloom: 0.85, split: 0.7,
 };
 /** The groove at its end: the steel has given way to windows, and we are a little nearer. */
 const GROOVE_END = 1.3;
@@ -1098,6 +1109,13 @@ const DROP = look({ pace: 6, dist: 3.1, streak: 1, bend: 0, sway: 0.3, roll: 0, 
 const OUTRO = look({ pace: 0.6, shove: 0.2, dist: 5.6, size: 2.3, face: 0.5, sea: 0.3, air: 0.08, dusk: 0.08, motes: 1, streak: 0.04, wake: 0, ring: 0.7, soft: 1, ringR: 4.2,
   sunSize: 1.1, sun: 0.7, fov: 0.72, bend: 0.3, sway: 0.5, escort: 1, ahead: 1, cross: 1, alive: 0.8, roll: 0, turn: 1, bloom: 0.75, split: 0.2 }, PEAK);
 
+/** 0, up to 1 between a and b, down again between c and d. */
+function between(x: number, a: number, b: number, c: number, d: number): number { return smooth01((x - a) / (b - a)) * (1 - smooth01((x - c) / (d - c))); }
+/** How sharply the way bends when the logo runs off round it. */
+const CURVE = 0.021;
+/** In every 64 beats of the peak a whale crosses between us and the logo: from this beat, so many beats long, so far ahead. */
+const PASS = { at: 41, take: 14, z: 10.5, size: 15 };
+
 /** Where the eye goes in the breakdown, phrase after phrase: right and up, in radians past the logo. */
 const VIEWS = [[0.08, 0.06], [-0.2, -0.02], [0.16, 0.05], [0.2, -0.05], [-0.12, 0.06], [-0.18, -0.03]];
 
@@ -1110,8 +1128,16 @@ function blend(a: Look, b: Look, x: number): Look {
   return out;
 }
 
-/** The look of this moment of the story. `inBar`: beats since the bar's first (the music's clock). A pure function. */
-export function lookOf(s: Readonly<Story>, inBar: number): Look {
+/** How long a breakdown is, for the power that goes in it: as it is known, or by ear (nobody knows) as one of 96 beats. */
+function lengthOf(s: Readonly<Story>): number { return s.beatsLeft !== null && s.beatsLeft !== undefined && isFinite(s.beatsLeft) ? Math.max(0, num(s.beatsIn, 0)) + s.beatsLeft : 96; }
+/** In a shorter one it stays on; in a longer one this begins at such a share of it (the lamps come up a little first). */
+const POWER_LONG = 48, POWER_AT = 0.1;
+
+/**
+ * The look of this moment of the story. `inBar`: beats since the bar's first (the music's clock). `long`: the length of a
+ * breakdown in which the power goes, 0 where it stays on (tell() decides that once). A pure function.
+ */
+export function lookOf(s: Readonly<Story>, inBar: number, long = lengthOf(s) >= POWER_LONG ? lengthOf(s) : 0): Look {
   const p = clamp01(s.p), inn = Math.max(0, num(s.beatsIn, 0));
   switch (s.chapter) {
     case 'intro': {
@@ -1133,6 +1159,16 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       l.depth = deep;
       l.sea = mix(1, 0.8, deep); l.alive = mix(0.9, 1.7, deep); l.lamps = mix(0.32, 0.12, deep);
       l.sun = mix(mix(0.45, 0.33, down), 0.95, light); l.sunSize = mix(0.8, 1.35, light);
+      // down in the dark the power goes: a bank of lamps a beat goes out, the nearest first (their front runs away from us),
+      // and as it reaches the logo that goes out too, in a long one for 28 beats; then the logo comes on, and the lamps from there to us
+      if (long > 0) {
+        const back = Math.min(0.7, 0.52 + 28 / long), fb = inBar - Math.floor(inBar), at = inn / long, beat = Math.max(0, mix(inn - fb - 1, inn - fb, smooth01(fb * 3))) / long;
+        const on = function (x: number): number { return 1 - clamp01((x - 0.36) / 0.16) * (1 - clamp01((x - back) / 0.14)); };
+        l.banks = on(beat);
+        l.lamps += 0.45 * between(at, POWER_AT, 0.34, back + 0.16, back + 0.3);
+        l.murk = smooth01((0.3 - on(at)) / 0.26);   // (the logo by itself, not by the beat)
+        l.dist += 5 * l.murk; l.sun *= 1 - l.murk; l.portal *= 1 - l.murk; l.ground *= 1 - l.murk; l.wake *= 1 - l.murk;
+      }
       return l;
     }
     case 'build': {
@@ -1163,6 +1199,9 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
     case 'peak': {
       // It grows: every 64 beats another step, up to the third
       const l = look({}, PEAK), g = smooth01((inn - 60) / 8) + smooth01((inn - 124) / 8);
+      // once in every 64 beats it gets away from us, and a whale crosses before it (PASS)
+      const far = between(inn % 64, 33, 42, 51, 62);
+      l.dist += 13 * far; l.size += 2.6 * far; l.ground *= 1 - 0.7 * far; l.wake *= 1 - smooth01(far * 4);   // (its wake would tear)
       l.more = g; l.streak += 0.15 * g; l.air += 0.12 * g; l.ringR += 0.25 * g; l.ring += 0.1 * g;
       return l;
     }
@@ -1176,6 +1215,10 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       // Long as it may be, it goes somewhere: pane by pane the steel opens to the deep, and we come a little nearer
       const l = look({}, GROOVE);
       l.dist -= GROOVE_END * smooth01(p); l.windows = 0.25 + 0.75 * smooth01(p);
+      // once in every 64 beats it runs off round a bend; its light goes with it
+      l.curve = between(inn % 64, 34, 43, 50, 61);
+      const lost = smooth01((l.curve - 0.5) / 0.4);
+      l.dist += 19 * l.curve; l.sun *= 1 - lost; l.ground *= 1 - lost; l.wake *= 1 - lost;
       return l;
     }
   }
@@ -1420,7 +1463,7 @@ export class LogoTunnel implements Scene {
     uPow: { value: new THREE.Vector4(0, 0, 0, 1) },
     uPowFront: { value: new THREE.Vector2(FRONT_NEAR, 0.5 + 0.25 * FRONT_NEAR) },
     uPowSun: { value: 1 },
-    uBend: { value: new THREE.Vector2() },
+    uBend: { value: new THREE.Vector2() }, uMurk: { value: 0 },
     uWalls: { value: new THREE.Vector2(-NOWHERE, NOWHERE) },
     uGlass: { value: new THREE.Vector4() },
     uLamps: { value: new THREE.Vector4(1, 2.4, 0.7, 1) },
@@ -1489,6 +1532,11 @@ export class LogoTunnel implements Scene {
   private roll = 0;
   private rollDir = 1;
   private low = 0;
+  private power = new Moment(); // whether the power goes in this breakdown
+  private curveTo = 1;      // which way the bend goes that the logo runs off round
+  private passing = 1e3;    // beats since the whale set out that crosses between us and the logo, and which way it goes
+  private passTo = 1;
+  private dueWas = -1;
   private spin = 0;
   private orbit = 0;
   private route = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0.8, 0.2, 0), new THREE.Vector3(0.65, 0.35, 0)];
@@ -1518,7 +1566,8 @@ export class LogoTunnel implements Scene {
     // The world outside
     add(quad, new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD_VERT, fragmentShader: HEAD + OUTSIDE_FRAG, depthTest: false, depthWrite: false }), 0);
     // The deep: the ship and the ground, and what swims (solid, so near ones hide far ones)
-    this.deep = new Deep(this.scene, uniforms, this.stock, POD.length + ESCORT.length + CROSS.length, FLIGHT.length, textures().hill);
+    this.deep = new Deep(this.scene, uniforms, this.stock, POD.length + ESCORT.length + CROSS.length + 1, FLIGHT.length, textures().hill);
+    this.deep.whales[this.deep.whales.length - 1].mesh.renderOrder = 3.5;   // (the last one passes before the logo)
     this.hint = new LogoTunnelHint(this.deep.whale.shape, this.deep.whale.hide);
     const additive = { transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false };
     add(swarm([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], [0, 1, 2, 0, 2, 3], MOTES, 777),
@@ -1577,7 +1626,8 @@ export class LogoTunnel implements Scene {
     }
     // The whales are where this beat of the story has them, however we came to it (unless they are on screen already): the
     // pod counts from the breakdown's first beat, the leaps from the drop's, on its bar lines
-    if (this.fresh || other || this.age === 0) {
+    const placed = this.fresh || other || this.age === 0;
+    if (placed) {
       if (this.fresh || now.pod <= 0.01) this.swimBy = (s.chapter === 'breakdown' ? inn : 0) - dBeat;
       if (this.fresh || now.escort <= 0.01) {
         const since = s.chapter === 'drop' ? inn : s.chapter === 'peak' ? inn + 16 : 0;
@@ -1589,7 +1639,10 @@ export class LogoTunnel implements Scene {
     this.chapter = s.chapter;
     this.age = Math.min(1, this.age + dBeat / this.beats);
     // (while he loops nobody knows when the drop comes: no held breath before it, or the lights would blink with the loop)
-    const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
+    // (the length as the story gives it now: its own beat and what is left, never a held beat and what is left of the live one)
+    const long = lengthOf(s);
+    this.power.decide(0, this.inn, s.chapter === 'breakdown' ? POWER_AT * long : Infinity, long, long >= POWER_LONG, dBeat, placed);
+    const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar, this.power.comes ? this.power.length : 0);
     const x = smooth01(this.age), near = now.dist;
     for (const k of KEYS) now[k] = x < 1 ? mix(this.before[k], target[k], x) : target[k];
     if (s.chapter === 'build' && !this.fresh && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back
@@ -1688,6 +1741,9 @@ export class LogoTunnel implements Scene {
     const d = this.dist;
     u.uBend.value.set((Math.sin(d * 0.047) + 0.6 * Math.sin(d * 0.021 + 1.3)) * wind, (Math.sin(d * 0.034 + 2.1) * 0.7 + 0.3 * Math.sin(d * 0.061)) * wind);
     const bend = u.uBend.value;
+    if (L.curve < 0.001) this.curveTo = bend.x < 0 ? -1 : 1;     // it goes the way the tunnel winds just then
+    const windX = bend.x;
+    bend.x += CURVE * L.curve * this.curveTo;
 
     // --- the walls: they end or begin ahead of us, and the edge flies past ---
     const open = clamp01(L.open);
@@ -1758,7 +1814,7 @@ export class LogoTunnel implements Scene {
     // look toward the logo, with a slow drift; in the breakdown past it, at what swims by
     const yaw = Math.atan2(lx - cx, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.17) * 0.04 + L.lookX;
     const pitch = Math.atan2(cy - ly, D) * mix(0.75, 0.95, open) + Math.sin(t * 0.13) * 0.03 - L.lookY;
-    const bank = -bend.x * 42;
+    const bank = -windX * 42 - 0.3 * L.curve * this.curveTo;
     const roll = this.roll + Math.sin(t * 0.21) * 0.18 * (1 - this.spin) * mix(1, 0.5, open) + bank;
     this.euler.set(pitch, yaw, roll);
     this.m4.makeRotationFromEuler(this.euler);
@@ -1840,6 +1896,7 @@ export class LogoTunnel implements Scene {
     u.uLight.value.set(L.sunSize, L.sun, L.mouth * inside, L.portal);
     u.uFlash.value.set(bang * 1.6, L.face, L.dust);
     u.uGround.value = L.ground;
+    u.uMurk.value = clamp01(L.murk);
     u.uSea.value = L.sea;
     u.uAir.value = L.air;
     u.uRush.value = L.rush * inside;
@@ -1888,6 +1945,11 @@ export class LogoTunnel implements Scene {
     this.stroke = (this.stroke + dBeat * 60 / bpm * mix(1.5, 3.4, clamp01(L.escort - L.ahead + L.rush))) % (Math.PI * 4);
     const cam = this.u.uCamPos.value;
     const whales = this.deep.whales, way = this.u.uDist.value, depth = clamp01(L.depth);
+    // the whale that crosses before the logo sets out on its beat, and once on its way it goes on to its end
+    const due = s.chapter === 'peak' ? this.inn % 64 - PASS.at : -1, early = this.dueWas < 0;   // (it sets out as that beat is passed: a loop held there sends no second one)
+    this.dueWas = due;
+    this.passing = fresh ? 1e3 : Math.min(1e3, this.passing + dBeat);
+    if (early && due >= 0 && due < 0.5 && this.passing > PASS.take && !fresh) { this.passing = due; this.passTo = Math.floor(this.inn / 64) % 2 ? 1 : -1; }
     for (let i = 0; i < whales.length; i++) {
       const w = whales[i];
       let x: number, y: number, z: number, size: number, there: number, yaw: number, pitch: number;
@@ -1906,6 +1968,15 @@ export class LogoTunnel implements Scene {
         yaw = l.dir * Math.PI / 2; pitch = -Math.atan2((l.height - low) * Math.cos(a) * Math.PI, 2 * wide);
         bow = l.dir * 0.05; size = l.size;
         there = q < 0 || q > 1 ? 0 : Math.min(1, L.escort * 3) * clamp01(drops - l.from + 1) * (1 - smooth01(L.ahead * 2)) * clamp01(q * 10) * clamp01((1 - q) * 10);
+      } else if (i === whales.length - 1) {
+        // across our view of the logo, a little below it and up; no logo comes back through it, and no walls close round it
+        // (it keeps to where the logo hangs, not to its nudge on the beat)
+        const q = this.passing / PASS.take, D = Math.max(1, L.dist), on = PASS.z / D, a = 2 * q - 1;
+        size = PASS.size; z = PASS.z; x = cam.x + (bend.x * D * D - cam.x) * on + this.passTo * 27 * a;
+        y = cam.y + (bend.y * D * D - cam.y) * on - 0.5 - 3 * a * a * (q < 0.5 ? 1 : -1);
+        yaw = this.passTo * (Math.PI / 2 - 0.12 * a); pitch = -0.2 * Math.abs(a); bow = this.passTo * 0.1 * a;
+        there = q > 1 ? 0 : 1.35 * clamp01(q * 8) * clamp01((1 - q) * 8) * smooth01((D - z - 1.5) / 3) * smooth01((clamp01(L.open) - 0.6) / 0.4);
+        x -= bend.x * z * z; y -= bend.y * z * z;   // (what follows puts that on)
       } else {
         const l = CROSS[i - POD.length - ESCORT.length], q = (l.at + this.crossed) % 1;
         x = l.dir * CROSS_HALF * (2 * q - 1); y = l.y + Math.sin(q * 9 + i) * 1.6; z = l.z;
@@ -1924,7 +1995,7 @@ export class LogoTunnel implements Scene {
       there *= this.deep.clear(x, y, z, way, depth) * smooth01((z + 2) / 9);
       w.pose.scale(this.v.setScalar(size));
       w.pose.setPosition(x, y, z);
-      w.glow.set(there, song, i, L.alive);
+      w.glow.set(there, song, i, L.alive * (i === whales.length - 1 ? 0.55 : 1));   // (the others are lit to be seen from afar, this one is near)
       w.swim.value = this.stroke * (size < 8 ? 2 : 1) + i * 1.9;
       w.turn.value = -bow;
       w.mesh.visible = there > 0.003;

@@ -4,10 +4,13 @@
 //              until APHEX stands alone; and it is lifted over their heads
 //   groove     it bounces in the crowd and we dance a few rows back: APHEX in its own ways (the chonky slam, waves of
 //              colour, the stepped marquee, letters landing one by one, the logo in dots, the colour cycle, typing with a
-//              block cursor, the flashy word), its figures between (the marching invaders, the levels of the music)
+//              block cursor, the flashy word), its figures between (the marching invaders, the levels of the music). Once in
+//              two phrases a beach ball flies across before it
 //   breakdown  the stage goes dark and the sign sways, its fur glowing, soap bubbles round it. A few phone lights come on
 //              round us, and with the chapter's progress they spread out over the whole field, the camera going up over
-//              them, slow waves of light running through
+//              them, slow waves of light running through. Half way through a long one the carrier lets the sign down among
+//              the people, we go down with it, and only its light is left between them; then it is lifted again (grown, it
+//              sinks behind the field like a sun, and rises)
 //   build      we push through the crowd towards it and hands go up. With the drop's beat known the sign counts down to
 //              it from ten, two beats a number, and holds its breath for the last half beat; unknown, light fills it
 //              from both ends, the word dark in it
@@ -18,7 +21,7 @@
 //              over the hands and back in, rushes into one dot and through the inside of the sign (rows of glowing orbs,
 //              the word as a wall of lit orbs), comes out over the crowd, goes down among the hands, and up over it all
 //   outro      the sign is back in the hand, carried slowly through the crowd: THANK YOU, then the year (both within
-//              its first four bars: from the microphone it is no longer)
+//              its first four bars: from the microphone it is no longer); in a long one it goes down among them once more
 //
 // A second breakdown and drop have the grown sign from the start, more lights, and a bigger sign after it. Every chapter
 // is a state: what the camera, the crowd and the sign do in it is a function of the beat in it, for as long as it is
@@ -73,6 +76,7 @@ import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story } from '../story';
 import { Stock } from '../stock';
 import { Base } from './kit';
+import { Moment } from './logo-away';
 import { SignHint } from './sign-hint';
 import { BEARERS, Fineness, NIGHT, PEOPLE, Rows, TOTEM_POLE, Totems, Wheel, askPeople, realPeopleVS } from './sign-real';
 
@@ -965,9 +969,7 @@ void arm(float side) {
   float hands = uDance.y + ringAt(length(gBase.xz)) * 0.8;
   gUp = smoothstep(gQ.y - 0.12, gQ.y + 0.12, hands * 1.24 - 0.12);
   if (side < 0.0) gUp *= step(0.42, gQ.z);
-  // right before us nobody's arm stands across the sign
-  vec2 ln = -uCamF.xz / max(length(uCamF.xz), 1e-3), pc = gBase.xz - uCamF.xz;
-  gUp *= max(smoothstep(0.5, 1.1, abs(pc.x * ln.y - pc.y * ln.x)), smoothstep(5.0, 8.0, gDist)) * smoothstep(1.3, 2.3, gDist);   // (nor hangs, cut off, at the picture's edge)
+  gUp *= smoothstep(1.3, 2.3, gDist);   // (right beside us none hangs, cut off, at the picture's edge)
   if (side > 0.0) gUp = max(gUp, gHold);
   gS = vec3(side * 0.185, 1.4 * gH, 0.0);
   float sway = sin(6.2831853 * (uGlow.w * 0.125) + gBase.x * 0.13 + gR.x * 1.2);
@@ -1246,6 +1248,7 @@ const BALL_VS = /* glsl */ `
 ${FIELD_GLSL}
 uniform float uHops;      // hops since the music's beat 0 (one every four beats), modulo 4096
 uniform float uBalls;     // how many are out (0..1)
+uniform vec4 uToss;       // the one that is thrown across before the sign: where it is (field), how big it is (0: none in the air)
 attribute vec4 aSeed;
 varying vec3 vN, vF, vW;
 varying vec4 vC;
@@ -1262,6 +1265,7 @@ void main() {
   vec3 q = position;
   q.yz = vec2(q.y * ca - q.z * sa, q.z * ca + q.y * sa);
   q.xy = vec2(q.x * 0.8 - q.y * 0.6, q.y * 0.8 + q.x * 0.6);
+  if (aSeed.w > 1.5) { R = uToss.w; p = uToss.xz; h = uToss.y; }
   vN = q; vF = vec3(p.x, h, p.y) + q * R; vW = toWorld(vF);
   vC = vec4(uBandB, 0.0); vE = vec3(0.0); vQ = uv; vL = vec4(q, 3.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
@@ -2262,6 +2266,8 @@ const BASE_PITCH = 0.45;                       // the face is tipped down toward
 const HIGH_PITCH = 0.27;                       // grown, or held up gently, it stands straighter
 const BASE_YAW = -0.25;                        // and turned a little, its right end nearer
 const LOWERED = 1.72;                          // how far down among them the carrier has it before it is switched on
+const LET_DOWN = 2.05;                         // and how far he lets it down among them later on
+const SUNK = 0.95;                             // grown, it goes down so far: all of it behind the field
 const FOOT = 0.6;                              // the grown sign stands in the field up to here: metres of the totem under the bar
 
 /** A camera of the show: where it stands (world), what it looks at (world), its field of view and roll (degrees). */
@@ -2272,6 +2278,22 @@ interface Shot { eye: THREE.Vector3; look: THREE.Vector3; fov: number; roll: num
 const WAY_BEATS = 24;
 const FULL = 340;       // metres: past the last light seen
 function wayThrough(p: number, beat: number): number { return clamp(Math.min(p, beat / WAY_BEATS), 0, 1); }
+
+/**
+ * How far the sign is let down, 0..1, at a beat of a chapter so many beats long: once, half way through a breakdown or an
+ * outro that is long enough, over six beats, gone for eight, and up again over eight, to be there as a phrase begins.
+ */
+export function letDown(chapter: Chapter, beat: number, length: number): number {
+  const from = downFrom(chapter, length);
+  return from + DOWN_NEEDS > length ? 0 : smooth(from, from + 6, beat) * (1 - smooth(from + 14, from + 22, beat));
+}
+/** The first beat of that (Infinity: it stays up), and how much of the chapter must be left then. */
+function downFrom(chapter: Chapter, length: number): number { return chapter === 'breakdown' || chapter === 'outro' ? 16 * Math.max(2, Math.round(length / 32)) - 6 : Infinity; }
+const DOWN_NEEDS = 30;
+/** By ear nobody knows how long a chapter is: it is let down as in one of so many beats. */
+const BY_EAR = 64;
+/** The beach ball that is thrown across before the sign: at this beat of every two phrases of a groove, so long in the air. */
+const TOSS_AT = 20, TOSS_BEATS = 4;
 
 const DIVE_BEATS = 16;
 const HURRY = 4;
@@ -2332,6 +2354,7 @@ export class Sign extends Base {
   };
 
   readonly pixels = new SignPixels();
+  private ground: THREE.Mesh;
   private ledTex: THREE.DataTexture;
   private lightData = new Float32Array(LIGHT_W * 2 * 4);
   private lightTex: THREE.DataTexture;
@@ -2424,7 +2447,7 @@ export class Sign extends Base {
     uGrip1: { value: new THREE.Vector3() },
     uConf: { value: new THREE.Vector4(0, 0, 1e3, 1) },
     uTurn: { value: 0 },
-    uBalls: { value: 0 },
+    uBalls: { value: 0 }, uToss: { value: new THREE.Vector4() },
     uHops: { value: 0 },
     uStars: { value: 0 },
     uNight: { value: null as THREE.Texture | null },
@@ -2669,13 +2692,20 @@ export class Sign extends Base {
     balls.setAttribute('position', new THREE.Float32BufferAttribute(ball.pos, 3));
     balls.setAttribute('uv', new THREE.Float32BufferAttribute(ball.uv, 2));
     balls.setIndex(ball.idx);
-    const NB = 4, bs = new Float32Array(NB * 4);
-    for (let i = 0; i < bs.length; i++) bs[i] = R();
+    const NB = 5, bs = new Float32Array(NB * 4);
+    for (let i = 0; i < bs.length - 4; i++) bs[i] = R();
+    bs.set([0, 0, 0, 2], bs.length - 4);           // the last is the one that is thrown across before the sign
     balls.setAttribute('aSeed', new THREE.InstancedBufferAttribute(bs, 4));
     balls.instanceCount = NB;
     const ballMesh = new THREE.Mesh(balls, mat(BALL_VS, PEOPLE_FS));
     ballMesh.frustumCulled = false;
     this.world.add(ballMesh);
+
+    // ---- the ground, never seen: it hides what of the grown sign has gone down behind it ----
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
+    this.ground.frustumCulled = false;
+    this.ground.renderOrder = -5;
+    this.world.add(this.ground);
 
     // ---- the stars ----
     const NS = 1500, sp = new Float32Array(NS * 3), sm = new Float32Array(NS);
@@ -2828,6 +2858,10 @@ export class Sign extends Base {
     const back = this.lastAt + step - at.beat, jumped = !turned && (back > LOOP || -back > 2.5);
     if (turned || jumped) { this.camOff = 0; this.farP = this.farIn = 0; } else if (Math.abs(back) > 0.25) this.camOff += back;
     this.lastAt = at.beat;
+    // What comes round in a long chapter (the sign let down, the ball) comes on the track's own count, whatever cue came
+    // before: in a DJ's loop that stands where it was furthest, and goes on when the music passes there again.
+    this.hereWas = turned || jumped ? at.beat : this.here;
+    this.here = !turned && !jumped && this.here > at.beat && this.here - at.beat <= LOOP ? this.here : at.beat;
     const p = this.farP = Math.max(this.farP, clamp(fin(s.p), 0, 1));
     this.farIn = Math.max(this.farIn, beatsIn);
     // The intro's dots come on with the kick, all that belong to its beat: taken at the kick alone, from where the chapter
@@ -2940,10 +2974,13 @@ export class Sign extends Base {
 
     // ---- the totem in the hand, and the fur's springs answering its motion: both functions of the frame ----
     this.lift = chapter === 'intro' ? 1 - smooth(0.4, 0.92, p) : 0;
+    const length = s.beatsLeft !== null ? at.beat + fin(s.beatsLeft) : BY_EAR, from = downFrom(chapter, length);
+    this.goes.decide(0, this.here, from, length, from + DOWN_NEEDS <= length, step, turned || jumped);
+    this.down = this.goes.comes ? letDown(chapter, this.here, this.goes.length) : 0;
     this.poseCalm = calm;
     this.poseInten = inten;
     this.poseUp = Math.max(big, 0.7 * calm);
-    this.poseLow = this.lowered(dt, snap);
+    this.poseLow = this.lowered(dt, snap, big);
     this.totemAt(time, beatPos, this.te, this.totem.quaternion, this.totem.position);
     this.totem.updateMatrixWorld(true);
     this.invQ.copy(this.totem.quaternion).invert();
@@ -2958,6 +2995,8 @@ export class Sign extends Base {
     // ---- the camera ----
     this.placeCamera(b, count, phase, inten, calm, time, m, chapter, this.diving && b >= 12 ? at : cam, p, drops, big);
     this.placeCrowd(dt, chapter, big);
+    // (out of the way it lies far below, never hidden: the page's warm-up draws it once, and it costs nothing on its first beat)
+    this.ground.position.set(this.camera.position.x, big > 0.3 && this.poseLow > 0.001 ? this.u.uFld.value.y - 0.05 / this.u.uFld.value.w : -1e5, this.camera.position.z);
 
     // ---- light and colour ----
     this.flare = Math.max(this.flare * Math.exp(-dt * 7), kick * inten, this.hit);
@@ -3005,17 +3044,35 @@ export class Sign extends Base {
   private poseInten = 0;
   private poseUp = 0;
   private poseLow = 0;
+  private here = 0;          // the beat of the chapter by the track's own count (held in a loop), and that of the frame before
+  private hereWas = 0;
+  private goes = new Moment(); // whether the story lets it down in this chapter
+  private down = 0;          // how far the story has the sign let down
+  private tossAt = -1e9;     // the beat the ball was thrown at that flies across before the sign, and which way it goes
+  private tossTo = 1;
   /** The totem's pose at a moment (the page's time, the music's beat) at this frame's levels. */
   totemAt = (t: number, beat: number, e: THREE.Euler, q: THREE.Quaternion, p: THREE.Vector3): void => {
     totemPose(t, beat, this.poseCalm, this.poseInten, e, q, p, this.poseUp);
     p.y -= this.poseLow;
   };
+  /** The ball that is thrown across before the sign: up out of the hands on one side of us, over it, down on the other, on the beat. */
+  private toss(chapter: Chapter, big: number): void {
+    const T = this.u.uToss.value, F = this.u.uFld.value, round = Math.floor((this.here - TOSS_AT) / 32), x = this.here - TOSS_AT - 32 * round;
+    if (this.snap) this.tossAt = -1e9;
+    if (chapter === 'groove' && big < 0.02 && !this.diving && round >= 0 && x < 0.5 && round > Math.floor((this.hereWas - TOSS_AT) / 32) && this.count - this.tossAt > TOSS_BEATS) { this.tossAt = this.count - x; this.tossTo = round % 2 ? -1 : 1; }
+    const q = (this.count - this.tossAt) / TOSS_BEATS;   // (once thrown it flies to its end, whatever the music does)
+    if (!(q >= 0 && q < 1)) { T.set(0, -9, 0, 0); return; }
+    const c = this.camera.position, side = this.tv.set(1, 0, 0).applyQuaternion(this.camera.quaternion), b = this.tmpBar;
+    const at = this.tv2.copy(c).lerp(b, 0.44).addScaledVector(side, this.tossTo * mix(-2.7, 2.7, q));
+    at.y += 1.5 * (4 * q * (1 - q) - 1) + 0.03;
+    T.set((at.x - F.x) * F.w, (at.y - F.y) * F.w, (at.z - F.z) * F.w, 0.31 * F.w);
+  }
   /** How far down the totem is held (m): down among them until the intro lifts it; left early, it comes up in a second,
    *  or into a drop at once. */
-  private lowered(dt: number, snap: boolean): number {
-    const to = LOWERED * this.lift;
+  private lowered(dt: number, snap: boolean, big: number): number {
+    const to = LOWERED * this.lift + mix(LET_DOWN, SUNK, big) * this.down;
     if (snap) return to;
-    const d = to - this.poseLow, step = 3.2 * dt;
+    const d = to - this.poseLow, step = mix(3.2, 0.7, big) * dt;   // (grown, a little of the totem is a lot of the field)
     return this.poseLow + clamp(d, -step, step);
   }
 
@@ -3079,7 +3136,7 @@ export class Sign extends Base {
    * chapter can follow any other (the blend from wherever the camera was is placeCamera's).
    */
   private shotFor(chapter: Chapter, beat: number, phrase: number, pb: number, p: number, drops: number, big: number, out: Shot): void {
-    const C = this.restBar, F = this.u.uFld.value;
+    const C = this.restBar, F = this.u.uFld.value, low = clamp(this.poseLow / LET_DOWN, 0, 1);   // (the camera goes down and up with the totem)
     const up = function (h: number): number { return F.y + h / F.w; };   // h metres over the field's ground
     const flip = (Math.floor(phrase / 4) + drops) % 2 ? 1 : -1;
     switch (chapter) {
@@ -3101,7 +3158,7 @@ export class Sign extends Base {
         const w = wayThrough(p, beat), e = 0.5 * w + 0.5 * smooth(0, 1, w), r = slow(beat, 72), h = slow(beat, 44);
         const small = [2.45 - 0.3 * e + 0.12 * r, mix(2.0, C.y + 0.5, e) + 0.08 * h, mix(-0.5, 0.03, e)];
         const large = [1.75 - 0.2 * e + 0.08 * r, mix(up(4.5), C.y + 0.2, e) + 0.03 * h, mix(-0.24, -0.12, e)];
-        this.put(out, mix(-0.4, 0.2, e) + 0.14 * slow(beat, 112), mix(small[0], large[0], big), mix(small[1], large[1], big), 0.1 * r, mix(small[2], large[2], big), 0, 52, 3 * slow(beat, 60));
+        this.put(out, mix(-0.4, 0.2, e) + 0.14 * slow(beat, 112), mix(small[0], large[0], big), mix(mix(small[1], 1.98, 0.9 * low), large[1], big), 0.1 * r, mix(mix(small[2], -1.45, low), large[2], big), 0, 52, 3 * slow(beat, 60));
         break;
       }
       case 'build': {
@@ -3137,7 +3194,7 @@ export class Sign extends Base {
       }
       default: {
         // the outro: walking with it through the crowd
-        this.put(out, 0.22 * slow(beat, 104) - 0.1, 2.8 + 0.35 * slow(beat, 76), 1.9 + 0.035 * slow(beat, 4), 0.05, -0.95, 0, 51, 2 * slow(beat, 32));
+        this.put(out, 0.22 * slow(beat, 104) - 0.1, 2.8 + 0.35 * slow(beat, 76), 1.9 + 0.035 * slow(beat, 4), 0.05, mix(-0.95, -1.6, low), 0, 51, 2 * slow(beat, 32));
       }
     }
   }
@@ -3821,6 +3878,7 @@ export class Sign extends Base {
     u.uShock.value.set(4 + ringB * 7.5, this.ringK * Math.exp(-ringB * 0.16) * smooth(0, 0.8, ringB), this.bandWas, this.band);
     u.uTurn.value = smooth(0, 2, this.count - this.bandAt);
     u.uBalls.value = M.balls;
+    this.toss(s.chapter, big);
     const build = this.rise, swing1 = 3 * dt;       // the beams' heads turn this far in a frame at most
     u.uSignL.value.set((M.sign * (0.85 + 0.35 * this.flare * peak) + 4.5 * this.hit) * (1 - 0.92 * this.dark), mix(0.42, 0.7, big), 0.4 + 0.3 * M.stage + 0.5 * M.phones, mix(0.013, 0.011, big));
     u.uHops.value = ((beatPos / 4) % 4096 + 4096) % 4096;

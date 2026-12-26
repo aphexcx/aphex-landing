@@ -951,22 +951,22 @@ function float(grown: boolean, len: number | null, beats: number, at: (b: number
   }
 }
 
-test('Sign: a long breakdown is on its way from its beginning to its end: the phone lights go from a few round us out over the whole field, and the camera goes up over them; a DJ\'s loop holds or goes on, it never takes them back', function () {
+test('Sign: a long breakdown is on its way from its beginning to its end: the phone lights go from a few round us out over the whole field, and the camera goes up over them (but for the time the sign is let down, and it with the sign); a DJ\'s loop holds or goes on, it never takes them back', function () {
   for (const grown of [false, true]) for (const len of [64, 160, 240]) for (const loop of [false, true]) {
     const what = (grown ? 'grown' : 'in the hand') + ', ' + len + ' beats' + (loop ? ', the four beats at the middle eight times' : '');
-    const mid = len / 2, seen: Array<[number, number]> = [], beats = loop ? len + 28 : len;
+    const mid = len / 2, seen: Array<[number, number, number]> = [], beats = loop ? len + 28 : len;
     let at = 0;
     const lights = new LightWatch();      // from the breakdown's first frame
     float(grown, len, beats, function (b) { return !loop || b < mid ? b : b < mid + 32 ? mid + ((b - mid) % 4) : b - 28; }, function (s, b) {
       if (b < 0) return;
       const [out, y] = wayOf(s);
       lights.frame(s, b);
-      for (const share of [0.1, 0.5, 0.97]) if (b >= beats * share && at < beats * share) seen.push([out, y]);
+      for (const share of [0.1, 0.5, 0.97]) if (b >= beats * share && at < beats * share) seen.push([out, y, (s as unknown as { poseLow: number }).poseLow]);
       at = b;
     });
     assert.equal(seen.length, 3, what);
     assert.ok(seen[1][0] > seen[0][0] * 1.8 && seen[2][0] > seen[1][0] * 1.8, what + ': the lights reach ' + seen.map(function (x) { return x[0].toFixed(0); }).join(', ') + ' m');
-    assert.ok(seen[1][1] > seen[0][1] && seen[2][1] > seen[1][1], what + ': the camera is ' + seen.map(function (x) { return x[1].toFixed(2); }).join(', ') + ' up');
+    assert.ok(seen[2][1] > seen[0][1] && (seen[1][2] > 0.01 || (seen[1][1] > seen[0][1] && seen[2][1] > seen[1][1])), what + ': the camera is ' + seen.map(function (x) { return x[1].toFixed(2); }).join(', ') + ' up');
     assert.ok(lights.worst < 0.02, what + ': lights come up and go out again: ' + lights.where);
   }
 });

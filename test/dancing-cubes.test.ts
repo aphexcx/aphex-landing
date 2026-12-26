@@ -226,7 +226,9 @@ function smooth(s: DancingCubes, step: () => void, what: string): void {
     x = read(s), b = beams(s), h = hues(s);
   step();
   const y = read(s);
-  for (const k of Object.keys(x)) if (!skip.includes(k)) x[k].forEach(function (v, i) { assert.ok(Math.abs(y[k][i] - v) < (/Pos|camera/.test(k) ? 0.15 : 0.06) * Math.max(1, Math.abs(v)), what + ': ' + k + '[' + i + '] steps from ' + v.toFixed(3) + ' to ' + y[k][i].toFixed(3)); });
+  // (the picture of what is frozen in a block matters only while that block is in the frame)
+  const off = P.holds.map(function (i) { const v = seen(s, i), r = half(s, i) * 3 / Math.max(0.5, v.z); return v.z < 0 || Math.abs(v.x) > 1 + r || Math.abs(v.y) > 1 + 2 * r; });
+  for (const k of Object.keys(x)) if (!skip.includes(k)) x[k].forEach(function (v, i) { if ((k === 'uFrozenAt' && off[Math.floor(i / 16)]) || (k === 'uFrozenOn' && off[Math.floor(i / 4)])) return; assert.ok(Math.abs(y[k][i] - v) < (/Pos|camera/.test(k) ? 0.15 : 0.06) * Math.max(1, Math.abs(v)), what + ': ' + k + '[' + i + '] steps from ' + v.toFixed(3) + ' to ' + y[k][i].toFixed(3)); });
   assert.ok(Math.abs(beams(s) - b) < 0.25 * Math.max(0.5, b), /* (the kick's own fall is 0.18 a frame) */ what + ': the beams step from ' + b.toFixed(2) + ' to ' + beams(s).toFixed(2));
   const n = recoloured(h, hues(s), 0.12);
   assert.ok(n < 200, what + ': ' + n + ' cubes change colour at once');
@@ -329,14 +331,31 @@ function hidden(s: DancingCubes): number {
   }
   return g.reduce(function (n, x) { return n + x; }, 0) / 900;
 }
-test('Dancing Cubes: nothing stands before the letters for long, whatever flies or rolls by (only the wall hides them)', function () {
-  const rows: Array<[Chapter, Chapter, number]> = [['groove', 'breakdown', 0], ['groove', 'groove', 0], ['breakdown', 'breakdown', 0], ['breakdown', 'groove', 0]];
+test('Dancing Cubes: whatever flies or rolls by, the letters come out again: never more than half of them hidden for three bars', function () {
+  const rows: Array<[Chapter, Chapter, number]> = [['groove', 'breakdown', 0], ['groove', 'groove', 0], ['breakdown', 'groove', 0]];
   for (const v of [0, 1, 2, 3]) rows.push(['drop', 'peak', v], ['peak', 'peak', v], ['peak', 'outro', v], ['peak', 'breakdown', v]);
   for (const drops of [1, 2]) for (const [from, to, v] of rows) {
     const s = cubes(), more = { drops };
-    let beat = play(s, from, 46, 3, { length: 32, at: 12, variant: v, more, dt: 1 / 30 }), sum = 0;
-    for (let b = 0; b < 12; b++) { beat = play(s, to, beat, 1, { length: 64, at: from === to ? 15 + b : b, variant: v, more, dt: 1 / 30 }); const h = hidden(s); sum += h / 12; assert.ok(h < 0.4, from + ' to ' + to + ', drops ' + drops + ', look ' + v + ', beat ' + (b + 1) + ': ' + (h * 100).toFixed(0) + '% of the letters hidden'); }
-    assert.ok(sum < 0.12, from + ' to ' + to + ', look ' + v + ': ' + (sum * 100).toFixed(0) + '% hidden over three bars');
+    let beat = play(s, from, 46, 3, { length: 32, at: 12, variant: v, more, dt: 1 / 30 }), sum = 0, last = 0;
+    for (let b = 0; b < 12; b++) { beat = play(s, to, beat, 1, { length: 64, at: from === to ? 15 + b : b, variant: v, more, dt: 1 / 30 }); last = hidden(s); sum += last / 12; }
+    assert.ok(sum < 0.5 && last < 0.4, from + ' to ' + to + ', drops ' + drops + ', look ' + v + ': ' + (sum * 100).toFixed(0) + '% hidden over three bars, ' + (last * 100).toFixed(0) + '% at their end');
+  }
+});
+/** The moments the logo goes away in: the chapter, how long it is, the drops before it; at these beats it is there, away, and there again. */
+const AWAY: Array<[Chapter, number, number, number, number, number]> = [
+  ['intro', 193, 0, 128, 140, 153.5], ['groove', 128, 0, 32, 44, 57], ['groove', 128, 0, 96, 108, 121], ['breakdown', 288, 0, 60, 157, 240], ['breakdown', 48, 1, 9, 21, 38],
+  ['peak', 96, 1, 44, 56, 66], ['peak', 80, 2, 44, 56, 66], ['outro', 125, 2, 40, 55, 67],
+];
+for (const [ch, length, drops, before, away, after] of AWAY) test('Dancing Cubes, ' + ch + ' of ' + length + ' beats after ' + drops + ' drops: the logo goes away and comes back, over beats', function () {
+  for (const variant of ch === 'peak' ? [0, 1, 2, 3] : [0]) {
+    const s = cubes(), from = 64, per = 140 / 60 / 60, part = { length, variant, more: { drops } };
+    play(s, ch, from + before - 12, 12, Object.assign({ at: before - 12, dt: 1 / 30 }, part));
+    const at0 = hidden(s);
+    let was = at0, worst = 0, most = 0, n = 0;
+    play(s, ch, from + before, away - before, Object.assign({ at: before }, part, { each: function (b: number) { if (n++ % 4) return; const h = hidden(s); worst = Math.max(worst, Math.abs(h - was)); was = h; if (Math.abs(b - away) < 1.5) most = Math.max(most, h); } }));
+    play(s, ch, from + away, after - away, Object.assign({ at: away }, part, { each: function () { if (n++ % 4) return; const h = hidden(s); worst = Math.max(worst, Math.abs(h - was)); was = h; } }));
+    const what = 'look ' + variant + ': ' + [at0, most, hidden(s)].map(function (x) { return (100 * x).toFixed(0) + '%'; }) + ' hidden before, then and after; at most ' + (100 * worst).toFixed(0) + '% in four frames';
+    assert.ok(at0 < 0.35 && most > 0.55 && hidden(s) < 0.35 && worst < 0.6, what); // (the most is a ring of the sea that rolls over it)
   }
 });
 
@@ -348,22 +367,23 @@ function great(s: DancingCubes): { x: number; y: number; r: number; d: number } 
   const i = P.holds[0], v = seen(s, i), h = half(s, i) * 1.25 / v.z / Math.tan(s.camera.fov * Math.PI / 360);
   return { x: v.x, y: v.y, r: h / s.camera.aspect, d: v.z };
 }
-for (const [length, drops] of [[288, 0], [48, 1], [32, 0], [64, 2]]) test('Dancing Cubes, a breakdown of ' + length + ' beats after ' + drops + ' drops: the great block comes up beside the letters, stays, and goes by', function () {
-  const s = cubes(), from = 64;
-  let beat = play(s, drops ? 'peak' : 'groove', from, 8, { length: 32, at: 20, more: { drops } }), whole = 0, over = 0, was = NaN, worst = 0;
-  const end = beat + length;
+for (const [length, drops] of [[288, 0], [48, 1], [32, 0], [64, 2]]) test('Dancing Cubes, a breakdown of ' + length + ' beats after ' + drops + ' drops: the great block comes up beside the letters, drifts across before them, and goes by', function () {
+  const s = cubes(), from = 64, side = drops ? -1 : 1;
+  let beat = play(s, drops ? 'peak' : 'groove', from, 8, { length: 32, at: 20, more: { drops } }), whole = 0, over = 0, was = NaN, worst = 0, first = NaN, last = NaN, near = 9;
   play(s, 'breakdown', beat, length, { length, more: { drops }, dt: 1 / 20, each: function (b) {
     const g = great(s), wide = s.pose.lw / 2 / s.pose.ld / Math.tan(s.camera.fov * Math.PI / 360) / s.camera.aspect;
     if (b < 12) return; // (it is on its way there from the chapter before)
     if (g.d > 1 && g.d < 11 && Math.abs(g.x) + g.r * 0.6 < 1 && Math.abs(g.y) < 0.8) whole += 1 / 20 * 140 / 60;
-    if (g.d > 0 && g.d < s.pose.ld && Math.abs(g.x) - g.r < wide * 0.8 && Math.abs(g.y) < 0.6) over++;
+    if (g.d > 1 && Math.abs(g.x) < wide) { over += 1 / 20 * 140 / 60; near = Math.min(near, s.pose.ld - g.d - half(s, P.holds[0])); }
     if (g.d > 1 && was === was) worst = Math.max(worst, Math.abs(g.x - was)); was = g.x;
-    assert.ok(g.d < 1 || g.x * (drops ? -1 : 1) > 0.2, 'it is on its own side of the letters at beat ' + b.toFixed(0) + ': ' + g.x.toFixed(2));
+    if (g.d > 1) { if (first !== first) first = g.x; last = g.x; }
   } });
   assert.ok(whole > length * 0.3, 'most of its beast is in the picture for ' + whole.toFixed(0) + ' beats');
-  assert.equal(over, 0, 'it stands before the letters for ' + over + ' frames');
+  assert.ok(length < 40 || first * side > 0.2, 'it comes from its own side: ' + first.toFixed(2));
+  assert.ok(last * side < -0.2, 'and leaves on the other: ' + last.toFixed(2));
+  assert.ok(over > 2 && over < length * 0.3, 'its middle is before the letters for ' + over.toFixed(0) + ' beats');
+  assert.ok(near > 0.4, 'the letters are well behind it then, not in it: ' + near.toFixed(2));
   assert.ok(worst < 0.08, 'it goes by ' + worst.toFixed(3) + ' of the picture in one step');
-  assert.ok(end > 0);
 });
 test('Dancing Cubes: the great block does not jump when the length of a breakdown turns out to be another', function () {
   const s = cubes(), was = new THREE.Vector3(), i = P.holds[0];
@@ -744,7 +764,7 @@ test('Dancing Cubes, groove: the bass cubes swell on the beat and the hats\' cub
   }
 });
 
-test('Dancing Cubes, breakdown: they let go and float like ice, slowly, and leave the way to the logo open', function () {
+test('Dancing Cubes, breakdown: they let go and float like ice, slowly, and only a few of the smaller ones are before the logo', function () {
   const s = cubes();
   const beat = play(s, 'groove', 0, 6, { length: 32 });
   let fast = 0;
@@ -760,7 +780,7 @@ test('Dancing Cubes, breakdown: they let go and float like ice, slowly, and leav
   }
   assert.equal(ice, NE, 'all of them are ice');
   assert.ok(fast < 0.03, 'nothing hurries: ' + fast);
-  assert.equal(inWay, 0, 'cubes before the letters');
+  assert.ok(inWay < 40 && hidden(s) < 0.4, inWay + ' cubes before the letters');
 });
 
 for (const length of [2, 32, 128]) test('Dancing Cubes, a build of ' + length + ' beats: row on row a wall goes up, whole before the drop, and it hides the sky', function () {
