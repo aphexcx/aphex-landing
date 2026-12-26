@@ -774,7 +774,8 @@ export class RainWindow extends Base {
    */
   private wayThere(s: Readonly<Story>, anew: boolean, back: boolean, beats: number): number {
     if (anew) this.come = s.chapter === 'groove' && s.source === 'decks' ? FROM_THE_LAKE : { at: 1, p: 0, by: 0 };
-    else if (s.chapter !== this.was) this.come = { at: this.inn, p: c01(s.p), by: this.innBy };
+    // (on the frame the chapter begins in it goes on too, or it would stand still for one; a breakdown counts what it adds from its own first beat)
+    else if (s.chapter !== this.was) this.come = { at: Math.min(1, this.inn + this.innBy * (s.chapter === 'groove' ? beats : Math.max(0, beats - s.beatsIn))), p: c01(s.p), by: this.innBy };
     const told = wayIn(s, this.come, this.tease), was = this.inn;
     this.inn = anew || back ? told : Math.min(Math.max(was, told), was + beats / 8);
     if (anew || back) this.innBy = 0; else if (beats > 0) this.innBy = (this.inn - was) / beats;
