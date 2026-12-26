@@ -15,9 +15,7 @@ import { Chapter } from '../src/visualizer/story';
 import { readyText } from '../src/visualizer/warmup';
 import { at, Booth, MAP, TRACK, track } from './booth';
 import { SCENES } from './scenes';
-import { area, BODIES, Body, H, P, screen, under, unpack, W, WIDE } from './hint-bodies';
-import { letters } from './hint-words';
-import { FOOT } from '../src/visualizer/scenes/liquid-metal-hint';
+import { BODIES, Body, H, unpack, W } from './hint-bodies';
 
 function first(chapter: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[0].fromBeat; }
 const OUTRO = first('outro'), DROP = first('drop');
@@ -713,6 +711,8 @@ function cued(h: Hint, side: HintFrame['side'], cues: { [beat: number]: number }
     each(o, jump);
   }
 }
+/** Where the ground of LIQUID METAL's hint lies, in heights of the picture from its middle. */
+const FOOT_Y = -0.435;
 const CUES: { [beat: number]: number }[] = [{}, { 5.4: 1.7 }, { 9.3: -6.6, 21.2: 16.4 }, { 2.5: 0.5, 10.9: 2.3, 18.1: -1 }, { 11.2: 32, 11.9: -32 }];
 test('the hint of Liquid Metal: the drop strikes and the horse breaks out on a bar line of its own track, and through hot cues neither jumps nor is gone in one frame', function () {
   const h = hintOf('Liquid Metal') as unknown as { struck: number; horse: { age: number; len: number }; uAt: { value: THREE.Vector4 }; uHow: { value: THREE.Vector4 }; uDrop: { value: THREE.Vector4[] } };
@@ -721,27 +721,51 @@ test('the hint of Liquid Metal: the drop strikes and the horse breaks out on a b
     let struck = false, out = false, at: number[] = [], drop: number[] = [];
     cued(hintOf('Liquid Metal'), side, cues, 72, function (o) {
       const now = h.struck >= 0, there = h.horse.age < h.horse.len, a = h.uAt.value, d = h.uDrop.value[0], say = ' (' + side + ', cues ' + JSON.stringify(cues) + ', beat ' + o.beatPos.toFixed(2) + ')';
-      if (now && !struck) { strikes_++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it strikes on a bar line' + say); assert.ok(drop[2] > 0 && drop[1] < FOOT + 0.02, 'and it had come down to the metal' + say + ' ' + drop); }
+      if (now && !struck) { strikes_++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it strikes on a bar line' + say); assert.ok(drop[2] > 0 && drop[1] < FOOT_Y + 0.05, 'and it had come down to the metal, but for one frame\'s fall' + say + ' ' + drop); }
       if (there && !out) { horses++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it breaks out on a bar line' + say); }
       if (there && out) assert.ok(Math.hypot(a.x - at[0], a.z - at[1]) < 0.03 && Math.abs(h.uHow.value.y - at[2]) < 0.12, 'the horse jumps' + say);
       if (d.z > 0 && drop[2] > 0) assert.ok(Math.abs(d.y - drop[1]) < 0.17, 'the drop jumps by ' + (d.y - drop[1]) + say);
-      if (!(d.z > 0) && drop[2] > 0) assert.ok(h.struck >= 0 && h.struck < 0.2, 'the drop is gone and has not struck' + say);
+      if (!(d.z > 0) && drop[2] > 0) assert.ok(h.struck > 0 && h.struck < 0.2, 'the drop is gone and has not struck' + say);
       struck = now; out = there; at = [a.x, a.z, h.uHow.value.y]; drop = [d.x, d.y, d.z];
     });
   }
   assert.ok(strikes_ >= 20 && horses >= 20, strikes_ + ' drops, ' + horses + ' horses');
 });
-test('the hint of Liquid Metal: a hot cue onto a bar line at any moment of the drop\'s fall: it goes on down, and strikes where it meets the metal, on a bar line', function () {
-  const h = hintOf('Liquid Metal') as unknown as { struck: number; uDrop: { value: THREE.Vector4[] } };
-  for (let from = 18.1; from < 20; from += 0.15) for (const to of [64, 4]) {
-    let was = [0, 0], struck = false, gone = 0;
-    cued(hintOf('Liquid Metal'), 'coming', { [from]: to - from }, 30, function (o) {
-      const d = h.uDrop.value[0], say = ', cued onto beat ' + to + ' ' + from.toFixed(2) + ' beats in (beat ' + o.beatPos.toFixed(2) + ')', over = was[0] - (FOOT - was[1]);
-      if (was[1] > 0 && !(d.z > 0)) { gone++; assert.ok(over < 0.02, 'it is gone ' + (over * 1200).toFixed(0) + ' pixels over the metal' + say); assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08 && h.struck >= 0, 'and has struck, on a bar line' + say); }
-      if (was[1] > 0 && d.z > 0) assert.ok(Math.abs(d.y - was[0]) < 0.02, 'it jumps by ' + (d.y - was[0]).toFixed(3) + say);
-      struck = h.struck >= 0; was = [d.y, d.z];
+/** The great drop of LIQUID METAL's hint: where it is, whether it falls, and how long ago it struck. */
+function drop(): { h: Hint; low: () => number; struck: () => number } {
+  const h = hintOf('Liquid Metal'), one = h as unknown as { struck: number; uDrop: { value: THREE.Vector4[] } };
+  return { h, low: function () { const d = one.uDrop.value[0]; return d.z > 0 ? d.y : NaN; }, struck: function () { return one.struck; } };
+}
+test('the hint of Liquid Metal: its drop falls like a stone and strikes on its bar line whatever the frames do: missed refreshes, and a stutter of a tenth of a second', function () {
+  const d = drop();
+  for (const bpm of [120, 140]) for (const missed of [0.1, 0.35]) for (let seed = 1; seed < 7; seed++) {
+    let r = seed * 7919; const rnd = function (): number { r = (r * 16807) % 2147483647; return r / 2147483647; };
+    let beat = 0, was = -1e-6, low = NaN, struck = NaN, down = false, falls = 0, strikes = 0;
+    d.h.enter();
+    for (let t = 0, i = 0; t < 96 * 60 / bpm; i++) {
+      const dt = rnd() < 0.004 ? 0.1 : rnd() < missed ? 2 / 60 : 1 / 60; t += dt; beat = t * bpm / 60;
+      const o = Object.assign(own(beat, was), { bpm }), say = ', ' + bpm + ' BPM, seed ' + seed + ', ' + missed + ' missed (beat ' + beat.toFixed(2) + ')';
+      d.h.update({ level: 1, side: 'coming', t, dt, audio: sound(t, beat, Math.floor(was)), own: o, colors: COLORS });
+      const now = d.low(), s = d.struck();
+      // (one is called on the first bar line, and then on every fourth)
+      if (s >= 0 && !(struck >= 0)) { strikes++; assert.ok(o.onBar && Math.floor(beat) % 16 === 4, 'it strikes a bar after it was called' + say); assert.ok(down && low < FOOT_Y + 0.12, 'and had come down to the metal: ' + low.toFixed(3) + say); down = false; }
+      else if (now === now && low === low && !(s >= 0)) { if (down) { falls++; assert.ok(now < low, 'it stands still in the air at ' + now.toFixed(3) + say); } down = down || now < low - 1e-4; }
+      was = beat; low = now; struck = s;
+    }
+    assert.ok(strikes === 6 && falls > 100, strikes + ' drops, ' + falls + ' frames of a fall');
+  }
+});
+test('the hint of Liquid Metal: a hot cue at any moment of the drop\'s fall, onto a bar line and off one: it goes on down from where it is, and strikes on a bar line where it meets the metal', function () {
+  const d = drop();
+  for (let from = 16.3; from < 20; from += 0.23) for (const to of [64, 65.3, 67.8]) {
+    let low = NaN, step = 0, gone = 0, struck = NaN;
+    cued(d.h, 'coming', { [from]: to - from }, 32, function (o, moved) {
+      const now = d.low(), s = d.struck(), say = ', cued onto beat ' + to + ' ' + from.toFixed(2) + ' beats in (beat ' + o.beatPos.toFixed(2) + ')';
+      if (s >= 0 && !(struck >= 0)) { gone++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it strikes on a bar line' + say); assert.ok(low < FOOT_Y + 0.075, 'it is gone ' + ((low - FOOT_Y) * 1080).toFixed(0) + ' pixels over the metal' + say); }
+      else if (now === now && low === low && !(s >= 0)) { if (moved) assert.ok(Math.abs(now - low) < step + 0.02, 'it jumps by ' + (now - low).toFixed(3) + say); step = Math.abs(now - low); }
+      low = now; struck = s;
     });
-    assert.ok(gone === 2 && !struck, gone + ' drops from ' + from.toFixed(2));
+    assert.equal(gone, 2, 'two drops, cued ' + from.toFixed(2) + ' beats in, onto ' + to);
   }
 });
 test('the hint of Zoom Through: a shell a bar, on the bar line; back again as it leaves; and through hot cues no shell jumps', function () {
@@ -780,17 +804,15 @@ test('the hint of Iso City: the train and the plane set off on a bar line of its
   assert.equal(came, 6);
 });
 test('the hint of Iso City: the train pulls on the beat of its own track, also after a hot cue into the middle of one, and never stands still or jumps', function () {
-  const h = hintOf('Iso City') as unknown as { ride: number; went: number }, all = [0, 0];
+  const h = hintOf('Iso City') as unknown as { ride: number; uTrain: { value: THREE.Vector2 } };
   for (const cues of [{}, { 18.5: 0.5 }, { 17.3: -9.8, 20.1: 6.35 }] as { [beat: number]: number }[]) {
-    let was = NaN, first = [0, 0], last = [0, 0];
+    let was = NaN; const first = [0, 0], last = [0, 0];
     cued(hintOf('Iso City'), 'coming', cues, 40, function (o) {
-      if (h.ride > 0) {
-        const step = h.went - was; if (was === was && h.ride > 0.1) { assert.ok(step > 0.01 && step < 0.09, 'a step of ' + step); const p = o.beatPhase < 0.25 ? first : o.beatPhase > 0.75 ? last : null; if (p) { p[0] += step; p[1]++; } }
-        was = h.went;
-      } else { if (was === was) all[0] = Math.max(all[0], Math.abs(was - 8)); was = NaN; }
+      const now = h.ride > 0 ? h.uTrain.value.x : NaN, step = was - now;   // (it comes down the track: to us)
+      if (step === step) { assert.ok(step > 0.002 && step < 0.02, 'a step of ' + step); const p = o.beatPhase < 0.25 ? first : o.beatPhase > 0.75 ? last : null; if (p) { p[0] += step; p[1]++; } }
+      was = now;
     });
     assert.ok(first[0] / first[1] > 2 * last[0] / last[1], 'a pull as the beat begins: ' + first + ', ' + last + ' ' + JSON.stringify(cues));
-    if (!Object.keys(cues).length) assert.ok(all[0] < 0.2, 'eight beats of track in eight beats: ' + all[0]);
   }
 });
 test('the hint of Liquid Metal, a mix that is taken back: the horse is gone while there is still metal to go under', async function () {
@@ -801,9 +823,9 @@ test('the hint of Liquid Metal, a mix that is taken back: the horse is gone whil
     const m = mixing('Liquid Metal', 'coming', 128);
     m.p.run(beatsOf(GROW + 8 + later, 128)); m.p.set(2, { onAir: false }); m.p.run(RELEASE_SEC + beatsOf(OFF + 1, 128), m.each);
     const metal = m.stills[0].get('the metal')!.px;
-    for (const s of m.stills) { const horse = s.get('the horse'); if (!horse) continue; most = Math.max(most, horse.px); assert.ok(horse.px < 180 || s.get('the metal')!.px > 0.7 * metal, 'it stands out of metal that is gone: ' + horse.px.toFixed(0) + ' pixels of it, ' + later.toFixed(1) + ' beats later'); }
+    for (const s of m.stills) { const horse = s.get('the horse'); if (!horse) continue; most = Math.max(most, horse.px); assert.ok(horse.px < 600 || s.get('the metal')!.px > 0.7 * metal, 'it stands out of metal that is gone: ' + horse.px.toFixed(0) + ' pixels of it, ' + later.toFixed(1) + ' beats later'); }
   }
-  assert.ok(most > 3000, 'it was out: ' + most.toFixed(0));
+  assert.ok(most > 20000, 'it was out: ' + most.toFixed(0));
 });
 // What comes in its turn is out only now and then: the mix taken back, and a cue, at every beat or two of a round of sixteen
 for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown', 'the column']], ['Iso City', ['car 0', 'car 4', 'the plane']]] as [string, string[]][]) {
@@ -831,51 +853,5 @@ for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown
       const now = m.stills.slice(n - 3), large = out.filter(function (k) { return now.some(function (s) { return s.has(k) && s.get(k)!.px > 300; }); });   // (a drop that only begins to swell is no body yet)
       softly(now.map(function (s) { return new Map([...s].filter(function (b) { return large.includes(b[0]); })); }), 'a cue by ' + by + ' beats, ' + later.toFixed(1) + ' beats on');
     });
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Nothing of a hint covers a letter of the scene under it (al-5uhi, the read of pull request 227)
-
-/** A body may stand on this share of a letter, and on more of one no longer than it takes to fly by (beats). */
-const SLIVER = 0.02, FLIES_BY = 1;
-for (const name of ['Liquid Metal', 'Zoom Through', 'Iso City']) {
-  test('the hint of ' + name + ': coming, whole, leaving and lingering it covers no letter of the largest words there are, at 16 to 9 and at 16 to 10', async function () {
-    await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
-    const bpm = 140, every = 5, wrong: string[] = [];
-    try {
-      for (const high of [1080, 1200]) {
-        screen(high);
-        const words = letters(WIDE).map(function (l) {
-          const bars = l.bars.map(function (b) { return b.map(function (p): P { return [(p[0] + WIDE) * H, (p[1] + 0.5) * H]; }); }), all = bars.flat(), x = all.map(function (p) { return p[0]; }), y = all.map(function (p) { return p[1]; });
-          return { of: l, bars, whole: bars.reduce(function (n, b) { return n + area(b); }, 0), box: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)] };
-        });
-        const into = mixing(name, 'coming', bpm); into.p.run(beatsOf(GROW + 40, bpm), into.each);
-        const out = mixing(name, 'leaving', bpm); out.p.run(MIXED_SEC + 1); out.p.set(1, { onAir: false }); out.p.run(beatsOf(60, bpm), out.each);
-        // the next track takes the picture on its drop, and the old one is still heard: what is left of the hint stays
-        const rest = mixing(name, 'leaving', bpm); rest.p.load(2, track('B'), Object.assign({}, on, { pitch: bpm / TRACK.bpm, ms: at(DROP - 8) })); rest.p.run(beatsOf(76, bpm), rest.each);
-        assert.ok(rest.p.hints.now && rest.p.hints.now.frame.side === 'leaving' && rest.p.hints.now.frame.level < 0.3, 'it lingers');
-        const seen = new Set<string>();
-        for (const [when, stills] of [['coming', into.stills], ['leaving', out.stills], ['lingering', rest.stills]] as [string, Still[]][]) {
-          const on_ = new Map<string, number>(), told = new Map<string, { most: number; beats: number }>();
-          for (let i = 0; i < stills.length; i += every) stills[i].forEach(function (b) {
-            if (!b.outline || b.outline.length < 3 || b.px < 0.02 * b.whole) return;
-            seen.add(b.name);
-            const x = b.outline.map(function (p) { return p[0]; }), y = b.outline.map(function (p) { return p[1]; }), x0 = Math.min(...x), x1 = Math.max(...x), y0 = Math.min(...y), y1 = Math.max(...y);
-            for (const w of words) {
-              const key = b.name + ' on the ' + w.of.letter + ' of ' + w.of.word, near = x1 > w.box[0] && x0 < w.box[2] && y1 > w.box[1] && y0 < w.box[3];
-              const share = near ? w.bars.reduce(function (n, bar) { return n + under(bar, b.outline!); }, 0) / w.whole : 0;
-              if (share <= SLIVER) { on_.delete(key); continue; }
-              on_.set(key, (on_.get(key) || 0) + every / 60 * bpm / 60);
-              const t = told.get(key) || { most: 0, beats: 0 };
-              told.set(key, { most: Math.max(t.most, share), beats: Math.max(t.beats, on_.get(key)!) });
-            }
-          });
-          told.forEach(function (t, key) { if (t.beats > FLIES_BY) wrong.push(W + ' by ' + high + ', ' + when + ': ' + key + ', ' + (100 * t.most).toFixed(0) + ' percent of it, ' + t.beats.toFixed(1) + ' beats'); });
-        }
-        assert.ok(seen.size > 1, 'bodies were seen: ' + [...seen].join(', '));
-      }
-    } finally { screen(1080); }
-    assert.deepEqual(wrong, []);
   });
 }

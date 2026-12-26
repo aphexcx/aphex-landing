@@ -34,17 +34,6 @@ export const LENS = 0.1, FAR = 10;
 export const ON_SCREEN = 'vec2 onScreen(vec3 w) { return w.xy * vec2(uHintRes.y / uHintRes.x, 1.0) + 0.5; }\n';
 
 /**
- * Where the words of the shows stand on their drops and through their peaks, in heights of the picture from its middle, the same at
- * 16 to 9 and at 16 to 10. The highest a letter of any of them reaches is `top` (Cyber Fuji's second peak; Chillwave Planet 0.44,
- * Solines 0.42). The lowest are Horizon's: `low` in its drop, as wide as the picture; in its peaks the word stands on the very foot
- * of the picture, no wider than `side`, and on its way there its ends are at `out` and `foot`. To the left and the right no edge is
- * free: Galaxy's word and Zoom Through's are as wide as the picture. So what is solid in a hint stands over `top`, or under `low`
- * beyond `out`, or under `foot` beyond `side`: any show may be the one under it. (What is there for a beat or two does not count:
- * Flythrough's word as we pass through it, a hop of Dancing Cubes' camera. Nor do a scene's small copies and mirrors of its word.)
- */
-export const WORDS = { top: 0.453, low: -0.403, out: 0.66, foot: -0.44, side: 0.56 };
-
-/**
  * The beats that what travels goes by: a turn, a weave, a lap. It runs on at its track's tempo and takes no step when he cues the
  * track to another place. (What is struck on a beat goes by the track's own: HintFrame.own.)
  */

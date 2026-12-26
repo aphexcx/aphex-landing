@@ -1,9 +1,8 @@
-// Liquid Metal's hint over another scene (Scene.hint, hints.ts): its metal runs in at the two lower corners of the picture and
-// mirrors the show that stands behind it; every kick of its own track sends a ring over it and throws two
-// beads. In turn, eight beats apart, a great drop leaps out of it and strikes back into it on a bar line with a crown and a
+// Liquid Metal's hint over another scene (Scene.hint, hints.ts): its metal runs in along the foot of the picture, higher at
+// the sides, and mirrors the show that stands behind it; every kick of its own track sends a ring over it and throws two
+// beads. In turn, eight beats apart, a drop swells at the upper edge, falls, and strikes on a bar line with a crown and a
 // column, and one of the scene's horses bursts out of the metal in the lower left corner, rears and goes under again. As the
-// hint leaves the metal sinks out of the picture, and one last drop falls into it. All of it stays under the largest word a
-// scene shows.
+// hint leaves the metal sinks out of the picture, and one last drop falls into it.
 //
 // The pool is a flat ground seen a little from above (GROUND). The horse and the crown are solid things in pictures of their
 // own (Inset), and the pool mirrors those pictures too.
@@ -14,16 +13,12 @@ import { Hint, HintFrame } from '../scene';
 import { clamp01, Inset, numbers, PARTS, quads } from './hint-parts';
 import { Herd, HORSE_MOVES, HORSE_SKIN, outOf, poseOf } from './liquid-metal-horses';
 
-// All of it stays under the lowest word there is (test/hint-words.ts: Horizon's), so what stands on it is small
 /** The eye looks from this far: there a unit is a height of the picture. How high on the screen the ground's zero lies, and how far it is tipped towards us (radians). */
-export const FOOT = -0.475;
-/** How far in on the ground the metal reaches when it is in: in the middle (there it stays under the picture's foot, where a word may stand), and how much further at the sides; how far its lobes go over that; and where it comes from, under the picture's foot. */
-export const SHORE = -0.130, SIDES = 0.295, LOBES = 0.047, UNDER = -0.16;
-const FAR = 5, TILT = 0.30, SIN = Math.sin(TILT), COS = Math.cos(TILT);
+const FAR = 5, FOOT = -0.435, TILT = 0.30, SIN = Math.sin(TILT), COS = Math.cos(TILT);
 /** The horse: beats it is out for, its size, how far it leans on; its place from the left edge. The corner of the screen it is drawn in. */
-const HORSE = { len: 7.8, under: 2.6, size: 0.118, lean: 0.10, x: 0.082, q: 0.03 }, STALL = { w: 0.19, h: 0.166 };
-/** The drop: its size, beats it is in the air (it strikes on a bar line), how high it leaps, and beats until the crown and the column it leaves are gone. */
-const DROP = 0.0145, LEAP = 2, HIGH = 0.066, GONE = 2.85, BASIN = { w: 0.20, h: 0.15 };
+const HORSE = { len: 7.8, under: 2.6, size: 0.33, lean: 0.10, x: 0.190, q: 0.03 }, STALL = { w: 0.44, h: 0.40 };
+/** The drop: its size, beats it swells and falls for (a bar in all), and beats until the crown and the column it leaves are gone. */
+const DROP = 0.0235, SWELL = 2.6, FALL = 4 - SWELL, GONE = 2.85, BASIN = { w: 0.32, h: 0.24 };
 const POINTS = 17, RINGS = 8, BEADS = 6;
 /** Beats from the drop to the horse, and to the next drop. */
 const APART = 7.5;
@@ -67,10 +62,10 @@ uniform sampler2D uStallPicture, uBasinPicture;
 uniform vec4 uStall, uBasin;              // the parts of the screen those show
 uniform vec4 uStands;                     // how far in the horse and the crown stand, and whether they are there
 varying vec2 vS;
-/** How far in the metal reaches: lobes that creep, at the sides. */
+/** How far in the metal reaches: lobes that creep, and more of it at the sides. */
 float shore(float x) {
-  float side = smoothstep(0.68, 1.0, abs(x) / (0.5 * uHintRes.x / uHintRes.y));
-  return mix(${UNDER.toFixed(3)}, ${SHORE.toFixed(3)} + ${SIDES.toFixed(3)} * side, uRise) + 0.060 * (vnoise(vec2(x * 2.3 + 7.0, uHintT * 0.07)) - 0.5) + 0.034 * (vnoise(vec2(x * 6.1, uHintT * 0.11 + 9.0)) - 0.5);
+  float side = smoothstep(0.30, 1.0, abs(x) / (0.5 * uHintRes.x / uHintRes.y));
+  return mix(-0.34, -0.035 + 0.135 * side, uRise) + 0.060 * (vnoise(vec2(x * 2.3 + 7.0, uHintT * 0.07)) - 0.5) + 0.034 * (vnoise(vec2(x * 6.1, uHintT * 0.11 + 9.0)) - 0.5);
 }
 /** What stands on the ground at the depth q, as the metal at w shows it along r. */
 vec4 standing(sampler2D picture, vec4 part, float q, float at, vec3 w, vec3 r) {
@@ -101,22 +96,35 @@ void main() {
   gl_FragColor = vec4(c, 1.0) * cover * smoothstep(0.0, 0.06, uHint);
 }`;
 
-// The drop, and the kick's beads: round things that need no picture of their own
+// The drop at the upper edge, the one that falls, and the kick's beads: round things that need no picture of their own
 const DROP_VS = /* glsl */ `
-uniform vec4 uDrop[${BEADS + 1}];   // its middle, its size, how much taller it is than wide
+uniform vec4 uDrop[${BEADS + 1}], uHang;   // its middle, its size, how much taller it is than wide; the one that hangs: its middle, its size, how much of it
 varying vec2 vS; flat varying int vI;
 void main() {
-  vI = gl_InstanceID; vec4 d = uDrop[vI]; vS = d.xy + position.xy * d.z * 1.15 * vec2(1.0, d.w);
-  gl_Position = d.z > 0.0 ? vec4(vS.x * 2.0 * uHintRes.y / uHintRes.x, vS.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+  vI = gl_InstanceID; vec4 d = vI > 0 ? uDrop[vI - 1] : vec4(uHang.xyz, 1.0);
+  vS = vI > 0 ? d.xy + position.xy * d.z * 1.15 * vec2(1.0, d.w) : vec2(uHang.x + position.x * 0.13, 0.45 + position.y * 0.05);
+  gl_Position = (vI > 0 ? d.z : uHang.w) > 0.0 ? vec4(vS.x * 2.0 * uHintRes.y / uHintRes.x, vS.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const DROP_FS = GROUND + /* glsl */ `
-uniform vec4 uDrop[${BEADS + 1}];
+uniform vec4 uDrop[${BEADS + 1}], uHang;
 varying vec2 vS; flat varying int vI;
 const float SURFACE = ${FOOT.toFixed(3)};
+/** The metal at the upper edge: a flat lens of it, drawn out into the drop. */
+float hanging(vec2 s) {
+  float lens = 0.5 - s.y - 0.013 * uHang.w + sq(s.x - uHang.x) * 2.2, ball = length(s - uHang.xy) - uHang.z, k = 0.020, h = clamp(0.5 + 0.5 * (ball - lens) / k, 0.0, 1.0);
+  return mix(ball, lens, h) - k * h * (1.0 - h);
+}
 void main() {
-  float px = 1.0 / uHintRes.y; vec4 d = uDrop[vI]; vec2 p = (vS - d.xy) / d.z / vec2(1.0, d.w); float r = length(p), cover = smoothstep(1.0 + 0.8 * px / d.z, 1.0 - 0.8 * px / d.z, r);
-  if (vI == 0) cover *= smoothstep(-px, px, vS.y - SURFACE);   // (the great one comes out of the metal and goes under)
-  vec3 n = unit(vec3(p.x, p.y / d.w, sqrt(max(1.0 - r * r, 0.0))));
+  float px = 1.0 / uHintRes.y, cover; vec3 n;
+  if (vI > 0) {
+    vec4 d = uDrop[vI - 1]; vec2 p = (vS - d.xy) / d.z / vec2(1.0, d.w); float r = length(p);
+    cover = smoothstep(1.0 + 0.8 * px / d.z, 1.0 - 0.8 * px / d.z, r); if (vI == 1) cover *= smoothstep(-px, px, vS.y - SURFACE);   // (the great one goes under)
+    n = unit(vec3(p.x, p.y / d.w, sqrt(max(1.0 - r * r, 0.0))));
+  } else {
+    float d = hanging(vS); cover = smoothstep(0.8 * px, -0.8 * px, d);
+    vec2 g = vec2(hanging(vS + vec2(0.0015, 0.0)), hanging(vS + vec2(0.0, 0.0015))) - d;
+    float in_ = clamp(-d / 0.017, 0.0, 1.0); n = unit(vec3(unit(g) * (1.0 - in_), sqrt(max(1.0 - sq(1.0 - in_), 0.0)) + 0.02));
+  }
   if (cover <= 0.0) { gl_FragColor = vec4(0.0); return; }
   vec3 w = vec3(vS, -FAR), c = metal(w, reflect(vec3(0.0, 0.0, -1.0), n), 3.2, 0.15) + behind(uvOf(vS + n.xy * 0.10), 4.0) * 0.15 * n.z;
   gl_FragColor = vec4(c, 1.0) * cover * smoothstep(0.0, 0.06, uHint);
@@ -198,15 +206,16 @@ interface Bead { x: number; q: number; vx: number; peak: number; long: number; r
 export class LiquidMetalHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private stall = new Inset(640, 560);
+  private stall = new Inset(740, 672);
   private basin = new Inset(560, 420);
   private uRise = { value: 0 };
   private uRing = { value: Array.from({ length: RINGS }, function () { return new THREE.Vector4(); }) };
-  private uHump = { value: new THREE.Vector4(0, 0, 0, 0.036) };
+  private uHump = { value: new THREE.Vector4(0, 0, 0, 0.1) };
   private uStands = { value: new THREE.Vector4(HORSE.q, 0, 0, 0) };
   private uStall = { value: new THREE.Vector4() };
   private uBasin = { value: new THREE.Vector4() };
   private uDrop = { value: Array.from({ length: BEADS + 1 }, function () { return new THREE.Vector4(); }) };
+  private uHang = { value: new THREE.Vector4() };
   private uAt = { value: new THREE.Vector4() };
   private uHow = { value: new THREE.Vector4() };
   private uSplash = { value: new THREE.Vector4() };
@@ -216,7 +225,10 @@ export class LiquidMetalHint implements Hint {
   private was = 0;                    // the level a frame ago
   private calm = 0;                   // beats until the next one's turn
   private drops = true;               // whose turn it is: the drop's or the horse's
-  private falls = NaN;                // the drop's age: it leaps at 2 and strikes at 4, on the bar line
+  private pos = 0;                    // where its track was a frame ago
+  private lands = 0;                  // the bar line it strikes on; how far it still had to go when that was settled, and in how many beats
+  private left = 4; private over = 4;
+  private falls = NaN;                // the drop's age: it swells, falls, and strikes at 4, on the bar line
   private struck = NaN;               // beats since it struck
   private crowned = true;             // whether it throws up a crown: no more when the hint is all but gone
   private at = 0;                     // where: from the right edge
@@ -232,7 +244,7 @@ export class LiquidMetalHint implements Hint {
       uRise: this.uRise, uRing: this.uRing, uHump: this.uHump, uStands: this.uStands, uStall: this.uStall, uBasin: this.uBasin,
       uStallPicture: { value: this.stall.picture.texture }, uBasinPicture: { value: this.basin.picture.texture },
     }));
-    const drops = new THREE.Mesh(quads(BEADS + 1), hintMaterial(DROP_VS, DROP_FS, { uDrop: this.uDrop }));
+    const drops = new THREE.Mesh(quads(BEADS + 2), hintMaterial(DROP_VS, DROP_FS, { uDrop: this.uDrop, uHang: this.uHang }));
     this.size = (pool.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
     const face = this.stall.add(new THREE.PlaneGeometry(2, 2), FACE_VS, FACE_FS);
     (face.material as THREE.ShaderMaterial).colorWrite = false; (face.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
@@ -249,7 +261,7 @@ export class LiquidMetalHint implements Hint {
 
   enter(): void {
     this.rnd = numbers(2207);
-    this.was = this.calm = 0; this.drops = true; this.falls = this.struck = NaN; this.at = 0.10; this.turn = 0; this.rings = 0; this.side = 1;
+    this.was = this.calm = 0; this.drops = true; this.falls = this.struck = NaN; this.at = 0.17; this.turn = 0; this.rings = 0; this.side = 1;
     this.horse.age = this.horse.len = 0;
     for (const r of this.uRing.value) r.set(0, 0, 0, 0);
     for (const b of this.beads) { b.x = b.q = b.r = 0; b.age = b.long = 1; }
@@ -260,24 +272,23 @@ export class LiquidMetalHint implements Hint {
   update(h: HintFrame): void {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), beats = h.dt * o.bpm / 60, warm = h.dt <= 0;
     const rise = this.uRise.value = soft(h.level / 0.16), at = o.beatInBar + o.beatPhase;
-    const off = this.was - h.level > 0.1 * beats, size = DROP * soft(h.level / 0.24);   // is it called off (it goes far faster than it lingers); a drop is smaller as the hint goes
+    const off = this.was - h.level > 0.1 * beats, size = DROP * soft(h.level / 0.24);   // is it called off (it goes far faster than it lingers); a drop draws back into the edge with the hint
     this.calm -= beats;
     for (const r of this.uRing.value) if (r.w > 0) { r.z += beats; if (r.z > 5.5) r.w = 0; }
 
-    // The drop: a bar from when it is called, so that it strikes on the next bar line. If a hot cue moves that line it goes a little faster, or slower to the one after
-    const before = this.falls;
-    if (this.falls >= 0) { const left = Math.max(4 - at, 0.02), go = (4 - this.falls) / left; this.falls += beats * Math.max(0, go > 1.2 ? (4 - this.falls) / (left + 4) : go); }
-    if (before <= 4 - LEAP && this.falls > 4 - LEAP) this.ring(wide - this.at, 0, 0.9);
+    // The drop: a bar long, so that it strikes on the next bar line, whatever the frames do. Only a hot cue moves that line: then it falls a little faster, or slower to the one after
+    if (Math.abs(o.beatPos - this.pos - beats) > 0.15) { this.left = 4 - this.falls; this.over = this.left > 1.2 * (4 - at) ? 8 - at : 4 - at; this.lands = o.beatPos + this.over; }
+    this.pos = o.beatPos;
+    if (this.falls >= 0) this.falls = 4 - this.left * (this.lands - this.pos) / this.over;
     this.struck += beats;
     if (!(this.struck < GONE)) this.struck = NaN;
     if (this.horse.age < this.horse.len) this.horse.age += beats;
     if (o.onBar) {
-      // (it strikes where it has come down to the metal; after a cue that is on the next bar line, not in the air)
-      if (4 - this.falls <= 2 * beats + 0.02) { this.falls = NaN; this.struck = 0; this.crowned = h.level > (off ? 0.6 : 0.1); if (this.crowned) this.ring(wide - this.at, 0, 1.7); }
+      if (this.falls > 4 - 1e-6) { this.falls = NaN; this.struck = 0; this.crowned = h.level > (off ? 0.6 : 0.1); if (this.crowned) this.ring(wide - this.at, 0, 1.7); }
       // (while the hint lingers, faint, over the next scene only a drop falls now and then;
       // and nothing begins while the hint is called off)
       const faint = h.side === 'leaving' && h.level <= 0.5;
-      if (this.calm <= 0 && (this.drops || faint) && h.level > (h.side === 'leaving' ? 0.2 : 0.08) && !off) { this.falls = 0; this.at = 0.06 + 0.045 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
+      if (this.calm <= 0 && (this.drops || faint) && h.level > (h.side === 'leaving' ? 0.2 : 0.08) && !off) { this.falls = at; this.left = this.over = 4 - at; this.lands = this.pos + this.over; this.at = 0.15 + 0.09 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
       else if (this.calm <= 0 && !this.drops && h.level > 0.5) {
         this.horse.age = 0; this.horse.len = HORSE.len; this.turn = 2.62 + 0.24 * (this.rnd() - 0.5); this.ring(HORSE.x - wide, HORSE.q, 1.9); this.drops = true; this.calm = APART;
       }
@@ -288,11 +299,11 @@ export class LiquidMetalHint implements Hint {
     // A kick: a ring, now at this side, now at that, and two beads thrown out of it
     if (o.onKick && rise > 0.6) {
       this.side = -this.side;
-      const x = this.side * (wide - 0.04 - 0.10 * this.rnd()), q = -0.06 + 0.06 * this.rnd();
+      const x = this.side * (wide - 0.10 - 0.42 * this.rnd()), q = -0.10 + 0.06 * this.rnd();
       this.ring(x, q, 0.75);
       for (let i = 0; i < 2; i++) {
         const b = this.beads.reduce(function (p, c) { return c.age / c.long > p.age / p.long ? c : p; });
-        b.x = x; b.q = q; b.vx = (i ? 1 : -1) * (0.015 + 0.035 * this.rnd()); b.peak = 0.022 + 0.030 * this.rnd(); b.long = 0.75 + 0.5 * this.rnd(); b.r = 0.0035 + 0.0035 * this.rnd(); b.age = 0;
+        b.x = x; b.q = q; b.vx = (i ? 1 : -1) * (0.015 + 0.035 * this.rnd()); b.peak = 0.035 + 0.055 * this.rnd(); b.long = 0.75 + 0.5 * this.rnd(); b.r = 0.0045 + 0.005 * this.rnd(); b.age = 0;
       }
     }
     this.beads.forEach((b, i) => {
@@ -301,8 +312,16 @@ export class LiquidMetalHint implements Hint {
       this.uDrop.value[i + 1].set(b.x + b.vx * b.age, height(b.q, up), warm ? 0.006 : r, 1 + 0.35 * Math.abs(1 - 2 * k));
     });
 
-    const x = wide - this.at, s = warm ? 3 : this.falls, foot = height(0, 0), f = (s - 4 + LEAP) / LEAP;      // (in the air: 0 to 1)
-    if (f > 0) this.uDrop.value[0].set(x, foot - size + (HIGH + size) * 4 * f * (1 - f), size, 1 + 0.35 * Math.abs(1 - 2 * f)); else this.uDrop.value[0].set(0, 0, 0, 1);
+    const x = wide - this.at, s = warm ? 3 : this.falls, foot = height(0, 0), f = clamp01((s - SWELL) / FALL), full = soft(s / SWELL);
+    const out = 0.5 + 0.8 * size - 2.2 * size * full;                                                         // where the one that hangs has got to
+    if (s >= 0) {
+      this.uDrop.value[0].set(x, out + (foot - out) * f * f, f > 0 ? size : 0, 1 + 0.55 * f);
+      this.uHang.value.set(x, f > 0 ? out + 2.2 * size * soft(f * 3) : out, size * (0.75 + 0.25 * full) * (f > 0 ? 1 - 0.35 * soft(f * 3) : 1), soft(s * 1.5) * (1 - soft((f - 0.3) * 2)));
+    } else {
+      const under = foot - 2 * (0.5 - 1.4 * DROP - foot) / FALL * this.struck;                             // (it goes under as fast as it came)
+      if (this.struck < 0.1) this.uDrop.value[0].set(x, under, size, 1.55); else this.uDrop.value[0].set(0, 0, 0, 1);
+      this.uHang.value.set(0, 0, 0, 0);
+    }
 
     // The crown and the column where it struck
     const a = warm ? 0.6 : this.struck, there = a > 0 && a < GONE && (warm || this.crowned);
@@ -312,9 +331,9 @@ export class LiquidMetalHint implements Hint {
 
     // The horse. When the hint is called off it goes under before the metal is gone
     const horse = warm ? { age: 2, len: HORSE.len, lean: HORSE.lean } : this.horse, stands = outOf(horse, HORSE.under) * soft((h.level - 0.12) / 0.16), stroke = Math.PI * horse.age, pose = poseOf(horse, stands, stroke, HORSE.under);
-    const hx = HORSE.x - wide + 0.003 * horse.age, breaks = Math.exp(-Math.pow((horse.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((horse.age - horse.len + 1.2) / 0.8, 2));
+    const hx = HORSE.x - wide + 0.006 * horse.age, breaks = Math.exp(-Math.pow((horse.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((horse.age - horse.len + 1.2) / 0.8, 2));
     this.uAt.value.set(hx, HORSE.q, HORSE.size * pose.high, this.turn); this.uHow.value.set(HORSE.size, pose.nose, stroke, pose.wild);
-    this.uHump.value.set(hx, HORSE.q, stands > 0 ? HORSE.size * (0.06 + 0.10 * breaks) * soft(stands / 0.3) : 0, 0.036);
+    this.uHump.value.set(hx, HORSE.q, stands > 0 ? HORSE.size * (0.06 + 0.10 * breaks) * soft(stands / 0.3) : 0, 0.10);
     this.uStall.value.set(-wide, -0.5, STALL.w, STALL.h);
     this.uStands.value.set(HORSE.q, 0, stands > 0 ? 1 : 0, there ? 1 : 0);
     this.stall.draw(-wide, -0.5, STALL.w, STALL.h, 1 / FAR, stands > 0 ? 1 : 0);
