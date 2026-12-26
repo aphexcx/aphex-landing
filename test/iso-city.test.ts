@@ -299,7 +299,7 @@ test('Iso City, build: the towers climb on every bar, first clear of the logo, a
     assert.ok(bars[bars.length - 1] > bars[0] * 1.3, 'the city has grown: ' + bars);
     const say = 'variant ' + variant + ': ' + hides.map(function (x) { return x.toFixed(2); }).join(' ');
     assert.ok(Math.max.apply(null, hides.slice(0, 11)) < 0.05, 'the logo stands clear as the build begins. ' + say);
-    assert.ok(Math.min.apply(null, hides.slice(-3)) > 0.8, 'and is behind the towers before the drop. ' + say);
+    assert.ok(Math.min.apply(null, hides.slice(-3)) > 0.9, 'and is behind the towers before the drop. ' + say);
   }
 });
 

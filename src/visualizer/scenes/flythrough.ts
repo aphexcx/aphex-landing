@@ -90,7 +90,7 @@ function pathX(d: number): number {
 
 // The road's tunnels, on every 64 beats of travel: one of two bars, a longer one of four; and how far each bends aside (in
 // the middle of its way, world units): so far that its wall stands before the road's end while we are in it.
-const TUNNELS: ReadonlyArray<readonly [number, number, number]> = [[14.35, 22.45, 60], [42.35, 58.45, -60]];
+const TUNNELS: ReadonlyArray<readonly [number, number, number]> = [[14.35, 22.45, 72], [42.35, 58.45, -64]];
 /** How far a tunnel takes the road out of its weave at travel d. It leaves it two beats before the mouth and is back two after. */
 function bendX(d: number): number {
   const x = mod(d, 64);
@@ -189,7 +189,7 @@ const ROAD_AT = 0.5;
 
 // A long breakdown sinks into the clouds: first on beat SINK_AT, then every SINK_EVERY beats. SINK_WAY down, SINK_IN there, and
 // as long up again; not where the breakdown is known to end within a phrase of that (the build dives through them anyway).
-const SINK_AT = 32, SINK_EVERY = 64, SINK_WAY = 8, SINK_IN = 8;
+const SINK_AT = 32, SINK_EVERY = 64, SINK_WAY = 8, SINK_IN = 4;
 /** How far down in the clouds a breakdown is, 0 to 1, by its own beats. */
 export function sunk(s: Readonly<Story>): number {
   const b = num(s.beatsIn, 0) - SINK_AT, n = Math.floor(b / SINK_EVERY), x = b - n * SINK_EVERY, all = 2 * SINK_WAY + SINK_IN;
@@ -198,7 +198,7 @@ export function sunk(s: Readonly<Story>): number {
 }
 // The bank of cloud in the outro: it sets out on beat BANK_AT and takes BANK_WAY beats across the picture; again every
 // BANK_EVERY beats, and not where the outro is known to end before it is by.
-const BANK_AT = 6, BANK_WAY = 16, BANK_EVERY = 64;
+const BANK_AT = 12, BANK_WAY = 16, BANK_EVERY = 64;
 /** Where the bank is on its way across: -1 it has not come, 1 it has gone. */
 export function bankAt(s: Readonly<Story>): number {
   const b = num(s.beatsIn, 0) - BANK_AT, x = b - BANK_EVERY * Math.floor(b / BANK_EVERY);
@@ -222,7 +222,7 @@ export function stateOf(s: Readonly<Story>): Look {
       return Object.assign(o, { stride: 36, camH: 2.7, curve: 0, fov: 60, shake: 1, city: 0.3, road: 0.32, gates: 0, dest: 0.15,
         destFire: 1, core: 0.3, streak: 0, go: 0, line: 1, beams: 0 });
     case 'breakdown':
-      return Object.assign(o, { stride: 30, fly: 1, gap: 0, floatY: (again ? 442 : 412) - 26 * p, sink: sunk(s), curve: 0.5, fov: 60, pitch: mix(-0.23, -0.17, p), yaw: 1,
+      return Object.assign(o, { stride: 30, fly: 1, gap: 0, floatY: (again ? 442 : 412) - 26 * p, sink: sunk(s), curve: 0.5, fov: mix(60, 72, sunk(s)), pitch: mix(mix(-0.23, -0.17, p), 0.02, sunk(s)), yaw: 1,
         city: mix(0.8, 1.25, p), road: 0, lift: 1, signs: 1, dense: 1, dest: mix(0.05, 0.17, p), destOn: smooth(0.2, 0.45, p), destFire: 1, core: 0.3, cloud: 1,
         holes: mix(0.27, 0.46, p), streak: 0, rivals: 0.7, beams: 0.2, motes: again ? mix(0.4, 1, p) : mix(0.08, 0.75, p),
         aurora: again ? mix(0.45, 1, p) : 0.25 * p });
@@ -541,10 +541,12 @@ float bankOf(vec3 rd, vec3 dirL, vec3 rt) {
   if (uBank.y < 0.004) return 0.0;
   vec2 q = vec2(dot(rd, rt) / max(dot(rd, dirL), 0.05) - uBank.x, rd.y);
   if (abs(q.x) > 1.1 || dot(rd, dirL) < 0.1) return 0.0;
-  float heap = vn(vec2(q.x * 7.0, 3.0)) * 0.6 + vn(vec2(q.x * 17.0, 8.0)) * 0.28 + vn(vec2(q.x * 41.0, 5.0)) * 0.12;
-  float high = (0.06 + 0.17 * heap) * smoothstep(1.05, 0.35, abs(q.x));
-  float torn = (fbm(vec2(q.x * 9.0, q.y * 38.0 - uTime * 0.02)) - 0.47) * 0.05;
-  return (1.0 - smoothstep(-0.022, 0.012, q.y + torn - high)) * smoothstep(1.08, 0.7, abs(q.x)) * uBank.y;
+  // crowns in three sizes over a long flat back; what is thrown up from them is torn off by the wind
+  vec2 g = vec2(q.x * 0.9 + 0.31, q.y * 2.2);
+  float puff = texture(uN3, vec3(g * 1.6, uTime * 0.004)).r, tuft = texture(uN3, vec3(g * 5.1 + 0.4, uTime * 0.007)).r;
+  float high = (0.075 + 0.11 * vn(vec2(q.x * 4.3, 3.0)) + 0.05 * vn(vec2(q.x * 11.0, 8.0))) * smoothstep(1.02, 0.5, abs(q.x)) - 0.01;
+  float over = q.y - high + 0.075 * (0.5 - puff) + 0.03 * (0.5 - tuft);
+  return (1.0 - smoothstep(-0.030, 0.016, over)) * smoothstep(1.05, 0.8, abs(q.x)) * uBank.y;
 }
 // It is dark against the dawn, its upper edge burns where the sun is behind it
 vec3 bank(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col) {
@@ -554,7 +556,8 @@ vec3 bank(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col) {
   vec3 toL = nrm(uLight - cameraPosition);
   float ax = rd.x * -toL.z + rd.z * toL.x, sun = exp(-ax * ax * 5.0);
   float pale = min(1.0, 0.3 / max(dot(uColA, vec3(0.3, 0.59, 0.11)), 1e-3));
-  vec3 body = haze(vec3(rd.x, 0.0, rd.z)) * 0.5 + mix(uColC, uColB, 0.4) * (0.05 + 0.10 * (1.0 - deep)) * (0.4 + 0.6 * sun);
+  float lump = texture(uN3, vec3((dot(rd, rt) - uBank.x) * 2.7, rd.y * 6.5, 0.4)).r;
+  vec3 body = haze(vec3(rd.x, 0.0, rd.z)) * 0.6 + mix(uColC, uColB, 0.45) * (0.05 + 0.11 * lump + 0.12 * (1.0 - deep)) * (0.4 + 0.6 * sun);
   body += mix(uColA, uColB, 0.35) * max(a - over, 0.0) * (0.35 + 1.1 * sun) * pale * uDawn;
   return mix(col, body, a);
 }
@@ -632,6 +635,7 @@ export const CLOUD_FS = WORLD_FS + /* glsl */ `
 varying vec3 vDir;
 uniform float uShred;    // how much the clouds tear past: while we go up or down through them
 uniform vec2 uGoing;     // how steeply we climb or dive (a slope), and how fast we go (0..1)
+uniform float uSink;     // how far we have sunk into them: there they close round us
 // Shreds of cloud tearing past: noise drawn out along our way, on three tunnels one inside the other round it, only where
 // the deck is. rgb is their light, a how much of what is behind them comes through.
 vec4 shreds(vec3 rd, vec3 ro) {
@@ -655,7 +659,8 @@ vec4 shreds(vec3 rd, vec3 ro) {
     float stretch = mix(0.5, 1.0, uGoing.y);
     float n = texture(uN3, vec3(c.xy / mix(95.0, 60.0, uGoing.y) + float(i) * 0.37, z / 272.0)).r;
     float m = texture(uN3, vec3(c.xy / 21.0 + float(i) * 0.61, z * (3.0 / 272.0))).r;
-    float a = smoothstep(0.42, 0.78, n * 0.9 + 0.5 * (m - 0.35)) * there * 0.72 * uShred * stretch;
+    float heap = smoothstep(0.30, 0.62, texture(uN3, vec3(c.xy / 260.0 + float(i) * 0.53, z / 544.0)).r);      // sunk in them, whole clouds come and go
+    float a = smoothstep(0.42, 0.78, n * 0.9 + 0.5 * (m - 0.35)) * there * 0.72 * uShred * stretch * mix(1.0, 0.25 + 1.0 * heap, uSink);
     float lit = clamp(0.1 + 0.55 * h + 0.35 * q.y + 1.3 * (m - 0.42), 0.0, 1.3);
     vec3 col = mix(uColC, uColB, 0.35) * (0.008 + 0.26 * lit) + mix(uColB, uColA, 0.5) * lit * lit * 0.24 + mix(uColA, uColB, 0.35) * (1.0 - clamp(h, 0.0, 1.0)) * 0.16 * uCity;
     o.rgb += o.a * a * col;
@@ -689,7 +694,7 @@ void main() {
   t1 = min(t1, t0 + mix(340.0, 1100.0, smoothstep(300.0, 1800.0, t0)));
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0), vec2(0.06711056, 0.00583715))));
   float inside = 1.0 - smoothstep(0.0, 70.0, t0);
-  float thin = mix(1.0, 0.15, inside);
+  float thin = mix(1.0, mix(0.15, 0.55, uSink), inside);
   float T = 1.0, last = t0;
   vec3 acc = vec3(0.0);
   vec3 toL = nrm(uLight - ro);
@@ -1968,7 +1973,7 @@ export class Flythrough extends Base {
   private moteU = { uMotes: { value: 0 }, uMoteY: { value: 400 } };
   private worksU = { uShell: { value: [] as THREE.Vector4[] }, uWorks: { value: 0 } };
   private beamU = { uBeams: { value: 0 } };
-  private shredU = { uShred: { value: 0 }, uGoing: { value: new THREE.Vector2(0, 0) } };
+  private shredU = { uSink: { value: 0 }, uShred: { value: 0 }, uGoing: { value: new THREE.Vector2(0, 0) } };
   private lastY = 0;         // the camera's height last frame, for the slope it climbs or dives at
   private rivU = { uRiv: { value: 0 }, uIdle: { value: 0 }, uAloft: { value: 0 } };
   private carU = { uRoll: { value: 0 }, uOver: { value: new THREE.Vector4(0, 36, 0, 0) }, uGantry: { value: -40 } };
@@ -2790,9 +2795,9 @@ export class Flythrough extends Base {
     // (in the clouds nothing comes through to us from the horizon)
     const within = u.uCloud.value.z * smooth(0, 26, Math.min(cy - CLOUD_LO, CLOUD_HI - cy));
     destS.set(S.dest, S.destOn * (1 - within), S.destFire, 0);
-    // the bank of cloud keeps to the chapter's beats; after a jump it drifts to its place, never faster than twice its own pace
-    const to = Math.max(-1, bankAt(st)) * 1.45, most = 5.8 / BANK_WAY * step;
-    this.bankX = S.bank < 0.004 ? to : this.bankX + clamp(to - this.bankX, -most, most);
+    // the bank of cloud keeps to the chapter's beats; where the music has gone elsewhere it drifts on as it fades, never back
+    const to = bankAt(st) * 1.45, wind = 2.9 / BANK_WAY * step;
+    this.bankX = S.bank < 0.004 ? to : this.bankX + (to < this.bankX - 0.2 ? wind : clamp(to - this.bankX, 0, 2 * wind));
     this.bgU.uBank.value.set(this.bankX, S.bank);
     // (how many of the logo texture's 2048 texels fall on one pixel of it)
     const across = mix(S.dest, DEST_FULL, gather) / (Math.tan(cam.fov * Math.PI / 360) * cam.aspect) * U.uRes.value.x;
@@ -2800,6 +2805,7 @@ export class Flythrough extends Base {
     this.bgU.uSun.value.set(S.sunY, 0.44, S.dawn);
     this.bgU.uAurora.value = S.aurora * (1 - gather);
     const outside = Math.max(CLOUD_LO - cy, cy - CLOUD_HI, 0);      // how far the camera is from the deck, up or down
+    this.shredU.uSink.value = S.sink;
     this.shredU.uShred.value = u.uCloud.value.z * (1 - smooth(0, 47, outside));   // (none while we float over it)
     this.clouds.visible = u.uCloud.value.z > 0.004;
     this.clouds.renderOrder = cy < CLOUD_LO ? -80 : 1;   // under it, the towers stand before it

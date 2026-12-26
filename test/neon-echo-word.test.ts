@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Look, WireEcho, fogFor, outFor, sinkFor } from '../src/visualizer/scenes/neon-echo';
+import { Look, WireEcho, fogAt, fogFor, outFor, sinkFor } from '../src/visualizer/scenes/neon-echo';
 import { STORY_AT_REST, Story } from '../src/visualizer/story';
 import { TrackAnalysis } from '../src/visualizer/story/map';
 import { chapters, play, track } from './long-track';
@@ -15,9 +15,10 @@ type Inner = { look: Look; body: THREE.Mesh; uTubeOn: { value: Float32Array }; u
 /** How much of the sign is seen, 0 to 1: how many of its tubes are on, how much of it is over the water, how much the fog leaves. */
 function seen(s: WireEcho, v: THREE.Vector3): number {
   const I = s as unknown as Inner, on = I.uTubeOn.value.reduce(function (n, x) { return n + x; }, 0) / I.uTubeOn.value.length;
-  let over = 0;
+  let over = 0, clear = 0;
   for (let k = 0; k < 11; k++) for (let r = 0; r < 9; r++) if (v.set(k - 5, r / 4 - 1, 0).applyMatrix4(I.body.matrix).y > GROUND) over++;
-  return on * over / 99 * (1 - I.uFog.value.x);
+  for (let k = 0; k < 11; k++) clear += 1 - fogAt(I.uFog.value.x, v.set(k - 5, 0, 0).applyMatrix4(I.body.matrix).project(s.camera).x / 2 + 0.5);
+  return on * over / 99 * clear / 11;
 }
 
 interface Seen { ch: string; b: number; beat: number; see: number }
@@ -50,14 +51,14 @@ test('Neon Echo, on the decks: the track of these tests has the chapters they na
 
 test('Neon Echo, on the decks: in the groove a bank of fog swallows the sign and lets it go', function () {
   const run = through(A, G.from + 30, G.to);
-  assert.ok(range(run, G.from + 52, G.from + 56)[1] < 0.08, 'gone: ' + range(run, G.from + 52, G.from + 56));
-  assert.ok(range(run, G.from + 31, G.from + 40)[0] > 0.95 && range(run, G.from + 68, G.to - 1)[0] > 0.95, 'there before it and after');
+  assert.ok(range(run, G.from + 52, G.from + 56)[1] < 0.02, 'gone: ' + range(run, G.from + 52, G.from + 56));
+  assert.ok(range(run, G.from + 31, G.from + 41)[0] > 0.95 && range(run, G.from + 68, G.to - 1)[0] > 0.95, 'there before it and after');
   assert.deepEqual(jumps(run), []);
 });
 test('Neon Echo, on the decks: over the drowned street the sign sinks to it, and comes up again before the far shore', function () {
   const run = through(A, B.from, B.to);
-  assert.ok(range(run, B.from + 76, B.from + 120)[1] === 0, 'gone: ' + range(run, B.from + 76, B.from + 120));
-  assert.ok(range(run, B.from + 10, B.from + 58)[0] > 0.95 && range(run, B.from + 146, B.to - 1)[0] > 0.95, 'there before that and after');
+  assert.ok(range(run, B.from + 98, B.from + 120)[1] === 0, 'gone: ' + range(run, B.from + 98, B.from + 120));
+  assert.ok(range(run, B.from + 10, B.from + 82)[0] > 0.95 && range(run, B.from + 146, B.to - 1)[0] > 0.95, 'there before that and after');
   assert.deepEqual(jumps(run), []);
 });
 test('Neon Echo, on the decks: in the peak the sign\'s tubes die one after another, and the strike of the next phrase lights them', function () {
@@ -69,12 +70,12 @@ test('Neon Echo, on the decks: in the peak the sign\'s tubes die one after anoth
 test('Neon Echo, on the decks: the sign is there for most of the track', function () {
   const run = through(A, 0, A.beats.length - 2).filter(function (x) { return x.ch !== 'intro'; });   // (there its tubes catch one by one)
   const there = run.filter(function (x) { return x.see > 0.5; }).length / run.length, gone = run.filter(function (x) { return x.see < 0.05; }).length / run.length;
-  assert.ok(there > 0.7 && gone > 0.08 && gone < 0.25, (100 * there).toFixed(0) + '% there, ' + (100 * gone).toFixed(0) + '% gone');
+  assert.ok(there > 0.75 && gone > 0.05 && gone < 0.2, (100 * there).toFixed(0) + '% there, ' + (100 * gone).toFixed(0) + '% gone');
 });
 
 const CUES: Array<[string, number, number]> = [
   ['out of the fog back to the groove\'s first beat', G.from + 52, G.from], ['out of the fog onto the breakdown', G.from + 52, B.from], ['out of the fog onto the drop', G.from + 52, D.from],
-  ['with the sign under water back to the breakdown\'s first beat', B.from + 90, B.from], ['with the sign under water back into the groove', B.from + 90, G.from], ['with the sign under water onto the drop', B.from + 90, D.from],
+  ['with the sign under water back to the breakdown\'s first beat', B.from + 104, B.from], ['with the sign under water back into the groove', B.from + 104, G.from], ['with the sign under water onto the drop', B.from + 104, D.from],
   ['with the sign dark back to the peak\'s first beat', P.from + 44, P.from], ['with the sign dark onto the outro', P.from + 44, O.from], ['with the sign dark back to the track\'s first beat', P.from + 44, 0],
 ];
 for (const [what, at, to] of CUES) test('Neon Echo, on the decks: a cue ' + what + ': the sign neither goes nor comes in one frame', function () {
@@ -91,12 +92,14 @@ function tale(chapter: Story['chapter'], b: number, len: number | null): Story {
 test('Neon Echo: however long a chapter is, the sign is home before it ends', function () {
   for (let len = 8; len <= 480; len += 4) for (let b = 0; b <= len; b += 0.5) {
     const k = sinkFor(tale('breakdown', b, len)), f = fogFor(tale('groove', b, len));
-    assert.ok(k >= 0 && k <= 1 && f >= 0 && f <= 1);
+    assert.ok(k >= 0 && k <= 1 && f >= 0 && f < 2);
     if (b <= 60 || b > len - 12 || len < 120) assert.equal(k, 0, 'a breakdown of ' + len + ' beats, at ' + b);
     if (b <= 40 || b > len - 2) assert.equal(f, 0, 'a groove of ' + len + ' beats, at ' + b);
   }
   for (const c of ['intro', 'groove', 'build', 'drop', 'peak', 'outro'] as const) assert.equal(sinkFor(tale(c, 90, 240)), 0, c);
   for (const c of ['intro', 'breakdown', 'build', 'drop', 'peak', 'outro'] as const) assert.equal(fogFor(tale(c, 52, 240)), 0, c);
+  // the bank covers one side of the picture first, then all of it, and leaves the same way
+  for (let x = 0; x <= 1.001; x += 0.1) { assert.equal(fogAt(0, x), 0); assert.equal(fogAt(1, Math.min(1, x)), 1); assert.ok(fogAt(2, x) < 1e-9); assert.ok(fogAt(0.4, x) <= fogAt(0.4, 0) && fogAt(1.4, x) >= fogAt(1.4, 0)); }
   // the peak: dark only between the strikes of two phrase lines, and never as a peak begins
   for (let b = 0; b < 640; b += 0.25) { const x = b % 64; if (x <= 36 || x >= 48) assert.ok(outFor(b) >= 15, 'at ' + b); else assert.ok(outFor(b) < 15); }
 });

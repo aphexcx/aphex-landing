@@ -1310,7 +1310,12 @@ varying vec3 vL, vN, vW; varying vec4 vSh; flat varying float vShell, vSeed;
 void main() {
   float s = iCloud.z * uBank.z, a = iCloud.w * TAU + 0.3 * sin((uClock / 32.0 + iCloud.w * 3.0) * TAU);
   vec3 c = vec3(uTile.x, 0.0, uTile.y) + uRight * ((uBank.x + iCloud.x) * uBank.z * uBank.w) + uUp * ((uBank.y + iCloud.y + 0.006 * sin((uClock / 16.0 + iCloud.w * 5.0) * TAU)) * uBank.z);
-  c += uView * ((uBankH + iCloud.w * 1.5 - c.y) / min(uView.y, -0.05));
+  #ifdef SHADE
+    float high = 0.42 * uBankH; // (so low that the shadow lies on the streets beside the cloud, in the picture)
+  #else
+    float high = uBankH + iCloud.w * 1.5;
+  #endif
+  c += uView * ((high - c.y) / min(uView.y, -0.05));
   vec3 p = position + normal * (iShell * 0.075), n = normal;
   p.xz = rot(a) * p.xz; n.xz = rot(a) * n.xz;
   vec3 w = c + p * s;
@@ -1476,8 +1481,9 @@ export function onRoof(plan: Plan, r: Roof): number[][] {
 /** How many people there are to choose from (folk.bin.gz). */
 const FIGURES = 8;
 
-/** The bank of clouds: each one's place in it (across, in picture widths; up, in heights), its size, its seed. Its middle is as wide as the logo and hides it. */
-const BANK = [[-0.47, 0.04, 0.13, 0.13], [-0.3, -0.07, 0.22, 0.71], [-0.13, 0.0, 0.28, 0.37], [0.0, -0.1, 0.24, 0.05], [0.09, -0.02, 0.3, 0.92], [0.27, -0.08, 0.23, 0.55], [0.4, 0.02, 0.15, 0.24], [0.53, -0.04, 0.09, 0.83]];
+/** The bank of clouds: each one's place in it (across, in picture widths; up, in heights), its size, its seed. Its middle is as wide as the logo and hides it; some hang higher and lower. */
+const BANK = [[-0.47, 0.04, 0.13, 0.13], [-0.3, -0.07, 0.22, 0.71], [-0.13, 0.0, 0.28, 0.37], [0.0, -0.1, 0.24, 0.05], [0.09, -0.02, 0.3, 0.92], [0.27, -0.08, 0.23, 0.55], [0.4, 0.02, 0.15, 0.24], [0.53, -0.04, 0.09, 0.83],
+  [-0.6, 0.2, 0.1, 0.62], [-0.38, -0.36, 0.13, 0.29], [-0.16, 0.27, 0.11, 0.47], [0.2, -0.38, 0.1, 0.77], [0.31, 0.24, 0.13, 0.08], [0.6, -0.27, 0.12, 0.41]];
 /** It sets out from the left edge on these beats of a chapter, and again every PASS_EVERY; PASS beats later it has gone out over the right one. */
 const PASS_AT: { [c in Chapter]?: number } = { groove: 16, peak: 64, outro: 24 }, PASS_EVERY = 96, PASS = 32, OUT = 1.2;
 /** How far a bank is on its way across, 0 to 1 (-1: none is on its way): not where the chapter is known to end before it is out. */
@@ -1786,7 +1792,7 @@ export class IsoCity implements Scene {
     const wool = cotton(), put: number[] = [], shell: number[] = [], LAYERS = 5;
     for (let k = 1; k <= LAYERS; k++) for (const b of BANK) { put.push.apply(put, b); shell.push(k / (LAYERS + 1)); }
     const clouds = instanced(wool, { iCloud: [BANK.reduce(function (a, b) { return a.concat(b); }, []), 4], iShell: [BANK.map(function () { return 0; }), 1] }, BANK.length);
-    add(clouds, material(COTTON_VS, COTTON_FS), 6); add(clouds, material(COTTON_VS, SHADOW_FS), 4, shadowScene);
+    add(clouds, material(COTTON_VS, COTTON_FS), 6); add(clouds, material('#define SHADE\n' + COTTON_VS, SHADOW_FS), 4, shadowScene);
     add(instanced(wool, { iCloud: [put, 4], iShell: [shell, 1] }, shell.length), material(COTTON_VS, '#define FLUFF\n' + COTTON_FS, { transparent: true, depthWrite: false }), 8);
 
     // the logo, lying flat over the city
@@ -2180,7 +2186,7 @@ export class IsoCity implements Scene {
         else {
           const l = ox * this.R.x + oz * this.R.z, front = ox * vx + oz * vz;
           const n = Math.max(near(l), near(l - b.r), near(l + b.r));
-          if (n > -99 && front > n) { h += swallow * 1.3 * land; cap = Math.max(0.12, Math.max(0.3, (front - b.r - n + 0.5) * tan) - b.top); }
+          if (n > -99 && front > n) { if (front - n < 9) h = lerp(h, Math.max(h, (front - n + 2 * hd + 0.6) * tan), swallow * land * up); cap = Math.max(0.12, Math.max(0.3, (front - b.r - n + 0.5) * tan) - b.top); }
         }
         if (cap < h) h = lerp(h, cap > 0 ? lerp(cap, h, swallow) : 0, land);
       }

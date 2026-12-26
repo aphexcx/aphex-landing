@@ -497,7 +497,7 @@ const finite = function (s: WireEcho, say: string): void {
 function shown(s: WireEcho): { [k: string]: number } {
   const m = s as unknown as { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: THREE.Vector4 } }; camera: THREE.PerspectiveCamera; camPos: THREE.Vector3; look: Look };
   const we = m.w.uWeather.value, st = m.w.uStreet.value, tr = m.pose.uTrail.value;
-  return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: m.look.lit, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w, sunk: m.look.sunk, fog: m.look.fog,
+  return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: m.look.lit, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w, sunk: m.look.sunk,
     over: m.w.uAway.value.x, shore: m.w.uAway.value.y, tilt: (m.pose.uPitchX as unknown as { value: number }).value,
     size: (m.w.uHeadScale as unknown as { value: number }).value, headY: m.w.uHead.value.y / 8, camX: m.camPos.x / 20, camY: m.camPos.y / 20, camZ: m.camPos.z / 20, fov: m.camera.fov / 60 };
 }

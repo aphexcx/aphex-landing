@@ -35,16 +35,16 @@ function seen(s: Flythrough): number {
   return n / 225 * d.y;
 }
 
-interface Seen { ch: string; b: number; beat: number; see: number; roof: number }
+interface Seen { ch: string; b: number; beat: number; see: number; roof: number; bank: THREE.Vector2 }
 /** The word through the track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. */
 function through(a: TrackAnalysis, from: number, to: number, cue: [number, number] | null = null): Seen[] {
   const s = new Flythrough(), out: Seen[] = [];
-  play(s, 'flythrough', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s), roof: s.camera.position.y - ROOF + (1 - (s as unknown as Inner).shellU.uTunnel.value) * 24 }); });
+  play(s, 'flythrough', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s), roof: s.camera.position.y - ROOF + (1 - (s as unknown as Inner).shellU.uTunnel.value) * 24, bank: (s as unknown as Inner).bgU.uBank.value.clone() }); });
   return out;
 }
-/** Where more than a letter and a half of it goes or comes in one frame (a drop is a cut; and where a breakdown or its end takes
+/** Where more of it goes or comes in one frame than a tunnel's end uncovers as it rushes past, in three or four (a drop is a cut; and where a breakdown or its end takes
  *  the camera up or down through a tunnel's roof, the whole view changes, as it did when the word shone through all). */
-function jumps(run: Seen[], most = 0.25): string[] {
+function jumps(run: Seen[], most = 0.3): string[] {
   const bad: string[] = [];
   for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && run[i - 1].ch !== 'drop' && run[i].roof * run[i - 1].roof > 0 && Math.abs(run[i].see - run[i - 1].see) > most) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
   return bad;
@@ -72,14 +72,14 @@ test('Flythrough, on the decks: a tunnel\'s wall goes before the far logo, and i
 });
 test('Flythrough, on the decks: a long breakdown sinks into the clouds, nothing is left of the far logo, and it comes back as we come out', function () {
   const b = first('breakdown'), run = through(A, b.from - 4, b.to);
-  assert.ok(range(run, b.from + 40, b.from + 48)[1] < 0.01, 'gone: ' + range(run, b.from + 40, b.from + 48));
-  assert.ok(range(run, b.from + 58, b.to - 2)[0] > 0.8, 'and back: ' + range(run, b.from + 58, b.to - 2));
+  assert.ok(range(run, b.from + 40, b.from + 44)[1] < 0.01, 'gone: ' + range(run, b.from + 40, b.from + 44));
+  assert.ok(range(run, b.from + 54, b.to - 2)[0] > 0.8, 'and back: ' + range(run, b.from + 54, b.to - 2));
   assert.deepEqual(jumps(run), []);
 });
 test('Flythrough, on the decks: at dawn a bank of cloud drifts over the far logo, and on', function () {
   const o = first('outro'), run = through(A, o.from, o.to - 1);
-  assert.ok(range(run, o.from + 12, o.from + 17)[0] < 0.1, 'behind it: ' + range(run, o.from + 12, o.from + 17));
-  assert.ok(range(run, o.from + 23, o.to - 2)[0] > 0.95, 'and out again to the end: ' + range(run, o.from + 23, o.to - 2));
+  assert.ok(range(run, o.from + 18, o.from + 23)[0] < 0.1, 'behind it: ' + range(run, o.from + 18, o.from + 23));
+  assert.ok(range(run, o.from + 29, o.to - 2)[0] > 0.95, 'and out again to the end: ' + range(run, o.from + 29, o.to - 2));
   assert.deepEqual(jumps(run), []);
 });
 test('Flythrough, on the decks: the far logo is there for most of the track', function () {
@@ -90,12 +90,14 @@ test('Flythrough, on the decks: the far logo is there for most of the track', fu
 
 const B = first('breakdown'), G = first('groove'), O = first('outro'), P = first('peak'), D = first('drop');
 const CUES: Array<[string, number, number]> = [
-  ['out of the clouds back to the breakdown\'s first beat', B.from + 44, B.from], ['out of the clouds onto the drop', B.from + 44, D.from], ['out of the clouds back into the groove', B.from + 44, G.from],
+  ['out of the clouds back to the breakdown\'s first beat', B.from + 42, B.from], ['out of the clouds onto the drop', B.from + 42, D.from], ['out of the clouds back into the groove', B.from + 42, G.from],
   ['out of a tunnel onto the breakdown', G.from + 18, B.from], ['out of a tunnel back to the groove\'s first beat', G.from + 48, G.from], ['from a peak back into the groove', P.from + 20, G.from],
-  ['from under the bank of cloud back to the outro\'s first beat', O.from + 14, O.from], ['from under the bank of cloud back to the track\'s first beat', O.from + 14, 0], ['from the groove onto the outro', G.from + 30, O.from],
+  ['from under the bank of cloud back to the outro\'s first beat', O.from + 20, O.from], ['from under the bank of cloud back to the track\'s first beat', O.from + 20, 0], ['from the groove onto the outro', G.from + 30, O.from],
 ];
 for (const [what, at, to] of CUES) test('Flythrough, on the decks: a cue ' + what + ': the far logo neither goes nor comes in one frame', function () {
-  assert.deepEqual(jumps(through(A, at - 10, to + 24, [at, to])), []);
+  const run = through(A, at - 10, to + 24, [at, to]);
+  assert.deepEqual(jumps(run), []);
+  for (let i = 1; i < run.length; i++) if (run[i].bank.y > 0.01) assert.ok(run[i].bank.x >= run[i - 1].bank.x - 1e-9 && run[i].bank.x - run[i - 1].bank.x < 0.1, run[i].ch + ' ' + run[i].b.toFixed(2) + ': the bank of cloud leaps or drifts back');
 });
 
 /** The story `b` beats into a chapter of `len` beats (null: nobody knows). */
@@ -109,7 +111,7 @@ test('Flythrough: a breakdown sinks into the clouds only where it is up again a 
     if (b <= 32 || b > len - 16) assert.equal(k, 0, 'a breakdown of ' + len + ' beats, at ' + b);
     if (b > len - 4) assert.equal(bankAt(tale('outro', b, len)), -1, 'an outro of ' + len + ' beats, at ' + b);
   }
-  assert.equal(sunk(tale('breakdown', 44, 100)), 1);
-  assert.equal(sunk(tale('breakdown', 44, null)), 1, 'nor does the microphone keep it up');
-  for (const c of ['groove', 'build', 'peak'] as const) assert.equal(sunk(tale(c, 44, 100)), 0);
+  assert.equal(sunk(tale('breakdown', 42, 100)), 1);
+  assert.equal(sunk(tale('breakdown', 42, null)), 1, 'nor does the microphone keep it up');
+  for (const c of ['groove', 'build', 'peak'] as const) assert.equal(sunk(tale(c, 42, 100)), 0);
 });

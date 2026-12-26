@@ -123,7 +123,7 @@ export interface Look {
   tubes: number;
   /** A long breakdown's other places, 1 when we are there: over the drowned street; before the far shore. */
   over: number; shore: number;
-  /** How far the sign has sunk into the water: 0 in the air, 1 on the bottom. How thick the bank of fog before us is. */
+  /** How far the sign has sunk into the water: 0 in the air, 1 on the bottom. Where the bank of fog is on its way across. */
   sunk: number; fog: number;
 }
 const ALL_TUBES = TUBES + 1;
@@ -157,21 +157,27 @@ export function awayFor(s: Readonly<Story>): [number, number] {
   const { place, starts, k } = journeyOf(s), from = place(k - 1), to = place(k), q = k < 0 ? 1 : ease((s.beatsIn - starts(k)) / WAY);
   return [(from === 1 ? 1 - q : 0) + (to === 1 ? q : 0), (from === 2 ? 1 - q : 0) + (to === 2 ? q : 0)];
 }
-/** How far the sign has sunk (Look.sunk): once we are over the drowned street it goes down to it, over three bars; when we have
- *  left there and are nearly at the next place, it comes up again, over four. */
+/** How far the sign has sunk (Look.sunk): over the drowned street, seven bars before we leave it, it goes down to it, over
+ *  three bars; when we are well on our way to the next place, it comes up again, over four. */
 export function sinkFor(s: Readonly<Story>): number {
   if (s.chapter !== 'breakdown') return 0;
   const { place, starts, k } = journeyOf(s);
   let deep = 0;
-  for (const n of [k - 1, k]) if (place(n) === 1) deep = Math.max(deep, ease((s.beatsIn - starts(n) - WAY + 4) / 12) * (1 - ease((s.beatsIn - starts(n + 1) - 10) / 16)));
+  for (const n of [k - 1, k]) if (place(n) === 1) deep = Math.max(deep, ease((s.beatsIn - Math.max(starts(n) + WAY - 4, starts(n + 1) - 28)) / 12) * (1 - ease((s.beatsIn - starts(n + 1) - 10) / 16)));
   return deep;
 }
-/** The groove's fog (Look.fog): it comes on beat 40 and on every 128th from there, over 8 beats, stays for 8 and takes 6 to
- *  go; not where the groove is known to end before. */
+/** The groove's fog (Look.fog): where the bank is on its way across, 0 none to 1 all over the road (its front has crossed, from
+ *  the left), to 2 gone (its end has). It comes on beat 40 and on every 128th from there, crosses in 8 beats, stays for 8 and
+ *  takes 6 to go; not where the groove is known to end before. */
 export function fogFor(s: Readonly<Story>): number {
   const b = s.beatsIn - 40, x = mod(b, 128);
   if (s.chapter !== 'groove' || b <= 0 || x >= 22 || (s.beatsLeft !== null && s.beatsLeft < 22 - x + 2)) return 0;
-  return ease(x / 8) * (1 - ease((x - 16) / 6));
+  return c01(x / 8) + c01((x - 16) / 6);
+}
+/** How much of the picture at `x`, 0 its left edge to 1 its right, the bank hides (VEIL_FS: change both together). */
+export function fogAt(fog: number, x: number): number {
+  const front = ease((c01(fog) * 1.6 - x) / 0.6), end = ease((c01(fog - 1) * 1.6 - x) / 0.6);
+  return front * (1 - end);
 }
 /** The peak, at `at`, the page's place in its bars and phrases (hushFor's): how many of the sign's tubes are on. In every
  *  third phrase of four they go out one after another over a bar, and the sign is dark for two, until the strike on the
@@ -240,7 +246,7 @@ export function lookFor(s: Readonly<Story>, o: Look, turn = 0): Look {
 /** Seconds in which each number of the look goes most of its way to a new chapter's. */
 const GLIDE: Look = {
   rain: 1.2, fall: 1.2, wind: 1.2, water: 1.6, chop: 1.2, deep: 1.2, storm: 1.6, mist: 1.6, trail: 1.0, far: 0.35, smoke: 1.4, stack: 0.3,
-  rise: 0.7, lit: 0.6, poles: 0.9, lift: 1.0, size: 1.0, amp: 1.6, flow: 0.9, neon: 1.2, power: 0.09, swing: 0.4, tubes: 0, over: 2.4, shore: 2.4, sunk: 1.2, fog: 1.2,
+  rise: 0.7, lit: 0.6, poles: 0.9, lift: 1.0, size: 1.0, amp: 1.6, flow: 0.9, neon: 1.2, power: 0.09, swing: 0.4, tubes: 0, over: 2.4, shore: 2.4, sunk: 1.2, fog: 0,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 /** Tubes that catch (or go out) in a second when a chapter does not wait for them. */
@@ -1213,7 +1219,7 @@ void main() {
       vec2 at = vec2(l.x * 0.5 + 0.5, l.y * 2.0 + 0.5), rim = 0.5 - abs(at - 0.5);
       vec3 tx = textureLod(uLogo, clamp(at, 0.0, 1.0), clamp(1.0 + 0.8 * t, 1.0, 7.0)).rgb * smoothstep(0.0, 0.08, min(rim.x, rim.y));
       float wide = exp(-dot(l * vec2(1.6, 2.6), l * vec2(1.6, 2.6)));
-      col += water * (1.0 - fres) * (mix(cw, vec3(1.0), 0.35 * exp(-t)) * (1.1 * tx.r + 0.6 * tx.g) * exp(-0.30 * t) + cw * wide * 0.16 * exp(-0.16 * t)) * smoothstep(0.0, 0.25, t) * uLight.z * uSignLit * uClock.z;
+      col += water * (1.0 - fres) * (mix(cw, vec3(1.0), 0.35 * exp(-t)) * (1.1 * tx.r + 0.6 * tx.g) * exp(-0.12 * t * t) + cw * wide * 0.20 * exp(-0.18 * t)) * smoothstep(0.0, 0.25, t) * uLight.z * uSignLit * uClock.z;
     }
   }
   // rain where it hits
@@ -1833,7 +1839,7 @@ void main() {
 // strike that lands on the sign; and before them the bank of fog that swallows it (alpha: how much of the picture it hides).
 const VEIL_FS = /* glsl */ `
 uniform float uRainT, uBang;
-uniform vec2 uFog;       // how thick the bank is, how far the wind has taken it
+uniform vec2 uFog;       // where the bank is on its way across (Look.fog), how far the wind has taken what is in it
 varying vec2 vUv;
 float sheet(vec2 p, float cols, float t) {
   p.x += p.y * uSeen.w;
@@ -1859,24 +1865,25 @@ void main() {
   col += mix(uColA, vec3(1.0), 0.6) * uBang * (0.55 + 1.6 * exp(-dot(b, b) * 2.5)) * uLight.w;
   float hide = 0.0;
   if (uFog.x > 0.001) {
-    // three sheets of it one behind the other, the near ones larger and faster; low over the ground, torn at the top
-    float w = uFog.y, thin = 0.0, body = 0.0;
+    // three sheets of it one behind the other, the near ones larger and faster; low over the ground, torn at the top and at
+    // its front, which comes from the left
+    float w = uFog.y, body = 0.0, rag = 0.0;
     for (int i = 0; i < 3; i++) {
-      float k = float(i), sc = 2.6 - 0.7 * k;
-      vec2 q = vec2(p.x * sc + w * (0.55 + 0.35 * k) + 7.0 * k, (p.y - uSeen.z) * sc * 1.9 - 0.10 * w + 3.0 * k);
-      float n = fbm(q + 0.6 * vec2(vnoise(q * 1.3 + 5.0), vnoise(q * 1.3 - w * 0.4)));
-      float high = (1.0 - smoothstep(0.10, 0.52, p.y - uSeen.z + 0.35 * (0.5 - n))) * smoothstep(-0.62, -0.05, p.y - uSeen.z + 0.30 * n);
-      float a = high * smoothstep(1.02 - 1.15 * uFog.x, 1.45 - 1.15 * uFog.x, n + 0.35 * high);
-      body += (1.0 - thin) * a * (0.35 + 1.4 * smoothstep(0.28, 0.72, n));
-      thin = 1.0 - (1.0 - thin) * (1.0 - a);
+      float k = float(i), sc = 2.4 - 0.6 * k;
+      vec2 q = vec2(p.x * sc - w * (0.55 + 0.35 * k) + 7.0 * k, (p.y - uSeen.z) * sc * 1.7 - 0.06 * w + 3.0 * k);
+      float n = fbm(q + 0.35 * vnoise(q * 1.3 + 5.0));
+      body += n * (0.5 - 0.13 * k); rag += (n - 0.47) * (0.5 - 0.13 * k);
     }
-    hide = min(thin * 1.04, 1.0) * uFog.x;
+    float x = p.x * uPx.y / uPx.x + 0.5 + 0.45 * rag;                                        // fogAt()
+    float front = smoothstep(0.0, 1.0, (min(uFog.x, 1.0) * 1.6 - x) / 0.6), end = smoothstep(0.0, 1.0, (max(uFog.x - 1.0, 0.0) * 1.6 - x) / 0.6);
+    float high = (1.0 - smoothstep(0.16, 0.50, p.y - uSeen.z - 0.9 * rag)) * smoothstep(-0.60, -0.12, p.y - uSeen.z + 0.3 * rag);
+    hide = front * (1.0 - end) * high;
     // the sign is somewhere in it: its light, and no letters
-    vec2 e = b / max(uSeenBy.xy * vec2(0.85, 1.9), 0.02);
+    vec2 e = b / max(uSeenBy.xy * vec2(0.95, 2.2), 0.02);
     float ee = dot(e, e), in_ = 1.0 / (1.0 + ee * ee * 0.8), about = exp(-dot(b, b) * 5.0);
-    vec3 fog = (neon(uHue) * (0.20 * in_ + 0.10 * about) * (0.8 + 0.5 * energyAt(0.0)) * uLight.z * uSignLit
-      + mix(uColC, uColB, 0.5) * 0.045 * uLight.w) * body * body * mix(0.3, 1.0, uClock.z);
-    col = col * (1.0 - hide) + fog * uFog.x;
+    vec3 fog = (neon(uHue) * (0.20 * in_ + 0.09 * about) * (0.8 + 0.5 * energyAt(0.0)) * uLight.z * uSignLit
+      + mix(uColC, uColB, 0.5) * 0.05 * uLight.w) * (0.25 + 1.6 * body) * mix(0.3, 1.0, uClock.z);
+    col = col * (1.0 - hide) + fog * hide;
   }
   gl_FragColor = vec4(col, hide);
 }
@@ -2538,9 +2545,13 @@ export class WireEcho extends Base {
     // the power fails for a beat, not for as long as a DJ loops that beat
     this.dark = want.power < 0.1 ? Math.min(2.5, this.dark + beats) : Math.max(0, this.dark - beats / 4);
     if (want.power < 0.1 && this.dark > 1.5) want.power = 0.7;
-    for (const k of LOOKS) if (k !== 'tubes') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    for (const k of LOOKS) if (k !== 'tubes' && k !== 'fog') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
     const step = TUBE_RATE * dt;
     L.tubes = cut ? want.tubes : L.tubes + Math.max(-step, Math.min(step, want.tubes - L.tubes));
+    // the bank of fog goes across and out on the other side, whatever the music does meanwhile: with its beats, or ahead of them
+    const goal = want.fog > 0 && want.fog > L.fog - 0.3 ? want.fog : L.fog > 0 ? 2 : 0, drift = beats * (goal === 2 && want.fog < 1 ? 0.5 : 0.25);
+    L.fog = cut ? want.fog : Math.max(L.fog, Math.min(goal, L.fog + drift));
+    if (L.fog >= 2) L.fog = 0;
     // A beat begins as beatPos passes a whole one. Where that beat stands in its bar and its phrase is beatIndex, which
     // the page sets anew on a drop (beatPos never starts again)
     const bi = Math.floor(a.beatPos), newBeat = !first && bi !== this.lastBeat, place = a.beatIndex + a.beatPhase;

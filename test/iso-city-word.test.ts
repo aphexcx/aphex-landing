@@ -180,7 +180,7 @@ for (const [what, c, from] of [['groove', G, 16], ['peak', P, 64], ['outro', O, 
 test('Iso City, on the decks: the towers of a build climb before the word, and the drop throws it up over them', function () {
   const run = through(A, U.from - 2, D.from + 6);
   assert.ok(range(run, U.from, U.from + 9)[0] > 0.8, 'clear as it begins: ' + range(run, U.from, U.from + 9));
-  assert.ok(range(run, U.to - 4, U.to - 0.2)[1] < 0.35, 'behind them before the drop: ' + range(run, U.to - 4, U.to - 0.2));
+  assert.ok(range(run, U.to - 4, U.to - 0.2)[1] < 0.15, 'behind them before the drop: ' + range(run, U.to - 4, U.to - 0.2));
   assert.ok(range(run, D.from + 0.5, D.from + 5)[0] > 0.95, 'whole in the drop: ' + range(run, D.from + 0.5, D.from + 5));
   assert.deepEqual(jumps(run), []);
 });
