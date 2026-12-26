@@ -12,9 +12,9 @@ import { clamp01, landing, PARTS, quads } from './hint-parts';
 import { pageRenderer } from './kit';
 
 /** The corner of the screen Voyager is drawn in, in heights of the picture: how wide, how high; and how many pixels it has. */
-const WIDE = 0.60, HIGH = 0.46, PX = 1200, PY = 920;
+const WIDE = 0.66, HIGH = 0.52, PX = 1280, PY = 1008;
 /** The model's unit in heights of the picture (its dish is 3.7 of them), and where the dish comes to rest from the corner. */
-const UNIT = 0.041, REST_X = 0.185, REST_Y = 0.155;
+const UNIT = 0.046, REST_X = 0.235, REST_Y = 0.205;
 
 const SPIRAL_VS = /* glsl */ `
 varying vec2 vP;
