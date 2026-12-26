@@ -402,7 +402,7 @@ export class Decks {
    * searched through off the air, keeps its story where it was last heard.) The leading deck's goes back out of a chapter's
    * first bar only when that is told: until then it plays on by itself (`step` ms), and at the bar's end it waits for a deck
    * that is still in the chapter. Into a drop it goes from anywhere, but not too soon after the last one; and out of another
-   * drop by way of the chapter before it: the page and every show know a drop by its coming after something else.
+   * drop by way of the chapter before it: the page and many a show know a drop only by its coming after something else.
    */
   private tell(d: Deck, step: number): void {
     const t = d.track, c = t ? chapterAt(t, d.pos) : 0;
