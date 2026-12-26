@@ -16,10 +16,14 @@
 // Once there has been a drop the street stays in the picture: a second breakdown floats among its dark giants.
 //
 // How it is made:
-// - Everything is lines and boxes with shaders of their own. A neon tube is a capsule on the screen (the exact distance
+// - The light is lines with shaders of their own. A neon tube is a capsule on the screen (the exact distance
 //   to its segment in pixels: a white-hot core in a coloured halo). The sign's copies are laid in depth along its path,
 //   each a pure function of the travel since (POSE). The street, the poles and the bollards stand on a belt that goes
 //   round every LEN units (wrapZ), so they stream for ever.
+// - What the light falls on is real (live/neon-echo/, its CREDITS.md): the far city is thirty photographed towers in a new
+//   order (cityAt), behind the windows are photographed rooms with their depth (ROOM), along the kerbs stand high-poly
+//   cars whose paint mirrors the street (CAR_FS), along the open road power poles, and the road is photographed tar with
+//   an iron cover here and there. Of every picture only the light is kept: the colours are the palette's.
 // - The wet ground is a true mirror: update() draws the world once more from under the ground, at half size, and the
 //   ground reads it back, smeared by the asphalt, sharp in the puddles, broken by rain rings and waves.
 // - The lightning is drawn anew each frame from its seed. It strikes on the music's beat and never faster (strikeFor).
@@ -31,6 +35,7 @@ import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { LETTERS, LETTER_CENTERS, letterGeometries, logoGeometry } from '../logo';
 import { Chapter, Story, STORY_AT_REST } from '../story';
+import { Stock } from '../stock';
 import { Base, ease, journey, mod, pageRenderer, persp } from './kit';
 
 const TAU = Math.PI * 2;
@@ -467,6 +472,7 @@ uniform vec3 uPh;          // the path's phases at the sign: TAU * fract(s / 32,
 uniform vec3 uPath;        // how wide the path winds (x), the belts' scroll in units (y), the ground's (z)
 uniform vec4 uWeather;     // rain, storm, water, mist
 uniform vec4 uStreet;      // the street: how far it stands, how much is lit, how far down the lights reach; w: the roadside
+uniform vec4 uDrive;       // the car that drives: x, z, which way it goes along z (-1 or 1), how much of it is there
 uniform vec4 uStrike;      // lightning: where its light is, how bright
 uniform vec4 uHit;         // the signs the lightning is on: id and light, and the one before
 uniform vec4 uPat;         // how the street's lights run: weights of all together, a wave, left and right, one half and then another
@@ -611,24 +617,26 @@ varying vec2 vUv;
 void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }
 `;
 
+/** The light of the far city's windows. */
+const CITY = 0.38;
 const BG_FS = /* glsl */ `
 uniform vec3 uCamR, uCamU, uCamF;
 uniform vec2 uTan;
 varying vec2 vUv;
-// A far city on the horizon: (its windows' light, 1 where a tower stands before the sky)
-vec2 skyline(float az, float h, float k) {
-  float n = az * mix(70.0, 120.0, k) + k * 37.0;
-  float i = floor(n), f = fract(n), r = hash11(i + 71.0 * k);
-  float town = smoothstep(0.35, 0.7, vnoise(vec2(az * 3.0 + 9.0 * k, 4.0)));
-  float top = (0.006 + (0.05 + 0.03 * k) * r * r * r) * (0.25 + 0.75 * town) + 0.004;
-  float in_ = step(h, top) * step(0.06, f) * step(f, 0.94);
-  vec2 w = vec2(f * 4.0, h * 420.0);
-  float r2 = hash21(floor(w) + i * 7.0);
-  float on = smoothstep(0.90 - 0.06 * town, 1.0, r2) * step(0.3, fract(w.x)) * step(0.4, fract(w.y));
-  on += uAway.y * smoothstep(0.62 - 0.1 * town, 1.0, r2) * step(0.3, fract(w.x)) * step(0.4, fract(w.y)) * 0.8;
-  float roof = uAway.y * step(0.62, fract(r * 71.0)) * exp(-sq((h - top) * 1700.0)) * step(0.06, f) * step(f, 0.94) * 1.7;
-  float mast = step(0.93, r) * exp(-sq((f - 0.5) * 9.0) - sq((h - top - 0.002) * 900.0)) * 3.0 * exp(-3.0 * uClock.y);
-  return vec2(on * in_ * 0.30 * smoothstep(0.0, 0.012, h) + mast + roof, in_);
+uniform sampler2D uCity;
+#define CITY ${CITY.toFixed(2)}
+const vec2 TOPS[7] = vec2[7](vec2(-0.2038, 0.0698), vec2(-0.3871, 0.0587), vec2(0.2371, 0.0568), vec2(0.1685, 0.0514), vec2(0.2989, 0.0474), vec2(0.1293, 0.0449), vec2(-0.2812, 0.0353));   // its highest roofs
+// The far city, a photographed one (live/neon-echo/city.webp): (its warm lights, its cool ones, 1 where a tower stands before
+// the sky). Three belts of it: the one before us, seen at its full size from the far shore, and one on either side of that.
+vec3 cityAt(float az, float h, float zoom) {
+  const float FULL = 8360.0;                                          // the first belt's points to a radian
+  float x = az * FULL / 8192.0 + 0.5, side = floor(x);
+  float lod = log2(max(2.0 * uTan.y / uPx.y / zoom * FULL, 1.0));
+  vec2 at = vec2(x * 8192.0, 640.0 - h * FULL);
+  if (side != 0.0) { at = vec2((mod(side, 2.0) + fract(x)) * 4096.0, 992.0 - h * FULL * 0.5); lod = max(lod - 1.0, 0.0); }
+  if (at.y < (side != 0.0 ? 676.0 : 2.0)) return vec3(0.0);
+  vec3 c = textureLod(uCity, at / vec2(8192.0, 992.0), lod).rgb;
+  return vec3(c.rg * c.rg, c.b);
 }
 void main() {
   vec2 ndc = vUv * 2.0 - 1.0;
@@ -684,19 +692,21 @@ void main() {
     float keep = uMirror > 0.5 ? 1.0 : mix(1.0, mix(0.15, 1.0, smoothstep(0.0, 0.08, length(max(aside, 0.0)))), uAway.y);   // the sign stands before it
     keep *= mix(1.0, spill2(300.0).x, uAway.y);   // in the scene's own moves it lights last and goes dark first
     if (h < 0.11 && town > 0.0) {
-      vec2 far = skyline(az, h, 0.0), near = skyline(az, h, 1.0);
+      vec3 city = cityAt(az, h, zoom);
       vec3 dark = hazeCol(vec3(dir.x, 0.02, dir.z)) * 0.45;
-      col = mix(col, dark, far.y * 0.55 * town);
-      col = mix(col, dark * 0.5, near.y * 0.7 * town);
+      col = mix(col, dark * 0.6, city.b * 0.8 * town);
       // now and then a night train crosses in front of it, all its windows lit
       float run = fract(uTime / 47.0), way = step(0.5, fract(floor(uTime / 47.0) * 0.5)) * 2.0 - 1.0;
       float back = mix(-1.5, 2.1, run) - way * az;   // how far this place is behind its head
-      float train = step(0.0, back) * step(back, 0.46) * step(0.0050, h) * step(h, 0.0125);
+      float train = step(0.0, back) * step(back, 0.46) * step(0.0050, h) * step(h, 0.0125 - 0.0030 * uAway.y);
       float car = fract(back / 0.0575);
-      float panes = step(0.06, car) * step(car, 0.94) * step(0.28, fract(back * 210.0)) * step(0.0070, h) * step(h, 0.0108);
+      float panes = step(0.06, car) * step(car, 0.94) * step(0.28, fract(back * mix(210.0, 420.0, step(0.02, uAway.y)))) * step(0.0070, h) * step(h, 0.0108 - 0.0022 * uAway.y);
       col = mix(col, dark * 0.4, train * town);
-      col += mix(neon(0.08), vec3(1.0, 0.85, 0.6), 0.35) * train * panes * mix(0.75, 0.32, uAway.y) * town * sky * uSignLit * keep;
-      col += (neon(0.15 + 0.2 * hash11(floor(az * 60.0))) * far.x * (1.0 - near.y) * 0.5 + neon(0.33) * near.x * 0.7) * town * sky * keep;
+      col += mix(neon(0.08), vec3(1.0, 0.85, 0.6), 0.35) * train * panes * mix(0.75, 0.16, uAway.y) * town * sky * uSignLit * keep;
+      float beacon = 0.0;                                             // on the highest roofs, once a bar
+      for (int i = 0; i < 7; i++) { vec2 e = (vec2(az, h) - TOPS[i]) * mix(700.0, 2300.0, uAway.y); beacon += exp(-dot(e, e)); }
+      col += (mix(neon(0.10), vec3(1.0), 0.25) * city.r + mix(neon(0.36), vec3(1.0), 0.15) * city.g) * CITY * mix(0.6, 1.0, uAway.y) * town * sky * keep;
+      col += neon(0.02) * beacon * exp(-3.0 * uClock.y) * town * sky * keep;
     }
   }
   gl_FragColor = vec4(col, 1.0);
@@ -967,7 +977,7 @@ void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Positio
 `;
 
 const FLOOR_FS = /* glsl */ `
-uniform sampler2D uRefl;
+uniform sampler2D uRefl, uTar, uIron;
 uniform float uChop, uDeep, uRainT;
 uniform vec4 uRip[4];    // x, z, age, strength
 varying vec3 vW;
@@ -1036,13 +1046,22 @@ void main() {
   float close = exp(-dist * 0.045);
   vec2 hp = vW.xz - uHead.xz;
   vec3 cw = pal(uHue);
-  // ---- its shape
-  float broad = fbm(g * vec2(0.21, 0.13));
-  float grit = vnoise(gf * 11.0), grit2 = vnoise(gf * 29.0);
-  float worn = vnoise(g * vec2(2.7, 1.1) + 4.0);
-  float puddle = smoothstep(0.47, 0.60, broad + 0.05 * (grit - 0.5) - 0.03 * street);
+  // ---- its shape: photographed tar (live/neon-echo/tar.webp), 4 units of it again and again; where that would show, the same
+  // from another place takes over
+  vec2 gx = dFdx(g) * 0.25, gy = dFdy(g) * 0.25;
+  vec3 tar = mix(textureGrad(uTar, gf * 0.25, gx, gy).rgb, textureGrad(uTar, vec2(0.37 - gf.x * 0.25, gf.y * 0.25 + 0.61), vec2(-gx.x, gx.y), vec2(-gy.x, gy.y)).rgb * vec3(1.0, -1.0, 1.0) + vec3(0.0, 1.0, 0.0),
+                 smoothstep(0.42, 0.58, vnoise(g * vec2(0.31, 0.17) + 50.0)));
+  float grit = tar.r, broad = fbm(g * vec2(0.21, 0.13));
+  float worn = vnoise(g * vec2(2.7, 1.1) + 4.0) + 0.5 * (grit - 0.5);
+  // an iron cover in the road, every 40 units, now on one side of the middle, now on the other
+  float plot = floor(gf.y / 40.0);
+  vec2 md = vec2(lane - (mod(plot, 2.0) * 2.0 - 1.0) * 3.4, (fract(gf.y / 40.0) - 0.45) * 40.0) / 0.95;
+  float iron = 1.0 - smoothstep(0.98, 1.0, length(md));
+  vec3 cover = textureGrad(uIron, md * 0.5 + 0.5, gx * 2.1, gy * 2.1).rgb;
+  tar = mix(tar, cover, iron);
+  float puddle = smoothstep(0.47, 0.60, broad + 0.16 * (0.5 - grit) - 0.03 * street) * (1.0 - 0.8 * iron);
   float smooth_ = max(puddle, water);
-  vec2 n = (vec2(grit, vnoise(gf * 11.0 + 31.0)) - 0.5) * 0.30 * (1.0 - smooth_) * close;
+  vec2 n = (tar.gb * 2.0 - 1.0) * vec2(0.55, -0.55) * (1.0 - smooth_) * close;
   n += (vec2(vnoise(g * 1.3 + uTime * 0.05), vnoise(g * 1.3 + 9.0 - uTime * 0.04)) - 0.5) * 0.05 * (1.0 - water);
   // waves: long and slow when it is still, steep in the storm
   float wt = uTime * (0.7 + 0.9 * uChop);
@@ -1065,7 +1084,7 @@ void main() {
   // ---- what it mirrors
   float grazing = 1.0 - abs(dir.y);
   float fres = mix(mix(0.36, 0.24, water), 1.0, pow(max(grazing, 0.0), 4.0));
-  float rough = mix(mix(0.80, 0.10, puddle), 0.05 + 0.25 * uChop, water);
+  float rough = mix(mix(mix(0.80, 0.10, puddle), 0.42, iron), 0.05 + 0.25 * uChop, water);
   rough = mix(rough, 0.7, uAway.x);   // from above the sign's mirror image is a smear of light, not a word lying on its side
   vec2 uv = gl_FragCoord.xy / uPx + n * vec2(0.05, 0.13) * (0.35 + 0.65 * close);
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -1091,19 +1110,26 @@ void main() {
   float kerb = exp(-max(11.5 - abs(vW.x), 0.0) * 0.26);
   light += neon(hash11(blk + 40.0 * step(0.0, vW.x)) * 0.75) * kerb * (0.4 + 0.6 * exp(-bf * bf * 9.0)) * 0.22 * street * uStreet.y * lit
     * (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, uHead.z - vW.z)) * (0.6 + 0.8 * energyAt(d * 0.42)) * uClock.z;
+  // the lamps of the car that drives: a cone on the wet road before it, a little of its tail lights behind
+  if (uDrive.w > 0.001) {
+    float along = (vW.z - uDrive.y) * uDrive.z, ahead = max(along - 3.4, 0.0), side = vW.x - uDrive.x;
+    light += mix(neon(0.15), vec3(1.0), 0.5) * smoothstep(0.0, 4.0, ahead) * exp(-0.10 * ahead - sq(side / (1.2 + 0.16 * ahead))) * 0.55 * uDrive.w;
+    light += neon(0.02) * exp(-0.45 * max(-along - 3.4, 0.0) - sq(side * 0.6)) * step(along, -3.0) * 0.35 * uDrive.w;
+  }
   vec3 toS = uStrike.xyz - vW;
   light += mix(uColB, vec3(1.0), 0.6) * uStrike.w * (0.05 + 3.2 / (1.0 + 0.012 * dot(toS, toS))) * uLight.w;
   // ---- the asphalt, its paint, its cat's eyes
-  float road = mix(0.10 + 0.10 * grit * grit2, 0.03, puddle);
+  float road = mix(mix(0.03 + 0.26 * grit * grit, 0.05 + 0.25 * cover.r, iron), 0.03, puddle);
   float fine = 1.0 - smoothstep(20.0, 70.0, dist);
   float al = abs(lane), px = fwidth(lane) + 0.01;
   float dash = band(al, 1.93, 2.07, px) * step(fract(g.y / 6.0), 0.5);
-  float line = max(band(al, 5.85, 6.02, px), dash) * smoothstep(0.25, 0.55, worn + 0.25) * fine;
+  float line = max(band(al, 5.85, 6.02, px), dash) * smoothstep(0.25, 0.55, worn + 0.25) * fine * (1.0 - iron);
   float walk = street * band(fract(g.y / 120.0) * 120.0, 3.0, 7.0, 0.05) * step(al, 9.0) * step(0.5, fract(vW.x / 1.5)) * smoothstep(0.2, 0.5, worn + 0.2) * fine;
   road += 0.75 * max(line, walk) * (1.0 - 0.5 * puddle);
   vec3 col = uColC * 0.006 + light * road * (1.0 - water);
-  // sparkle: wet grit that catches the sign
-  col += light * step(0.93, grit2) * grit * close * 0.9 * (1.0 - smooth_);
+  // wet grains and the iron's edges catch the sign and the street
+  col += light * smoothstep(0.62, 0.95, grit) * close * 0.8 * (1.0 - smooth_);
+  col += light * iron * close * smoothstep(0.1, 0.6, length(tar.gb * 2.0 - 1.0)) * 0.5 * (1.0 - water);
   vec2 ez = vec2(al - 2.0, (fract(g.y / 6.0) - 0.75) * 6.0);
   float eye = exp(-dot(ez, ez) * 60.0) * fine;
   col += neon(uHue + 0.12) * eye * (0.10 + 2.2 * energyAt(length(hp) * 0.85)) * lit * (1.0 - water) * uClock.z;
@@ -1138,12 +1164,13 @@ void main() {
 
 // The boxes that stand on the belt: the street's houses, the poles and their arms, the bollards.
 const BOX_VS = /* glsl */ `
-attribute vec4 aAt;      // x, the anchor on the belt, y of the foot, which kind (0 house, 1 pole, 2 bollard, 3 the street's steel)
+attribute vec4 aAt;      // x, the anchor on the belt, y of the foot, which kind (0 house, 2 bollard, 3 the street's steel)
 attribute vec4 aSize;    // w, h, d, a seed
 varying vec3 vP, vN, vW;
 varying vec4 vS;         // the size, the seed
-varying float vKind, vZ;
+varying float vKind, vZ, vPx;
 void main() {
+  vPx = 2.0 / (projectionMatrix[1][1] * uPx.y);
   float z0 = wrapZ(aAt.y), kind = aAt.w;
   float lap = lapOf(aAt.y);
   float up = kind < 0.5 || kind > 2.5 ? uStreet.x : uStreet.w;
@@ -1159,10 +1186,30 @@ void main() {
   gl_Position = up < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }
 `;
+// The rooms behind the windows, photographed ones (live/neon-echo/rooms.webp): eight of them, each 200 by 100 degrees round
+// a place just inside its window. A room is a box behind the glass; where the look meets its far side, the picture has
+// the direction of that place. So the near things in it pass the far ones as we go by.
+const ROOM = /* glsl */ `
+uniform sampler2D uRooms;
+// The light of room \`which\` of this size, seen from \`o\` in its window (x along it, y up, z into the house) along d; px: a
+// pixel's width at a distance of 1. (White things, blue and green ones, red and yellow ones)
+vec3 roomAt(vec3 o, vec3 d, vec3 size, float which, float dist, float px) {
+  d.z = max(d.z, 0.02);
+  vec3 t = (mix(vec3(0.0), size, step(0.0, d)) - o) / (abs(d) + 1e-4) * sign(d + 1e-6);
+  float far = max(min(min(t.x, t.y), t.z), 0.0);
+  vec3 r = (o + d * far) / size - vec3(0.5, 0.46, 0.12);
+  r *= vec3(1.0, 0.62, 1.0);
+  float az = atan2s(r.x, r.z), el = atan(r.y, max(length(r.xz), 1e-4));
+  vec2 at = vec2(clamp(az / 3.4907 + 0.5, 0.01, 0.99), clamp(0.5 - el / 1.7453, 0.01, 0.99));
+  float lod = clamp(log2(586.7 * (dist + far) * px / max(length(r * size), 0.3)) + 0.35, 0.0, 6.0);
+  vec3 c = textureLod(uRooms, (vec2(mod(which, 2.0), floor(which * 0.5)) + at) * vec2(0.5, 0.25), lod).rgb;
+  return c * c;
+}
+`;
 const BOX_FS = /* glsl */ `
 varying vec3 vP, vN, vW;
 varying vec4 vS;
-varying float vKind, vZ;
+varying float vKind, vZ, vPx;
 void main() {
   vec3 dir = vW - uEye;
   float dist = length(dir);
@@ -1178,11 +1225,6 @@ void main() {
     // a bollard: dim at its foot, bright at its top, the beat runs down the row
     float k = clamp(vP.y / vS.y, 0.0, 1.0);
     col = neon(uHue + 0.3 + 0.08 * step(0.5, vS.w)) * (0.08 + 0.92 * k * k * k) * (0.4 + 2.2 * energyAt(d * 2.1)) * exp(-max(d - 6.0, 0.0) * 0.03) * reach * (0.15 + 0.85 * uSignLit);
-  } else if (vKind > 0.5) {
-    // a pole: a shape against the haze, its edge caught by the sign
-    float rim = pow(max(1.0 - abs(dot(vN, dir)), 0.0), 2.0);
-    vec3 toH = uHead - vW;
-    col = pal(uHue) * (0.012 + 0.10 * rim) * uSignLit * uLight.z * uClock.z / (1.0 + 0.02 * dot(toH, toH)) + flash * 0.35;
   } else {
     // a house: wet concrete, windows, a shop front at its foot, a line of neon up its corner
     bool side = abs(vN.x) > 0.5;
@@ -1203,9 +1245,13 @@ void main() {
       float ra = hash21(id + seed * 91.0), who = fract(ra * 57.0), how = fract(ra * 313.0);
       float on = step(1.0 - 0.22 * uStreet.y - 0.03, ra);
       vec3 wc = mix(mix(vec3(1.0, 0.82, 0.58), uColA, 0.45), uColB, step(0.72, who)) * (0.05 + 0.22 * who * who);
-      wc *= 0.35 + 0.95 * exp(-3.0 * length(f - vec2(0.35 + 0.3 * how, 0.62)));                       // a lamp in the room
+      // the look into the house: along its front, up, and in
+      vec3 look = vW - cameraPosition;
+      look /= max(length(look), 1e-4);
+      look = side ? vec3(look.z, look.y, -vN.x * look.x) : vec3(look.x, look.y, -vN.z * look.z);
+      vec3 in_ = roomAt(vec3(f * cell, 0.0), look, vec3(cell, 3.0), floor(who * 7.999), dist, vPx);
+      wc *= 2.6 * (in_.r + in_.g + in_.b);
       wc *= mix(1.0, 0.30, step(0.45, how) * step(f.y, 0.80) * step(0.80 - 0.45 * fract(how * 9.0), f.y));   // a blind, part of the way down
-      wc *= 1.0 - 0.5 * step(0.6, how) * step(abs(f.x - 0.32), 0.07);                                 // a curtain
       float above = step(4.8, vP.y) * step(vP.y, vS.y - 1.0);
       float late = step(0.955, ra);                                                                  // someone is still up
       col += wc * mix(0.045 * reach, on * pane * max(reach, late * 0.45 * spillAt(d)), detail) * above;
@@ -1216,16 +1262,17 @@ void main() {
       col *= 1.0 + detail * (0.9 * ledge * above + 0.7 * (wet - 0.5));
       // the shop front
       float shop = step(vP.y, 3.5) * step(0.5, vP.y);
-      float bay = floor((q.x + wide * 0.5) / 3.1), bf = fract((q.x + wide * 0.5) / 3.1);
-      float br = hash11(bay + seed * 37.0);
-      float glass = band(bf, 0.05, 0.95) * band(vP.y / 3.5, 0.17, 0.90);
-      float item = hash11(floor(q.x * 2.6) + seed * 77.0), base = 1.0 + 0.9 * item * step(0.3, item);
-      float goods = 0.25 + 1.1 * exp(-sq((vP.y - 3.0) * 0.8));                                        // lit from its ceiling
-      goods *= 1.0 - 0.8 * step(vP.y, base) * step(0.12, fract(q.x * 2.6));                           // what stands in the window
-      goods *= 1.0 - 0.75 * step(abs(fract(bf * 3.0) - 0.5), 0.02 + fwidth(bf) * 1.5);                // its bars
-      vec2 man = vec2((bf - 0.3 - 0.4 * br) * 3.1, vP.y);
-      goods *= 1.0 - 0.85 * step(0.62, fract(br * 29.0)) * max(step(length((man - vec2(0.0, 1.15)) * vec2(3.6, 1.1)), 1.0), step(length(man - vec2(0.0, 2.25)), 0.24));   // someone standing there
-      col += neon(fract(br * 3.7) * 0.7) * shop * glass * goods * step(0.30, br) * 0.24 * uStreet.y * reach * (0.75 + 0.5 * energyAt(d * 0.42));
+      float shops = max(1.0, floor(wide / 6.0 + 0.5)), sw = wide / shops, si = min(floor((q.x + wide * 0.5) / sw), shops - 1.0), sx = q.x + wide * 0.5 - si * sw;
+      float bf = fract(sx / sw * 2.0);
+      float bw = fwidth(bf) + 1e-4, glass = smoothstep(0.03, 0.03 + bw, bf) * (1.0 - smoothstep(0.97 - bw, 0.97, bf)) * band(vP.y / 3.5, 0.17, 0.92);
+      glass *= 1.0 - 0.8 * (1.0 - smoothstep(0.012, 0.012 + bw, abs(bf - 0.5))) * step(vP.y, 2.75);   // its frame
+      glass *= 1.0 - 0.8 * (1.0 - smoothstep(0.035, 0.036 + fwidth(vP.y), abs(vP.y - 2.75)));
+      glass *= step(0.16, sx) * step(sx, sw - 0.16);
+      // one or two shops to a house, each a room of its own; every fourth is closed, a lamp left on at the back
+      float br = hash11(seed * 37.0 + 3.0 + si * 5.0), hue = fract(br * 3.7) * 0.7;
+      vec3 rm = roomAt(vec3(sx, vP.y, 0.0), look, vec3(sw, 3.9, 5.0), floor(fract(br * 23.0) * 7.999), dist, vPx);
+      vec3 goods = mix(neon(hue), vec3(1.0), 0.12) * rm.r + neon(hue + 0.30) * rm.g + neon(hue + 0.62) * rm.b;
+      col += goods * shop * glass * mix(0.10, 1.0, step(0.25, br)) * SHOP * uStreet.y * reach * (0.75 + 0.5 * energyAt(d * 0.42));
       col += tint * exp(-sq((vP.y - 3.95) * 9.0)) * 0.9 * uStreet.y * reach * step(0.3, fract(seed * 9.1));
       // neon up its corners, a chase of light climbing it on the beat
       float edge = min(q.x + wide * 0.5, wide * 0.5 - q.x);
@@ -1237,7 +1284,8 @@ void main() {
   gl_FragColor = vec4(mix(hazeCol(vec3(dir.x, max(dir.y, 0.0), dir.z)), col, fog), 1.0);
 }
 `;
-const BAND = /* glsl */ `float band(float x, float a, float b) { return step(a, x) * step(x, b); }
+const BAND = /* glsl */ `#define SHOP 0.36
+float band(float x, float a, float b) { return step(a, x) * step(x, b); }
 `;
 // The street and the roadside come and go in the mist, a pixel at a time: 0..1, a number of the pixel's own
 const MIST = /* glsl */ `
@@ -1247,6 +1295,204 @@ float keepBack(float z) {
   if (uMirror > 0.5) return 1.0;
   vec2 p = abs((gl_FragCoord.xy - 0.5 * uPx) / uPx.y - uSeen.xy) - uSeenBy.xy;
   return mix(z > uHead.z - 1.0 ? 0.0 : uSeenBy.z, 1.0, smoothstep(0.01, 0.10, length(max(p, 0.0))));
+}
+`;
+
+// What is parked along the kerbs: a chromed cruiser with fins, and here and there a car under a wet cover (live/neon-echo/
+// cars.bin.gz). Its paint mirrors the street it stands in: the rows of shops, the boards over them, the arches, and the sign.
+const CAR_VS = /* glsl */ `
+attribute vec4 aCar;     // x, z, how it is turned, how much of it is there
+attribute float aLook;   // a number of its own, 0 to 1; 10 more for the one that drives
+attribute vec4 aPart;    // what it is made of there (32 times 0 paint, 1 chrome, 2 rubber, 3 headlight, 4 tail light, 5 seats, 6 glass), how open to the light, white
+centroid varying vec3 vP, vN, vW, vPart;   // centroid: at an edge a value is not guessed beyond the polygon, where one small and end-on goes wild
+varying vec2 vCar;
+#ifdef COVER
+attribute vec4 aAlong;
+centroid varying vec4 vAlong;
+varying vec2 vUv;
+#endif
+void main() {
+  float c = cos(aCar.z), s = sin(aCar.z);
+  mat3 turn = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
+  vP = position; vN = turn * normal; vCar = vec2(aLook, aCar.w);
+  vPart = vec3(aPart.x / 32.0, aPart.y / 255.0, aPart.z / 255.0);
+#ifdef COVER
+  vPart = vec3(0.0, 1.0, 0.0); vAlong = vec4(turn * aAlong.xyz, sign(aAlong.w)); vUv = uv;
+#endif
+  vW = turn * position + vec3(aCar.x, FLOOR_Y - 2.4 * uWeather.z, aCar.y);   // it goes under as the water comes up
+  gl_Position = min(uStreet.x, aCar.w) < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}
+`;
+const CAR_FS = /* glsl */ `
+uniform sampler2D uSdf;
+centroid varying vec3 vP, vN, vW, vPart;
+varying vec2 vCar;
+#ifdef COVER
+uniform sampler2D uCover;
+centroid varying vec4 vAlong;
+varying vec2 vUv;
+#endif
+// How much light the street gives at z, and what colour the house there has (on side -1 or 1)
+float litAt(float z) {
+  float d = max(uHead.z - z, 0.0);
+  return uStreet.x * uStreet.y * (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, uHead.z - z)) * (0.7 + 0.5 * energyAt(d * 0.42)) * uClock.z * spillAt(d);
+}
+vec3 houseAt(float z, float side) { float e = step(0.0, side); return neon(hash11(floor((z + uPath.z) / 11.0 + 0.5 * e) + 40.0 * e) * 0.75); }
+// The reddest colour the palette has: for tail lights
+vec3 reddest() {
+  vec3 r = vec3(dot(uColA, vec3(1.0, -0.5, -0.5)), dot(uColB, vec3(1.0, -0.5, -0.5)), dot(uColC, vec3(1.0, -0.5, -0.5)));
+  vec3 c = r.x >= r.y && r.x >= r.z ? uColA : r.y >= r.z ? uColB : uColC;
+  return c * (0.9 / max(max(c.r, max(c.g, c.b)), 0.05));
+}
+float letters(vec2 p, float soft) {
+  float d = (textureLod(uSdf, clamp(vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5), 0.001, 0.999), 0.0).r - 0.5) * 0.25 + max(max(abs(p.x) - 1.0, abs(p.y) - 0.25), 0.0);
+  return (1.0 - smoothstep(-0.008 - soft, 0.008 + soft, d)) / (1.0 + 9.0 * soft) + 0.22 * exp(-max(d, 0.0) * 14.0);
+}
+// What is seen from p along R: the street's lights, spread by \`soft\` (a share of the way there)
+vec3 streetSeen(vec3 p, vec3 R, float soft) {
+  vec3 c = hazeCol(vec3(R.x, max(R.y, 0.0), R.z));
+  float side = R.x < 0.0 ? -1.0 : 1.0, t = (13.4 * side - p.x) / (side * max(abs(R.x), 0.02));
+  vec3 q = p + R * t;
+  float h = q.y - FLOOR_Y, s = soft * t, on = litAt(q.z) * exp(-0.010 * t);
+  if (h > -s) {
+    vec3 tint = houseAt(q.z, side);
+    float along = (fract((q.z + uPath.z) / 11.0 + 0.5 * step(0.0, side)) - 0.5) * 11.0;
+    c += tint * on * (smoothstep(0.3 - s, 0.8 + s, h) * (1.0 - smoothstep(3.0 - s, 3.5 + s, h)) * 0.30 * (1.0 - smoothstep(4.6, 5.4, abs(along)))
+                      + 1.2 * exp(-sq((h - 3.95) / (0.10 + s))) * 0.10 / (0.10 + 0.6 * s) + 0.03 * exp(-0.12 * max(h, 0.0)));
+    c += neon(hash11(floor(q.z * 0.02) + 7.0) * 0.5) * on * 0.8 * letters(vec2(along * side / 4.8, (h - 8.8) / 4.8), 0.01 + s * 0.2);
+  }
+  if (R.y > 0.02) {                                                    // the arches over the road
+    t = (FLOOR_Y + 16.4 - p.y) / R.y; q = p + R * t; s = soft * t;
+    float over = (fract((q.z + uPath.z + 14.0) / 40.0) - 0.5) * 40.0;
+    c += neon(0.3) * litAt(q.z) * 0.8 * exp(-sq(over / (0.5 + s))) * 0.5 / (0.5 + s) * (1.0 - smoothstep(6.0, 9.0, abs(q.x))) * exp(-0.012 * t);
+  }
+  t = (uHead.z - p.z) / (R.z < 0.0 ? min(R.z, -0.02) : max(R.z, 0.02));   // the sign itself
+  if (t > 0.0) {
+    q = (p + R * t - uHead) / (5.0 * max(uHeadScale, 0.2));
+    c += mix(pal(uHue), vec3(1.0), 0.45) * letters(q.xy, 0.01 + soft * t * 0.12) * 0.9 * uSignLit * uLight.z * uClock.z;
+  }
+  return c;
+}
+void main() {
+  if (vW.y < FLOOR_Y || min(uStreet.x, vCar.y) < mistAt()) discard;
+  vec3 V = vW - cameraPosition;
+  float dist = length(V), look = fract(vCar.x), drives = step(5.0, vCar.x);
+  V /= max(dist, 1e-4);
+  vec3 N = vN / max(length(vN), 1e-5);
+  float kind = floor(vPart.x + 0.5), ao = clamp(vPart.y, 0.0, 1.0), near = 1.0 - smoothstep(14.0, 34.0, dist);
+#ifdef COVER
+  vec3 tx = texture2D(uCover, vUv).rgb;
+  vec2 b = (tx.gb * 2.0 - 1.0) * 1.7;
+  vec3 T = vAlong.xyz - N * dot(vAlong.xyz, N);
+  T /= max(length(T), 1e-4);
+  N = T * b.x + cross(N, T) * vAlong.w * b.y + N * sqrt(max(1.0 - dot(b, b), 0.04));
+  N /= max(length(N), 1e-4);
+#endif
+  if (dot(N, V) > 0.0) N -= V * dot(N, V) * 1.02;
+  // drops lie on what looks up, and run down what does not
+  float flat_ = step(0.5, abs(N.y)), row = hash11(floor((vP.z + vP.x) * 19.0));
+  vec2 cell = mix(vec2(vP.z + vP.x, vP.y + (0.05 + 0.10 * row) * uTime * step(0.7, row)), vP.xz, flat_) * 19.0;
+  float h = hash21(floor(cell) + look * 31.0);
+  vec2 at = fract(cell) - 0.5 - 0.4 * (vec2(fract(h * 17.0), fract(h * 53.0)) - 0.5);
+  float drop = step(0.45, h) * (1.0 - smoothstep(0.09, 0.11 + 0.22 * fract(h * 7.0), length(at))) * near * uWeather.x * (kind < 0.5 || kind > 5.5 ? 1.0 : 0.0);
+  N += mix(vec3(at.x, at.y, at.x), vec3(at.x, 0.0, at.y), flat_) * drop * 1.3;
+  N /= max(length(N), 1e-4);
+  float face = clamp(-dot(N, V), 0.0, 1.0), rim = pow(1.0 - face, 5.0);
+  vec3 R = reflect(V, N);
+  // the light that falls on it: from the houses on both sides, from the sign, from the lightning
+  float on = litAt(vW.z);
+  vec3 L = uHead - vW;
+  float ll = length(L);
+  vec2 open = clamp(vec2(N.x, -N.x) * 0.62 + 0.38, 0.0, 1.0);
+  vec3 fall = (houseAt(vW.z, 1.0) * open.x * open.x + houseAt(vW.z, -1.0) * open.y * open.y) * on * 0.16 * (0.6 + 0.4 * N.y);
+  fall += pal(uHue) * uSignLit * uLight.z * uClock.z * max(dot(N, L / max(ll, 1e-3)) * 0.8 + 0.2, 0.0) * 1.2 / (1.0 + 0.03 * ll * ll) + mix(uColC, uColB, 0.5) * 0.010 * uLight.w;
+  vec3 S = uStrike.xyz - vW;
+  float sl = length(S);
+  vec3 flash = mix(uColB, vec3(1.0), 0.6) * uStrike.w * (0.04 + 0.5 / (1.0 + 0.0006 * sl * sl)) * uLight.w;
+  fall += flash * (0.3 + 0.7 * max(dot(N, S / max(sl, 1e-3)), 0.0));
+  vec3 col;
+#ifdef COVER
+  // wet cloth: dark, a dull shine on its folds
+  col = fall * tx.r * 1.0 + streetSeen(vW, R, 0.10) * (0.05 + 0.45 * rim + 0.30 * drop) * (0.3 + 0.7 * tx.r);
+#else
+  vec3 seen = streetSeen(vW, R, kind < 0.5 || kind > 5.5 ? 0.012 : kind < 1.5 ? 0.02 : 0.2) * (0.25 + 0.75 * ao);
+  if (kind < 0.5) {
+    // black, a dark colour of the palette's, or pearl; the roof of some in another
+    float pick = fract(look * 7.13), two = step(0.6, fract(look * 3.7)) * step(1.22, vP.y);
+    vec3 paint = mix(pick < 0.4 ? vec3(0.015) : pick < 0.75 ? neon(fract(look * 5.1)) * 0.18 : vec3(0.20), vec3(0.30), two);
+    col = fall * paint * ao * ao + seen * mix(0.27, 1.0, rim) * mix(vec3(1.0), paint * 2.2 + 0.3, 0.35);
+  } else if (kind < 1.5) col = seen * 0.95 + fall * 0.22;                  // chrome
+  else if (kind < 2.5) col = fall * mix(0.05, 0.75, vPart.z) * (0.3 + 0.7 * ao) + seen * 0.03;
+  else if (kind < 3.5) col = seen * 0.6 + fall * 0.7 + mix(neon(0.15), vec3(1.0), 0.7) * drives * (0.25 + 0.9 * face * face) * uClock.z;   // its lamps, dark in all but one
+  else if (kind < 4.5) col = seen * 0.12 + reddest() * (0.05 * on + (0.35 + 0.35 * face) * max(drives, step(0.72, fract(look * 11.3))) * uStreet.x * uClock.z * spillAt(max(uHead.z - vW.z, 0.0)));   // some have their tail lights on
+  else if (kind < 5.5) col = fall * 0.10 * ao;
+  else col = seen * mix(0.06, 0.45, rim);                                   // its panes: only what they mirror
+#endif
+  float fog = exp(-max(dist - 14.0, 0.0) * 0.0075) * (1.0 - smoothstep(LEN - NEAR - 45.0, LEN - NEAR - 8.0, -vW.z));
+#ifdef PANES
+  gl_FragColor = vec4(col * fog, 1.0);
+#else
+  gl_FragColor = vec4(mix(hazeCol(vec3(V.x, max(V.y, 0.0), V.z)), col, fog), 1.0);
+#endif
+}
+`;
+
+// The dark under a car: it takes light from the wet road
+const SHADE_VS = /* glsl */ `
+attribute vec2 corner;
+attribute vec4 aCar;
+varying vec2 vP;
+varying float vThere;
+void main() {
+  vP = corner * vec2(2.3, 4.7);
+  vThere = aCar.w * uStreet.x * (1.0 - uWeather.z);
+  float c = cos(aCar.z), s = sin(aCar.z);
+  gl_Position = vThere < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(aCar.x + c * vP.x + s * vP.y, FLOOR_Y + 0.012, aCar.y - s * vP.x + c * vP.y, 1.0);
+}
+`;
+const SHADE_FS = /* glsl */ `
+varying vec2 vP;
+varying float vThere;
+void main() {
+  vec2 out_ = max(abs(vP) - vec2(1.15, 3.3), 0.0);
+  gl_FragColor = vec4(vec3(1.0 - 0.80 * vThere * exp(-2.6 * dot(out_, out_)) * (1.0 - smoothstep(0.8, 1.0, max(abs(vP.x) / 2.3, abs(vP.y) / 4.7)))), 1.0);
+}
+`;
+
+// The roadside's power poles (live/neon-echo/poles.bin.gz), wet wood and steel: shapes against the haze, their edges caught by the
+// sign and the lightning
+const POLE_VS = /* glsl */ `
+attribute vec4 aCar;     // x from the road's middle, z, how it is turned
+attribute vec4 aPart;    // 32: wood
+centroid varying vec3 vN, vW;
+centroid varying float vWood;
+void main() {
+  float c = cos(aCar.z), s = sin(aCar.z);
+  mat3 turn = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
+  vN = turn * normal; vWood = aPart.x / 32.0;
+  vW = turn * position + vec3(aCar.x + roadX(aCar.y), FLOOR_Y - 8.2 * (1.0 - uStreet.w), aCar.y);
+  gl_Position = min(uStreet.w, aCar.w) < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}
+`;
+const POLE_FS = /* glsl */ `
+centroid varying vec3 vN, vW;
+centroid varying float vWood;
+void main() {
+  if (vW.y < FLOOR_Y) discard;
+  float wood = clamp(vWood, 0.0, 1.0);
+  vec3 V = vW - cameraPosition, L = uHead - vW, S = uStrike.xyz - vW;
+  float dist = length(V), ll = length(L), sl = length(S);
+  V /= max(dist, 1e-4);
+  vec3 N = vN / max(length(vN), 1e-5);
+  float rim = pow(clamp(1.0 - abs(dot(N, V)), 0.0, 1.0), 2.0), lit = max(dot(N, L / max(ll, 1e-3)), 0.0);
+  float shine = pow(max(dot(reflect(V, N), L / max(ll, 1e-3)), 0.0), mix(24.0, 9.0, wood));
+  vec3 col = pal(uHue) * (0.02 + 0.30 * rim + 0.75 * lit * mix(1.0, 0.45, wood) + 2.0 * shine) * uSignLit * uLight.z * uClock.z / (1.0 + 0.02 * ll * ll);
+  // the light that runs along the cables on a kick (LINE_FS) falls on the arms and the insulators
+  float pulse = energyAt(clamp((vW.z + 95.0) * 0.85, 0.0, 94.0)) * smoothstep(-60.0, -18.0, vW.z);
+  col += neon(0.2) * (0.02 + 0.26 * pulse) * smoothstep(3.6, 6.6, vW.y - FLOOR_Y) * (0.25 + 0.75 * rim + 0.5 * max(N.y, 0.0)) * mix(1.0, 0.5, wood) * spillAt(max(-vW.z, 0.0)) * uClock.z;
+  vec3 flash = mix(uColB, vec3(1.0), 0.6) * uStrike.w * (0.25 + 0.75 * max(dot(N, S / max(sl, 1e-3)), 0.0)) * (0.04 + 0.5 / (1.0 + 0.0006 * sl * sl)) * uLight.w;
+  col += flash * 0.35 + uColC * 0.003 * uLight.w;
+  gl_FragColor = vec4(mix(hazeCol(vec3(V.x, max(V.y, 0.0), V.z)), col, exp(-max(dist - 14.0, 0.0) * 0.022) * (1.0 - smoothstep(LEN - NEAR - 45.0, LEN - NEAR - 8.0, -vW.z))), 1.0);
 }
 `;
 
@@ -1700,11 +1946,8 @@ function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; mark
   // the roadside of the open road
   for (let i = 0; i < LEN / POLE_GAP; i++) for (let sd = 0; sd < 2; sd++) {
     const side = sd ? 1 : -1, x = side * 19, anchor = i * POLE_GAP + sd * POLE_GAP / 2;
-    boxes.push({ at: [x, anchor, 0, 1], size: [0.17, 7.6, 0.17, 0] });
-    boxes.push({ at: [x, anchor, 6.8, 1], size: [2.3, 0.12, 0.14, 0] });
-    boxes.push({ at: [x, anchor, 6.1, 1], size: [1.5, 0.10, 0.12, 0] });
-    for (let c = 0; c < 4; c++) {
-      const cx = x + [-1.05, 1.05, -0.65, 0.65][c], cy = [6.95, 6.95, 6.22, 6.22][c], N = 8;
+    for (let c = 0; c < 4; c++) {   // its cables, from insulator to insulator (the poles: POLES)
+      const cx = x + [-0.60, 0.60, -0.31, 0.31][c], cy = [7.60, 7.60, 6.16, 6.16][c], N = 8;
       const at = function (t: number): [number, number, number] { return [cx, cy - (1.0 + 0.25 * c) * 4 * t * (1 - t), -t * POLE_GAP]; };
       for (let j = 0; j < N; j++) lines.push({ a: at(j / N), b: at((j + 1) / N), u: [0, 0, 0.12 + 0.11 * c, 2], sign: [anchor, 0, side] });
     }
@@ -1713,6 +1956,24 @@ function street(segs: Seg[]): { boxes: Box[]; lines: Line[]; faces: Face[]; mark
     boxes.push({ at: [x, i * BOLLARD_GAP, 0, 2], size: [0.07, 0.8, 0.07, i % 2] });
   });
   return { boxes, lines, faces, marks: all.filter(function (m) { return m.id < 1000; }) };   // the lightning keeps to those that are always there
+}
+
+/** A car at the kerb: its middle, its place on the belt, how it is turned, whether it is covered, a number of its own. */
+interface Parked { x: number; anchor: number; turn: number; cover: boolean; look: number }
+/** Half a car: its width, its length, its height. */
+const CAR = [1.45, 3.7, 2.0];
+/** The cars, on both sides of the street: none on the crossing (every 120 units) nor where the crossroads come. Those on
+ *  the right look down the street as we do, those on the left at us. */
+export function parked(): Parked[] {
+  const out: Parked[] = [];
+  let seed = 4021;
+  const r = function (): number { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (const side of [-1, 1]) for (const [from, to] of [[11.5, 104], [131, 236]]) {
+    for (let z = from + 4 * r(); z < to; z += 8.4 + 1.6 * r() + (r() < 0.22 ? 6 : 0)) {
+      out.push({ x: side * (9.75 + 0.2 * r()), anchor: z, turn: (side > 0 ? 0 : Math.PI) + 0.05 * (r() - 0.5), cover: out.length % 4 === 2, look: r() });
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1773,6 +2034,19 @@ interface Bolt { age: number; seed: number; gain: number; wide: number; rise: nu
 const BOLTS = 4, BOLT_SEGS = 32, BRANCHES = 5, BRANCH_SEGS = 9;
 const MAX_SEGS = BOLTS * (BOLT_SEGS + BRANCHES * BRANCH_SEGS);
 
+/** The poles of the open road, on both its sides: [x from its middle, the place on the belt, whether it has the transformer]. */
+const POLES = Array.from({ length: 2 * LEN / POLE_GAP }, function (_, i): [number, number, boolean] {
+  const sd = i % 2;
+  return [sd ? 19 : -19, (i - sd) / 2 * POLE_GAP + sd * POLE_GAP / 2, i % 5 === 1];
+});
+/** The things that are drawn alike: where they are now, and the geometries that draw them. */
+interface Fleet { at: THREE.InstancedBufferAttribute; look: THREE.InstancedBufferAttribute; drawn: THREE.InstancedBufferGeometry[] }
+function fleet(most: number): Fleet {
+  const at = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4), look = new THREE.InstancedBufferAttribute(new Float32Array(most), 1);
+  at.setUsage(THREE.DynamicDrawUsage); look.setUsage(THREE.DynamicDrawUsage);
+  return { at, look, drawn: [] };
+}
+
 /** One neon sign in the rain, and the street it becomes. */
 export class WireEcho extends Base {
   name = 'Neon Echo';
@@ -1794,6 +2068,10 @@ export class WireEcho extends Base {
     exit: { return: { own: 3, under: 'add' }, phrase: { own: 6, under: 'fade' } },
   };
 
+  /** The files it is made of, in live/neon-echo/: they are in before its first frame. */
+  private stock = new Stock('neon-echo');
+  load(): Promise<void> { return this.stock.load(); }
+
   private look: Look = lookFor({ chapter: 'groove', p: 0, beatsIn: 0, beatsLeft: null, toDrop: null, drops: 0, vocal: 0, source: 'microphone', entered: false, from: null }, {} as Look);
   private want: Look = Object.assign({}, this.look);
   private rig: Rig = Object.assign({}, STILL);
@@ -1814,7 +2092,7 @@ export class WireEcho extends Base {
     uPx: { value: new THREE.Vector2(1920, 1080) }, uSeen: this.uSeen, uSeenBy: this.uSeenBy, uMirror: this.uMirror, uEye: { value: new THREE.Vector3() }, uVanish: { value: new THREE.Vector3(0, 0, -1) }, uAway: { value: new THREE.Vector2() },
     uHead: { value: new THREE.Vector3() }, uPh: { value: new THREE.Vector3() }, uPath: { value: new THREE.Vector3(1, 0, 0) },
     uWeather: { value: new THREE.Vector4() }, uStreet: { value: new THREE.Vector4() }, uStrike: { value: new THREE.Vector4(0, 40, -100, 0) },
-    uHit: { value: new THREE.Vector4(-1, 0, -1, 0) }, uPat: { value: new THREE.Vector4(1, 0, 0, 0) }, uRun: { value: new THREE.Vector4() }, uHalf: { value: new THREE.Vector2() }, uClock: { value: new THREE.Vector3(0, 0, 1) },
+    uDrive: { value: new THREE.Vector4(0, 0, -1, 0) }, uHit: { value: new THREE.Vector4(-1, 0, -1, 0) }, uPat: { value: new THREE.Vector4(1, 0, 0, 0) }, uRun: { value: new THREE.Vector4() }, uHalf: { value: new THREE.Vector2() }, uClock: { value: new THREE.Vector3(0, 0, 1) },
     uHue: { value: 0.3 }, uHeadScale: { value: 1 }, uSignLit: { value: 1 }, uNeon: { value: 0 },
     uSpill: this.uSpill, uLight: this.uLight, uEnergy: { value: new Float32Array(NENERGY) },
   };
@@ -1840,6 +2118,12 @@ export class WireEcho extends Base {
     uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) },
     uCamF: { value: new THREE.Vector3(0, 0, -1) }, uTan: { value: new THREE.Vector2(1, 1) },
   };
+
+  private cars = parked();
+  private drive = { q: 99, way: 0, on: 0 };   // the one that drives: where it is in its phrase, which way it goes, how much of it is there
+  private fleets = { near: fleet(this.cars.length + 1), far: fleet(this.cars.length + 1), cover: fleet(this.cars.length) };
+  private shades = fleet(this.cars.length + 1);
+  private posts = { post: fleet(POLES.length), 'post-far': fleet(POLES.length), trafo: fleet(POLES.length), 'trafo-far': fleet(POLES.length) };
 
   private body: THREE.Mesh;
   private marks: Mark[];
@@ -1884,6 +2168,7 @@ export class WireEcho extends Base {
     this.camera.layers.enable(1);   // layer 1: what the wet ground does not mirror (itself, the rain and what flies in the air)
     this.under.matrixAutoUpdate = false;
     this.under.matrixWorldAutoUpdate = false;
+    this.under.layers.enable(2);    // layer 2: what only the wet ground's mirror has: the near cars, of fewer polygons
     const common = GLSL_COMMON + WORLD_GLSL;
     const uniforms = (own: { [name: string]: THREE.IUniform }): { [name: string]: THREE.IUniform } => Object.assign(own, this.w, U);
     const add = (o: THREE.Object3D, order: number, layer: number): void => {
@@ -1900,13 +2185,13 @@ export class WireEcho extends Base {
     };
 
     // Sky
-    add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat(BG_VS, common + NOISE + BG_FS, this.bg, Object.assign({ depthTest: false, depthWrite: false }, solid))), -100, 0);
+    add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat(BG_VS, common + NOISE + BG_FS, Object.assign({ uCity: { value: this.stock.picture('city.webp') } }, this.bg), Object.assign({ depthTest: false, depthWrite: false }, solid))), -100, 0);
 
     // The ground
     const floorGeo = new THREE.PlaneGeometry(420, 300);
     floorGeo.rotateX(-Math.PI / 2);
     floorGeo.translate(0, FLOOR_Y, -110);
-    add(new THREE.Mesh(floorGeo, mat(FLOOR_VS, common + NOISE + FLOOR_FS, { uRefl: { value: this.refl.texture }, uChop: this.uChop, uDeep: this.uDeep, uRainT: this.uRainT, uRip: this.uRip }, solid)), -30, 1);
+    add(new THREE.Mesh(floorGeo, mat(FLOOR_VS, common + NOISE + FLOOR_FS, { uRefl: { value: this.refl.texture }, uTar: { value: this.stock.picture('tar.webp', { repeat: true }) }, uIron: { value: this.stock.picture('iron.webp') }, uChop: this.uChop, uDeep: this.uDeep, uRainT: this.uRainT, uRip: this.uRip }, solid)), -30, 1);
 
     // The street and the roadside
     const ol = outline(), town = street(ol.segs);
@@ -1921,7 +2206,44 @@ export class WireEcho extends Base {
     bg.setAttribute('aAt', new THREE.InstancedBufferAttribute(flat(town.boxes.map(function (b) { return b.at; })), 4));
     bg.setAttribute('aSize', new THREE.InstancedBufferAttribute(flat(town.boxes.map(function (b) { return b.size; })), 4));
     bg.instanceCount = town.boxes.length;
-    add(new THREE.Mesh(bg, mat(common + BOX_VS, common + NOISE + BAND + MIST + BOX_FS, {}, solid)), -60, 0);
+    add(new THREE.Mesh(bg, mat(common + BOX_VS, common + NOISE + BAND + MIST + ROOM + BOX_FS, { uRooms: { value: this.stock.picture('rooms.webp') } }, solid)), -60, 0);
+    // The cars at the kerbs: a cruiser near us has all its polygons, one far off and one in the wet ground's mirror fewer
+    const lot = { uSdf: U.uSdf, uCover: { value: this.stock.picture('cover.webp') } }, defs: Array<[Fleet, string, string, number, object, object]> = [
+      [this.fleets.near, 'cruiser', '', 1, solid, {}], [this.fleets.near, 'panes', 'PANES', 1, light, {}], [this.fleets.near, 'faraway', '', 2, solid, {}],
+      [this.fleets.far, 'faraway', '', 0, solid, {}], [this.fleets.cover, 'cover', 'COVER', 0, solid, {}],
+    ];
+    const shapes = defs.map(function (d) {
+      const g = new THREE.InstancedBufferGeometry(), own: { [name: string]: string } = {};
+      g.setAttribute('aCar', d[0].at); g.setAttribute('aLook', d[0].look);
+      g.instanceCount = 1;
+      if (d[2]) own[d[2]] = '';
+      d[0].drawn.push(g);
+      add(new THREE.Mesh(g, mat(common + CAR_VS, common + MIST + CAR_FS, lot, Object.assign({ defines: own }, d[4]))), d[2] === 'PANES' ? -57 : -58, d[3]);
+      return g;
+    });
+    this.stock.model('cars.bin.gz', function (p) {
+      defs.forEach(function (d, i) {
+        p.into(shapes[i], d[1]);
+        if (d[2] === 'COVER') shapes[i].setAttribute('aAlong', new THREE.BufferAttribute(p.numbers('cover.g'), 4, true));
+        else shapes[i].setAttribute('aPart', new THREE.BufferAttribute(p.numbers(d[1] + '.x'), 4));
+      });
+    });
+    const shade = instanced(SHEET, {}, 1, function () { /* the cars' places are written each frame */ });
+    shade.setAttribute('aCar', this.shades.at);
+    this.shades.drawn.push(shade);
+    add(new THREE.Mesh(shade, mat(common + SHADE_VS, common + SHADE_FS, {}, { blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, transparent: true, depthWrite: false, side: THREE.DoubleSide })), -29, 1);
+    // The poles of the open road: a near one has all its polygons
+    const posts = (Object.keys(this.posts) as Array<keyof typeof this.posts>).map((name): [string, THREE.InstancedBufferGeometry] => {
+      const g = new THREE.InstancedBufferGeometry(), f = this.posts[name];
+      g.setAttribute('aCar', f.at);
+      g.instanceCount = 1;
+      f.drawn.push(g);
+      add(new THREE.Mesh(g, mat(common + POLE_VS, common + POLE_FS, {}, solid)), -59, 0);
+      return [name, g];
+    });
+    this.stock.model('poles.bin.gz', function (p) {
+      for (const [name, g] of posts) p.into(g, name).setAttribute('aPart', new THREE.BufferAttribute(p.numbers(name + '.x'), 4));
+    });
     const fg = instanced(SHEET, { aAt: 4, aFace: 4, aSign: 4 }, town.faces.length, function (i, put) {
       const f = town.faces[i];
       put.aAt.push.apply(put.aAt, f.at); put.aFace.push.apply(put.aFace, f.face); put.aSign.push.apply(put.aSign, f.sign);
@@ -2277,6 +2599,15 @@ export class WireEcho extends Base {
     this.uFall.value.set(mod(this.uFall.value.x - vy * dt, FALL), -vy * L.wind, vy, -L.flow * SPEED * (a.bpm / 60) * Math.min(1, 0.12 + 0.9 * int));
     this.uSize.value = 90 * (U.uRes.value.y / 1080);
 
+    // One car a phrase drives down the street as we fly along it, by the music's own place in the phrase: with us, and we
+    // overtake it, or towards us, always on the side of the road where the camera is not
+    const D = this.drive, q = mod(place, 16);
+    if (first || q < D.q) D.way = mod(f.variant, 4) < 2 ? -1 : 1;
+    D.q = q;
+    D.on = first || cut ? 0 : Math.max(0, Math.min(1, D.on + (story.chapter === 'peak' ? beats : -beats)));
+    this.w.uDrive.value.set(-3.9 * D.way, D.way < 0 ? -64 + 5.5 * q : -172 + 13.2 * q, D.way, D.on * L.rise * ease(q) * ease(16 - q));
+    this.park(cam.position);
+
     // ---- Lightning, on the music's beat
     this.lightning(story, a, dt, a.beatIndex, newBeat, cut, hx, hy, scale, roll);
 
@@ -2366,6 +2697,34 @@ export class WireEcho extends Base {
     if (n === 0) { this.boltB.setXYZW(0, 0, 0, 0, 0); n = 1; }
     this.boltGeo.instanceCount = n;
     this.boltA.needsUpdate = this.boltB.needsUpdate = true;
+  }
+
+  /** Puts the cars and the poles where the belt has them now. A car that the camera would touch is not there. */
+  private park(eye: THREE.Vector3): void {
+    const F = this.fleets, P = this.posts, S = this.shades, n = new Map<Fleet, number>([F.near, F.far, F.cover, S, P.post, P['post-far'], P.trafo, P['trafo-far']].map(function (f) { return [f, 0]; }));
+    const put = function (f: Fleet, x: number, z: number, turn: number, there: number, look: number): void {
+      const i = n.get(f)!;
+      f.at.setXYZW(i, x, z, turn, there); f.look.setX(i, look);
+      n.set(f, i + 1);
+    };
+    if (this.look.rise > 0.002 && this.look.water < 0.95) for (const c of this.cars) {
+      const z = this.beltZ(c.anchor);
+      if (z > eye.z + 6 || z < NEAR + 10 - LEN) continue;
+      const off = Math.hypot(Math.max(Math.abs(eye.x - c.x) - CAR[0], 0), Math.max(Math.abs(eye.z - z) - CAR[1], 0), Math.max(eye.y - FLOOR_Y - CAR[2], 0));
+      put(c.cover ? F.cover : z > eye.z - 44 ? F.near : F.far, c.x, z, c.turn, ease((off - 0.3) / 1.2), c.look);
+      put(S, c.x, z, c.turn, 1, 0);
+    }
+    const d = this.w.uDrive.value;
+    if (d.w > 0.002) { put(d.y > eye.z - 44 ? F.near : F.far, d.x, d.y, d.z < 0 ? 0 : Math.PI, d.w, 10.3); put(S, d.x, d.y, 0, d.w, 0); }
+    if (this.look.poles > 0.002) for (const [x, anchor, trafo] of POLES) {
+      const z = this.beltZ(anchor), near = z > eye.z - 60;
+      if (z < eye.z + 4) put(trafo ? near ? P.trafo : P['trafo-far'] : near ? P.post : P['post-far'], x, z, x > 0 ? 0 : Math.PI, 1, 0);
+    }
+    n.forEach(function (k, f) {
+      if (k === 0) { f.at.setXYZW(0, 0, 0, 0, 0); k = 1; }   // never an empty draw (see the bolts)
+      f.at.needsUpdate = f.look.needsUpdate = true;
+      f.drawn.forEach(function (g) { g.instanceCount = k; });
+    });
   }
 
   /** Where a place of the belt stands now (wrapZ() on the GPU). */
