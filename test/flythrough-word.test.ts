@@ -10,48 +10,7 @@ import { Flythrough, bankAt, sunk } from '../src/visualizer/scenes/flythrough';
 import { STORY_AT_REST, Story } from '../src/visualizer/story';
 import { TrackAnalysis } from '../src/visualizer/story/map';
 import { chapters, play, tell, track } from './long-track';
-
-type U1<T> = { value: T };
-type Inner = { path: Float32Array; u: { uLight: U1<THREE.Vector3> }; shellU: { uTunnel: U1<number>; uShell?: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uBank: U1<THREE.Vector2> } };
-const Z0 = 40, DZ = 4, WALL = 25.2, ROOF = 18.2;   // the road's path (a texel every 4 units, from 40 behind us on), half a tunnel's width and its height
-
-/** How much of a tunnel is there to be seen, 0 to 1. */
-function there(s: Flythrough): number { const u = (s as unknown as Inner).shellU; return u.uTunnel.value > 0.01 ? u.uShell ? u.uShell.value : 1 : 0; }
-/** Does a look from the camera, so far to the right and up for each unit ahead, meet a tunnel's wall, its roof or its road (from inside or out)? */
-function meets(s: Flythrough, right: number, up: number): boolean {
-  const I = s as unknown as Inner, eye = s.camera.position, under = (1 - I.shellU.uTunnel.value) * 24;
-  let was: boolean | null = null;
-  for (let z = 0; z < 760; z += z < 48 ? 0.5 : DZ) { // (near us in short steps: a tunnel's mouth rushes past)
-    const i = Math.floor((z + Z0) / DZ), q = (z + Z0) / DZ - i, at = function (k: number): number { return I.path[i * 4 + k] * (1 - q) + I.path[i * 4 + 4 + k] * q; };
-    if (at(2) < 0.5) { was = null; continue; }
-    const y = eye.y + up * z - at(1) + under, within = Math.abs(eye.x + right * z - at(0)) < WALL && y < ROOF && y > 0;
-    if (was !== null && within !== was) return true;
-    was = within;
-  }
-  return false;
-}
-/** What a tunnel covers of the picture, 0 to 1 at each of 13 places across it and 9 up. */
-function covers(s: Flythrough): number[] {
-  const out: number[] = [], v = new THREE.Vector3(), k = there(s);
-  for (let y = -4; y <= 4; y++) for (let x = -6; x <= 6; x++) {
-    v.set(x / 6.2, y / 4.2, 0.5).unproject(s.camera).sub(s.camera.position);
-    out.push(k > 0 && v.z < 0 && meets(s, v.x / -v.z, v.y / -v.z) ? k : 0);
-  }
-  return out;
-}
-/** How much of the far logo is seen, 0 to 1: at 25 places across it and 9 up. */
-function seen(s: Flythrough): number {
-  const I = s as unknown as Inner, d = I.bgU.uDest.value, L = I.u.uLight.value, eye = s.camera.position, bank = I.bgU.uBank.value, tunnel = there(s);
-  let n = 0;
-  for (let k = 0; k < 25; k++) for (let row = 0; row < 9; row++) {
-    const across = (k / 12 - 1) * d.x, up = 0.02 + row * 0.05, slope = (L.x - eye.x) / 900 + across;
-    const open = tunnel > 0 && meets(s, slope, up * d.x) ? 1 - tunnel : 1;
-    // (bankOf(): at half a slope from its middle it is as high as the letters)
-    const q = Math.min(1, Math.max(0, (0.75 - Math.abs(across - bank.x)) / 0.3));
-    n += open * (1 - bank.y * q * q * (3 - 2 * q));
-  }
-  return n / 225 * d.y;
-}
+import { farLogoSeen as seen, Fly as Inner, tunnelCovers as covers } from './word-cover';
 
 interface Seen { ch: string; b: number; beat: number; see: number; bank: THREE.Vector2; covered: number[] }
 /** The word through the track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. */

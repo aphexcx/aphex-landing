@@ -13,49 +13,9 @@ import './scenes'; // (a page for the pictures the scenes draw of the logo)
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 import { madeUp } from './made-up-tracks';
 import { buildMap } from '../src/visualizer/story/map';
+import { camera, hides, hole, Look, uni } from './word-cover';
 
 const colors = (): Frame['colors'] => ({ a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) });
-type Look = Record<string, number>;
-const uni = (s: unknown, group: string, name: string): any => (s as Record<string, Record<string, THREE.IUniform>>)[group][name].value;
-
-/** How far the camera has turned, and gone, since the scene began: added up frame by frame. And how far off its line the word is (radians). */
-const ways = new WeakMap<object, { p: THREE.Vector3; f: THREE.Vector3; turned: number; went: number }>();
-function camera(s: Scene): Look {
-  const c = s.camera, f = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion), k = ways.get(s) || { p: c.position.clone(), f: f.clone(), turned: 0, went: 0 };
-  k.turned += f.angleTo(k.f); k.went += c.position.distanceTo(k.p);
-  k.p.copy(c.position); k.f.copy(f);
-  ways.set(s, k);
-  return { turned: k.turned, went: k.went, off: f.angleTo(c.position.clone().negate()) };
-}
-/** How wide the hole of Shaderlamp's valve is, against the frame at its place or the tube it hangs in (1: nothing of the leaves is in the picture). */
-function hole(s: any): number {
-  const V = s.uValve.value as THREE.Vector4, high = V.x / (s.uFocal.value as number), wide = high * 16 / 9;
-  return V.z > 0 ? Math.max(0, Math.min(1, V.y / Math.min(0.866 * wide + 0.5 * high, 1.2 * s.uBody.value.x))) : 1;
-}
-/** What hides the big logo of Lattice: how much of its letters small ones cover; and, added up frame by frame, how much of them came or went by growing and shrinking alone, and the farthest any flew. */
-const sums = new WeakMap<object, { size: Float32Array; pos: Float32Array; grown: number; gone: number }>();
-function hides(s: Lattice): Look {
-  const c = s.camera, v = new THREE.Vector3(), R = c.position.length(), H = uni(s, 'u', 'uHero').x as number, k = sums.get(s) || { size: s.size.slice(), pos: s.pos.slice(), grown: 0, gone: 0 };
-  c.updateMatrixWorld(true);
-  const m = c.matrixWorldInverse;
-  let hidden = 0, grown = 0, gone = 0;
-  for (let i = 0, o = 0; i < s.size.length; i++, o += 3) {
-    // (the outro's rows come round by two: a seat then stands where the one two rows on stood, and is compared with that)
-    const off = (q: number): number => q * 3 < k.pos.length ? Math.hypot(s.pos[o] - k.pos[q * 3], s.pos[o + 1] - k.pos[q * 3 + 1], s.pos[o + 2] - k.pos[q * 3 + 2]) : 1e9;
-    const was = off(i) > 3 && off(i + 4 * 61) < 1 ? i + 4 * 61 : i, a = s.size[i], b = k.size[was];
-    if (a < 0.02 && b < 0.02) continue;
-    v.set(s.pos[o], s.pos[o + 1], s.pos[o + 2]).applyMatrix4(m);
-    const f = -R / v.z, w = a * 1.4 * f;
-    if (v.z > -1 || v.z < 1 - R || Math.abs(v.x * f) > H + w || Math.abs(v.y * f) > H * 0.25 + w * 0.25) continue;
-    hidden += Math.min(1, w * w / (H * H));
-    const w0 = b * 1.4 * f; grown += Math.abs(Math.min(1, w * w / (H * H)) - Math.min(1, w0 * w0 / (H * H)));
-    if (a > 0.25 && b > 0.25) gone = Math.max(gone, off(was));
-  }
-  k.size.set(s.size); k.pos.set(s.pos); k.grown += grown; k.gone += gone;
-  sums.set(s, k);
-  return { hidden: Math.min(1, hidden), grown: k.grown, gone: k.gone };
-}
-
 /** After a cue the small logos of Lattice rush past us to their new places: then as much of them may come and go in a frame as before any hid the big one. */
 const RUSH = 1.05;
 /** [the scene, what tells how far the logo is hidden or away, the most each may move in a frame of 17 ms, is it hidden?] */
