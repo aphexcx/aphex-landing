@@ -111,6 +111,8 @@ export interface Sees {
   story: Readonly<Story>; audio: Frame['audio']; dt: number; aloft: number;
   /** Where we are in the storm, which way we head and how much we turn on each unit, how far we have come, and how fast we go (units a second). */
   place: THREE.Vector3; head: number; bend: number; way: number; fast: number;
+  /** How high up in the plane one unit ahead the picture reaches. */
+  top: number;
   /** The word: its middle and half its width in the plane one unit ahead. */
   word: THREE.Vector4;
   /** The whole sky was lit a moment ago, or a hot cue has just brought us here: none begins now. */
@@ -200,9 +202,9 @@ export class Cells implements Part {
     if (this.all.length >= CELLS) return;
     const n = ++this.count, up = o.aloft > 0.55, h = function (k: number): number { return hash(n * 2.17 + k * 5.3); };
     if (!up) {
-      // under the clouds: they are over the hills, ten units off, and softer than up there
-      const x = (h(1) - 0.5) * 1.5, y = 0.06 + 0.22 * h(2);
-      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.55 : 0.42) * (0.7 + 0.3 * h(4)), 1, wait);
+      // under the clouds: they are over the hills, ten units off, where we see the sky, and softer than up there
+      const x = (h(1) - 0.5) * 1.5, y = lerp(0.05, Math.max(0.08, Math.min(0.28, o.top)), h(2));
+      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.85 : 0.65) * (0.7 + 0.3 * h(4)), 1, wait);
       return;
     }
     // near by as we pass (from one side), in a tower ahead, or far off behind them: of so many places the one that is best for that

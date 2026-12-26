@@ -319,7 +319,7 @@ vec3 skyAt(vec2 q) {
     // they are thin and dark where they are not; white beside its line, further off the palette's light
     float near = uBolt.w > 0.002 ? strikeAt(q) : 0.0, thin = (0.10 + 1.5 * s * s) * (0.35 + 2.0 * b2.x); near /= 1.0 + 0.45 * near;
     struck = mix(boltC(0.45), vec3(1.0), smoothstep(0.10, 0.9, near)) * uBolt.w * (near * (0.06 + 1.1 * thin) + 0.05 * thin);
-    struck += cellC(0.2) * cellsTo(unit(vec3(q, -1.0))) * (0.05 + 1.5 * thin);
+    float cell = uLit > 0 ? cellsTo(unit(vec3(q, -1.0))) : 0.0; struck += cellC(0.7 * cell) * cell * (0.10 + 2.6 * thin);
     storm += struck;
   }
   // (while it breaks the clouds are still full of rain: their undersides dark, light only where the sun is behind them)
@@ -379,6 +379,7 @@ vec3 vista(vec2 q) {
   float near = exp(-ds * 3.2);
   vec3 air = mix(mix(uHaze * 0.60, mix(uHaze, uZenith * 2.0, 0.42), day), uSunC * 0.75, 0.55 * near * min(sun, 1.0)) + uBolt.z * 0.05 + dawnC(ds * 2.0) * uDawn * 0.30 * exp(-ds * 4.0);
   if (uBolt.w > 0.002) air += boltC(0.6) * uBolt.w * 0.22 * strikeAt(q);   // (where it comes down the air before the hills stands lit)
+  if (uLit > 0) air += cellC(0.2) * 0.17 * cellsTo(unit(vec3(q, -1.0)));
   float far = km * 1000.0, haze = (far + 1.6 * airTo(far, high, 130.0)) * 0.0005 * (mix(0.115, 0.030, day) + 0.55 * uAir.x * uAir.x);
   float bank = 0.25 + 1.5 * vnoise(vec2(q.x * 7.0 + uAir.w * 5.0, 3.0)) * vnoise(vec2(q.x * 21.0 + uAir.w * 9.0, high * 0.012));
   float mist = 0.0012 * smoothstep(0.18, 0.40, day) * (1.0 - smoothstep(0.60, 0.95, day)) * bank * airTo(far, high, 34.0);
