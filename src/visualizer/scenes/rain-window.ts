@@ -753,7 +753,7 @@ export class RainWindow extends Base {
       L.parts = go(L.parts, off ? 1 : want.shut === 0 && L.shut > 0 ? 1 : want.parts, step);
       L.shut = go(L.shut, off && L.parts < 1 ? L.shut : want.shut, step);
       const here = want.scud > 0 && (L.scud <= 0 || Math.abs(to - scud.x) < 0.2 + 2 * beats);
-      if (here) { scud.x = to; L.scud = go(L.scud, 1, 0.5 * beats); } else { scud.x += 0.22 * beats; L.scud = go(L.scud, 0, 0.35 * beats); }
+      if (here) { scud.x = L.scud <= 0 ? to : go(scud.x, to, step); L.scud = go(L.scud, 1, 0.5 * beats); } else { scud.x += 0.22 * beats; L.scud = go(L.scud, 0, 0.35 * beats); }
       bank.z = go(bank.z, walls, step);
     }
     bank.x = L.shut; bank.y = L.parts; scud.z = ease(L.scud);
