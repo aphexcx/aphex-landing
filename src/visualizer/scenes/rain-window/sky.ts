@@ -393,7 +393,7 @@ varying vec2 vUv;
 vec4 cloudAt(vec2 q) {
   vec2 e = 1.0 / vec2(textureSize(uClouds, 0)), from = q - vec2(0.0, uPace.z), by = toScreen(q + from * 0.02) - vUv;   // (by: where this place is when we are a fiftieth nearer)
   float far = min(textureLod(uCloudsFar, vUv, 0.0).r, min(textureLod(uCloudsFar, vUv - by, 0.0).r, textureLod(uCloudsFar, vUv + by, 0.0).r) + 0.3);
-  by *= 50.0 * min(uPace.y / 120.0 / max(far, 0.25), 0.10);
+  by *= 50.0 * clamp(uPace.y / 120.0 / max(far, 0.25), -0.10, 0.10);   // (under 0: we fly backwards)
   float half_ = 0.5 * min(length(by / e) * 0.25, 1.0);     // (drawn out, nine single dots make a pattern: there each is the mean of four)
   vec4 c = vec4(0.0);
   for (int i = 0; i < 9; i++) { vec2 o = vec2(i % 3, i / 3) - 1.0; c += textureLod(uClouds, vUv + e * (o + half_) + by * (float((i * 4) % 9) - 4.0) / 9.0, 0.0); }
@@ -440,8 +440,8 @@ void main() {
   // what is behind them: the land, until the deck has closed under us, and then the storm
   float out_ = smoothstep(0.38, 0.46, uAloft.x), up = mix(1.0 - c.a, 1.0, out_);
   vec3 col = out_ > 0.0 ? mix(c.rgb, airAt(q, c), out_) : c.rgb;
-  // (on the way up the cloud takes the word, and gives it back among the towers. Cued back to before the window broke, it stands behind the land again: here only what of it the air still covers)
-  if (uAloft.x < 0.90) col += cloudWord(q) * (1.0 - smoothstep(0.42, 0.90, uAloft.x)) * mix(max(1.06 * c.a - 0.06, 0.0) * (1.0 - out_), up, uAloft.w);
+  // (once the window has broken no tree may cover the word: it stands before the land, and only the deck hides it, until it is one of the towers' own. While the window is whole it hangs in the sky behind both)
+  if (uAloft.x < 0.46) col += cloudWord(q) * max(1.06 * c.a - 0.06, 0.0) * (1.0 - out_) * (1.0 - uAloft.w);
   gl_FragColor = vec4(min(col, vec3(24.0)), up);
 }`;
 /** In the picture itself the word is behind the land only while the window is whole; in the lake it is always there. */
