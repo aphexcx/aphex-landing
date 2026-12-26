@@ -12,17 +12,21 @@ import { clamp01, Inset, landing, numbers, PARTS } from './hint-parts';
 type Uni = { [name: string]: THREE.IUniform };
 /** The eye is this far off, so far that nothing grows smaller into the picture: a unit is a height of the picture. How steeply it looks down (radians). */
 const FAR = 40, DOWN = 0.60, SIN = Math.sin(DOWN), COS = Math.cos(DOWN), HALF = Math.SQRT1_2;
+// All of it stays under the lowest word there is (test/hint-words.ts: Horizon's), and but for the plane, that flies by, in the corners
 /** The roof: half its width, its middle from the lower left corner; the part of the screen; the dancers: where on it (shares of its half), their seed; and how large a metre of them is. */
-const ROOF = 0.105, ROOF_X = 0.158, ROOF_Y = 0.108, CLUB = { w: 0.34, h: 0.30 }, METRE = 0.039;
+export const ROOF = 0.062;
+const ROOF_X = 0.098, ROOF_Y = 0.036, CLUB = { w: 0.20, h: 0.177 }, METRE = 0.024;
 const MEN: ReadonlyArray<readonly [number, number, number]> = [[0.42, 0.40, 0.83], [-0.45, 0.62, 0.31], [0.66, -0.42, 0.57], [-0.02, -0.08, 0.93], [-0.62, -0.30, 0.44], [0.20, -0.68, 0.71]];
 /** The track: a point of it from the lower right corner, the length and half the width of a piece, how many; the part of the screen. */
-const LINE_X = -0.165, LINE_Y = 0.096, PIECE = 0.155, BROAD = 0.034, PIECES = 4, YARD = { w: 0.44, h: 0.32 };
+const LINE_X = -0.080, LINE_Y = 0.028, PIECES = 4, YARD = { w: 0.24, h: 0.175 };
+export const PIECE = 0.0775, BROAD = 0.017;
 /** The toys: how large one of the city's units is; the train's beats on its way, how far it goes in one, and from one wagon to the next. */
-const TOY = 0.170, RIDE = 8, PACE = 0.170, NEXT = 1.35 * 0.424 * TOY;
+const TOY = 0.085, RIDE = 8, PACE = 0.085, NEXT = 1.35 * 0.424 * TOY;
 /** The plane: its size, its beats on its way, the part of the screen about it. */
-const PLANE = 0.280, FLIGHT = 7.5, SKY = { w: 0.26, h: 0.22 };
+export const PLANE = 0.150;
+const FLIGHT = 7.5, SKY = { w: 0.14, h: 0.118 };
 /** How much higher it is in the middle of its way. */
-const LIFT = 0.030;
+const LIFT = 0.014;
 /** Beats from the train to the plane, and to the next train. */
 const APART = 7.5;
 
@@ -77,20 +81,20 @@ uniform float uLaid[${PIECES}];   // how far each piece has been laid
 varying vec3 vN, vW, vL; flat varying float vPiece;
 void main() {
   int i = gl_InstanceID; float k = uLaid[i], at = (float(i) - ${((PIECES - 1) / 2).toFixed(1)}) * ${PIECE.toFixed(3)};
-  vL = position * vec3(${BROAD.toFixed(3)}, 0.006, ${(PIECE * 0.488).toFixed(4)}); vPiece = float(i); vN = iso(normal);
-  vec3 p = vL * k + vec3(0.0, 0.06 * (1.0 - k), 0.0); vW = uFrom + iso(p + vec3(0.0, -0.006, -at)); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+  vL = position * vec3(${BROAD.toFixed(3)}, 0.003, ${(PIECE * 0.488).toFixed(4)}); vPiece = float(i); vN = iso(normal);
+  vec3 p = vL * k + vec3(0.0, 0.03 * (1.0 - k), 0.0); vW = uFrom + iso(p + vec3(0.0, -0.003, -at)); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
 const TRACK_FS = ISO + LIGHT + /* glsl */ `
 uniform sampler2D uGrain;
 uniform vec2 uTrain;      // where the train's head is on the track, and its end
 varying vec3 vL; flat varying float vPiece;
 void main() {
-  vec3 n = unit(vN); float px = 1.0 / uHintRes.y, grain = texture2D(uGrain, vec2(vL.x * 1.4 + vPiece * 0.37, vL.z * 0.45 + vPiece * 0.21)).r * 2.0, x = abs(vL.x), a = (vPiece - ${((PIECES - 1) / 2).toFixed(1)}) * ${PIECE.toFixed(3)} - vL.z;
+  vec3 n = unit(vN); float px = 1.0 / uHintRes.y, grain = texture2D(uGrain, vec2(vL.x * 2.8 + vPiece * 0.37, vL.z * 0.9 + vPiece * 0.21)).r * 2.0, x = abs(vL.x), a = (vPiece - ${((PIECES - 1) / 2).toFixed(1)}) * ${PIECE.toFixed(3)} - vL.z;
   // beech, two grooves for the wheels, the light on their edges; the shadow the train throws
-  float groove = smoothstep(0.0072 + px, 0.0072 - px, abs(x - 0.0157)); vec3 wood = mix(vec3(0.40, 0.235, 0.115), vec3(0.56, 0.37, 0.205), clamp(grain - 0.5, 0.0, 1.0)) * (0.25 + 0.75 * grain * grain);
+  float groove = smoothstep(0.0036 + px, 0.0036 - px, abs(x - 0.0079)); vec3 wood = mix(vec3(0.40, 0.235, 0.115), vec3(0.56, 0.37, 0.205), clamp(grain - 0.5, 0.0, 1.0)) * (0.25 + 0.75 * grain * grain);
   vec3 col = shone(wood * (1.0 - 0.62 * groove), n, 0.10);
-  col += wood * smoothstep(1.5 * px, 0.0, abs(x - 0.0234)) * 0.10;
-  float under = smoothstep(uTrain.x + 0.012, uTrain.x - 0.02, a) * smoothstep(uTrain.y - 0.012, uTrain.y + 0.02, a) * smoothstep(0.034, 0.019, x);
+  col += wood * smoothstep(1.5 * px, 0.0, abs(x - 0.0117)) * 0.10;
+  float under = smoothstep(uTrain.x + 0.006, uTrain.x - 0.01, a) * smoothstep(uTrain.y - 0.006, uTrain.y + 0.01, a) * smoothstep(0.017, 0.0095, x);
   gl_FragColor = vec4(col * (1.0 - 0.72 * under), 1.0);
 }`;
 
@@ -124,7 +128,7 @@ void main() {
   p.y *= 1.0 - 0.07 * max(1.0 - 3.0 * hop, 0.0);                                                                                      // the knees give as they land
   float s = sin(uHop.y), c = cos(uHop.y); p.xz = vec2(p.x * c + p.z * s, p.z * c - p.x * s); n.xz = vec2(n.x * c + n.z * s, n.z * c - n.x * s);
   float shirt = fract(uMan.z * 11.0); vC = paint(uMan.z, shirt < 0.35 ? uHa * 0.9 : shirt < 0.7 ? uHb * 1.1 : uHc * 0.9 + 0.08);
-  vN = iso(n); vW = uFrom + iso(vec3(uMan.x, 0.0, uMan.y) * ${ROOF.toFixed(3)} + (p * ${METRE.toFixed(3)} + vec3(0.0, 0.013 * hop, 0.0)) * uMan.w); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+  vN = iso(n); vW = uFrom + iso(vec3(uMan.x, 0.0, uMan.y) * ${ROOF.toFixed(3)} + (p * ${METRE.toFixed(3)} + vec3(0.0, 0.008 * hop, 0.0)) * uMan.w); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`; };
 const MAN_FS = ISO + LIGHT + /* glsl */ `
 varying vec3 vC;
@@ -160,6 +164,7 @@ export class IsoCityHint implements Hint {
   // Beats since each set off from a bar line, counted on: they go on through a hot cue
   private ride = NaN;
   private flight = NaN;
+  private went = 0;                                        // how far the train has come, in beats
   private calm = 0;
   private run = 0;                                         // beats in all, for what sways and turns
   private odd = 0;                                         // every other beat the roof gives a little
@@ -192,7 +197,7 @@ export class IsoCityHint implements Hint {
   }
 
   enter(): void {
-    this.there.fill(0); this.uLaid.value.fill(0); this.here = this.laid = this.calm = this.turned = this.run = this.odd = 0; this.ride = this.flight = NaN; this.trains = true; this.fresh = true; this.rnd = numbers(613);
+    this.there.fill(0); this.uLaid.value.fill(0); this.here = this.laid = this.calm = this.turned = this.run = this.odd = this.went = 0; this.ride = this.flight = NaN; this.trains = true; this.fresh = true; this.rnd = numbers(613);
   }
 
   update(h: HintFrame): void {
@@ -203,18 +208,20 @@ export class IsoCityHint implements Hint {
     else if (o.onBeat) { this.here += Math.sign(men - this.here); this.laid += Math.sign(pieces - this.laid); }
     this.fresh = false;
 
+    // (the train pulls on its own track's beat, three times as hard as it rolls at the end of one: a cue changes how hard, never where it is)
+    this.went += beats * (0.55 + 1.35 * Math.pow(1 - o.beatPhase, 2));
     this.calm -= beats; this.ride += beats; this.flight += beats; this.run += beats;
     if (o.onBeat) this.odd = 1 - this.odd;
     if (!(this.ride < RIDE)) this.ride = NaN;
     if (!(this.flight < FLIGHT)) this.flight = NaN;
     if (o.onBar && this.calm <= 0) {
-      if (this.trains && this.laid === PIECES && h.level > 0.7) { this.ride = 0; this.trains = false; this.calm = APART; }
+      if (this.trains && this.laid === PIECES && h.level > 0.7) { this.ride = this.went = 0; this.trains = false; this.calm = APART; }
       else if (!this.trains && h.level > 0.5) { this.flight = 0; this.turned++; this.trains = true; this.calm = APART; }
     }
 
     // The roof comes up out of the foot of the picture, and gives a little on every other beat, as the city's blocks do
-    const up = landing(h.level / 0.74), give = 0.010 * Math.sin(Math.PI * clamp01(o.beatPhase * 1.6)) * this.odd;
-    this.uClub.value.set(ROOF_X - wide, -0.5 + ROOF_Y - 0.34 * (1 - up) + give, -FAR);
+    const up = landing(h.level / 0.74), give = 0.006 * Math.sin(Math.PI * clamp01(o.beatPhase * 1.6)) * this.odd;
+    this.uClub.value.set(ROOF_X - wide, -0.5 + ROOF_Y - 0.20 * (1 - up) + give, -FAR);
     for (let i = 0; i < MEN.length; i++) {
       const m = this.men[i], [x, z, own] = MEN[i], ph = o.beatPhase + (((own * 7) % 1) - 0.5) * 0.14, hop = Math.abs(Math.sin(Math.PI * ph)) * (0.55 + 0.45 * Math.min(1, o.low * 1.4 + 0.3));
       this.there[i] += ((i < this.here ? 1 : 0) - this.there[i]) * (1 - Math.exp(-h.dt * 9));
@@ -226,17 +233,17 @@ export class IsoCityHint implements Hint {
 
     // The track, and the train on it (all of it slides in and out over the corner). The train sets off beyond the picture's side, comes down with a little pull on every beat, and leaves below
     const out = 1 - soft((h.level - 0.30) / 0.38);
-    this.uYard.value.set(wide + LINE_X + 0.28 * out, -0.5 + LINE_Y - 0.28 * out, -FAR);
+    this.uYard.value.set(wide + LINE_X + 0.15 * out, -0.5 + LINE_Y - 0.15 * out, -FAR);
     let lies = 0;
     for (let i = 0; i < PIECES; i++) { const k = this.uLaid.value[i] + ((i < this.laid ? 1 : 0) - this.uLaid.value[i]) * (1 - Math.exp(-h.dt * 10)); this.uLaid.value[i] = k < 1e-3 && i >= this.laid ? 0 : k; lies = Math.max(lies, k); }
-    const ride = warm ? 3.6 : this.ride, runs = ride >= 0, whole = Math.floor(ride), pull = ride - whole, head = -0.46 + PACE * (whole + 0.55 * pull + 0.45 * landing(pull));
+    const ride = warm ? 3.6 : this.ride, runs = ride >= 0, head = -0.23 + PACE * (warm ? 3.7 : this.went);
     this.cars.forEach(function (c, i) { c.mesh.visible = runs; c.uRide.value.set(runs ? i * NEXT - head : -9, 1.35 * TOY, 0.030 * Math.sin((runs ? ride : 0) * Math.PI * 2 + i * 1.9)); });
     this.uTrain.value.set(runs ? NEXT * 4.5 - head : -9, runs ? -head - NEXT * 0.5 : -9);
     this.yard.draw(wide - YARD.w, -0.5, YARD.w, YARD.h, 1 / FAR, lies > 0.004 || runs ? 1 : 0);
 
     // The plane: a low pass along the foot of the picture, behind the roof and the train, in at one side and out at the other; its wings lie level, so that one sees it from above with its pilot
-    const flight = warm ? 2 : this.flight, flies = flight >= 0, u = flies ? flight / FLIGHT : 0, way = this.turned % 2 ? -1 : 1, x = way * (wide + 0.20) * (2 * u - 1), y = -0.420 + LIFT * 4 * u * (1 - u) - 0.30 * (1 - soft(h.level / 0.30));
-    const vx = way * 2 * (wide + 0.20), vy = LIFT * 4 * (1 - 2 * u) / SIN, gx = (vx - vy) * HALF, gz = (-vx - vy) * HALF, l = Math.hypot(gx, gz), nx = gx / l, nz = gz / l, lean = way * 0.04, c = Math.cos(lean), s = Math.sin(lean), ux = -nz * s, uz = nx * s;
+    const flight = warm ? 2 : this.flight, flies = flight >= 0, u = flies ? flight / FLIGHT : 0, way = this.turned % 2 ? -1 : 1, x = way * (wide + 0.12) * (2 * u - 1), y = -0.460 + LIFT * 4 * u * (1 - u) - 0.30 * (1 - soft(h.level / 0.30));
+    const vx = way * 2 * (wide + 0.12), vy = LIFT * 4 * (1 - 2 * u) / SIN, gx = (vx - vy) * HALF, gz = (-vx - vy) * HALF, l = Math.hypot(gx, gz), nx = gx / l, nz = gz / l, lean = way * 0.04, c = Math.cos(lean), s = Math.sin(lean), ux = -nz * s, uz = nx * s;
     // (its own axes, as the scene's plane has them: x to its left, y up, z along its nose)
     this.uTurns.value = flies ? flight : 0;
     this.uPlane.value.set(c * nz, ux, nx, 0, uz * nx - ux * nz, c, 0, 0, -c * nx, uz, nz, 0, 0, 0, 0, 1);
