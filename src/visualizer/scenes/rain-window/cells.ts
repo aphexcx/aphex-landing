@@ -197,7 +197,8 @@ export class Cells implements Part {
     if (this.crawls) { this.crawls.age += dt; if (this.crawls.age > 0.62) this.crawls = null; }
     const off = !a.onBeat && !this.half && a.beatPhase >= 0.5;
     if (a.onBeat) this.half = false; else if (off) this.half = true;
-    if (!still && (a.onBeat || off)) {
+    // (under the clouds each lights the whole lake a little: there they come one by one)
+    if (!still && (a.onBeat || off) && (up || this.since > (s.chapter === 'intro' ? 0.7 : 1))) {
       if (up && a.onBeat && !this.crawls && !o.within && crawlsFor(s, a.beatIndex)) this.strike(o);
       else { const n = Math.max(litFor(s, a.beatIndex, off, up), up && s.drops >= FINALE && (s.chapter === 'peak' || s.chapter === 'drop') && this.since > 90 / a.bpm ? 1 : 0); for (let i = 0; i < n; i++) this.light(o, i === 0 ? 0 : 0.07 + 0.13 * hash(this.count * 1.3)); }
     }
@@ -211,7 +212,7 @@ export class Cells implements Part {
     if (!up) {
       // under the clouds: they are over the hills, ten units off, where we see the sky, and softer than up there
       const x = (h(1) - 0.5) * 1.5, y = lerp(0.05, Math.max(0.08, Math.min(0.28, o.top)), h(2));
-      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.85 : o.story.drops === 0 ? 0.65 : 0.5) * (0.7 + 0.3 * h(4)), 1, wait);
+      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.85 : 0.55) * (0.7 + 0.3 * h(4)), 1, wait);
       return;
     }
     if (o.within) {
