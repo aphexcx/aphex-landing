@@ -68,7 +68,8 @@ export class Inset {
   readonly eye = new THREE.Camera();
   private uPart = { value: new THREE.Vector4() };
   private uSeen = { value: 0 };
-  private picture: THREE.WebGLRenderTarget;
+  /** What is drawn. (A thing that only another one of the hint looks at is not laid over the screen.) */
+  readonly picture: THREE.WebGLRenderTarget;
   private clear = new THREE.Color();
 
   /** `wide`, `high`: its picture's size in pixels. */

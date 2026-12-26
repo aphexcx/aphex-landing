@@ -24,6 +24,7 @@ import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { LETTERS } from '../logo';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Stock } from '../stock';
+import { DancingCubesHint } from './dancing-cubes-hint';
 import { ease, pageRenderer } from './kit';
 
 const TAU = Math.PI * 2;
@@ -1048,6 +1049,8 @@ export class DancingCubes implements Scene {
   private envScene = new THREE.Scene();
   private envFace = 0; private envWarm = false;
   private stock = new Stock('dancing-cubes');         // the real things: live/dancing-cubes/
+  /** Its hint over another scene (hints.ts). */
+  hint: DancingCubesHint;
   private frozenRt = new THREE.WebGLRenderTarget(3 * PART, 2 * PART, { type: THREE.HalfFloatType, depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   private frozenScene = new THREE.Scene();
   private frozenCams = Array.from({ length: HOLDS }, function () { return new THREE.PerspectiveCamera(30, 1, 0.1, 60); });
@@ -1141,6 +1144,7 @@ export class DancingCubes implements Scene {
       return new THREE.Mesh(g, mat(FROZEN_VS, FROZEN_FS, { side: THREE.DoubleSide }, { iPos: { value: new THREE.Vector4() }, iRot: { value: new THREE.Vector4(0, 0, 0, 1) }, iSty: { value: new THREE.Vector2(sty[i * 2], 0) }, uSkin: { value: stock.picture(name + '.webp', { colour: true }) } }));
     });
     for (const b of this.bodies) add(this.frozenScene, b, 0);
+    this.hint = new DancingCubesHint(softCube(0.11, 3), this.u, this.bodies.slice(0, BEASTS.length).map(function (b) { return { shape: b.geometry, skin: (b.material as THREE.ShaderMaterial).uniforms.uSkin }; }));
   }
   load(): Promise<void> { return this.stock.load(); }
   private sky: THREE.Mesh;
