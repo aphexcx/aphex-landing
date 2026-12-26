@@ -442,6 +442,7 @@ const TEXT_ROWS: TextRow[] = [
   { name: 'ready, one left out', done: true, ready: 11, dropped: 1, total: 12, left: ['b (it would not run)'], asked: false, text: '11 scenes ready · WILL NOT PLAY: b (it would not run) · reload the page to try again' },
   { name: 'ready, two left out', done: true, ready: 10, dropped: 2, total: 12, left: ['b (it would not run)', 'c (its files could not be had)'], asked: false, text: '10 scenes ready · WILL NOT PLAY: b (it would not run), c (its files could not be had) · reload the page to try again' },
   { name: 'one still being fetched', done: false, ready: 11, dropped: 0, total: 12, fetching: ['c'], asked: true, text: 'getting scenes ready: 11 of 12 · fetching c · the show starts when they are' },
+  { name: 'many still being fetched: how many, not all their names', done: false, ready: 6, dropped: 0, total: 24, fetching: ['a', 'b', 'c', 'd', 'e'], asked: false, text: 'getting scenes ready: 6 of 24 · fetching the files of 5 scenes' },
   { name: 'one is known to be out, nobody has clicked', done: false, ready: 6, dropped: 1, total: 22, left: ['b (it would not run)'], asked: false, text: 'getting scenes ready: 7 of 22 · WILL NOT PLAY: b (it would not run)' },
   { name: 'one is known to be out, after a click', done: false, ready: 6, dropped: 1, total: 22, left: ['b (it would not run)'], asked: true, text: 'getting scenes ready: 7 of 22 · WILL NOT PLAY: b (it would not run) · the show then waits for another click or key' },
   { name: 'one scene', done: true, ready: 1, dropped: 0, total: 1, asked: false, text: '1 scene ready' },
@@ -545,6 +546,21 @@ test('warm-up: a scene whose files cannot be had is left out, it alone, and is n
   assert.deepEqual(r.drops, ['b']);
   assert.ok(r.w.done && r.w.ready === 2 && r.w.dropped === 1);
   assert.deepEqual(r.w.left, ['b (its files could not be had)']);
+});
+
+test('warm-up: several scenes lost for one reason are named together, all of them, and the reason is said once', async function () {
+  const b = withFiles('b'), c = withFiles('c'), d = withFiles('d'), r = byHand([scene('a'), b.s, c.s, d.s, scene('e')]);
+  await r.step(3);
+  c.fail();
+  await r.step(3);
+  assert.deepEqual(r.w.left, ['c (its files could not be had)']);
+  b.fail(); d.fail();
+  await r.step(6);
+  assert.ok(r.w.done);
+  assert.equal(readyText(r.w, false), '2 scenes ready · WILL NOT PLAY: c, b, d (their files could not be had) · reload the page to try again');
+  const show = showOf(['a', 'b', 'c', 'd'].map(function (n) { return scene(n); }));
+  [['a', 'it would not run'], ['b', 'its files could not be had'], ['c', 'it would not run']].forEach(function ([n, why]) { show.broken.set(show.scenes.find(function (s) { return s.name === n; })!, why); });
+  assert.deepEqual(new Warmup(show).left, ['a, c (they would not run)', 'b (its files could not be had)']);
 });
 
 test('warm-up: files that come late still leave the scene its time to compile', async function () {

@@ -55,7 +55,7 @@ export interface Readiness {
   ready: number;
   dropped: number;
   total: number;
-  /** The scenes whose files are still on their way; and the ones left out, each with why (as the opening page says it). */
+  /** The scenes whose files are still on their way; and the ones left out with why, those with one reason together (as the opening page says it). */
   fetching: string[];
   left: string[];
 }
@@ -80,7 +80,11 @@ export class Warmup implements Readiness {
 
   get ready(): number { return this.show.scenes.filter((s) => this.made.has(s) && !this.show.broken.has(s)).length; }
   get dropped(): number { return this.show.broken.size; }
-  get left(): string[] { return Array.from(this.show.broken, function (b) { return b[0].name + ' (' + b[1] + ')'; }); }
+  get left(): string[] {
+    const by = new Map<string, string[]>();
+    this.show.broken.forEach(function (why, s) { by.set(why, (by.get(why) || []).concat(s.name)); });
+    return Array.from(by, function ([why, names]) { return names.join(', ') + ' (' + (names.length > 1 ? why.replace(/^its /, 'their ').replace(/^it /, 'they ') : why) + ')'; });
+  }
   get total(): number { return this.show.scenes.length; }
   get done(): boolean { return this.started >= 0 && !this.cold.length && !this.waiting.length && !this.passes; }
   get fetching(): string[] { return this.waiting.filter((s) => this.files.get(s) === 'coming').map(function (s) { return s.name; }); }
@@ -257,7 +261,7 @@ export function showStarts(mode: Mode, asked: boolean, ready: boolean, lost = fa
 /** What the intro says while the page sets up. `silent`: the scenes that play, but whose hint (Scene.hint) would not run. */
 export function readyText(r: Readiness, asked: boolean, silent: string[] = []): string {
   if (!r.done) {
-    return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (r.fetching.length ? ' · fetching ' + r.fetching.join(', ') : '') +
+    return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (r.fetching.length ? ' · fetching ' + (r.fetching.length > 3 ? 'the files of ' + r.fetching.length + ' scenes' : r.fetching.join(', ')) : '') +
       (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + (asked ? ' · the show then waits for another click or key' : '') : asked ? ' · the show starts when they are' : '');
   }
   return r.ready + (r.ready === 1 ? ' scene' : ' scenes') + ' ready' +
