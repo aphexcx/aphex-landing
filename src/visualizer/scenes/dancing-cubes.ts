@@ -2,12 +2,16 @@
 //
 //   intro      black; one cube drops into the light, close by; then a row; the row is the logo's middle; then they are
 //              everywhere
-//   groove     a flight through a lattice of cubes that dance, some to the bass, some to the hats; the small logo leads
-//   breakdown  the cubes let go and float like ice in deep water, turning slowly, with light shining through them
+//   groove     a flight through a lattice of cubes that dance, some to the bass, some to the hats; the small logo leads,
+//              and now and then it runs ahead, the cubes close behind it, and it is gone for three bars
+//   breakdown  the cubes let go and float like ice in deep water, turning slowly, with light shining through them; the
+//              great block with a beast in it drifts across before the logo, whose light burns on in the ice
 //   build      row on row they are stacked into a wall, until it hides the sky and the logo; its light burns in the cracks
 //   drop       the wall bursts, and its cubes hang in the air as the logo, as wide as the wall was
-//   peak       the open space behind it: a sea of cubes in giant waves; the logo changes colour cube by cube on the bar
-//   outro      the waves settle into a wide floor, and rows of it are tapped softly, like a piano playing itself
+//   peak       the open space behind it: a sea of cubes in giant waves; the logo changes colour cube by cube on the bar,
+//              dives under the sea, its light running on below, and comes up out of it as a phrase begins
+//   outro      the waves settle into a wide floor, and rows of it are tapped softly, like a piano playing itself; the logo
+//              goes down into it once, and comes up again
 //
 // How it is made: every cube is one instance, and every chapter is a formation: a plain function that says where cube
 // i stands, how big it is, how it is turned and what it is made of. When the chapter changes, what is left between
@@ -70,8 +74,21 @@ const PART = 1024;
 const BEASTS = ['mammoth', 'triceratops'];
 /** How much of its block a frozen body fills. */
 const FILLS = 0.9;
-/** The great block's way through a breakdown: how far along it, then away from the middle, up and towards us; it comes out of the deep and goes by beside us. */
-export const WAY: number[][] = [[-0.2, 9, -9, -19], [0, 7.6, -6.6, -16], [0.22, 5, -2.6, -10.6], [0.48, 4.15, -0.9, -7.9], [0.72, 4.25, 0.15, -6.8], [0.88, 4.3, 1.1, -4.6], [1, 4.4, 2.1, -1.2], [1.25, 4.7, 3.4, 4], [2, 5, 6, 10]];
+/**
+ * The great block's way through a breakdown: how far along it, then to its side (it comes from this one and leaves on the
+ * other), up and towards us. It comes out of the deep, hangs beside the logo, drifts across before it, hangs on its
+ * other side and goes by beside us.
+ */
+export const WAY: number[][] = [[-0.2, 9, -9, -19], [0, 7.6, -6.6, -16], [0.22, 5, -2.6, -10.4], [0.4, 4.1, -0.9, -7.6], [0.52, 3.3, -0.2, -6.6], [0.59, 0, 0, -6.2], [0.66, -3.3, 0.1, -5.9], [0.76, -4.1, 0.3, -5.6], [0.88, -4.3, 1.1, -4.2], [1, -4.4, 2.1, -1.2], [1.25, -4.7, 3.4, 4], [2, -5, 6, 10]];
+/** Where on it the block is as a breakdown goes on (a short one has it beside us sooner, and to its end). */
+export function gone(s: Story): number {
+  const short = clamp01(1.2 - lengthOf(s, 32) / 160);
+  return lerp(0.1 + 0.3 * short, 1 - 0.14 * short, clamp01(s.p));
+}
+/** How far the logo has drawn back to let it pass between us and itself, 0..1. */
+function madeWay(q: number): number { return ease((q - 0.3) / 0.16) * (1 - ease((q - 0.74) / 0.14)); }
+/** The share of the smaller blocks of ice that may drift across before the logo. */
+const DRIFTERS = 0.3;
 const GREAT = 1.45;
 /** A cube's corner, from its middle, in halves of its side. */
 const REACH = 1.74;
@@ -180,9 +197,9 @@ export function planCubes(): Plan {
     for (let t = 0; t < 30; t++) {
       p.ring[i] = 2.6 + 15 * Math.sqrt(rnd());
       p.high[i] = Math.max(-8, Math.min(8, p.cy[i] * 0.5 + (rnd() - 0.5) * 7));
-      // the way from the eye to the logo stays open, whatever the ring turns through it
+      // the way from the eye to the logo stays open, whatever the ring turns through it; but a few of the smaller ones drift across it
       const open = 0.75 + p.ice[i] * 1.5;
-      if (p.ring[i] < 8.2 && Math.abs(p.high[i]) < open) p.high[i] = (p.high[i] < 0 ? -1 : 1) * (open + rnd() * 1.5);
+      if (p.ring[i] < 8.2 && Math.abs(p.high[i]) < open) { const off = (p.high[i] < 0 ? -1 : 1) * (open + rnd() * 1.5); if (p.ice[i] >= 0.3 || p.rnd[i] > DRIFTERS) p.high[i] = off; }
       if (p.ice[i] < 0.3) break;
       const x = p.ring[i] * Math.cos(p.ang[i]), z = p.ring[i] * Math.sin(p.ang[i]);
       if (!big.some(function (j) { return Math.hypot(x - p.ring[j] * Math.cos(p.ang[j]), p.high[i] - p.high[j], z - p.ring[j] * Math.sin(p.ang[j])) < (p.ice[i] + p.ice[j]) * 1.9; })) break;
@@ -262,14 +279,18 @@ export interface Pose {
    * the wide floor to a causeway in the dark (the outro).
    */
   deep: number; hall: number; dawn: number; path: number;
+  /** How far the logo has run ahead, the cubes closed behind it; how far it is down under the sea or the floor. */
+  lost: number; under: number;
 }
 const REST: Pose = {
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 53.13, lx: 0, ly: 0, ld: HOME, lw: 3, lyaw: 0, ltilt: 0,
   sun: 0.25, lamp: 1, back: 1, lit: 1, edge: 1, haze: 1, water: 0, horizon: 0, stars: 0, fogA: 1, fogB: FAR + 1, crack: 0, field: 0, bloom: 0.8, air: 1, halo: 1, studio: 0, above: 0,
-  cone: 0, blades: 0, rays: 0, keys: 0, dust: 1, shake: 0, beat: 1, sweep: 1, deep: 0, hall: 0, dawn: 0, path: 0,
+  cone: 0, blades: 0, rays: 0, keys: 0, dust: 1, shake: 0, beat: 1, sweep: 1, deep: 0, hall: 0, dawn: 0, path: 0, lost: 0, under: 0,
 };
 const KEYS_OF = Object.keys(REST) as Array<keyof Pose>;
 const AHEAD: Pose = Object.assign({}, REST), FLIGHT: Story = Object.assign({}, STORY_AT_REST), LOOKING = ['x', 'y', 'yaw', 'pitch', 'roll', 'fov'] as const;
+/** So far the logo runs ahead of us into the lattice when the cubes close behind it. */
+const AHEAD_BY = 7.5;
 /** In a long intro the lattice is whole after so many beats. */
 const FILLED = 96;
 
@@ -291,6 +312,24 @@ export function introFill(s: Story): number {
 /** How much of the wall is laid, 0..1: whole a little before the build ends, quicker towards its end. */
 export function laid(p: number): number { return Math.pow(clamp01(p / 0.93), 1.25); }
 
+/**
+ * When the logo goes away, by the beats of the chapter: `lost` in the flight, `under` in the peak and the outro. It goes and
+ * comes back over beats; it is back as a phrase begins; and never in the first two phrases of a chapter.
+ */
+export function awayAt(chapter: Chapter, b: number, n: number): { lost: number; under: number } {
+  const span = function (from: number, gone: number, back: number, to: number): number { return ease((b - from) / (gone - from)) * (1 - ease((b - back) / (to - back))); };
+  let lost = 0, under = 0;
+  if (chapter === 'intro' || chapter === 'groove') {
+    // once in every 64 beats of the flight; an intro flies once its lattice is whole
+    const from = chapter === 'intro' ? FILLED : 0, k = Math.floor((b - from) / 64), x = from + 64 * k;
+    if (k >= 0 && x + 52 <= n) lost = span(x + 34, x + 41, x + 47, x + 52);
+  } else if (chapter === 'peak') {
+    const x = 64 * Math.floor(b / 64);
+    if (x + 66 <= n) under = span(x + 45, x + 50.5, x + 61.5, x + 64.5);
+  } else if (chapter === 'outro' && n >= 96) under = span(44, 51, 60, 65);
+  return { lost, under };
+}
+
 /** The picture a chapter asks for: a plain function of the story, the look (it changes every phrase) and the clocks. */
 export function poseOf(s: Story, look: number, beat: number, aspect: number, out: Pose): Pose {
   Object.assign(out, REST);
@@ -299,6 +338,8 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
   /** The logo's width when it is `share` of the picture's. */
   const wide = function (share: number): number { return share * Math.min(aspect, 2.2) * out.ld * 2 * Math.tan(out.fov * Math.PI / 360); };
   out.lyaw = 0.2 * w(32); out.ltilt = 0.1 * w(48, 0.3);
+  const off = awayAt(s.chapter, b, lengthOf(s, 64));
+  out.lost = off.lost; out.under = off.under;
   switch (s.chapter) {
     case 'intro': {
       const t = introSteps(s), q = clamp01(b / (t.out * 1.12)), fill = introFill(s);
@@ -312,6 +353,7 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
       // a long intro: once they are everywhere the flight begins to look about, as it will in the groove
       const late = ease((b - Math.min(FILLED, t.end)) / 16);
       if (late > 0) { poseOf(Object.assign(FLIGHT, s, { chapter: 'groove' }), look, beat, aspect, AHEAD); for (const k of LOOKING) out[k] = lerp(out[k], AHEAD[k], late); }
+      out.ld += AHEAD_BY * out.lost; // (as wide as it was: it is farther away)
       out.air = lerp(0.12, 1, fill); out.halo = ease((b - lerp(t.all, t.out, 0.5)) / Math.max(1, 0.7 * (t.out - t.all)));
       break;
     }
@@ -324,10 +366,11 @@ export function poseOf(s: Story, look: number, beat: number, aspect: number, out
       out.fov = [53, 58, 48, 64][v]; out.ld = [5.5, 5.2, 6.2, 5][v];
       out.lw = wide([0.36, 0.32, 0.38, 0.34][v]);
       out.lx = [0, 0.5, 0, -0.5][v]; out.ly = [0, 0.15, -0.1, 0.1][v];
+      out.ld += AHEAD_BY * out.lost;
       break;
     case 'breakdown':
       out.y = 0.35 * w(64); out.x = 0.3 * w(88, 0.2); out.z = 0.4; out.deep = p; out.pitch = lerp(0.2, -0.05, ease(p)) + 0.04 * w(72, 0.6); out.roll = 0.06 * w(80); out.fov = 50;
-      out.ld = 6.1; out.lw = wide(lerp(0.28, 0.36, p)); out.ly = lerp(-0.7, 0.15, ease(p)) + 0.1 * w(32); out.air = lerp(1.25, 0.5, p); out.lyaw = 0.3 * w(64);
+      out.ld = 6.1 + 4.6 * madeWay(gone(s)); out.lw = wide(lerp(0.28, 0.36, p)); out.ly = lerp(-0.7, 0.15, ease(p)) + 0.1 * w(32); out.air = lerp(1.25, 0.5, p); out.lyaw = 0.3 * w(64);
       out.water = 1; out.beat = 0; out.dust = 1.6; out.lamp = 0.12; out.back = lerp(0.4, 2.2, p); out.sun = lerp(1.25, 0.6, p) + 0.3 * more; out.edge = 0.25; out.haze = 0.4; out.fogA = 2; out.fogB = 20; out.bloom = 0.9;
       break;
     case 'build': {
@@ -632,10 +675,21 @@ vec3 iceLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, vec
   float word = 0.35 + 0.65 * min(dot(uTint, vec3(0.2126, 0.7152, 0.0722)) * uPale / 0.6, 1.0);
   col = vR.z > 0.5 ? col : hold(col, 0.2 * word, 0.42 * word) * mix(1.0, 0.62 + 0.9 * grain, see);
   col += white * (0.21 * crack * (0.35 + 0.65 * into + l2) + 0.20 * sheet * (0.3 + 1.2 * l2 + 0.5 * into) + 0.13 * seam * (0.4 + l2)) * uLight.x * word;
+  float shade = 1.0;
   if (held > 0.5) {
     vec4 th = frozen(p, r, d, int(-vR.z - 0.5), flat0);
     float veil = 1.0 - 0.55 * cloud - 0.35 * min(crack, 1.0);
     col = mix(col, col * (1.0 - th.a) + th.rgb * mix(vec3(1.0), deep, 0.35), veil);
+    shade = 1.0 - 0.9 * th.a;
+  }
+  // the letters behind it shine on in the ice, soft and bent; what is frozen in it stands dark before them
+  float shine = 0.0;
+  {
+    vec3 to = V + (turn(vQ, wob + lifted(bent, f) * 0.6) + 0.10 * wo) * step(vR.z, 0.5);
+    float k = dot(uLogoPos - cameraPosition, uLogoZ) / min(dot(to, uLogoZ), -1e-3);
+    vec2 lq = onLogo(cameraPosition + to * k), uv = clamp(vec2(lq.x * 0.5 + 0.5, lq.y * 2.0 + 0.5), 0.0, 1.0);
+    vec2 on = 1.0 - smoothstep(vec2(0.9, 0.2), vec2(1.0, 0.25), abs(lq));
+    shine = (0.55 * textureLod(uLogo, uv, 3.5).r + 0.5 * textureLod(uLogo, uv, 5.0).r) * on.x * on.y * step(length(vW - cameraPosition) + 0.4, k) * step(vR.z, 0.5);
   }
   float net = web(vW.xz * 0.8 + vW.y * 0.3, uTime * 0.7);
   col += mix(tint, vec3(1.0), 0.3) * net * max(N.y, 0.0) * 0.35 * uLight.x * uAir.y * mix(1.0, 0.5 + 0.8 * grain, see);
@@ -646,7 +700,7 @@ vec3 iceLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, vec
   col += mix(tint, vec3(1.0), 0.5) * edge * (0.10 + 0.25 * max(dot(N, uSunDir), 0.0)) * (1.0 - 0.5 * see * (1.0 - g1)) * uLight.x;
   vec3 h = normalize(uSunDir - V * 1.0001);
   col += mix(uColA, vec3(1.0), 0.6) * min(ggx(max(dot(Ns, h), 0.0), 0.16), 20.0) * max(dot(Ns, uSunDir), 0.0) * 0.12 * uLight.x;
-  return vR.z > 0.5 ? col : hold(col, 0.3 * word, 0.5 * word);
+  return vR.z > 0.5 ? col : hold(col, 0.3 * word, 0.5 * word) + uTint * uPale * uWall.z * shine * shade * (0.35 + 0.5 * grain);
 }
 
 void main() {
@@ -1328,8 +1382,11 @@ export class DancingCubes implements Scene {
       for (let i = 3; i < 24; i++) { const d = i * D / 24, z = q.z - d; for (let k = -1; k < 2; k++) need = Math.max(need, (SEA + this.water(q.x + k * P.lw * 0.4 * i / 24, z, z - this.drawn, pos / 4 * TAU) * this.tall + 0.3 - q.y) / d * D - low); }
       this.C.y += Math.min(need, 5) * open;
     }
-    const v = this.v0.copy(this.C).sub(cam.position), e = cam.matrixWorld.elements, D = -(v.x * e[8] + v.y * e[9] + v.z * e[10]), G = this.gate;
-    G.d = D; G.x = (v.x * e[0] + v.y * e[1] + v.z * e[2]) / D; G.y = (v.x * e[4] + v.y * e[5] + v.z * e[6]) / D; G.w = P.lw / 2 / D; G.h = P.lw * 0.115 / D;
+    if (P.under > 0) { // down under the cubes: deeper than it is high, whatever the water does over it
+      const top = SEA + (this.tall > 0.001 ? this.water(this.C.x, this.C.z, this.C.z - this.drawn, pos / 4 * TAU) * this.tall : 0), down = top - P.lw * 0.115 - 1.3;
+      this.level = top;
+      this.C.y = lerp(this.C.y, Math.min(down, this.C.y), P.under);
+    }
     this.LQ.copy(cam.quaternion).multiply(this.q0.setFromAxisAngle(AX_Y, P.lyaw)).multiply(this.q0.setFromAxisAngle(AX_X, P.ltilt + 0.06 * kick));
     this.X.set(1, 0, 0).applyQuaternion(this.LQ); this.Y.set(0, 1, 0).applyQuaternion(this.LQ); this.Z.set(0, 0, 1).applyQuaternion(this.LQ);
   }
@@ -1348,20 +1405,15 @@ export class DancingCubes implements Scene {
   private anew = true;                                // this frame every cube takes its place afresh
 
   /**
-   * How much of a cube may be left (0..1) where it would hide the letters or fill the lens: none before the letters, all of
-   * it a little beside them and from two steps away. For cubes on their way: where they belong, nothing is in the way.
+   * How much of a cube may be left (0..1) where it would fill the lens: all of it from two steps away. For cubes on their
+   * way: where they belong, nothing is in the way. (They may pass before the letters.)
    */
   private clear(x: number, y: number, z: number, half: number): number {
-    const e = this.camera.matrixWorld.elements, q = this.camera.position, G = this.gate, dx = x - q.x, dy = y - q.y, dz = z - q.z;
-    const d = -(dx * e[8] + dy * e[9] + dz * e[10]);
-    if (d <= 0.05) return 1; // behind the eye
-    const near = clamp01((d - half - 0.6) / 1.8), r = half * 1.2 / d;
-    if (d >= G.d) return near;
-    const m = Math.max(Math.abs((dx * e[0] + dy * e[1] + dz * e[2]) / d - G.x) - G.w - r, Math.abs((dx * e[4] + dy * e[5] + dz * e[6]) / d - G.y) - G.h - r);
-    return near * clamp01((m + 0.04) / 0.2);
+    const e = this.camera.matrixWorld.elements, q = this.camera.position, dx = x - q.x, dy = y - q.y, dz = z - q.z, d = -(dx * e[8] + dy * e[9] + dz * e[10]);
+    return clamp01(((d > 0.05 ? d : Math.sqrt(dx * dx + dy * dy + dz * dz)) - half - 0.6) / 1.8); // (behind the eye too: some come from there)
   }
   /**
-   * The cubes on their way step aside for the letters and the lens: each shrinks and grows again at its own pace, never
+   * The cubes on their way step aside for the lens: each shrinks and grows again at its own pace, never
    * at once. (The burst may fly at the lens.)
    */
   private stepAside(step: number, ch: Chapter): void {
@@ -1376,7 +1428,7 @@ export class DancingCubes implements Scene {
   }
   private aside = new Float32Array(NE).fill(1);       // how much of each is left while it steps aside
   private flying = new Uint8Array(NE);                // 1: a brick between the ice and its place
-  private gate = { x: 0, y: 0, w: 0, h: 0, d: 0 };    // the letters as the eye sees them: their middle and half their size at one step away, and how far
+  private level = SEA;                                // how high the cubes stand over the logo while it is down under them
 
   /** What is left of the change before runs out, each cube in its own time. */
   private runOut(T: Float32Array, since: number, start: boolean, step: number): void {
@@ -1415,7 +1467,7 @@ export class DancingCubes implements Scene {
       case 'breakdown': this.ice(T, f, s, 1, step); break;
       case 'build': this.ice(T, f, s, 1 - ease(clamp01(s.p) * 1.6), step); this.wall(T, s, ph, hit); break;
       case 'drop': this.burst(T, Math.max(0, num(s.beatsIn, 0)), hit, pos / 4 - Math.floor(pos / 4)); break;
-      default: this.sea(T, s, a, int, pos, step); this.monoliths(T, f, s, hit, int);
+      default: this.sea(T, s, a, hit, int, pos, step); this.monoliths(T, f, s, hit, int);
     }
     this.letters(T, f, s, hit, int, ph, pos);
   }
@@ -1440,7 +1492,7 @@ export class DancingCubes implements Scene {
     }
     // a quarter turn about its family's axis
     const qs = Math.sin(quarter / 2), qc = Math.cos(quarter / 2);
-    const hw = this.pose.lw / 2, hh = hw * 0.25, route = this.route, taken = ease(phr * 8), hall = clamp01(this.pose.hall), many = 1.5 + 4 * hall;
+    const hw = this.pose.lw / 2, hh = hw * 0.25, route = this.route, taken = ease(phr * 8), lost = this.pose.lost, ld = this.pose.ld, hall = clamp01(this.pose.hall), many = 1.5 + 4 * hall;
     const barRing = barX * 26, barAmp = (1 - barX) * clamp01(barX / 0.06), phrRing = phr * 34, phrAmp = (1 - phr) * clamp01(phr / 0.03);
     for (let i = 0; i < NE; i++) {
       const o = i * STRIDE, len = p.len[i];
@@ -1464,6 +1516,7 @@ export class DancingCubes implements Scene {
       let cl = Math.max(qx - lerp(hw + 0.8, 1.35, far) - 2.5 * hall, qy - lerp(hh + 1.0, 0.85, far) - 1.6 * hall);
       if (qz < 0) cl = Math.max(cl, -qz - 2.6);
       cl = clamp01(cl / 1.1); cl = cl * cl * (3 - 2 * cl);
+      if (lost > 0) cl = lerp(cl, 1, lost * ease((ld - qz - 3.2) / 1.6)); // it has run ahead: they close behind it (not right before the eye)
       let half = Math.min(BODY[fam] + e * (fam === 2 ? 0.42 : 0.6), 0.45) * cl - 0.11 * (1 - cl);
       half *= this.grown[i];
       const lead = 0.22 + 0.78 * lerp(clamp01(many - ((i * 7 + (phrase + 9) * 13) % 10)), clamp01(many - ((i * 7 + (phrase + 10) * 13) % 10)), taken); // some of them lead, others each phrase
@@ -1486,16 +1539,19 @@ export class DancingCubes implements Scene {
   /**
    * The ice: every cube on its slow ring round the logo, bobbing and turning; `soft`: how much it is ice still.
    * Three blocks have something frozen in them, and the others make room for those: the great one comes up out of the
-   * deep on the right of the logo (on the left the next time) and goes by beside us.
+   * deep on the right of the logo (on the left the next time), drifts across before it and goes by beside us.
    */
   private ice(T: Float32Array, f: Frame, s: Story, soft: number, step: number): void {
     const p = this.plan, t = num(f.t, 0), more = s.drops > 0 ? 1.3 : 1, voice = clamp01(num(s.vocal, 0));
     const cy = -0.25, cz = 0.4 - 6.1, deep = clamp01(this.pose.deep), grow = lerp(0.62, 1.3, deep), near = lerp(1.25, 0.86, deep);
-    const H = this.holdAt, side = s.drops > 0 ? -1 : 1, n = lengthOf(s, 32), short = clamp01(1.2 - n / 160); // (a short one has it beside us sooner, and to its end)
-    const to = s.chapter === 'build' ? 1 + clamp01(s.p) * Math.min(1, n / 32) : lerp(0.1 + 0.3 * short, 1 - 0.14 * short, clamp01(s.p));
+    const H = this.holdAt, side = s.drops > 0 ? -1 : 1, n = lengthOf(s, 32), to = s.chapter === 'build' ? 1 + clamp01(s.p) * Math.min(1, n / 32) : gone(s);
     // (from the microphone a chapter's length is a guess, and may change: it glides to where it should be)
     const q = this.gone = this.anew && !(this.chapter === 'breakdown' && s.chapter === 'build') ? to : this.gone + Math.max(-0.04 * step, Math.min(0.04 * step, to - this.gone)), v = onTheWay(q, this.v0);
     H[0] = v.x * side; H[1] = v.y + 0.1 * Math.sin(t * 0.23); H[2] = v.z; H[3] = GREAT * REACH;
+    { // as it crosses it is at the logo's own height, as we see that
+      const E = this.camera.position, C = this.C, u = (E.z - H[2]) / Math.max(1, E.z - C.z), mid = ease(1.3 - Math.abs(v.x) / 3);
+      H[1] = lerp(H[1], E.y + (C.y - E.y) * u, mid * 0.85);
+    }
     for (let k = 1; k < HOLDS; k++) {
       const i = p.holds[k], an = p.ang[i] + this.orbit[p.lane[i]];
       H[k * 4] = p.ring[i] * Math.cos(an); H[k * 4 + 1] = cy + p.high[i] + 0.15 * Math.sin(t * 0.27 + k * 2); H[k * 4 + 2] = cz + p.ring[i] * Math.sin(an); H[k * 4 + 3] = p.ice[i] * REACH;
@@ -1522,7 +1578,7 @@ export class DancingCubes implements Scene {
           left = Math.min(left, lerp(1, ease((Math.sqrt(px * px + py * py + pz * pz) - wide - half * 0.6) / (half + 0.15)), soft));
         }
         if (moved) {
-          left = Math.min(left, lerp(1, this.clear(x, y, z, half), soft)); // (nor is it pushed before the letters)
+          left = Math.min(left, lerp(1, this.clear(x, y, z, half), soft)); // (nor is it pushed into the lens)
           for (let k = 0; k < HOLDS * 4; k += 4) { // between two of them it is as small as the gap
             const dx = x - H[k], dy = y - H[k + 1], dz = z - H[k + 2], gap = Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - H[k + 3]) / (half * REACH);
             if (gap < 1) left = Math.min(left, lerp(1, gap, soft));
@@ -1666,7 +1722,9 @@ export class DancingCubes implements Scene {
   private ringZ = -13;                                // where the rings rise: under the logo at rest, so that a kick does not shake them
 
   /** The sea of cubes, and the floor it settles into. */
-  private sea(T: Float32Array, s: Story, a: AudioFrame, int: number, pos: number, step: number): void {
+  private sea(T: Float32Array, s: Story, a: AudioFrame, hit: number, int: number, pos: number, step: number): void {
+    // (how far the letters are through the surface: 0 clear of it, or all of them below; 1 half way)
+    const under = this.pose.under, C = this.C, wide = this.pose.lw * 0.42, high2 = this.pose.lw * 0.115 + 0.6, through = under > 0 ? clamp01(1 - Math.abs(C.y - this.level) / high2) : 0, bulge = 0.9 * through * through * (3 - 2 * through);
     const p = this.plan, S = this.drawn, tall = this.tall, floor = s.chapter === 'outro', depth = NZ * SP;
     const mid = Math.min(1.2, num(a && a.mid, 0)), high = Math.min(1.2, num(a && a.high, 0));
     const path = clamp01(this.pose.path), edge = lerp(34, 5, path);
@@ -1687,6 +1745,11 @@ export class DancingCubes implements Scene {
         const jump = ((p.gx[i] * 7 + p.gz[i] * 13 + (beatN % 11 + 11) * 5) % 11) < 2 ? hop * int * (0.25 + 0.6 * crest) * tall : 0;
         h += jump;
         glow = (crest * crest * 0.45 + 1.0 * jump + (p.fam[i] === 2 ? 0.35 * high * r : 0.12 * mid * r)) * tall;
+      }
+      if (under > 0) {
+        // the logo goes down through it, or comes up: the cubes over it rise with it and shine, and a ring runs out from there
+        const ax = Math.max(0, Math.abs(x0 - C.x) - wide), az = z0 - C.z, d = Math.sqrt(ax * ax + az * az * 0.8);
+        if (d < 9) { const over = Math.exp(-d * d * 0.35); h += bulge * over + 0.5 * bulge * Math.sin(d * 1.7 - pos * TAU / 4) * Math.exp(-d * 0.45); glow += under * over * (0.9 + 0.8 * hit); }
       }
       if (floor) {
         // a key goes down from the near end to the far one, and comes up slowly
