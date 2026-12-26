@@ -232,7 +232,7 @@ void main() {
       // near by it is thin: one sees into it, and how it goes past; from afar it is as dense as they all are
       go = (0.095 + 0.019 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * seen * mix(0.5, 17.0, smoothstep(0.4, 4.5, t)));
       c = air;
-      if (T * a > 0.004 && t > 0.2) {
+      if (T * a > 0.008 && t > 0.2) {
         if (known) known = false; else {                   // (the light that one step finds does for the next one too)
           float s1 = shadeOf(m + wk * 0.11, p + key * 0.11), s2 = shadeOf(m + wk * 0.32, p + key * 0.32), od = 0.11 * s1 + 0.28 * s2 + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
           shone = sun * mix(0.66, 0.90, apart) * (1.0 - 0.45 * leaves) * (0.85 * exp(-od * mix(5.0, 3.0, apart)) + 0.15 * exp(-od * 0.8)) * lets * well + sky * (1.2 - 0.9 * s2);
@@ -245,9 +245,9 @@ void main() {
       }
     } else {
       go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
-      // the light that gets here: through the heads right before it, and past the towers further off
+      // the light that gets here: through the heads right before it, and past the towers further off (not where the deck hides most of them)
       float dim = roof, od = 0.0, no, k = 0.09;
-      for (int s = 0; s < 4; s++) { vec3 o = key * k; od += clamp(deepAt(w + wk * k, p.xz + o.xz, lean, lod, s < 2 ? 1 : 0, no) * 4.0, 0.0, 1.0) * k; k *= 2.5; }
+      for (int s = 0; s < (T > 0.3 ? 4 : 2); s++) { vec3 o = key * k; od += clamp(deepAt(w + wk * k, p.xz + o.xz, lean, lod, s < 2 ? 1 : 0, no) * 4.0, 0.0, 1.0) * k; k *= 2.5; }
       float lit_ = 0.86 * exp(-od * 8.0) + 0.14 * exp(-od * 1.6), open_ = clamp(1.0 - 1.1 * deepAt(w + vec3(0.0, 0.45, 0.0), p.xz, lean, lod, 0, no), 0.0, 1.0);
       float heads = (0.15 + 1.25 * crease * crease) * (1.0 - 0.45 * clear * step(at, t));
       lit_ *= textureLod(uTowers, w.xz * 0.055 + 0.3, 0.0).g * (1.0 - 0.80 * dim); open_ *= 1.0 - 0.75 * dim;   // (the deck over them lets it through in places)
@@ -262,7 +262,7 @@ void main() {
       float h = 1.0 - exp(-(0.10 + 0.10 * uDeck.w) * thick * seen * go);
       col += T * h * (air + struckAt(p, 0.3, apart) * 0.4); far += T * h * t; T *= 1.0 - h;
     }
-    if (mass && T < 0.05) { col += T * (x > 0.0 ? c : air); far += T * t; T = 0.0; }   // (deep in it: the rest is as this is)
+    if (mass && T < 0.08) { col += T * (x > 0.0 ? c : air); far += T * t; T = 0.0; }   // (deep in it: the rest is as this is)
     t += go;
   }
   gFar = vec4(far + T * 17.0); gFar.g = there < 0.0 ? T : there;
