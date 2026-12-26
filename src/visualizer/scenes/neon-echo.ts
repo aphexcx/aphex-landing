@@ -251,6 +251,8 @@ const GLIDE: Look = {
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 /** Tubes that catch (or go out) in a second when a chapter does not wait for them. */
 const TUBE_RATE = 22;
+/** The same in the peak, where the sign is large and bright: it comes back over three or four beats, no flash of its own. */
+const PEAK_RATE = 11;
 
 /**
  * The light of tube k (0..13) with `caught` tubes on (Look.tubes) at time t: 0 before its turn, then it buzzes (short
@@ -2546,7 +2548,7 @@ export class WireEcho extends Base {
     this.dark = want.power < 0.1 ? Math.min(2.5, this.dark + beats) : Math.max(0, this.dark - beats / 4);
     if (want.power < 0.1 && this.dark > 1.5) want.power = 0.7;
     for (const k of LOOKS) if (k !== 'tubes' && k !== 'fog') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
-    const step = TUBE_RATE * dt;
+    const step = (story.chapter === 'peak' ? PEAK_RATE : TUBE_RATE) * dt;
     L.tubes = cut ? want.tubes : L.tubes + Math.max(-step, Math.min(step, want.tubes - L.tubes));
     // the bank of fog goes across and out on the other side, whatever the music does meanwhile: with its beats, or ahead of them
     const goal = want.fog > 0 && want.fog > L.fog - 0.3 ? want.fog : L.fog > 0 ? 2 : 0, drift = beats * (goal === 2 && want.fog < 1 ? 0.5 : 0.25);

@@ -64,7 +64,7 @@ test('Neon Echo, on the decks: over the drowned street the sign sinks to it, and
 test('Neon Echo, on the decks: in the peak the sign\'s tubes die one after another, and the strike of the next phrase lights them', function () {
   const run = through(A, P.from + 20, P.to);
   assert.ok(range(run, P.from + 42, P.from + 47)[1] < 0.02, 'gone: ' + range(run, P.from + 42, P.from + 47));
-  assert.ok(range(run, P.from + 21, P.from + 35)[0] > 0.95 && range(run, P.from + 51, P.to - 1)[0] > 0.95, 'there before that, and lit again within three beats');
+  assert.ok(range(run, P.from + 21, P.from + 35)[0] > 0.95 && range(run, P.from + 53, P.to - 1)[0] > 0.95, 'there before that, and lit again within five beats');
   assert.deepEqual(jumps(run), []);
 });
 test('Neon Echo, on the decks: the sign is there for most of the track', function () {
