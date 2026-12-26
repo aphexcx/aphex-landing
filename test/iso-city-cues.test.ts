@@ -1,8 +1,8 @@
 // Iso City on the decks (cdj.ts: a player's packets, Decks, the Director): whatever stands, drives, floats, flies or dances in
 // the city stays where it is from one frame to the next, while a track plays through every change of chapter, and after ONE hot
 // cue: from inside a peak back onto its first beat, onto a drop's first beat, from the one breakdown into the other, and so on.
-// Nothing leaps (15 pixels a frame over the ground, the camera's own way left out; the plane, which flies with the picture, 30 in
-// it), nothing is gone and nothing is there in one frame. Where a body is, is worked out here as its shader does.
+// Nothing leaps (15 pixels a frame over the ground, the camera's own way left out; the plane and the clouds, which fly with the
+// picture, 30 in it), nothing is gone and nothing is there in one frame. Where a body is, is worked out here as its shader does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -20,8 +20,10 @@ const list = function (g: THREE.BufferGeometry, name: string): ArrayLike<number>
 class Bodies {
   names: string[] = [];
   x: Float32Array; y: Float32Array; size: Float32Array; ground: Float32Array;
-  private meshes: Array<{ kind: 'car' | 'run' | 'tree' | 'crowd'; g: THREE.BufferGeometry }> = [];
+  private meshes: Array<{ kind: 'car' | 'run' | 'tree' | 'crowd' | 'cloud'; g: THREE.BufferGeometry }> = [];
   private n = 0; private naming = true;
+  /** The first so many of them fly with the picture. */
+  flown = 1;
   private there: (seed: number, w: number) => number; private come: (s: number, x: number) => number;
   constructor(private s: IsoCity) {
     const people: string[] = [];
@@ -31,6 +33,7 @@ class Bodies {
       if (mat.uniforms.uToy && g.attributes.iCar) this.meshes.push({ kind: 'car', g });
       if (mat.uniforms.uToy && g.attributes.iRun) this.meshes.push({ kind: 'run', g });
       if (g.attributes.iPut) this.meshes.push({ kind: 'tree', g });
+      if (g.attributes.iCloud && !/FLUFF/.test(mat.fragmentShader)) this.meshes.push({ kind: 'cloud', g });
       if (g.attributes.iMan && !g.attributes.iWho) this.meshes.push({ kind: 'crowd', g });
       if (g.attributes.iMan) people.push(mat.vertexShader.replace(/\/\/[^\n]*/g, ''));
     });
@@ -68,7 +71,13 @@ class Bodies {
     this.n = 0;
     const m = u.uPlane.value.elements;
     this.put('the plane', m[12], m[13], m[14], 1);
+    for (const { kind, g } of this.meshes) if (kind === 'cloud') { // (they fly with the picture, as the plane does)
+      const a = list(g, 'iCloud'), b = u.uBank.value, i0 = this.n;
+      for (let i = 0; i < a.length; i += 4) { this.put('a cloud', 0, 0, 0, Math.abs(b.x) > 1.2 ? 0 : 1); this.x[i0 + i / 4] = (b.x + a[i]) * W; this.y[i0 + i / 4] = (b.y + a[i + 1]) * H; }
+      this.flown = i0 + a.length / 4;
+    }
     for (const { kind, g } of this.meshes) {
+      if (kind === 'cloud') continue;
       if (kind === 'car') {
         const a = list(g, 'iCar');
         for (let i = 0; i < a.length; i += 4) {
@@ -133,7 +142,7 @@ function watch(from: number, to: number, cue: [number, number] | null): { wrong:
       const a = was.size[i], z = b.size[i];
       if (Math.max(a, z) < 0.05) continue;
       seen++;
-      const px = Math.min(a, z) < 0.1 ? 0 : i === 0 ? Math.hypot(b.x[i] - was.x[i], b.y[i] - was.y[i]) : b.step(i, was.ground), most = i === 0 ? 30 : 15; // (the plane flies with the picture, all else over the ground)
+      const px = Math.min(a, z) < 0.1 ? 0 : i < b.flown ? Math.hypot(b.x[i] - was.x[i], b.y[i] - was.y[i]) : b.step(i, was.ground), most = i < b.flown ? 30 : 15; // (the plane and the clouds fly with the picture, all else over the ground)
       far = Math.max(far, px);
       const how = px > most ? 'leaps' : a > 0.4 && z < 0.05 ? 'is gone in one frame' : a < 0.05 && z > 0.4 ? 'is there in one frame' : '';
       if (how) { const k = b.names[i] + ' ' + how + ' (' + ch.split(' ')[0] + ', beat ' + ch.split(' ')[1] + (px > most ? ', ' + px.toFixed(0) + ' pixels' : '') + ')', key = Object.keys(wrong).find(function (w) { return w.startsWith(b.names[i] + ' ' + how); }) || k; wrong[key] = (wrong[key] || 0) + 1; }
