@@ -92,6 +92,7 @@ uniform sampler2D uSdf, uTowers;
 uniform vec4 uCloudWord;                                  // the word in the storm: where, how wide, its light
 uniform float uHeads;                                     // how far the towers' heads may stand before the word
 uniform vec4 uBody;                                       // THE CLOUD IN OUR WAY (Sky.meet): how far off its near side is and its far side, along our way (under 0: behind us); how much of a cloud it is, 0..1; half its width
+uniform float uHollow;                                    // and while it is still far off the word stands clear in a hollow of it: how much
 uniform vec4 uMoved;                                      // from the storm's world to that cloud's own (it may move a little); how high over us its top is
 uniform vec3 uDeck;                                       // THE DECK between the land and the storm: how high over us its underside is, and its top; how much of it there is
 layout(location = 1) out highp vec4 gFar;                 // how far off what is seen here is: how much of a blur our speed makes of it (AIR_FS); and how much of the word's own distance is seen here: so much of its glow too
@@ -201,7 +202,7 @@ void main() {
     }
     float lod = log2(max(t * 0.14, 1.0)), out_ = outline(p), x = -9.0, thick = 0.0; bool mass = false;
     vec3 m = w + uMoved.xyz;
-    if (out_ > -1.4) { x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.45, skin) * max(uBody.z, uDeck.z); }
+    if (out_ > -1.4) { x = massAt(m, out_, t, lod, crease) - 3.0 * uHollow * clear * smoothstep(at + 1.2, at - 0.4, t); mass = true; thick = smoothstep(-0.05, 0.45, skin) * max(uBody.z, uDeck.z); }
     vec2 lean = vec2(0.0);
     if (out_ < 0.3 && p.y > uDeck.y - 0.4) {               // (the towers stand on the deck; and none stands in the cloud we go through)
       float c2; lean = leanAt(w);
@@ -435,7 +436,7 @@ void main() {
   float out_ = smoothstep(0.38, 0.46, uAloft.x), up = mix(1.0 - c.a, 1.0, out_);
   vec3 col = out_ > 0.0 ? mix(c.rgb, airAt(q, c), out_) : c.rgb;
   // (on the way up the cloud takes the word, and gives it back among the towers. Cued back to before the window broke, it stands behind the land again: here only what of it the air still covers)
-  if (uAloft.x < 0.90) col += cloudWord(q) * (1.0 - smoothstep(0.42, 0.90, uAloft.x)) * mix(c.a, up, uAloft.w);
+  if (uAloft.x < 0.90) col += cloudWord(q) * (1.0 - smoothstep(0.42, 0.90, uAloft.x)) * mix(max(1.06 * c.a - 0.06, 0.0) * (1.0 - out_), up, uAloft.w);
   gl_FragColor = vec4(min(col, vec3(24.0)), up);
 }`;
 /** In the picture itself the word is behind the land only while the window is whole; in the lake it is always there. */
@@ -472,6 +473,7 @@ export class Sky implements Part {
   uCloudWord = { value: new THREE.Vector4(-0.10, 0.215, 0.24, 0) };
   uHeads = { value: 0 };
   uBody = { value: new THREE.Vector4(0, 0, 0, 1) };
+  uHollow = { value: 0 };
   uMoved = { value: new THREE.Vector4() };
   uDeck = { value: new THREE.Vector3() };
   uScud = { value: new THREE.Vector4(0, 0.52, 0, 0) };
@@ -493,7 +495,7 @@ export class Sky implements Part {
     const photo = (file: string): { value: THREE.Texture } => { const t = kit.stock.picture(file); t.wrapS = THREE.MirroredRepeatWrapping; return { value: t }; };
     const own = { uScud: this.uScud, uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
     const noise = { uPuffs: { value: cloudNoise() } };
-    this.march = alone(full(mat(kit, FULL_VS, STORM + CLOUD_FS, Object.assign({ uSdf: U.uSdf, uCloudWord: this.uCloudWord, uHeads: this.uHeads, uBody: this.uBody, uMoved: this.uMoved, uDeck: this.uDeck, uDots: this.uDots, uTowers: { value: towers } }, noise), PLAIN)));
+    this.march = alone(full(mat(kit, FULL_VS, STORM + CLOUD_FS, Object.assign({ uSdf: U.uSdf, uCloudWord: this.uCloudWord, uHeads: this.uHeads, uBody: this.uBody, uHollow: this.uHollow, uMoved: this.uMoved, uDeck: this.uDeck, uDots: this.uDots, uTowers: { value: towers } }, noise), PLAIN)));
     this.mirrorPass = alone(full(mat(kit, FULL_VS, '#define WORD_BEHIND 1.0\n' + SKY + MIRROR_FS, own, PLAIN)));
     this.air = full(mat(kit, FULL_VS, BEHIND + SKY + STORM + AIR_FS, Object.assign({ uClouds: { value: this.clouds.textures[0] }, uCloudsFar: { value: this.clouds.textures[1] } }, noise, own), Object.assign({}, OVER, PLAIN, { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor })), 9);
     this.back = full(mat(kit, FULL_VS, BEHIND + SKY + BACK_FS, own, PLAIN), 0);
@@ -502,12 +504,12 @@ export class Sky implements Part {
   }
   resize(w: number, h: number): void { const k = Math.min(1, 1080 / h); this.clouds.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }
   /**
-   * THE CLOUD IN OUR WAY. It stands in the storm's world and we fly to it, into it and out of it again: `go` units with this frame,
+   * THE CLOUD IN OUR WAY. It stands in the storm's world and we fly to it, into it and out of it again: `go` units with this frame (`pace`: a beat),
    * of the way that heads for `head`. `want`: how far off its near side and its far side have to be, so that we are in it when the
    * music wants it; what is left of that it goes itself, as clouds do (`most`: units at the most), and where we fly slowly it comes to us. One
    * that nobody wants any more dissolves over `beats`, and so one gathers that a hot cue wants round us. `at`: the picture is cut.
    */
-  meet(want: [number, number, boolean] | null, go: number, head: number, beats: number, most: number, high: number, at: boolean): void {
+  meet(want: [number, number, boolean] | null, go: number, pace: number, head: number, beats: number, most: number, high: number, at: boolean): void {
     const B = this.uBody.value, M = this.uMoved.value;
     B.x -= go; B.y -= go;
     const gone = B.z <= 0 || B.y < -1.5, same = want !== null && !gone && (B.x > 1 ? Math.abs(want[0] - B.x) < 3 + 0.3 * B.x : want[0] < 1.5);
@@ -519,6 +521,7 @@ export class Sky implements Part {
       B.z = Math.min(1, B.z + 0.3 * beats);
     } else B.z = at ? 0 : Math.max(0, B.z - 0.3 * beats);
     M.w = this.top - high;
+    this.uHollow.value = ease((B.x / pace - 1.2) / 2.2);   // (it closes over the word in the last beats before we are in it)
     this.uDots.value = (this.uDots.value + 0.618034) % 1;
   }
   private top = 0;           // how high the top of that cloud is in the storm's world

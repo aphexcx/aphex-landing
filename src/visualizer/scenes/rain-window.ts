@@ -808,7 +808,7 @@ export class RainWindow extends Base {
     // the clouds we fly through (way.ts): how far off they are by the beats that are left, with what the shove has given already. Where we fly slowly they come to us
     const c = high > 0.5 ? cloudFor(story) : null, pace = Math.max(0.9, units / per), ahead = function (x: number): number { const p = mod(x, 1); return hard * (0.305 * (1 - Math.exp(-4 * p)) - 0.30 * p); };
     const off = function (b: number): number { return pace * (b + ahead(a.beatPhase + b) - ahead(a.beatPhase)); };
-    this.sky.meet(c && [off(c.in), off(c.out), c.bank], units * go, head, beats, Math.max(0.35 * units * go, (pace - units / per) * beats * 1.5), at.y, anew);
+    this.sky.meet(c && [off(c.in), off(c.out), c.bank], units * go, pace, head, beats, Math.max(0.35 * units * go, (pace - units / per) * beats * 1.5), at.y, anew);
     // (the faster we fly the more of the towers' heads go by before the word)
     const heads = this.sky.uHeads, many = ease((this.fast - 180) / 80) * c01(3 * high - 2) * (story.chapter === 'outro' ? 1 - c01(story.p * 5) : 1);
     heads.value = anew ? many : heads.value + Math.max(-0.3 * beats, Math.min(0.3 * beats, many - heads.value));
