@@ -343,7 +343,7 @@ test('Dancing Cubes: whatever flies or rolls by, the letters come out again: nev
 });
 /** The moments the logo goes away in: the chapter, how long it is, the drops before it; at these beats it is there, away, and there again. */
 const AWAY: Array<[Chapter, number, number, number, number, number]> = [
-  ['intro', 193, 0, 128, 140, 149.5], ['groove', 128, 0, 32, 44, 53], ['groove', 128, 0, 96, 108, 117], ['breakdown', 288, 0, 60, 157, 240], ['breakdown', 48, 1, 9, 21, 38],
+  ['intro', 193, 0, 128, 140, 153.5], ['groove', 128, 0, 32, 44, 57], ['groove', 128, 0, 96, 108, 121], ['breakdown', 288, 0, 60, 157, 240], ['breakdown', 48, 1, 9, 21, 38],
   ['peak', 96, 1, 44, 56, 66], ['peak', 80, 2, 44, 56, 66], ['outro', 125, 2, 40, 55, 67],
 ];
 for (const [ch, length, drops, before, away, after] of AWAY) test('Dancing Cubes, ' + ch + ' of ' + length + ' beats after ' + drops + ' drops: the logo goes away and comes back, over beats', function () {

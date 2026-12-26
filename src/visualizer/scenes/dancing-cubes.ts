@@ -322,7 +322,7 @@ export function awayAt(chapter: Chapter, b: number, n: number): { lost: number; 
   if (chapter === 'intro' || chapter === 'groove') {
     // once in every 64 beats of the flight; an intro flies once its lattice is whole
     const from = chapter === 'intro' ? FILLED : 0, k = Math.floor((b - from) / 64), x = from + 64 * k;
-    if (k >= 0 && x + 52 <= n) lost = span(x + 34, x + 41, x + 47, x + 52);
+    if (k >= 0 && x + 56 <= n) lost = span(x + 34, x + 41, x + 47, x + 56);
   } else if (chapter === 'peak') {
     const x = 64 * Math.floor(b / 64);
     if (x + 66 <= n) under = span(x + 45, x + 50.5, x + 61.5, x + 64.5);
@@ -1520,7 +1520,7 @@ export class DancingCubes implements Scene {
       let half = Math.min(BODY[fam] + e * (fam === 2 ? 0.42 : 0.6), 0.45) * cl - 0.11 * (1 - cl);
       half *= this.grown[i];
       const lead = 0.22 + 0.78 * lerp(clamp01(many - ((i * 7 + (phrase + 9) * 13) % 10)), clamp01(many - ((i * 7 + (phrase + 10) * 13) % 10)), taken); // some of them lead, others each phrase
-      let glow = (0.35 * lvl[fam] + (fam === 0 ? 0.8 * hit : fam === 2 ? 0.6 * off : 0)) * int * lead + 1.1 * shell + 0.8 * big;
+      let glow = (0.35 * lvl[fam] + (fam === 0 ? 0.8 * hit : fam === 2 ? 0.6 * off : 0)) * int * lead * (1 - 0.45 * lost) + 1.1 * shell + 0.8 * big;
       // the kick's cubes are pushed outwards on it
       if (fam === 0) { const j = 0.07 * hit * int; x += x * j / (1 + Math.abs(x)); y += y * j / (1 + Math.abs(y)); }
       if (fill < 1) {
@@ -1749,9 +1749,9 @@ export class DancingCubes implements Scene {
       if (under > 0) {
         // the logo goes down through it, or comes up: the cubes over it rise with it and shine, and a ring runs out from there
         const ax = Math.max(0, Math.abs(x0 - C.x) - wide), az = z0 - C.z, d = Math.sqrt(ax * ax + az * az * 0.8);
-        if (d < 9) { const over = Math.exp(-d * d * 0.35); h += bulge * over + 0.5 * bulge * Math.sin(d * 1.7 - pos * TAU / 4) * Math.exp(-d * 0.45); glow += under * over * (0.9 + 0.8 * hit); }
+        if (d < 9) { const over = Math.exp(-d * d * 0.35); h += bulge * over + 0.5 * bulge * Math.sin(d * 1.7 - pos * TAU / 4) * Math.exp(-d * 0.45); glow += under * over * (floor ? 0.9 + 0.8 * hit : 0.5); }
         // and while it is down there a ring of light runs out over the cubes from it on every bar, and lifts them
-        const e = (d - 22 * barX) / 1.7, ring = under * Math.exp(-e * e) * (1 - barX * barX) * Math.min(1, barX * 8); h += 0.55 * ring; glow += 3 * ring;
+        const e = (d - 22 * barX) / 1.7, ring = under * Math.exp(-e * e) * (1 - barX * barX) * Math.min(1, barX * 8); h += 0.55 * ring; glow += (floor ? 3 : 0.5) * ring; // (over the sea there is light enough)
       }
       if (floor) {
         // a key goes down from the near end to the far one, and comes up slowly
