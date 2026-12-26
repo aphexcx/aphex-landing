@@ -116,7 +116,9 @@ export interface Sees {
   within: boolean;
   /** The word: its middle and half its width in the plane one unit ahead. */
   word: THREE.Vector4;
-  /** The whole sky was lit a moment ago, or a hot cue has just brought us here, or the weather is fair: none begins now. */
+  /** Seconds since the whole sky was lit: for a while none begins after that, longest where a light fills the picture. */
+  struck: number;
+  /** A hot cue has just brought us here, or the weather is fair: none begins now. */
   still: boolean;
 }
 
@@ -183,19 +185,19 @@ export class Cells implements Part {
 
   /** The next frame. */
   go(o: Sees): void {
-    const { story: s, audio: a, dt } = o, up = o.aloft > 0.55;
+    const { story: s, audio: a, dt } = o, up = o.aloft > 0.55, still = o.still || o.struck < (up && !o.within ? 0.5 : 1.1);
     this.since = Math.min(99, this.since + dt);
     // they stay where they are: it is we who move (what is a jump of ours, a drop's or a cue's, moves them along)
     TO.copy(o.place).sub(this.was); this.was.copy(o.place);
     if (TO.length() < 1) this.all.forEach(function (c) { if (!c.sky) c.at.sub(TO); });
     if (this.crawls && TO.length() < 1) this.crawls.at.sub(TO);
-    if (o.still) this.all = this.all.filter(function (c) { return c.age > 0; });
+    if (still) this.all = this.all.filter(function (c) { return c.age > 0; });
     this.all.forEach(function (c) { c.age += dt; });
     this.all = this.all.filter(function (c) { return c.age < c.pulse[c.pulse.length - 2]; });
     if (this.crawls) { this.crawls.age += dt; if (this.crawls.age > 0.62) this.crawls = null; }
     const off = !a.onBeat && !this.half && a.beatPhase >= 0.5;
     if (a.onBeat) this.half = false; else if (off) this.half = true;
-    if (!o.still && (a.onBeat || off)) {
+    if (!still && (a.onBeat || off)) {
       if (up && a.onBeat && !this.crawls && !o.within && crawlsFor(s, a.beatIndex)) this.strike(o);
       else { const n = Math.max(litFor(s, a.beatIndex, off, up), up && s.drops >= FINALE && (s.chapter === 'peak' || s.chapter === 'drop') && this.since > 90 / a.bpm ? 1 : 0); for (let i = 0; i < n; i++) this.light(o, i === 0 ? 0 : 0.07 + 0.13 * hash(this.count * 1.3)); }
     }
@@ -216,7 +218,7 @@ export class Cells implements Part {
       // in the cloud with us: it lights that from within, before us or a little to one side, and we go by it while it burns
       const x = (h(1) < 0.5 ? -1 : 1) * (0.15 + 0.60 * h(2)), y = -0.25 + 0.55 * h(3), z = 2.0 + 1.6 * h(4) + ahead;
       TO.set(x * z, y * z, -z); inStorm(TO, o.head);
-      this.put(n, TO.clone(), false, 1.2 + 0.6 * h(6), 0.65 * (0.7 + 0.3 * h(7)), 1, wait);
+      this.put(n, TO.clone(), false, 0.9 + 0.5 * h(6), 0.48 * (0.7 + 0.3 * h(7)), 1, wait, 1.35);   // (and slower: so near it is a large part of the picture)
       return;
     }
     // near by as we pass (from one side), in a tower ahead, or far off behind them: of so many places the one that is best for that
@@ -233,13 +235,13 @@ export class Cells implements Part {
     TO.set(bx, by, -bz); inStorm(TO, o.head);
     this.put(n, TO.clone(), false, kind === 0 ? 1.1 + 0.6 * h(6) : kind === 1 ? 1.2 + 0.9 * h(6) : 2.2 + 1.2 * h(6), (o.story.chapter === 'intro' ? 0.66 : kind === 0 ? 0.75 : 1) * (0.7 + 0.3 * h(7)), kind === 0 ? 0 : kind === 1 ? 0.5 : 1, wait);
   }
-  private put(n: number, at: THREE.Vector3, sky: boolean, wide: number, light: number, behind: number, wait: number): void {
+  private put(n: number, at: THREE.Vector3, sky: boolean, wide: number, light: number, behind: number, wait: number, slow = 1): void {
     const off = at.length();
     let left = SHINE;
     for (const c of this.all) left -= c.light * shareOf(c.wide, c.at.length());
     light = Math.min(light, left / shareOf(wide, off));
     if (light < 0.12) return;
-    this.all.push({ at, sky, wide, light, behind, age: -wait, pulse: pulses(n) }); this.begun++; this.since = 0;
+    this.all.push({ at, sky, wide, light, behind, age: -wait, pulse: pulses(n).map(function (x, i) { return i % 2 ? x : x * slow; }) }); this.begun++; this.since = 0;
   }
   /** How good a place is, z units ahead of us: 0 (near by) beside a tower, 1 inside one that we see, 2 right over the heads of those before it. */
   private fits(o: Sees, kind: number, x: number, y: number, z: number): number {
@@ -294,7 +296,7 @@ export class Cells implements Part {
     for (const [e, wait, light] of [[a, 0, 1], [b, 0.10, 0.9]] as Array<[number[], number, number]>) {
       if (this.all.length >= CELLS) break;
       TO.set(e[0] * 0.75, e[1] * 0.75, e[2] * 0.75); inStorm(TO, o.head);
-      this.put(n, TO.clone().add(this.crawls.at), false, 1.3, light, 0.7, wait);
+      this.put(n, TO.clone().add(this.crawls.at), false, 1.3, intro ? 0.55 * light : light, 0.7, wait);
     }
     this.lastAt = [x / z, y / z, this.lastAt[0], this.lastAt[1]];
   }

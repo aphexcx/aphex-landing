@@ -702,8 +702,8 @@ export class RainWindow extends Base {
     const th = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
     W.uTan.value.set(th * cam.aspect, th);
     this.fly(story, a, cut || moved, bang, dt);
-    // (what the storm does between its strikes. None right after one, nor right after a hot cue: what burns there goes out, and nothing pops)
-    this.cells.go({ story, audio: a, dt, aloft: L.aloft, place: this.place, head: W.uFly.value.w, bend: W.uPace.value.w, way: this.way, fast: W.uPace.value.y, top: Math.tan(Math.asin(Math.max(-1, Math.min(1, W.uCamF.value.y))) + Math.atan(th)), within: L.shut > 0.6 && L.parts < 0.4, word: this.sky.uCloudWord.value, still: this.struck < 0.5 || (this.cue < 0.3 && !first) || dayFor(story) > 0.34 });
+    // (what the storm does between its strikes. None right after a hot cue: what burns there goes out, and nothing pops)
+    this.cells.go({ story, audio: a, dt, aloft: L.aloft, place: this.place, head: W.uFly.value.w, bend: W.uPace.value.w, way: this.way, fast: W.uPace.value.y, top: Math.tan(Math.asin(Math.max(-1, Math.min(1, W.uCamF.value.y))) + Math.atan(th)), within: L.shut > 0.6 && L.parts < 0.4, word: this.sky.uCloudWord.value, struck: this.struck, still: (this.cue < 0.3 && !first) || dayFor(story) > 0.34 });
     W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, stands ? 1 : 0);
     this.glass.uBroke.value = this.broke;
     this.glass.shards.visible = !stands && this.broke < 3.6;
