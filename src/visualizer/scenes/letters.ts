@@ -1978,8 +1978,16 @@ export function wallFor(s: Readonly<Story>, n: number): number {
   const x = s.chapter === 'peak' && n >= WALL_AT - 8 ? mod(n - WALL_AT + 8, WALL_EVERY) : 0;
   return smooth(0, 4, x) * (1 - smooth(6.6, 8, x));
 }
-/** The phrase of eight in a groove in which the camera leaves the word behind and goes on down the hall, and how long it takes. */
-const PASSES = 7, RUN_PASS = 7;
+/**
+ * Whether the camera has left the word behind and gone on down the hall: in the groove's sixth phrase, and every eighth after
+ * it, where there is time to come back. (By the groove's own beats: the page's count of phrases starts nowhere in particular.)
+ */
+export function passing(s: Readonly<Story>): boolean {
+  const n = Math.floor(s.beatsIn / 16);
+  return s.chapter === 'groove' && n % 8 === 5 && (s.beatsLeft === null || s.beatsIn + s.beatsLeft >= 16 * n + 24);
+}
+/** How many beats the camera takes past the word, and back; and the number that stands for that shot among the phrases'. */
+const RUN_PASS = 7, PASS = 8;
 
 /** How fast the world runs past outside the drop, in units a beat. The hall stands still. */
 function paceFor(s: Readonly<Story>, open: number): number {
@@ -2015,8 +2023,8 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
     const e = smooth(0.05, 1, s.p);
     setShot(out, mix(-4.6, -1.0, e) + 0.6 * d1, mix(-0.75, 0.0, e) + 0.12 * d2, mix(8.6, 17, e), mix(0.4, 0, e), mix(-1.1, 0.9, e), mix(-3, 0, e), mix(44, 40, e), 0);
   } else if (s.chapter === 'groove') {
-    // once in eight phrases past the word and on, towards the A: it is behind us until the next one
-    if (mod(variant, 8) === PASSES) setShot(out, 13 + 1.5 * d1, -0.4 + 0.3 * d2, -13, 2.5, 9, -60, 46, 0.03 * d2);
+    // past the word and on, towards the A: it is behind us until the next phrase
+    if (passing(s)) setShot(out, 13 + 1.5 * d1, -0.4 + 0.3 * d2, -13, 2.5, 9, -60, 46, 0.03 * d2);
     else if (v === 0) setShot(out, 1.2 * d1, mix(3.9, 2.9, s.p) + 0.4 * d2, mix(27, 22, s.p), 0, 3.4, -20, 38, 0);
     else if (v === 1) setShot(out, sg * (-12 + 1.5 * d1), -1.05, 18 + d2, sg * 1.2, 2.6, -4, 40, 0);
     else if (v === 2) setShot(out, sg * (7 + 2 * d1), 7.5 + 0.8 * d2, 22, 0, 0.6, -5, 38, 0);
@@ -2869,13 +2877,13 @@ export class Letters extends Base {
   private film(s: Readonly<Story>, variant: number, t: number, db: number, m: Music, kick: number, mv: OwnMove, turned: boolean): void {
     const cam = this.camera, o = this.shown, w = this.aimShot;
     shotFor(s, variant, t, this.bars.orbit * this.bars.side, cam.aspect, w);
-    const key = s.chapter === 'groove' || s.chapter === 'peak' ? mod(variant, 8) : 0;
+    const key = passing(s) ? PASS : s.chapter === 'groove' || s.chapter === 'peak' ? mod(variant, 8) : 0;
     const first = this.lastShotKey < 0;
     const jumped = !turned && Math.abs(s.beatsIn - this.lastIn - db) > 0.6;
     if (!first && (turned || jumped || key !== this.lastShotKey)) {
       for (let i = 0; i < SHOT_KEYS.length; i++) this.off[SHOT_KEYS[i]] = o[SHOT_KEYS[i]];
       this.runShot = 0;
-      this.runShotLen = turned || jumped ? RUN_SHOT[s.chapter] : s.chapter === 'groove' && (key === PASSES || this.lastShotKey === PASSES) ? RUN_PASS : RUN_PHRASE[s.chapter] || 4;
+      this.runShotLen = turned || jumped ? RUN_SHOT[s.chapter] : key === PASS || this.lastShotKey === PASS ? RUN_PASS : RUN_PHRASE[s.chapter] || 4;
     } else this.runShot += db;
     this.lastShotKey = key;
     const left = first ? 0 : 1 - glideIn(this.runShot / this.runShotLen);

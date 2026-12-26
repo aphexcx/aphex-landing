@@ -17,7 +17,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  Bars, DIST_WRAP, EYE, FIGURES, FLOOR_GRID, FLOOR_NOISE, FLOOR_WRAP, FLOOR_Y, introPlan, Letters, lockBeats, lowest, Music, OwnMove, pieceShapes, Pose,
+  Bars, DIST_WRAP, EYE, FIGURES, FLOOR_GRID, FLOOR_NOISE, FLOOR_WRAP, FLOOR_Y, introPlan, Letters, lockBeats, lowest, Music, OwnMove, passing, pieceShapes, Pose,
   shot, shotFor, THROWS,
 } from '../src/visualizer/scenes/letters';
 import { AudioFrame } from '../src/visualizer/audio';
@@ -504,6 +504,27 @@ test('Letters: held for four minutes, a breakdown keeps the camera clear of ever
     assert.deepEqual(bad, [], drops + ' drops');
     assert.ok(back > 0, 'the bars were the word again');
     if (known) assert.ok(s.camera.position.distanceTo(EYE) < 4 && last!.p > 0.99, 'and it ends there, when the end is known: ' + s.camera.position.distanceTo(EYE).toFixed(2));
+  }
+});
+
+test('Letters: in a long groove the camera leaves the word behind in its sixth phrase, whatever the page counts, and is back in front of it', () => {
+  for (const [len, times] of [[272, 2], [128, 1], [104, 1], [96, 0], [64, 0], [32, 0]]) for (const variant of [0, 3, 7]) {
+    const s = new Letters();
+    s.resize(1920, 1080);
+    s.enter();
+    let last: Story | null = null, away = 0, was = false, lost = 0;
+    for (let b = 0; b < len; b += DT * 2 * 140 / 60) {
+      const st: Story = { chapter: 'groove', p: b / len, beatsIn: b, beatsLeft: len - b, toDrop: null, drops: 0, vocal: 0, source: 'decks', entered: b === 0, from: null };
+      s.update(Object.assign(frameOf(st, b, b ? DT * 2 : 0, 140, 1), { variant: variant + Math.floor(b / 16) }));
+      last = st;
+      const gone = s.camera.position.z < 0;
+      if (gone && !was) { away++; assert.ok(passing(st), 'it goes by in its own phrase: beat ' + b.toFixed(1)); }
+      if (gone) lost += DT * 2 * 140 / 60;
+      was = gone;
+    }
+    assert.equal(away, times, 'a groove of ' + len + ' beats, the page at phrase ' + variant + ': it went by ' + away + ' times');
+    assert.ok(lost <= times * 18, 'and was away for ' + lost.toFixed(0) + ' beats');
+    assert.ok(last && s.camera.position.z > 8, 'it ends in front of the word: ' + s.camera.position.z.toFixed(1));
   }
 });
 

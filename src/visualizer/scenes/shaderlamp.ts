@@ -329,7 +329,7 @@ export function poseOf(s: Readonly<Story>, phrase: number, o: Pose): Pose {
       o.tube = 0.72 + 0.04 * breath; o.soft = 0.5; o.swell = 0.04; o.wave = 0.04;
       o.skin = lerp(0.3, 0.12, q); o.lamp = 0.7 + 0.5 * breath; o.vein = 0.04; o.out = lerp(0.7, 0.4, q); o.slow = 0.1; o.awake = lerp(1.2, 0.5, q) + 0.22 * breath; o.drain = lerp(0.6, 1, q);
       o.haze = 0.3 + 0.2 * breath; o.dust = 0.6; o.cells = 0.15; o.pace = lerp(0.6, 0.35, q); o.mid = lerp(-0.25, 0.27, p); o.spread = lerp(0.31, 0.15, p);
-      o.shut = step(0.6, 0.85, p) * (1 - 0.4 * breath);                 // at last the valve closes over it, and only gives a little on each breath
+      o.shut = step(0.6, 0.85, p) * (0.9 - 0.35 * breath);              // at last the valve closes over it, all but a spark of it, and gives a little on each breath
       break;
     }
   }
@@ -464,19 +464,10 @@ float valve(vec3 rd, out vec3 n, out vec3 l) {
   n = -v; l = vec3(0.0, uValve.z, -1.0);
   if (c < 0.1) return far;
   vec2 q = vec2(dot(across, uLogoRot[0]), dot(across, uLogoRot[1]));
-  float from = (uValve.x - uValve.w - uValve.z) / c, to = (uValve.x + 0.35 * max(uValve.y, 0.0)) / c, t = from, was = from, fw = -1.0, f = -1.0;
-  for (int i = 0; i <= 5; i++) {                            // through its depth, to the first place behind its front
-    t = mix(from, to, float(i) / 5.0);
-    f = t * c - leaves(q * t).x;
-    if (f >= 0.0) break;
-    was = t; fw = f;
-  }
-  for (int i = 0; i < 3; i++) {                             // and back to the front itself
-    float m = mix(was, t, clamp(fw / min(fw - f, -1e-5), 0.05, 0.95));
-    float g = m * c - leaves(q * m).x;
-    if (g < 0.0) { was = m; fw = g; } else { t = m; f = g; }
-  }
+  // (its leaves lie near one plane: from there two steps are close enough to their front, and the same for every ray beside it)
+  float t = leaves(q * uValve.x / c).x / c;
   l = leaves(q * t);
+  t = l.x / c;
   if (l.z < 0.0) return far;
   vec2 h = vec2(0.006, 0.0);
   n = normalize(uLogoRot[0] * (leaves(q * t + h.xy).x - l.x) / h.x + uLogoRot[1] * (leaves(q * t + h.yx).x - l.x) / h.x - v);

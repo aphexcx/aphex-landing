@@ -1252,7 +1252,7 @@ export class Lattice implements Scene {
   private hangDoor(count: number, begins: boolean): void {
     const T = this.tale, at = (layer: number): number => (layer + this.scroll + 0.5) * CZ - ZH;
     if (this.fresh || at(this.door) > this.eye.z + CZ) this.door = NaN;
-    if (T.chapter !== 'groove' || begins || !isNaN(this.door)) return;
+    if (T.chapter !== 'groove' || begins || !isNaN(this.door) || this.since < SETTLE.groove) return;     // (first the flight is up to its speed, or the door comes late)
     const next = DOOR_FIRST + DOOR_EVERY * Math.max(0, Math.ceil((T.b + 9 - DOOR_FIRST) / DOOR_EVERY));
     const wait = 4 * Math.round((count + next - T.b) / 4) - count;           // on a bar line of the music
     if (wait < 9 || wait > 14 || next > T.len - 4) return;
@@ -1530,7 +1530,7 @@ export class Lattice implements Scene {
             if (wI > 0.003) { L += wI * ((0.22 + 0.25 * kick) * wall + 1.7 * click * (0.15 + 0.85 * wall)); F += wI * click * 0.7 * wall; }
             if (wG > 0.003) {
               const blink = DICE[(i * 7 + beat * 131) & (DICE_N - 1)] > 0.965 ? Math.exp(-phase * 3) * (1 - 0.8 * shut) : 0;
-              const by2 = 0.55 + 1.0 * (1 - ss(5, 26, ez - z0)) + 0.35 * far01;      // brighter as they come by, and the nearer we are to the end
+              const by2 = lerp(0.55 + 1.0 * (1 - ss(5, 26, ez - z0)) + 0.35 * far01, 0.6, shut);      // brighter as they come by (but not a door: it is all over the picture), and the nearer we are to the end
               L += wG * by2 * ((0.55 + 2.0 * kick * drive) * (0.05 + 0.95 * wall) + (run * 2.2 + sheet * 1.8) * (0.2 + 0.8 * wall));
               F += wG * by2 * ((0.04 + 0.24 * kick * drive) * wall + blink * 1.2 + sheet * 0.35 * wall + run * 0.25 * wall);
               if (blink > 0) tint = lerp(tint, 1, blink * wG);
