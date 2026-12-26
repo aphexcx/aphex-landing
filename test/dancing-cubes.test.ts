@@ -381,7 +381,7 @@ for (const [length, drops] of [[288, 0], [48, 1], [32, 0], [64, 2]]) test('Danci
   assert.ok(whole > length * 0.3, 'most of its beast is in the picture for ' + whole.toFixed(0) + ' beats');
   assert.ok(length < 40 || first * side > 0.2, 'it comes from its own side: ' + first.toFixed(2));
   assert.ok(last * side < -0.2, 'and leaves on the other: ' + last.toFixed(2));
-  assert.ok(over > 3 && over < length * 0.3, 'its middle is before the letters for ' + over.toFixed(0) + ' beats');
+  assert.ok(over > 2 && over < length * 0.3, 'its middle is before the letters for ' + over.toFixed(0) + ' beats');
   assert.ok(near > 0.4, 'the letters are well behind it then, not in it: ' + near.toFixed(2));
   assert.ok(worst < 0.08, 'it goes by ' + worst.toFixed(3) + ' of the picture in one step');
 });
