@@ -25,6 +25,7 @@ import { STORY_AT_REST, Story } from '../story';
 import { LETTERS, LETTER_CENTERS, LOGO_WIDTH } from '../logo';
 import { Burning, FIRE_AT, WordFire } from './fire';
 import { ShadertoyScene } from './shadertoy-kit';
+import { NixieHint } from './nixie-hint';
 
 /** Letter centres in logo space (the logo spans x -1..1), for the cathodes. */
 const LC = LETTER_CENTERS.map(function (c) { return c / (LOGO_WIDTH / 2); });
@@ -2092,6 +2093,8 @@ class NixieScene extends ShadertoyScene {
   moves = MOVES;
   /** It tells its own story, and its drop is its own bang. */
   story: OwnStory = { drop: 'own' };
+  /** What of it is seen over the scene before it, and after it. */
+  hint: NixieHint;
   private back = { value: null as THREE.Texture | null };
   private sheet = { value: null as THREE.Texture | null };
   private shown: Array<{ mesh: THREE.Mesh; on: () => boolean }> = [];
@@ -2116,7 +2119,9 @@ class NixieScene extends ShadertoyScene {
     });
     this.camera = drv.camera as unknown as THREE.OrthographicCamera; // the kit's own pictures fill the frame whatever the camera
     const v = drv.uniforms;
-    const uniforms = Object.assign({ uBack: this.back, uSheet: this.sheet, uDigits: { value: digitTexture() }, uSdf: U.uSdf,
+    const digits = digitTexture();
+    this.hint = new NixieHint(digits);
+    const uniforms = Object.assign({ uBack: this.back, uSheet: this.sheet, uDigits: { value: digits }, uSdf: U.uSdf,
       uColA: U.uColA, uColB: U.uColB, uColC: U.uColC, uBass: U.uBass, uMid: U.uMid, uHigh: U.uHigh, uTime: U.uTime, uInt: U.uInt }, v) as { [k: string]: THREE.IUniform };
     const plain = { value: 1 }, image = { value: -1 };
     const add = (order: number, g: THREE.BufferGeometry, vs: string, fs: string, o: THREE.ShaderMaterialParameters, on: () => boolean, mirror = plain): void => {

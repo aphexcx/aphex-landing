@@ -35,6 +35,7 @@ import { logoGeometry, logoSdfTexture } from '../logo';
 import { Chapter } from '../story';
 import { Burning, FIRE_AT, WordFire } from './fire';
 import { Base, persp } from './kit';
+import { ParticlesHint } from './particles-hint';
 
 const N_LOGO = 150000;
 const N_MIRROR = 50000;     // the reflection draws this many of the logo's sparks
@@ -1306,6 +1307,8 @@ export class Particles extends Base {
   private sinceDrop = 99;                   // seconds since the drop's burst,
   private outOf = 99;                       // and beats
   private blown = 0; private whirl = 0; private fallen = 0;
+  /** What of it is seen over the scene before it, and after it. */
+  hint = new ParticlesHint();
   private flap = 0;                         // the wing beat, in bars
   private way = 0;                          // how far through its chapter the story has come (a loop does not take it back)
   private lastIn = 0;
