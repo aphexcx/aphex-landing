@@ -225,6 +225,9 @@ export class LiquidMetalHint implements Hint {
   private was = 0;                    // the level a frame ago
   private calm = 0;                   // beats until the next one's turn
   private drops = true;               // whose turn it is: the drop's or the horse's
+  private pos = 0;                    // where its track was a frame ago
+  private lands = 0;                  // the bar line it strikes on; how far it still had to go when that was settled, and in how many beats
+  private left = 4; private over = 4;
   private falls = NaN;                // the drop's age: it swells, falls, and strikes at 4, on the bar line
   private struck = NaN;               // beats since it struck
   private crowned = true;             // whether it throws up a crown: no more when the hint is all but gone
@@ -273,17 +276,19 @@ export class LiquidMetalHint implements Hint {
     this.calm -= beats;
     for (const r of this.uRing.value) if (r.w > 0) { r.z += beats; if (r.z > 5.5) r.w = 0; }
 
-    // The drop: a bar long, so that it strikes on the next bar line. If a hot cue moves that line it falls a little faster, or slower to the one after
-    if (this.falls >= 0) { const left = Math.max(4 - at, 0.02), go = (4 - this.falls) / left; this.falls += beats * Math.max(0, go > 1.2 ? (4 - this.falls) / (left + 4) : go); }
+    // The drop: a bar long, so that it strikes on the next bar line, whatever the frames do. Only a hot cue moves that line: then it falls a little faster, or slower to the one after
+    if (Math.abs(o.beatPos - this.pos - beats) > 0.15) { this.left = 4 - this.falls; this.over = this.left > 1.2 * (4 - at) ? 8 - at : 4 - at; this.lands = o.beatPos + this.over; }
+    this.pos = o.beatPos;
+    if (this.falls >= 0) this.falls = 4 - this.left * (this.lands - this.pos) / this.over;
     this.struck += beats;
     if (!(this.struck < GONE)) this.struck = NaN;
     if (this.horse.age < this.horse.len) this.horse.age += beats;
     if (o.onBar) {
-      if (this.falls > 3.5) { this.falls = NaN; this.struck = 0; this.crowned = h.level > (off ? 0.6 : 0.1); if (this.crowned) this.ring(wide - this.at, 0, 1.7); }
+      if (this.falls > 4 - 1e-6) { this.falls = NaN; this.struck = 0; this.crowned = h.level > (off ? 0.6 : 0.1); if (this.crowned) this.ring(wide - this.at, 0, 1.7); }
       // (while the hint lingers, faint, over the next scene only a drop falls now and then;
       // and nothing begins while the hint is called off)
       const faint = h.side === 'leaving' && h.level <= 0.5;
-      if (this.calm <= 0 && (this.drops || faint) && h.level > (h.side === 'leaving' ? 0.2 : 0.08) && !off) { this.falls = 0; this.at = 0.15 + 0.09 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
+      if (this.calm <= 0 && (this.drops || faint) && h.level > (h.side === 'leaving' ? 0.2 : 0.08) && !off) { this.falls = at; this.left = this.over = 4 - at; this.lands = this.pos + this.over; this.at = 0.15 + 0.09 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
       else if (this.calm <= 0 && !this.drops && h.level > 0.5) {
         this.horse.age = 0; this.horse.len = HORSE.len; this.turn = 2.62 + 0.24 * (this.rnd() - 0.5); this.ring(HORSE.x - wide, HORSE.q, 1.9); this.drops = true; this.calm = APART;
       }

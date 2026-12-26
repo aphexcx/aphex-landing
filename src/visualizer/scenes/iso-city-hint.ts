@@ -157,6 +157,7 @@ export class IsoCityHint implements Hint {
   // Beats since each set off from a bar line, counted on: they go on through a hot cue
   private ride = NaN;
   private flight = NaN;
+  private went = 0;                                        // how far the train has come, in beats
   private calm = 0;
   private run = 0;                                         // beats in all, for what sways and turns
   private odd = 0;                                         // every other beat the roof gives a little
@@ -189,7 +190,7 @@ export class IsoCityHint implements Hint {
   }
 
   enter(): void {
-    this.there.fill(0); this.uLaid.value.fill(0); this.here = this.laid = this.calm = this.turned = this.run = this.odd = 0; this.ride = this.flight = NaN; this.trains = true; this.fresh = true; this.rnd = numbers(613);
+    this.there.fill(0); this.uLaid.value.fill(0); this.here = this.laid = this.calm = this.turned = this.run = this.odd = this.went = 0; this.ride = this.flight = NaN; this.trains = true; this.fresh = true; this.rnd = numbers(613);
   }
 
   update(h: HintFrame): void {
@@ -200,12 +201,14 @@ export class IsoCityHint implements Hint {
     else if (o.onBeat) { this.here += Math.sign(men - this.here); this.laid += Math.sign(pieces - this.laid); }
     this.fresh = false;
 
+    // (the train pulls on its own track's beat, three times as hard as it rolls at the end of one: a cue changes how hard, never where it is)
+    this.went += beats * (0.55 + 1.35 * Math.pow(1 - o.beatPhase, 2));
     this.calm -= beats; this.ride += beats; this.flight += beats; this.run += beats;
     if (o.onBeat) this.odd = 1 - this.odd;
     if (!(this.ride < RIDE)) this.ride = NaN;
     if (!(this.flight < FLIGHT)) this.flight = NaN;
     if (o.onBar && this.calm <= 0) {
-      if (this.trains && this.laid === PIECES && h.level > 0.7) { this.ride = 0; this.trains = false; this.calm = APART; }
+      if (this.trains && this.laid === PIECES && h.level > 0.7) { this.ride = this.went = 0; this.trains = false; this.calm = APART; }
       else if (!this.trains && h.level > 0.5) { this.flight = 0; this.turned++; this.trains = true; this.calm = APART; }
     }
 
@@ -226,7 +229,7 @@ export class IsoCityHint implements Hint {
     this.uYard.value.set(wide + LINE_X + 0.28 * out, -0.5 + LINE_Y - 0.28 * out, -FAR);
     let lies = 0;
     for (let i = 0; i < PIECES; i++) { const k = this.uLaid.value[i] + ((i < this.laid ? 1 : 0) - this.uLaid.value[i]) * (1 - Math.exp(-h.dt * 10)); this.uLaid.value[i] = k < 1e-3 && i >= this.laid ? 0 : k; lies = Math.max(lies, k); }
-    const ride = warm ? 3.6 : this.ride, runs = ride >= 0, whole = Math.floor(ride), pull = ride - whole, head = -0.56 + PACE * (whole + 0.55 * pull + 0.45 * landing(pull));
+    const ride = warm ? 3.6 : this.ride, runs = ride >= 0, head = -0.56 + PACE * (warm ? 3.7 : this.went);
     this.cars.forEach(function (c, i) { c.mesh.visible = runs; c.uRide.value.set(runs ? i * NEXT - head : -9, 1.35 * TOY, 0.030 * Math.sin((runs ? ride : 0) * Math.PI * 2 + i * 1.9)); });
     this.uTrain.value.set(runs ? NEXT * 4.5 - head : -9, runs ? -head - NEXT * 0.5 : -9);
     this.yard.draw(wide - YARD.w, -0.5, YARD.w, YARD.h, 1 / FAR, lies > 0.004 || runs ? 1 : 0);
