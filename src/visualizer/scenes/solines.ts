@@ -242,20 +242,20 @@ vec3 ballFace(vec2 q, float px) {
   c = mix(c, uMidC * 1.22, smoothstep(0.20, 0.44, f));
   c = mix(c, mix(uHot, vec3(max(uHot.r, max(uHot.g, uHot.b))), 0.45) * 1.25, smoothstep(0.32, 0.88, f));
   c += mix(uMidC, uHot, 0.35) * sq(sq(r * r)) * 0.14;                          // more of its air lies along our sight at the rim
-  return c * uSun2.x * 1.10 * (1.0 + 0.18 * uBeat);
+  return c * uSun2.x * 1.12 * (1.0 + 0.07 * uBeat);
 }
 vec3 ballFire(vec2 q, float px) {
   vec2 p = q / uSun.y;
   float r = max(length(p), 1e-3), s = max(r - 1.0, 0.0);
   // the loops rise on every beat and sink back
-  float r2 = max(1.0 + (r - 1.0) / (1.0 + 0.30 * uBeat), 1.004);
+  float r2 = max(1.0 + (r - 1.0) / (1.0 + 0.26 * uBeat), 1.004);
   float f = r2 < 1.29 ? sunRead(p * (r2 / r), px) : 0.0;
   vec3 c = mix(uMidC * 1.15, uHot, smoothstep(0.22, 0.80, f) * exp(-s * 5.0)) * (0.40 * f + 1.20 * f * f) * (1.0 - 0.45 * exp(-s * 45.0));
   float streams = pow(clamp(fbm(vec2(atan(p.y, p.x + 1e-5) * 0.715, s * 0.06 - uTime * 0.012)) * 1.35, 0.0, 1.0), 3.0);
   streams *= 0.35 + 1.3 * smoothstep(0.3, 0.7, noiseAt(vec2(atan(p.y, p.x + 1e-5) * 0.035 + 0.2, uTime * 0.0006)).x);   // some of them stronger
   c += mix(uLn2, uHot, 0.25) * exp(-s * 2.6) * (0.10 + 0.9 * streams) * 0.34;      // beyond the picture its light goes on in beams
   c += mix(uMidC, uHot, 0.5) * exp(-s * 16.0) * 0.08;
-  return c * uSun2.y * uSun2.x;
+  return c * uSun2.y * uSun2.x * (1.0 - 0.14 * uBeat);                        // (they grow and thin out: no flash)
 }
 
 // ---- the burning word ----
