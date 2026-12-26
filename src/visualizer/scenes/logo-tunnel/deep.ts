@@ -115,7 +115,7 @@ void main() {
   float line = 0.27 + 0.05 * sin(s * 11.0 + 0.6), edge = line + 0.12 * (mottle - 0.5);
   float under = max(ss(edge, edge + 0.07, side) * ss(1.0, 0.72, s), 0.85 * ss(0.05, 0.5, fin));
   vec3 back = uCSea * 0.5 + uCRay * (0.05 + 0.42 * lit);
-  vec3 belly = pale * (0.17 + 0.36 * sun) * (0.85 + 0.3 * mottle);
+  vec3 belly = mix(ink * 1.25, uCLogo, 0.26) * (0.15 + 0.34 * sun + (0.05 + 0.20 * pulse) * uLife.w) * (0.85 + 0.3 * mottle);
   vec3 col = mix(back, belly, under * (1.0 - 0.35 * small));
   col += mix(uCRay, uCLogo, 0.55) * lampOn(n, vW) * (0.22 + 0.42 * under) * (0.8 + 0.4 * mottle);
   col *= (1.0 - 0.78 * fold) * (1.0 + 0.7 * ridge);
@@ -192,7 +192,7 @@ void main() {
   // once a bar a light runs out along the wings to their tips
   float wave = exp(-abs(o - fract(uBar + uLife.z * 0.11) * 1.3) * 7.0);
   col += ink * (fold * 0.8 + 0.10) * wave * uLife.w * ss(0.0, 0.1, o);
-  col += mix(ink, uCSun, 0.3) * rim * (0.6 + 0.9 * wave) * uLife.w;
+  col += mix(ink, uCSun, 0.3) * (rim * (0.8 + 1.1 * wave) + ss(0.80, 1.0, o) * (0.25 + 0.7 * wave)) * uLife.w;
   col *= 0.35 + 0.65 * ss(2.0, 8.0, far);
   float seen = exp(-far * 0.013) * uLife.x;
   gl_FragColor = vec4(clamp(col, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
@@ -211,6 +211,7 @@ void main() {
 }
 `;
 const GROUND_FRAG = /* glsl */ `
+uniform mat4 uShip;
 uniform sampler2D uSand;    // how light the sand is (r), and its ripples (g, b)
 varying vec3 vW;
 void main() {
@@ -224,18 +225,16 @@ void main() {
   // the light falls low over the ripples, and the web of the surface plays on them
   float sun = clamp(dot(n, vec3(0.52, 0.62, 0.59)) * 1.5 - 0.35, 0.0, 1.0);
   float w1 = web(q * 1.4, 0.0);
-  vec3 col = (uCSea * 0.9 + uCRay * (0.05 + 0.27 * sun * (0.55 + 1.5 * w1) + 0.25 * lampOn(n, vW))) * (0.45 + 0.9 * sand.r);
-  // under the ship and round her it is dark
-  vec2 d = (w - uWreck.xy) / vec2(8.5, 21.0);
-  col *= 1.0 - 0.75 * exp(-dot(d, d) * 1.6);
-  // its lines of height, as on a chart: thin ones, and every fourth a strong one
-  float c = h * 2.6, f = max(fwidth(c), 1e-4);
-  float strong = step(mod(floor(c), 4.0), 0.5);
-  float line = ss(0.05 + f, 0.0, abs(fract(c) - 0.5)) * 0.05 / (0.05 + f) * (0.45 + 0.9 * strong);
+  vec3 col = (uCSea * 0.55 + uCRay * (0.02 + 0.15 * sun * (0.45 + 1.9 * w1) + 0.62 * lampOn(n, vW))) * (0.35 + 1.0 * sand.r);
+  // round the ship it is dark, and in her, where one looks through the breach, black
+  vec2 d = w - uShip[3].xz, bow = normalize(uShip[0].xz + vec2(1e-6, 0.0));
+  d = vec2(dot(d, bow), dot(d, vec2(-bow.y, bow.x)));
+  col *= (1.0 - 0.7 * exp(-dot(d / vec2(21.0, 8.5), d / vec2(21.0, 8.5)) * 1.6)) * ss(0.92, 1.25, length(d / vec2(17.0, 4.6)));
+  // small lights that live on it
   vec2 g = q * 0.5, cell = mod(floor(g), 2048.0);
   float k = hash12(cell);
   float lamp = step(0.90, k) * exp(-dot(fract(g) - 0.5, fract(g) - 0.5) * 60.0) * (0.55 + 0.45 * sin(uTime * 0.8 + k * 90.0));
-  col += uCRay * line * 0.42 + uCLogo * lamp * 1.4 * ss(70.0, 20.0, far);
+  col += uCLogo * lamp * 1.4 * ss(70.0, 20.0, far);
   float seen = exp(-far * 0.024) * ss(0.04, 0.4, uDepth) * (1.0 - 0.75 * uRush);
   gl_FragColor = vec4(clamp(col * uSea, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
 }
@@ -273,12 +272,12 @@ varying vec3 vGlow;
 float eaten() {
   float a = textureLod(uNoise, vS.xy * 0.045 + vS.z * 0.02, 0.0).r, b = textureLod(uNoise, vS.xy * 0.21 + 0.4, 0.0).g;
 #ifdef SAILS
-  return ss(23.0, 7.0, vS.y) * 0.14 + 0.50 - (a * 0.65 + b * 0.45);   // (less than nothing: gone)
+  return ss(6.0, 21.0, vS.y) * 0.10 + 0.485 - (a * 0.62 + b * 0.36);   // (less than nothing: gone; the lower the more)
 #else
 #ifdef HULL
   if (vS.z * uWreck.w > 0.0) return 1.0;                               // (only the side she shows us)
   vec2 d = (vS.xy - vec2(-0.6, 1.2)) / vec2(3.3, 1.5);
-  return dot(d, d) + (a + b - 1.0) * 1.5 - 0.62;
+  return dot(d, d) + (a - 0.5) * 2.2 + (b - 0.5) * 0.7 - 0.75;
 #else
   return 1.0;
 #endif
@@ -313,28 +312,32 @@ void main() {
   float light = mix(skin.r * 0.95, 0.62, max(silt * 0.8, crust));
   float sun = clamp(dot(n, SUNWARD) * 0.70 + 0.30, 0.0, 1.0);
   float lit = sun * sun * (0.55 + 1.9 * web(vW.xz + vW.y * 0.3 + vec2(0.0, uDist), 0.0) * clamp(n.y + 0.4, 0.0, 1.0));
-  vec3 col = (uCSea * 0.75 + uCRay * (0.10 + 1.25 * lit) + mix(uCRay, uCLogo, 0.4) * lampOn(n, vW) * 2.3) * light;
+  vec3 col = (uCSea * 0.75 + uCRay * (0.10 + 1.25 * lit) + mix(uCRay, uCLogo, 0.4) * lampOn(n, vW) * 1.7) * light;
   // the cold light in her: at the ports and panes, on what lies behind the breach, and once a bar it runs from bow to stern
   float along = clamp((17.0 - vS.x) / 30.0, 0.0, 1.0);
   float wave = exp(-abs(along * 0.9 + 0.05 - uBar) * 9.0);
   float breath = 0.75 + 0.25 * sin(uTime * 0.6 + vS.x * 0.7);
 #ifdef HULL
-  vec3 cold = mix(uCLogo, uCRay, 0.35);
-  // (a port is a dark frame and the glow of the deck behind it, brightest low down, its grating before it)
+  vec3 cold = mix(uCLogo, uCRay * 2.0, 0.55);
+  // (a port is a dark frame and a glow in the dark behind it, and it spills over the planks round it: her lower ports
+  // are PORT_STEP apart, and climb a little toward the bow and the stern)
   vec2 pq = abs(vGlow.yz - 0.5) * 2.0;
-  float port = ss(0.98, 0.72, max(pq.x, pq.y)) * (0.25 + 0.75 * ss(1.0, 0.0, vGlow.z)) * mix(1.0, ss(0.02, 0.16, min(abs(pq.x - 0.01), abs(pq.y - 0.01))), 0.8);
-  col = mix(col, cold * port * (0.55 * breath + 1.5 * wave), clamp(vGlow.x, 0.0, 1.0));
+  float port = ss(1.0, 0.70, max(pq.x, pq.y)) * (0.18 + 0.82 * ss(1.25, 0.1, length(vGlow.yz - vec2(0.5, 0.25)) * 1.7));
+  vec2 sp = vec2((fract((vS.x + 4.46) / 2.404 + 0.5) - 0.5) * 2.404, vS.y - 2.08 - 0.012 * (vS.x - 1.6) * (vS.x - 1.6));
+  float spill = exp(-dot(sp, sp) * 1.1) * ss(-7.5, -5.5, vS.x) * ss(10.0, 8.5, vS.x) * (1.0 - inside);
+  col += cold * spill * (0.16 * breath + 0.45 * wave) * (0.4 + skin.r);
+  col = mix(col, cold * port * (0.75 * breath + 0.9 * wave), clamp(vGlow.x, 0.0, 1.0));
   float room = inside * ss(9.0, 0.5, length(vS.xy - vec2(-0.6, 1.6)));
   col = mix(col, cold * room * 0.40 * breath * (0.4 + skin.r), inside);
-  col += cold * ss(0.35, 0.0, hole) * (1.0 - inside) * 0.35 * breath;       // (the broken planks catch it)
+  col *= 1.0 - 0.85 * ss(0.30, 0.02, hole) * (1.0 - inside);                // (the broken planks are dark)
 #endif
   float rim = 1.0 - clamp(dot(n, v), 0.0, 1.0);
-  col += uCRay * rim * rim * rim * (0.35 + 0.5 * wave) * (1.0 - inside);
+  col += mix(uCRay, uCLogo, 0.25) * rim * rim * rim * (0.60 + 0.6 * wave) * (1.0 - inside);
 #ifdef SAILS
   col += uCRay * 0.16 * (0.5 + skin.r);                                     // (the light comes through the cloth)
 #endif
   col *= ss(-0.05, 1.2, high) * 0.7 + 0.3;
-  float seen = exp(-far * 0.019) * ss(0.04, 0.4, uDepth) * (1.0 - 0.75 * uRush);
+  float seen = exp(-max(far - 8.0, 0.0) * 0.016) * ss(0.04, 0.4, uDepth) * (1.0 - 0.75 * uRush);
   gl_FragColor = vec4(clamp(col * uSea, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
 }
 `;
@@ -464,15 +467,21 @@ export class Deep {
     const x = side * SHIP_OFF, h = this.hills(x, ahead + way) * 0.6 + 2.2, y = h - 3.5 - (60 + (9.5 - 60) * depth);
     this.wreck.set(x, ahead, h, side);
     // she lies on her side, her masts over our way, her bow toward us; her keel is in the sand
-    this.ship.makeTranslation(x + side * 1.5, y + 1.0, ahead)
+    this.ship.makeTranslation(x + side * 1.5, y + 0.3, ahead)
       .multiply(this.m.makeRotationY(Math.PI / 2 + side * SHIP_TURN))
       .multiply(this.m.makeRotationX(-side * SHIP_HEEL))
       .multiply(this.m.makeRotationZ(0.05))
       .multiply(this.m.makeScale(SHIP_LONG, SHIP_LONG, SHIP_LONG));
+  }
+  /** How much of a whale may be seen at (x, y, z), for the ship: it swims round her or high over her masts, not through her. */
+  clear(x: number, y: number, z: number, way: number, depth: number): number {
+    if (depth <= 0.03) return 1;
+    const dx = (x - this.wreck.x) / 17, dz = (z - this.wreck.y) / 28, over = (y - this.floor(x, z, way, depth) - 19) / 7;
+    return Math.min(1, Math.max(0, Math.sqrt(dx * dx + dz * dz) * 2.6 - 2.0, over));
   }
   /** The ground's height at (x, z ahead), near enough to swim over it. */
   floor(x: number, z: number, way: number, depth: number): number { return this.hills(x, z + way) * (Math.abs(x) < 8 ? 0.8 : 1) - 3.5 - (60 + (9.5 - 60) * depth); }
 }
 const ROCKS = 24;
 /** The ship: how far beside our way she lies, how her bow is turned toward it, and how far she leans over (radians). */
-const SHIP_OFF = 19, SHIP_TURN = 0.36, SHIP_HEEL = 0.34;
+const SHIP_OFF = 20, SHIP_TURN = 0.36, SHIP_HEEL = 0.52;

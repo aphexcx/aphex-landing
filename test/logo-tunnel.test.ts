@@ -484,18 +484,20 @@ const SINKS: Array<[string, Parameters<typeof sink>[0]]> = [
   ['cued into its middle', { beats: 128, from: 60 }], ['the scene comes on in its middle', { beats: 128, from: 50, fresh: true }], ['heard by the microphone', { beats: 96, mic: true }],
 ];
 for (const [name, o] of SINKS) test('Logo Tunnel, the ship, ' + name + ': we pass her while we are down there, and she never jumps while the ground is in sight', function () {
-  let passed = NaN, was = NaN, wasDepth = 0, deepest = 0;
+  let passed = NaN, side = 0, was = NaN, wasDepth = 0, deepest = 0;
   sink(o, function (s, beat, depth) {
     const d = deepOf(s), ahead = d.wreck.y;
     assert.equal(d.bottom.every(function (m) { return m.visible === depth > 0.03; }), true, 'beat ' + beat);
     if (depth > 0.03 && wasDepth > 0.03) {
       assert.ok(was - ahead > -1e-3 && was - ahead < 1.5 || was < -44, 'beat ' + beat + ': from ' + was.toFixed(1) + ' to ' + ahead.toFixed(1));
-      if (was > 0 && ahead <= 0 && Number.isNaN(passed)) { passed = beat; }
+      if (was > 0 && ahead <= 0 && Number.isNaN(passed)) { passed = beat; side = d.wreck.w; }
     }
     deepest = Math.max(deepest, depth); was = depth > 0.03 ? ahead : NaN; wasDepth = depth;
   });
   assert.ok(deepest > 0.8, 'we were down there: ' + deepest);
-  assert.ok(passed > o.beats * 0.6 && passed < o.beats * 0.97, 'abreast at beat ' + passed);
+  // (where nobody knows how long it is, after two phrases of 32 or so)
+  const due = o.mic ? 66 : 0.88 * o.beats;
+  assert.ok(Math.abs(passed - due) < 4 && side === 1, 'abreast at beat ' + passed + ' and not ' + due + ', on side ' + side);
 });
 
 test('Logo Tunnel, the ship: she never comes through the glass, on either side of our way, however high we are over the ground', function () {
@@ -508,12 +510,14 @@ test('Logo Tunnel, the ship: she never comes through the glass, on either side o
   }
 });
 
-test('Logo Tunnel: down at the seabed no whale swims through the ground', function () {
+test('Logo Tunnel: down at the seabed no whale swims through the ground, nor through the ship', function () {
   sink({ beats: 128, step: 0.5 }, function (s, beat, depth) {
     if (depth < 0.1) return;
     const d = deepOf(s), way = ownUniforms(s).uDist[0];
     for (const w of d.whales) if (w.mesh.visible) {
       const m = w.pose.elements, size = Math.hypot(m[8], m[9], m[10]);
+      const over = m[13] - d.floor(m[12], m[14], way, depth), dx = (m[12] - d.wreck.x) / 17, dz = (m[14] - d.wreck.y) / 28;
+      assert.ok(w.glow.x < 0.05 || over > 18 || Math.hypot(dx, dz) > 0.75, 'beat ' + beat + ': a whale in her at ' + [m[12], m[13], m[14]].map(Math.round) + ', she lies at ' + [d.wreck.x, d.wreck.y].map(Math.round));
       assert.ok(m[13] - d.floor(m[12], m[14], way, depth) > size * 0.1, 'beat ' + beat + ': ' + (m[13] - d.floor(m[12], m[14], way, depth)).toFixed(1) + ' over it');
     }
   });

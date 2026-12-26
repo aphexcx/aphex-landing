@@ -1917,6 +1917,7 @@ export class LogoTunnel implements Scene {
       w.pose.makeRotationFromEuler(this.euler);
       const m = w.pose.elements, dx = x - cam.x, dy = y - cam.y, d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy + z * z));
       there *= endOn((m[8] * dx + m[9] * dy + m[10] * z) / d);
+      there *= this.deep.clear(x, y, z, way, depth) * smooth01((d - 4) / 5);       // (nor inside the ship, nor right before our eyes)
       w.pose.scale(this.v.setScalar(size));
       w.pose.setPosition(x, y, z);
       w.glow.set(there, song, i, L.alive);
@@ -1935,7 +1936,7 @@ export class LogoTunnel implements Scene {
         x = mix(-2.5, 3, smooth01(q)) + f.x + 0.5 * drift; y = 5.9 + 1.4 * q + 7 * smooth01((q - 0.7) / 0.3) + f.y + 0.4 * Math.sin(t * 0.31 + i); z = flown(q) + f.z;
         yaw += 0.35 * q * (1 - q); there = L.pod * this.aloft * clamp01(q * 8) * clamp01((1 - q) * 7);
       } else {
-        x = b.x + 0.7 * drift; y = b.y + 0.6 * Math.sin(t * 0.37 + i * 2.1); z = mix(-10, b.z, smooth01(this.beside / 10 - i * 0.12)) - this.behind;
+        x = b.x + 0.7 * drift; y = b.y + 0.6 * Math.sin(t * 0.37 + i * 2.1); z = mix(-10, b.z, smooth01(this.beside / 10 - i * 0.12)) - this.behind * 0.3;   // (they keep up with us longer than the whales)
         there = L.rays * clamp01(this.beside / 2);
       }
       const far = Math.max(0, z);
