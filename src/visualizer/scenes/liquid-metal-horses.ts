@@ -25,6 +25,8 @@ export interface Horse {
   across: number; out: number; on: number; slant: number;
   /** How far it looks past us (radians), how large it is, how far it leans on (radians). */
   turn: number; size: number; lean: number;
+  /** How high the metal stands where it is: it follows the sea within a quarter of a beat. */
+  base: number;
 }
 
 function clamp01(x: number): number { return Math.min(1, Math.max(0, x)); }
@@ -57,7 +59,7 @@ export class Herd {
 
   constructor(stock: Stock) {
     for (let i = 0; i < HORSES; i++) {
-      this.horses.push({ age: 0, len: 0, across: 0, out: 0, on: 0, slant: 0, turn: 0, size: 0, lean: 0 });
+      this.horses.push({ age: 0, len: 0, across: 0, out: 0, on: 0, slant: 0, turn: 0, size: 0, lean: 0, base: 0 });
       this.uniforms.lmHump.value.push(new THREE.Vector4());
     }
     this.uniforms.lmHerd.value = this.target.texture;
@@ -100,19 +102,21 @@ export class Herd {
 
   /**
    * Sets them up for a frame. `beat`: the music's own beat (a stroke of the forelegs is two of them); `level`: the
-   * metal's height at a spot; `here`: how much of the metal is here (1 but for the show's own exit and entrance).
+   * metal's height at a spot, `db` beats after the last frame; `here`: how much of the metal is here (1 but for the show's own exit and entrance).
    */
-  place(beat: number, level: (x: number, y: number) => number, here: number): void {
+  place(beat: number, level: (x: number, y: number) => number, here: number, db: number): void {
     const at = this.at.array as Float32Array, how = this.how.array as Float32Array, spot = { x: 0, y: 0 };
     let n = 0;
     for (let i = 0; i < HORSES; i++) {
       const h = this.horses[i], out = outOf(h) * here, hump = this.uniforms.lmHump.value[i];
-      if (out <= 0) { hump.set(0, 0, 0, 1); continue; }
       this.spot(i, spot);
+      const sea = level(spot.x, spot.y);
+      if (out <= 0) { h.base = sea; hump.set(0, 0, 0, 1); continue; }
+      h.base += (sea - h.base) * (1 - Math.exp(-db * 5));
       const under = smooth(h.len - UNDER, h.len, h.age), up = 1 - smooth(0, UP * 1.4, h.age), stroke = Math.PI * beat + i * 2.1;
       // it leaps up nose first, rocks with its stroke, and dives
       const pitch = 0.5 * up - h.lean * (1 - up) - 0.95 * under + 0.07 * Math.sin(stroke + 0.8);
-      const z = level(spot.x, spot.y) + h.size * (DEEP + (HIGH - DEEP) * out + 0.035 * Math.sin(stroke * 2));
+      const z = h.base + h.size * (DEEP + (HIGH - DEEP) * out + 0.035 * Math.sin(stroke * 2));
       at[n * 4] = spot.x; at[n * 4 + 1] = spot.y; at[n * 4 + 2] = z; at[n * 4 + 3] = Math.PI / 2 - this.bearing - h.slant + h.turn;
       how[n * 4] = h.size; how[n * 4 + 1] = pitch; how[n * 4 + 2] = stroke; how[n * 4 + 3] = 1 + 1.2 * up;
       // the metal heaves up as it breaks through, and stays drawn up round it

@@ -1411,7 +1411,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
 
   let pushes = 0, beads = 0;
   const spot = { x: 0, y: 0 };
-  let stormy = 0, lastVariant = 0;
+  let stormy = 0, lastVariant = 0; // the storm's look, and the page's variant it was chosen for
+  let waveAge = 0, waveOf = 0; // the great wave: beats since it set out, and the phrase it came with
   let rode = -Infinity, reared = -Infinity; // the beats (beatPos) the last herd and the last single horse came on
   function push(x: number, y: number, hard: number, wide: number): void {
     if (pushes < PUSHES && hard > 0) u.lmPush.value[pushes++].set(x, y, hard, wide);
@@ -1460,8 +1461,11 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       lastBar = a.barPhase;
       const bars = barLines + a.barPhase;
       const count = a.beatIndex + a.beatPhase; // beats the engine counts its phrases by: from the drop, or a deck's chapter
-      // (the storm's look is chosen as its phrase begins)
-      if (next || f.variant !== lastVariant) stormy = stormLook(f.variant, Math.floor((a.beatIndex - (s.source === 'decks' ? 16 : 0) + 2) / 16) % 2 !== 0);
+      // The storm's look: another one on each phrase line; but the camera leaves the look from above five beats before it,
+      // so that it is down again when the herd comes.
+      const from16 = a.beatIndex - (s.source === 'decks' ? 16 : 0);
+      if (next || f.variant !== lastVariant) stormy = stormLook(f.variant, Math.floor((from16 + 2) / 16) % 2 !== 0);
+      else if (stormy === 2 && ((from16 % 16) + 16) % 16 >= 11) stormy = stormLook(f.variant + 1, true);
       lastVariant = f.variant;
       const turned = glide(s, s.chapter === 'peak' ? stormy : f.variant, db, entered, bars);
       const o = shown, b = Math.max(0, s.beatsIn), t = f.t;
@@ -1634,19 +1638,23 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       u.lmGiant.value.set(0, 0, o.high + 0.012 * Math.sin(t * 1.3), o.giant * met * (1 + 0.05 * kick));
       // the great wave of each phrase of the storm: it comes from the horizon, breaks over the letters and sinks before it
       // reaches the camera
-      const y16 = count - 16 * Math.floor(count / 16), at0 = 2.1 - 0.32 * y16;
-      const rogue = u.lmWave.value.set(at0, ROGUE * big * clamp01(o.sea / SEA) * smooth(0, 3, y16) * smooth(-0.7, -0.15, at0), 0.17, -cam0.y + 0.25 * Math.sin(Math.floor(count / 16) * 2.4));
+      // One that is on its way goes on when a cue moves the count; the next one comes with the next phrase line.
+      const y16 = count - 16 * Math.floor(count / 16), slid = Math.abs(((y16 - waveAge - db + 24) % 16) - 8) > 0.5, calm = 8.8;
+      waveAge = entered || !slid || o.sea < 0.002 || (waveAge > calm && (y16 > calm || y16 < 0.3)) ? y16 : waveAge + db;
+      if (entered || o.sea < 0.002 || waveAge < 0.3 || waveAge > calm) waveOf = Math.floor(count / 16);
+      const at0 = 2.1 - 0.32 * waveAge;
+      const rogue = u.lmWave.value.set(at0, ROGUE * big * clamp01(o.sea / SEA) * smooth(0, 3, waveAge) * smooth(-0.7, -0.15, at0), 0.17, -cam0.y + 0.25 * Math.sin(waveOf * 2.4));
       // ---- the horses: on every second phrase line of the storm, the ones without a strike, a herd of them bursts out of
       // that wave and rides it in; in the second half of every phrase one after another rears up beside the letters ----
       const wx = Math.sin(rogue.w), wy = Math.cos(rogue.w); // out along the wave
       if (s.chapter === 'peak' && a.onBeat && met > 0.99) {
         const n = a.beatIndex - (s.source === 'decks' ? 16 : 0), at16 = ((n % 16) + 16) % 16, strikes = ((n % 32) + 32) % 32 < 16, k = Math.floor(n / 16);
         const go = function (across: number, out: number, wait: number, len: number, size: number, lean: number, on: number, turn: number): void {
-          herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean });
+          herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean, base: 0 });
         };
         // (once each, however short a loop the DJ holds over their beat)
         // (none in the look from above: its picture ends under their heads)
-        const room = at(PEAK, stormy).pitch! > 1.2;
+        const room = at(PEAK, stormy).pitch! > 1.2 && o.pitch > 1.12;
         if (room && at16 === 1 && !strikes && a.beatPos - rode >= 7.5) {
           rode = Math.floor(a.beatPos);
           const side = k % 4 < 2 ? 1 : -1, len = 5.4;
@@ -1666,13 +1674,13 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         const d = (x * wx + y * wy - rogue.x) / (rogue.z * (x * wx + y * wy < rogue.x ? 0.7 : 1.3));
         return rogue.y * Math.exp(-d * d);
       };
-      herd.place(a.beatPos, level, smooth(0.6, 1, met));
+      herd.place(a.beatPos, level, smooth(0.6, 1, met), db);
       herd.horses.forEach(function (h, i) { // the metal they throw off as they break through, and the ring they leave
         if (h.age <= 0 || h.age >= h.len) return;
         herd.spot(i, spot);
         if (h.age - db <= 0) push(spot.x, spot.y, 0.5, 8);
         if (h.age > h.len - 0.9 && h.age - db <= h.len - 0.9) push(spot.x, spot.y, 0.4, 8);
-        const base = level(spot.x, spot.y), sec = h.age * 60 / a.bpm, there = smooth(0, 0.3, sec) * (1 - smooth(h.len - 1.5, h.len - 0.2, h.age)); // (they come and go with it)
+        const base = h.base, sec = h.age * 60 / a.bpm, there = smooth(0, 0.3, sec) * (1 - smooth(h.len - 1.5, h.len - 0.2, h.age)); // (they come and go with it)
         for (let j = 0; j < MANES; j++) {
           const an = 6.2832 * (j + rnd(j, 51 + i)) / MANES, v = (0.10 + 0.16 * rnd(j, 52)) * h.size / 0.5, vz = (0.62 + 0.55 * rnd(j, 53)) * h.size / 0.5;
           const z = vz * sec - BEAD_G * 0.55 * sec * sec;

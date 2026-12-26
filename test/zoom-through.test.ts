@@ -911,12 +911,14 @@ test('Zoom Through: the telescope hangs beside the ladder in every breakdown, wh
   assert.ok(sides[0] === -sides[4] && sides[4] === -sides[8], 'the sides: ' + sides);
 });
 test('Zoom Through: the telescope never jumps, also when a deck cues inside the breakdown, and is not there in any other chapter', function () {
-  for (const [a, b] of [[0, 100], [100, 20], [60, 64]]) {
+  for (const other of [false, true]) for (const [a, b] of [[0, 100], [100, 20], [60, 64], [104, 0]]) {
     const p = new Player();
     let was: { x: number; y: number; size: number } | null = null, most = 0;
     const each = function (u: Record<string, number[]>): void { const w = webbOnScreen(p.s, u); if (was && u.uLad[0] > 0.01) most = Math.max(most, Math.hypot(w.x - was.x, w.y - was.y), Math.abs(w.size - was.size)); was = w; };
-    p.play('breakdown', 24, 128, each, a).play('breakdown', 24, 128, each, b);
-    assert.ok(most < 0.05, 'from beat ' + a + ' to beat ' + b + ' it jumps by ' + most.toFixed(3) + ' of the screen');
+    p.play('breakdown', 24, 128, each, a);
+    if (other) p.drops++; // (the cue goes into another breakdown: the same chapter's name, another place in the story)
+    p.play('breakdown', 24, other ? 32 : 128, each, b);
+    assert.ok(most < 0.042, 'from beat ' + a + ' to beat ' + b + (other ? ' of another breakdown' : '') + ' it jumps by ' + most.toFixed(3) + ' of the screen');
   }
   for (const c of CHAPTERS) if (c !== 'breakdown') {
     const p = new Player(); p.play('breakdown', 24, 64); let last = 1;

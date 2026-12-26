@@ -1128,17 +1128,65 @@ test('horses: none jumps from one frame to the next, at any tempo, when the stor
     } });
   }); });
 });
+/** Where a horse's middle stands on a screen of 1920x1080, in pixels, and how large it is there. */
+function horseOnScreen(s: ReturnType<typeof liquidMetal>, u: Snap, i: number): number[] {
+  const h = s.herd.horses[i], p = { x: 0, y: 0 }, cp = Math.cos(u.lmCam[0]), sp = Math.sin(u.lmCam[0]), cy = Math.cos(u.lmCam[1]), sy = Math.sin(u.lmCam[1]);
+  s.herd.spot(i, p);
+  const x = p.x - sy * u.lmCam[2] * sp - u.lmCamB[0], y = p.y + cy * u.lmCam[2] * sp - u.lmCam[3], z = h.base + h.size * (-0.85 + 0.95 * outOf(h)) - u.lmCam[2] * cp - u.lmCamB[1];
+  const across = x * cy + y * sy, into = y * cy - x * sy, far = into * sp - z * cp, up = into * cp + z * sp;
+  return [across / far / 0.6 * 1080, up / far / 0.6 * 1080, h.size / far / 0.6 * 1080];
+}
+test('horses: played by a deck, on and through one hot cue, none jumps in the picture or is gone in one frame', function () {
+  // the deck model's track: its drop on beat 160, the storm from 176. A cue from inside the storm, at every moment of a herd's and of
+  // the single ones' time, back onto the storm's first beat, onto the drop's, and from one breakdown into the other
+  const runs: Array<[number, number, number]> = [[150, 130, NaN]];
+  // (a herd is out from 177 to 182, single ones from 184, 187 and 200)
+  for (let b = 177.75; b < 191; b += 0.75) runs.push([170, b, 176], [170, b, 160]);
+  for (let b = 201; b < 205; b += 1) runs.push([196, b, 176], [196, b, 160]);
+  let worst = 0, seen = 0, where = '';
+  runs.forEach(function ([from, cue, to]) {
+    const r = new Rig({}, ['Liquid Metal']), s = liquidMetal(), c = new Cdj(1);
+    (r.director.cur.scene as unknown as { story: { drop: 'own' } }).story = s.story;
+    c.load(BASE, 0.05, ms(from), true); c.onAir = c.master = true; r.cdjs.push(c);
+    let was: Array<number[] | null> | null = null, jump = to === to, chapter = '';
+    r.each = function () {
+      if (!r.lead) return;
+      const f = r.director.cur.frame as Frame, at = (c.ms - BASE.beats[0].ms) / BEAT;
+      onFrame(s)(f, s);
+      const u = snapshot(s), now = s.herd.horses.map(function (h, i) { return outOf(h) > 0 ? horseOnScreen(s, u, i).concat(outOf(h)) : null; });
+      const cut = f.story.chapter === 'drop' && chapter !== 'drop'; // the drop's own bang: the camera cuts to it, the horses go on
+      const label = 'cue ' + cue + ' to ' + to + ', ' + f.story.chapter + ' at ' + at.toFixed(2) + ': horse ';
+      if (was) was.forEach(function (w, i) {
+        const n = now[i];
+        if (!w || w[3] < 0.1) return;
+        assert.ok(n && Math.abs(n[3] - w[3]) < 0.2, label + i + ' was ' + w[3].toFixed(2) + ' out of the metal and is ' + (n ? n[3].toFixed(2) : 'gone'));
+        seen++;
+        const step = Math.hypot(n[0] - w[0], n[1] - w[1]);
+        if (!cut && step > worst) { worst = step; where = label + i; }
+      });
+      was = now; chapter = f.story.chapter;
+      if (jump && at >= cue) { c.ms = ms(to); jump = false; }
+    };
+    r.run((to === to ? cue - from + 8 : 130) * BEAT / 1000);
+  });
+  assert.ok(seen > 3000, 'horses seen: ' + seen);
+  assert.ok(worst < 45, 'the most one moves in a frame: ' + worst.toFixed(0) + ' pixels, ' + where);
+});
 test('horses: whichever look the storm begins with, a herd rides in on every second phrase of it, in a look that shows them whole, and every look comes', function () {
   [0, 16, 32, 48].forEach(function (from) { [false, true].forEach(function (mic) {
     const s = liquidMetal(), was = s.herd.horses.map(function (): boolean { return false; }), herds: { [phrase: number]: number } = {}, pitch: { [phrase: number]: number } = {};
+    let lowest = 9;
     play([['drop', 16], ['peak', 128]], { from, mic, scene: s, each: function (u, f) {
       const phrase = Math.floor(f.story.beatsIn / 16);
       if (f.story.chapter !== 'peak') return;
-      if (f.story.beatsIn % 16 > 12) pitch[phrase] = u.lmCam[0]; // (the look has arrived)
+      const inn = f.story.beatsIn % 16;
+      if (inn > 8.5 && inn < 10) pitch[phrase] = u.lmCam[0]; // (the look has arrived)
+      if (inn > 1.5 && inn < 5 && s.herd.uniforms.lmHerds.value >= 2) lowest = Math.min(lowest, u.lmCam[0]);
       s.herd.horses.forEach(function (h, i) { const o = outOf(h) > 0; if (o && !was[i] && f.story.beatsIn % 16 < 4) herds[phrase] = (herds[phrase] || 0) + 1; was[i] = o; });
     } });
     const label = 'from variant ' + from / 16 + (mic ? ', microphone' : '') + ': ', at = Object.keys(herds).map(Number);
     assert.ok(at.length === 4 && at.every(function (p, i) { return herds[p] === 3 && (i === 0 || p - at[i - 1] === 2); }), label + 'herds ' + JSON.stringify(herds));
+    assert.ok(lowest > 1.15, label + 'the camera is still up at ' + lowest.toFixed(2) + ' as a herd rides');
     at.forEach(function (p) { assert.ok(pitch[p] > 1.2, label + 'phrase ' + p + ' is seen from above: ' + pitch[p].toFixed(2)); });
     assert.equal(Object.values(pitch).filter(function (p) { return p < 1.1; }).length, 2, label + 'the look from above: ' + JSON.stringify(pitch));
   }); });

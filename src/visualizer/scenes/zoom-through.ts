@@ -1395,10 +1395,10 @@ class ZoomThrough extends ShaderScene {
     this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;
-    // the telescope comes up beside the ladder as we sink; a cue inside the breakdown takes it there within a few beats
+    // the telescope comes up beside the ladder as we sink; a cue inside the breakdown, or into another one, takes it there within some beats
     if (st.chapter === 'breakdown') {
       if (this.fresh || this.u.uLad.value.x < 0.01) { this.hung = st.p; this.round = st.drops || 0; this.side = this.round % 2 ? 1 : -1; }
-      else this.hung += (st.p - this.hung) * (1 - Math.exp(-db / 1.5));
+      else this.hung += (st.p - this.hung) * (1 - Math.exp(-db / 4));
     }
     this.u.uLad.value.set(o.ladder, this.climb, o.wide * o.ladder, bpm > 0 ? 9.5 - 14 * (beat / 32 - Math.floor(beat / 32)) : -9);
     this.webb.uniforms.uNeb.value.set((0.40 + 0.20 * this.hung) * (1 + 0.10 * Math.min(2, this.round)), 0.4 + 0.012 * f.t, 0.60 * o.ladder, 0);
