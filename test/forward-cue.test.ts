@@ -74,17 +74,17 @@ const ROWS: Row[] = [
     [s.rocks[0], s.rocks[1], s.man].forEach(function (o: THREE.Object3D, i: number) {
       const at = o.position.clone().applyQuaternion(turn), far = Math.max(1, -at.z), x = at.x / far / tan * 9 / 16, y = at.y / far / tan, r = o.scale.x * (i === 2 ? 0.45 : 0.72) / far / tan, seen = o.visible && at.z < 0 ? c01((1 - Math.max(Math.abs(x) - r * 9 / 16, Math.abs(y) - r)) / 0.2) : 0;
       const what = ['the rock', 'the second rock', 'the man'][i];
-      parts[what + ', across'] = [x, 0.05, seen]; parts[what + ', up'] = [y, 0.05, seen]; parts[what + ', how large'] = [r * seen, 0.08];
+      parts[what + ', across'] = [x, 0.05, seen]; parts[what + ', up'] = [y, 0.05, seen]; parts[what + ', how large'] = [r * seen, 0.15];
       if (seen > 0 && Math.hypot((x - box.x) * 16 / 9, y - box.y) < r + box.z) before = 1;
     });
     return { gone: Math.max(before, s.look.sink, s.look.tuck), parts: Object.assign(parts, word({ x: box.x, y: box.y, wide: box.z }, 0.05, s.look.sink > 0.98 || s.look.tuck > 0.98 ? 0 : 1), { 'how far it has gone down': [s.look.sink, 0.06], 'how far it is behind the planet': [s.look.tuck, 0.06], 'the planet before it': [planet.w / 400, 0.15] }) };
   } },
-  { name: 'Solines', moments: [['loud', 'groove 0', 71, 85, 92], ['calm', 'breakdown 0', 2, 16, 34], ['loud', 'peak 1', 21, 34, 44]], see: function (s) {
+  { name: 'Solines', moments: [['loud', 'groove 0', 71, 85, 92], ['calm', 'breakdown 0', 2, 16, 34], ['loud', 'peak 1', 21, 34, 44], ['calm', 'build 0', 11, 22, 24]], see: function (s) {
     const u = s.u, sun = u.uSun.value, glass = u.uGlass.value, eye = s.camera.position.y, wave = u.uGiant.value;
     let lip = 0;
     for (let d = 0.8; d < 130; d *= 1.12) lip = Math.max(lip, (seaHeight(0, d, u.uSwp.value, u.uSwa.value, wave) - eye) / d);
     const over = function (y: number, wide: number): number { return c01(0.5 + (y - lip) / (0.42 * Math.max(wide, 0.01))); }, g = c01(glass.z), w = c01(sun.z), there = c01(g * over(glass.x, glass.y) + w * over(sun.x, sun.w));
-    return { gone: 1 - there, parts: { 'how much of it is seen': [there, 0.12], 'the wave before it': [lip, 0.05], 'its glass, how high': [glass.x, 0.05, g], 'the sun, how high': [sun.x, 0.05, w], 'its glass': [g, 0.1], 'the sun': [w, 0.1] } };
+    return { gone: 1 - there, parts: { 'how much of it is seen': [there, 0.14], 'the wave before it': [lip, 0.05], 'its glass, how high': [glass.x, 0.05, g], 'the sun, how high': [sun.x, 0.05, w], 'its glass': [g, 0.1], 'the sun': [w, 0.1] } };
   } },
   { name: 'Horizon', moments: [['calm', 'breakdown 0', 52, 110, 150], ['calm', 'build 0', 9, 20, 22]], see: function (s) {
     const u = s.u, cam = u.uCam.value, foc = u.uCam2.value.y, far = 150 / u.uMon.value.x, lift = u.uLift.value, bank = u.uBank.value, top = 2 * foc * Math.tan(Math.atan((36 - cam.x) / far) - cam.w);
@@ -114,7 +114,7 @@ const ROWS: Row[] = [
   } },
   { name: 'Flythrough', moments: [['loud', 'groove 0', 10, 18, 21], ['loud', 'groove 0', 36, 48, 55], ['calm', 'breakdown 0', 94, 106, 112], ['calm', 'outro 1', 10, 20, 24]], see: function (s) {
     const u = (s as Fly).shellU, dest = (s as Fly).bgU.uDest.value, bank = (s as Fly).bgU.uBank.value, there = farLogoSeen(s), dug = tunnelCovers(s).reduce(function (n, x) { return n + x; }, 0) / 117;
-    return { gone: 1 - there, parts: { 'how much of the far logo is seen': [there, 0.3], 'the picture a tunnel covers': [dug, 0.27], 'a tunnel': [u.uTunnel.value > 0.01 ? u.uShell!.value : 0, 0.15, dug], 'the far logo': [dest.y, 0.12], 'the far logo, how wide': [dest.x, 0.05, dest.y], 'the bank of cloud': [bank.x, 0.08, bank.y], 'how much of the bank': [bank.y, 0.08] } }; // (a tunnel's end rushes past in three or four frames)
+    return { gone: 1 - there, parts: { 'how much of the far logo is seen': [there, 0.3], 'the picture a tunnel covers': [dug, 0.27], 'a tunnel': [u.uTunnel.value > 0.01 ? u.uShell!.value : 0, 0.15, dug], 'the far logo': [dest.y, 0.16], 'the far logo, how wide': [dest.x, 0.05, dest.y], 'the bank of cloud': [bank.x, 0.08, bank.y], 'how much of the bank': [bank.y, 0.08] } }; // (a tunnel's end rushes past in three or four frames, and after a cue early in a breakdown we go up through the clouds in six)
   } },
   { name: 'Neon Echo', moments: [['loud', 'groove 0', 40, 54, 62], ['calm', 'breakdown 0', 112, 140, 162], ['loud', 'peak 1', 33, 45, 50]], see: function (s) {
     const tubes = s.uTubeOn.value, on = tubes.reduce(function (n: number, x: number) { return n + x; }, 0) / tubes.length, fog = s.uFog.value.x, p = placed(s.camera, s.body.matrix, 5), deep = c01(0.5 + (-2.25 - R.set(0, 0, 0).applyMatrix4(s.body.matrix).y) / 2);
@@ -130,7 +130,7 @@ const ROWS: Row[] = [
       const x = near(ship.x + right.x * k * wide / 4 - b.x), z = near(ship.z + right.z * k * wide / 4 - b.z), far = (x * F.x + z * F.z) / flat;
       return far > 0 && far * -F.y / flat < s.state[i * 4] - ship.y && Math.abs(x * right.x + z * right.z) < 0.7 * b.r;
     })) behind++;
-    return { gone: Math.max(clouds * c01(1.6 - 2.5 * Math.abs(bank.x)), behind / 9), parts: { 'the clouds, across': [2 * bank.x, 0.06, clouds], 'the clouds, up': [2 * bank.y, 0.06, clouds], 'the plane, across': [plane[0], 0.06, wing], 'the plane, up': [plane[1], 0.06, wing], 'the roofs before it': [behind / 9, 0.25], 'the word, across': [at[0], 0.06], 'the word, up': [at[1], 0.06] } };
+    return { gone: Math.max(clouds * c01(1.6 - 2.5 * Math.abs(bank.x)), behind / 9), parts: { 'the clouds, across': [2 * bank.x, 0.06, clouds], 'the clouds, up': [2 * bank.y, 0.06, clouds], 'the plane, across': [plane[0], 0.06, wing], 'the plane, up': [plane[1], 0.06, wing], 'the roofs before it': [behind / 9, 0.35], 'how far a roof has gone up or down': [risen(s), 1.1], 'the word, across': [at[0], 0.06], 'the word, up': [at[1], 0.06] } };
   } },
   { name: 'Cyber Fuji', moments: [['loud', 'peak 1', 30, 46, 56], ['calm', 'build 0', 4, 18, 22], ['calm', 'breakdown 0', 50, 96, 120]], see: function (s) {
     const f = uniformsOf(s), smother = f.uSmother.value as THREE.Vector3, smoke = smother.x < 0.03 ? 0 : smother.x, over = c01(s.logo.position.y / (2 * s.logo.scale.x) + 0.5), mist = f.uBank.value as number;
@@ -143,8 +143,8 @@ const ROWS: Row[] = [
   } },
   { name: 'Zoom Through', moments: [['loud', 'peak 1', 8, 24, 36], ['calm', 'breakdown 0', 70, 110, 150]], see: function (s) {
     const u = s.u, dark = u.uGone.value, webb = s.webb.mesh.matrix.elements, to = u.uCamM.value.elements, up = u.uLad.value.x;
-    const d = [webb[12] - u.uRo.value.x, webb[13] - u.uRo.value.y, webb[14] - u.uRo.value.z], x = d[0] * to[0] + d[1] * to[1] + d[2] * to[2], y = d[0] * to[3] + d[1] * to[4] + d[2] * to[5], z = d[0] * to[6] + d[1] * to[7] + d[2] * to[8];
-    return { gone: Math.max(dark, up * c01(1.4 - 2 * Math.abs(x / z))), parts: { 'how dark the next one is': [dark, 0.06], 'the telescope, across': [x / Math.max(z, 0.2), 0.05, up * (z > 0.2 ? 1 : 0)], 'the telescope, up': [y / Math.max(z, 0.2), 0.05, up * (z > 0.2 ? 1 : 0)] } };
+    const d = [webb[12] - u.uRo.value.x, webb[13] - u.uRo.value.y, webb[14] - u.uRo.value.z], x = d[0] * to[0] + d[1] * to[1] + d[2] * to[2], y = d[0] * to[3] + d[1] * to[4] + d[2] * to[5], z = d[0] * to[6] + d[1] * to[7] + d[2] * to[8], near = z > 0.2 && Math.abs(x / z) < 1.6 && Math.abs(y / z) < 1.2 ? up : 0;
+    return { gone: Math.max(dark, up * c01(1.4 - 2 * Math.abs(x / z))), parts: { 'how dark the next one is': [dark, 0.06], 'the telescope, across': [x / Math.max(z, 0.2), 0.05, near], 'the telescope, up': [y / Math.max(z, 0.2), 0.05, near] } };
   } },
   { name: 'Dancing Cubes', moments: [['loud', 'groove 0', 31, 44, 53], ['calm', 'breakdown 0', 92, 105, 114], ['loud', 'peak 1', 42, 55, 62], ['calm', 'outro 1', 41, 54, 62]], see: function (s) {
     const q = behindCubes(s), shown = q.hidden > 0.95 ? 0 : 1, o = s.plan.holds[0] * STRIDE, block = R.set(s.cubes[o], s.cubes[o + 1], s.cubes[o + 2]).project(s.camera), ice = s.cubes[o + 10] > 0.5 && block.z < 1 && Math.abs(block.x) < 1.4 && Math.abs(block.y) < 1.6 ? 1 : 0;
@@ -188,6 +188,15 @@ const ROWS: Row[] = [
 ];
 
 const near = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); }; // (Iso City goes round and round)
+/** Iso City: the farthest any roof near the word went up or down, added up frame by frame (one that passes before it covers a third of it at once). */
+const roofs = new WeakMap<object, { was: Float32Array; sum: number }>();
+function risen(s: any): number {
+  const n = s.plan.buildings.length, ship = s.u.uShip.value, k = roofs.get(s) || { was: Float32Array.from({ length: n }, function (_, i) { return s.state[i * 4]; }), sum: 0 };
+  let most = 0;
+  for (let i = 0; i < n; i++) { const b = s.plan.buildings[i], h = s.state[i * 4]; if (Math.hypot(near(b.x - ship.x), near(b.z - ship.z)) < 14) most = Math.max(most, Math.abs(h - k.was[i])); k.was[i] = h; }
+  k.sum += most; roofs.set(s, k);
+  return k.sum;
+}
 /** Every uniform of a scene's meshes, by name. */
 const found = new WeakMap<object, Record<string, { value: unknown }>>();
 function uniformsOf(s: Scene): Record<string, { value: unknown }> {
