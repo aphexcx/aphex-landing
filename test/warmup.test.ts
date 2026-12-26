@@ -660,7 +660,7 @@ function opening(w: Warmup): Opening {
     'shows() { return mode === "show" ? "THE SHOW" : ' + ofMain(/\n    const readyNote = (.*);\n/, 'what it says') + '; } };\n}');
   const has = new Set<string>();
   const intro = { classList: { add: function (c: string) { has.add(c); }, remove: function (c: string) { has.delete(c); } } };
-  const o = (new Function(page + '\nreturn page;')() as (...a: unknown[]) => Opening)(showStarts, readyText, { readiness: function () { return w; } }, intro, globalThis);
+  const o = (new Function(page + '\nreturn page;')() as (...a: unknown[]) => Opening)(showStarts, readyText, { readiness: function () { return w; }, hints: { silent: [] } }, intro, globalThis);
   return Object.assign(o, { gone: function () { return has.has('gone'); } });
 }
 interface OpenRow { name: string; click: 'while loading' | 'when ready' | 'both'; lost: 'files' | 'shader' | null; /** What the page says or shows once the round is done, and after one more click. */ then: string; after: string }

@@ -44,6 +44,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
 import { Chapter, Story } from '../story';
 import { logoGeometry } from '../logo';
+import { MachineHint } from './machine-hint';
 
 // ---- Layout (kept in step with the GLSL constants below) ----
 const SP = 2.0;          // ring spacing (world units)
@@ -1837,6 +1838,8 @@ export class Machine implements Scene {
   };
   /** It tells the story itself and draws the drop's bang: the page keeps its hands off its picture. */
   story: OwnStory = { drop: 'own' };
+  /** What it teases itself with over another scene. */
+  hint = new MachineHint();
   private logo: THREE.Mesh;
   private plate: THREE.Mesh;
   private ring: THREE.Mesh;

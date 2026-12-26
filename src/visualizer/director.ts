@@ -193,6 +193,12 @@ export class Director {
     return this.prev ? of(this.prev.scene) + (to - of(this.prev.scene)) * this.mix : to;
   }
 
+  /** A hand-over of the decks brings its scene in: no lock and no rehearsal holds the screen. */
+  get follows(): boolean { return this.open && !this.locked && !this.look; }
+
+  /** The scene of this name (as the URL writes it, spaces and capitals do not matter), unless it is broken. */
+  named(name: string): Scene | undefined { return this.scenes.filter((s) => nameKey(s.name) === nameKey(name) && !this.broken.has(s))[0]; }
+
   /** What the mixer draws this frame. */
   get view(): MixView {
     const v = this.mixView;
@@ -321,7 +327,7 @@ export class Director {
    */
   handOver(sceneName: string | null, a: AudioFrame, drop = false): boolean {
     if (this.locked || this.look) return false;
-    const named = sceneName === null ? undefined : this.scenes.filter((s) => nameKey(s.name) === nameKey(sceneName) && !this.broken.has(s))[0];
+    const named = sceneName === null ? undefined : this.named(sceneName);
     if (!this.open) { // nobody has seen a show yet (the decks are found while the scenes are made ready): it opens with the track's
       if (named && named !== this.cur.scene && this.enter(named)) { this.settle(this.slot(named, a.time, a.beatPos)); this.shownNow(named); }
       return true;

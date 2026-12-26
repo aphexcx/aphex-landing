@@ -39,10 +39,14 @@ When the page is opened from the deck bridge on the same Mac (`bridge/`: `http:/
 
 | | Which deck leads |
 | --- | --- |
-| a mixer is on the network | the deck whose story is on the screen, until that story is told. A second deck on the air takes the lead at its own next four-bar line once the leading track is in its outro, or the leading deck is off the air or stopped; and on its own drop at once, whatever the leading track does. So a build or a drop is never cut but by another drop. Pulled out again, the old show comes back |
-| no mixer | the deck that plays. The next one takes over when it stops, or once the next has played 128 beats while the leading track is in its outro |
+| a mixer is on the network | the deck whose story is on the screen, until that story is told. While a second deck is on the air too, the DJ is mixing: the old show stays. The second takes the lead once the leading deck is off the air or stopped, at its own next four-bar line; and on its own drop at once, whatever the leading track does. So a build or a drop is never cut but by another drop. Pulled out again, the old show comes back |
+| no mixer | the deck that plays. The next one takes over when it stops, or, while the leading track is in its outro, once the next has played 128 beats |
+
+A show that comes in late in its track's intro, or in its groove, has its intro all the same: as long as the track's own lasts, 16 beats at the least, or what is left to the groove's end if that is less. In any other chapter it comes in there.
 
 There is at most one hand-over in four bars (one called off in its first four bars is taken back at once), a cut on a fader (under two seconds) is none, and the same track on a second deck, or the same track again after a stop, keeps its show. Nothing off the air drives the screen: when the leading deck is off the air, stopped, or loads another track and no other deck is on, and when the bridge or the decks fall silent, the microphone goes on with the story within two seconds; when they are back, the same track goes on with the same show. A track whose data is not there yet, or cannot be used (the console says so), plays by the microphone. A scene picked with a key stays until the next hand-over.
+
+A show can tease itself over another one (`src/visualizer/hints.ts`): a few small things it is known by, drawn over the picture of the show on the screen, which keeps its story and its word. While the next track is on the air and does not lead yet, its show's hint grows over 32 beats and holds; as the show comes in, it goes. After the change the hint of the show that has left lingers, less and less over 32 beats (after a mix on a drop some of it stays until the old deck is not heard any more). There is one hint at a time, the coming one first. There is none without a mixer on the network, neither before the change nor after it (nobody else can tell a track that is mixed in from one in the headphones), none from the microphone alone, and none for a track that `pairing.json` names no show for. A hint moves to the beat of its own track, not to that of the one that leads. A show says what its hint is with `hint` (`Hint` in `src/visualizer/scene.ts`); one without a hint gives none, and one whose hint would not run plays without it (the opening page says so).
 
 The beat is the deck's own. A chapter counts once the deck has played 70 ms into it: a loop held before the drop, or a press of CUE, sets off no drop (in a roll of half a beat a late packet now and then does).
 
@@ -59,7 +63,7 @@ One scene, Rain Window, is made of files (textures and models, `live/rain-window
 | Key (with Shift) | Does |
 | --- | --- |
 | `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
-| `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds); its second line is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it, and which deck leads |
+| `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds); its second line is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it, and which deck leads; a hint has a line of its own |
 | `Shift`+`→`, `Shift`+`←` | Next and previous scene (at once, in any chapter) |
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 300 seconds; a locked scene whose story is told begins it again) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
