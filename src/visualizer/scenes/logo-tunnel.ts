@@ -4,7 +4,8 @@
 //   intro      we stand still in a black tunnel. Far away the logo in front of a small light. On every beat a pulse
 //              runs along the lamps toward us, and bank by bank they come on
 //   groove     we move. A ring of light passes on every beat, the tunnel winds, the logo stays ahead, out of reach
-//   breakdown  the plates turn to glass: deep sea outside. We coast. Light falls from far above, whales of light swim by
+//   breakdown  the plates turn to glass: deep sea outside. We coast. Light falls from far above, whales of light swim by,
+//              mantas fly over the glass, and we sink to the seabed, where a great ship lies on her side
 //   build      we speed up, the water turns to streaks, the logo comes nearer with every bar, the glass cracks
 //   drop       the tunnel ends. The glass bursts, we shoot out into the light and catch the logo: giant, right ahead
 //   peak       no walls now. The logo flies just ahead, rolling on the bar, the whales with it, rings race past
@@ -15,7 +16,7 @@
 // screen. The walls are the one thing that travels: they end or begin ahead of us and the edge flies past (WALLS).
 //
 // Four layers in one scene: the world outside (a quad), the motes and streaks in it, the whales and the bursting glass
-// (meshes), and in front the tunnel (a quad again: a polygon shaft that may bend, met analytically, with ribs, gates and
+// (meshes), the real things of the deep (logo-tunnel/deep.ts), and in front the tunnel (a quad again: a polygon shaft that may bend, met analytically, with ribs, gates and
 // panes; where it is glass, or gone, it lets the world behind through). Only the solid logo is raymarched, in its box.
 //
 // Its own exit and entrance (transitions-interface.md): the POWER. Leaving, from any chapter, the lights go out from
@@ -26,7 +27,10 @@
 
 import * as THREE from 'three';
 import { Colors, Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
+import { Stock } from '../stock';
 import { Chapter, Story, STORY_AT_REST } from '../story';
+import { Deep } from './logo-tunnel/deep';
+import { TO_CLIP, WORLD } from './logo-tunnel/world';
 
 const SEG = 2.0;      // tunnel segment length (world units)
 const GATE = 4;       // a logo gate every GATE segments
@@ -49,82 +53,14 @@ const WALL_FAR = 90;
 const WALL_NEAR = 1.4;
 const NOWHERE = 1e5;
 
-/** What every layer of the scene shares: the camera, the colours, the power, the noise. */
-const WORLD = /* glsl */ `
-uniform vec3 uCamPos;
-uniform mat3 uCamRot;
-uniform float uTanHalf, uDist;
-uniform vec3 uCRib, uCLine, uCLogo, uCSun, uCHaze, uCSea, uCRay;
-uniform sampler2D uNoise;   // r and g: two fields of soft noise; it repeats
-// Its own exit and entrance. uPow: how dark (x), the flare where the lights come on (y), how far the light behind
-// the logo opens (z), the power left beyond the front (w); (0, 0, 0, 1) while it simply plays. uPowFront: the depth
-// ahead of the camera where the dark ends, and how soft its edge is. uPowSun: the light's size (1 while it plays).
-uniform vec4 uPow;
-uniform vec2 uPowFront;
-uniform float uPowSun;
-
-// Smoothstep written out: falling ramps (edges reversed) are undefined for the built-in on some GPUs.
-// Every call site has a non-zero edge span.
-float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
-// atan(y, x) is undefined at the origin (an exact centre pixel, a ray down the axis): never ask it there.
-float atan2s(float y, float x) { return atan(y, abs(x) + abs(y) < 1e-7 ? 1e-7 : x); }
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-
-// Its own exit and entrance: how much of its power anything at depth z has (the dark runs from the
-// camera to uPowFront.x; the lights flare where they come on). Exactly 1 while the show simply plays.
-float powerAt(float z) {
-  float x = (z - uPowFront.x) / uPowFront.y;
-  float y = x - 0.6;
-  return 1.0 - uPow.x + uPow.x * ss(0.0, 1.0, x) * uPow.w + uPow.y * exp(-y * y * 4.0);
-}
-
-// The light the surface lets down: a web of bright lines that never stands still (q: level, world units).
-float web(vec2 q, float lod) {
-  float a = textureLod(uNoise, q * (9.0 / 256.0) + vec2(uTime * 0.011, 0.0), lod).r;
-  float b = textureLod(uNoise, q * (9.0 / 256.0) + vec2(0.31, uTime * 0.013), lod).g;
-  float w = 1.0 - min(abs(a - b) * 4.0, 1.0);
-  return w * w;
-}
-`;
-
-/** Tunnel space (x right, y up, z ahead of the camera) to clip space, as the full-screen layers see it. */
-const TO_CLIP = /* glsl */ `
-vec4 toClip(vec3 w) {
-  vec3 v = (w - uCamPos) * uCamRot;
-  return vec4(v.x * uRes.y / (uTanHalf * uRes.x), v.y / uTanHalf, v.z * 1.001 - 0.1, v.z);
-}
-`;
-
 const QUAD_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
 // ---- The world outside: the deep sea, and after the drop the open light -------------------------------------------
 const OUTSIDE_FRAG = /* glsl */ `
 uniform float uSea, uAir, uRush, uDusk, uDepth;
-uniform sampler2D uHills;   // the seabed's height, 0..1, round and smooth; it repeats
 varying vec2 vUv;
 
 const vec3 SUNWARD = vec3(0.281, 0.899, 0.337);   // where the light falls from
-
-// The seabed, once we have sunk to it: hills under us, their height drawn in lines of light, and small lights on them.
-vec3 seabed(vec3 rd) {
-  float H = mix(60.0, 9.5, uDepth);
-  float k = H / max(-rd.y, 1e-3), h = 0.0;
-  vec2 q = vec2(0.0);
-  for (int i = 0; i < 3; i++) {                       // (a few steps toward where the ray meets the hills)
-    q = uCamPos.xz + rd.xz * k + vec2(0.0, uDist);
-    h = textureLod(uHills, q * (2.0 / 256.0), 0.0).r * 11.6;
-    k = mix(k, max(H + 3.5 - h, 1.0) / max(-rd.y, 1e-3), 0.8);
-  }
-  // its lines of height, as on a chart: thin ones, and every fourth a strong one
-  float c = h * 2.6, f = max(fwidth(c), 1e-4);
-  float strong = step(mod(floor(c), 4.0), 0.5);
-  float line = ss(0.05 + f, 0.0, abs(fract(c) - 0.5)) * 0.05 / (0.05 + f) * (0.45 + 0.9 * strong);
-  vec2 g = q * 0.5, cell = mod(floor(g), 2048.0);
-  float n = hash12(cell);
-  float lamp = step(0.86, n) * exp(-dot(fract(g) - 0.5, fract(g) - 0.5) * 60.0) * (0.55 + 0.45 * sin(uTime * 0.8 + n * 90.0));
-  float haze = exp(-k * 0.024);
-  return (uCRay * (line * 0.9 + 0.035 * h / 9.0) + uCLogo * lamp * 1.6 * ss(70.0, 20.0, k)) * haze;
-}
 
 vec3 sea(vec3 rd, float jit) {
   // From just under the surface (uDepth 0) to the bottom (1): the light above draws away and narrows
@@ -149,7 +85,6 @@ vec3 sea(vec3 rd, float jit) {
     acc += ss(0.52, 0.80, d) * exp(-t * 0.026) * clamp(0.5 + p.y * 0.035, 0.04, 1.3);
   }
   col += uCRay * acc * 0.24 * calm * (1.0 - 0.6 * d0) * (1.0 + 0.8 * uVocal);     // (a voice opens the light)
-  if (d0 > 0.04 && rd.y < -0.03) col += seabed(rd) * ss(0.04, 0.6, d0) * ss(0.03, 0.16, -rd.y) * calm;
   return col;
 }
 
@@ -242,101 +177,6 @@ varying vec3 vC;
 void main() {
   float d = clamp(1.0 - dot(vQ, vQ) * 0.98, 0.0, 1.0);
   gl_FragColor = vec4(vC * d * d, 1.0);
-}
-`;
-
-// ---- The whales of light -------------------------------------------------------------------------------------------
-const WHALE_VERT = /* glsl */ `
-attribute vec4 aPart;   // along the body (0 nose, 1 tail), round it (0 the back, 0.5 the belly), out along a fin, what it is
-uniform mat4 uPose;
-uniform float uSwim, uTurn;
-varying vec3 vN, vW;
-varying vec4 vPart;
-${TO_CLIP}
-void main() {
-  vec3 q = position, n = normal;
-  float s = aPart.x;
-  if (aPart.w > 0.5 && aPart.w < 1.5) {               // the long fins row slowly
-    float side = sign(position.x);
-    float an = side * (0.16 + 0.34 * sin(uSwim * 0.5 - aPart.z * 0.9)) * (0.4 + 0.6 * aPart.z);
-    vec2 root = vec2(side * 0.075, -0.04);
-    float ca = cos(an), sa = sin(an);
-    vec2 d = q.xy - root;
-    q.xy = root + vec2(ca * d.x - sa * d.y, sa * d.x + ca * d.y);
-    n.xy = vec2(ca * n.x - sa * n.y, sa * n.x + ca * n.y);
-  }
-  float amp = 0.008 + 0.075 * s * s;                  // and the tail beats up and down
-  float ph = uSwim - s * 3.0;
-  q.y += amp * sin(ph) - 0.012 * sin(uSwim);
-  float slope = -(0.15 * s * sin(ph) - 3.0 * amp * cos(ph));
-  n.z -= slope * n.y;
-  q.x += uTurn * (s - 0.35) * (s - 0.35);
-  vec4 w = uPose * vec4(q, 1.0);
-  vW = w.xyz;
-  vN = mat3(uPose) * n;
-  vPart = aPart;
-  gl_Position = toClip(vW);
-}
-`;
-const WHALE_FRAG = /* glsl */ `
-uniform vec4 uLife;     // how much it is there, its song (0..1), its own number, how bright its light is
-varying vec3 vN, vW;
-varying vec4 vPart;
-void main() {
-  if (uLife.x < 0.003) discard;
-  vec3 n = vN / max(length(vN), 1e-6);
-  vec3 v = uCamPos - vW;
-  float far = max(length(v), 1e-3);
-  v /= far;
-  if (dot(n, v) < 0.0) n = -n;
-  float s = vPart.x, a = vPart.y, fin = clamp(vPart.z, 0.0, 1.0), what = vPart.w;
-  float rim = 1.0 - clamp(dot(n, v), 0.0, 1.0);
-  rim = rim * rim * rim;
-  float top = clamp(n.y * 0.6 + 0.4, 0.0, 1.0);
-  float side = a < 0.5 ? a : 1.0 - a;                 // 0 the back, 0.5 the belly
-  float near = ss(3.0, 11.0, far);                    // (right beside us it must not burn)
-  float small = ss(0.04, 0.4, fwidth(s) * 12.0);      // far away the drawing gives way to the shape
-  vec3 ink = mix(uCRay, uCLine, 0.35 + 0.35 * sin(uLife.z * 2.3));
-  vec3 pale = mix(ink, uCLogo, 0.35);
-  // the light it carries runs from its head to its tail, and once a bar with its song
-  float run = fract(s * 0.8 - uTime * 0.16 - uLife.z * 0.37);
-  float pulse = exp(-run * 5.0) + 0.6 * uLife.y * exp(-abs(fract(s - uBar) - 0.5) * 9.0);
-  float skin = textureLod(uNoise, vec2(s * 1.7 + uLife.z * 0.3, side * 2.4), 0.0).r;
-  vec3 back = uCSea * 0.5 + uCRay * top * (0.05 + 0.30 * web(vW.xz + vec2(0.0, uDist), 0.0));
-  vec3 col;
-  if (what < 0.5) {
-    // dark above, pale below, and the pale throat is grooved from the chin to the middle
-    float edge = 0.27 + 0.05 * sin(s * 11.0 + 0.6) + 0.10 * (skin - 0.5);
-    float under = ss(edge, edge + 0.07, side) * ss(1.0, 0.72, s);
-    float throat = ss(0.60, 0.50, s) * ss(0.0, 0.03, s);
-    float gx = side * 46.0;
-    float groove = ss(0.18, 0.36, abs(fract(gx) - 0.5)) * ss(1.0, 0.35, fwidth(gx)) * throat;
-    vec3 belly = pale * (0.20 + 0.10 * skin) * (1.0 - 0.72 * groove);
-    col = mix(back, belly, under * (1.0 - 0.45 * small));
-    // the jaw, long and bowed, and the eye behind its corner
-    float jaw = side - (0.30 - 0.10 * ss(0.02, 0.2, s) + 0.10 * ss(0.17, 0.235, s));
-    float mouth = ss(0.013, 0.004, abs(jaw)) * ss(0.24, 0.225, s) * ss(0.005, 0.02, s);
-    vec2 e = vec2((s - 0.232) * 11.0, (side - 0.262) * 6.0);
-    float eye = ss(0.16, 0.09, length(e)), ring = ss(0.05, 0.0, abs(length(e) - 0.24));
-    col = mix(col, vec3(0.0), max(mouth, eye) * 0.9 * (1.0 - small));
-    col += pale * ring * 0.2 * (1.0 - small);
-    // lights on its back, like stars, and one line of them down its side
-    vec2 g = vec2(s * 30.0, side * 26.0), cell = floor(g), c = fract(g) - 0.5;
-    float h = hash12(cell + uLife.z * 7.0);
-    float star = step(0.74, h) * ss(0.30, 0.05, length(c - (vec2(fract(h * 17.0), fract(h * 31.0)) - 0.5) * 0.4)) * (1.0 - under);
-    float row = ss(0.012, 0.003, abs(side - edge + 0.035)) * ss(0.42, 0.18, abs(fract(s * 34.0) - 0.5)) * ss(0.2, 0.28, s) * ss(0.98, 0.9, s);
-    col += (ink * star * (0.35 + 1.5 * pulse) + pale * row * (0.5 + 2.2 * pulse)) * uLife.w * (1.0 - 0.75 * small);
-  } else {
-    // the fins: pale, thin, lit along their edges
-    float lip = ss(0.10, 0.02, min(a, 1.0 - a)) + ss(0.06, 0.0, 1.0 - fin) * 0.6;
-    float bones = ss(0.10, 0.02, abs(fract(a * 5.0) - 0.5)) * 0.25 * (1.0 - small);
-    col = mix(back, pale * (0.17 + 0.12 * skin), what < 2.5 ? 0.85 : 0.2) + ink * (lip * 0.35 + bones * 0.3) * uLife.w;
-  }
-  // its edge against the water, brighter where the light runs
-  col += mix(ink, uCSun, 0.3) * rim * (0.55 + 1.1 * pulse) * uLife.w * (1.0 - 0.4 * small);
-  col *= 0.35 + 0.65 * near;
-  float seen = exp(-far * 0.013) * uLife.x;
-  gl_FragColor = vec4(clamp(col, 0.0, 8.0) * powerAt(max(vW.z, 0.0)), clamp(seen, 0.0, 1.0));
 }
 `;
 
@@ -1222,6 +1062,8 @@ export interface Look {
   /** The whales: the pod that overtakes us in the sea, the ones that fly with us, how far those have left us behind, and
    *  the great shapes that cross far ahead, seen from the side. */
   pod: number; escort: number; ahead: number; cross: number;
+  /** The mantas that fly beside us. */
+  rays: number;
   /** How bright the living things are against the water (1 as they are), and how many more of them have come. */
   alive: number; more: number;
   /** The logo rolls on the bar (1), turns slowly on the clock (1). */
@@ -1235,7 +1077,7 @@ const GROOVE: Look = {
   pace: 2, shove: 0.75, dist: 7.6, size: LOGO_W, face: 0.45, open: 0, glass: 0, crack: 0, windows: 1, lamps: 1, banks: 1,
   sea: 0.7, air: 0, rush: 0, dusk: 0, depth: 0, motes: 0.6, streak: 0.02, moteIn: 3.4, wake: 0.55, fish: 0.6, ring: 1, soft: 0, ringR: 2.62,
   sunSize: 1, sun: 1, mouth: 0, portal: 1, dust: 1, fov: 0.72, bend: 1, sway: 1, shake: 0, lookX: 0, lookY: 0,
-  pod: 0, escort: 0, ahead: 0, cross: 1, alive: 1, more: 0, roll: 0, turn: 0, ground: 0.6, bloom: 0.85, split: 0.7,
+  pod: 0, escort: 0, ahead: 0, cross: 1, rays: 0, alive: 1, more: 0, roll: 0, turn: 0, ground: 0.6, bloom: 0.85, split: 0.7,
 };
 /** The groove at its end: the steel has given way to windows, and we are a little nearer. */
 const GROOVE_END = 1.3;
@@ -1246,7 +1088,7 @@ const INTRO = look({ pace: 0, shove: 0, dist: 15, face: 0.15, windows: 0, banks:
 const BREAKDOWN = look({ pace: 0.45, shove: 0.1, dist: 8.2, face: 0.3, glass: 1, windows: 0, lamps: 0.3, sea: 1, motes: 1, wake: 0.3, fish: 1, ring: 0.12, soft: 1,
   sunSize: 0.8, sun: 0.45, portal: 0.12, dust: 0.5, fov: 0.78, bend: 0.8, sway: 0.7, turn: 0.5, pod: 1, bloom: 0.8, split: 0.25 });
 const BUILD = look({ pace: 1, shove: 0.5, dist: 8.4, face: 0.35, ground: 0.75, glass: 1, windows: 0, lamps: 0.6, sea: 1, motes: 1, streak: 0.05, wake: 0.6, ring: 0.7, soft: 0.2,
-  sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, pod: 0.8 });
+  sunSize: 0.9, sun: 0.6, portal: 0.3, fov: 0.76, bend: 0.6, pod: 0.8, rays: 1 });
 const BUILD_END = look({ pace: 8, shove: 0.35, dist: 2.95, size: 2.2, face: 0.7, ground: 0.85, open: 0.13, glass: 1, crack: 1, windows: 0, lamps: 1.25, sea: 0.7, rush: 1, motes: 1,
   streak: 1, wake: 1, fish: 0, ring: 1.25, sunSize: 1.6, sun: 1.25, mouth: 0.8, portal: 0.7, fov: 1.0, bend: 0, sway: 0.3, shake: 1, pod: 0, cross: 0 });
 const PEAK = look({ pace: 3, shove: 0.7, dist: 3.5, size: 3.2, face: 0.62, open: 1, glass: 1, windows: 0, sea: 0, air: 1, motes: 1, streak: 0.6, moteIn: 4.6, wake: 1, fish: 0,
@@ -1372,6 +1214,20 @@ const ESCORT: Leap[] = [
   { dir: -1, z: 18, height: 10.2, size: 15, start: 24, from: 0 },
   { dir: 1, z: 27, height: 15, size: 20, start: 40, from: 2 },
 ];
+/**
+ * The mantas fly in a wedge, each in its place behind and beside the first (x, y, z). In the breakdown they come from behind
+ * us, over the glass, and go on ahead; in the build they are beside us, as many as fit on each side, until we outrun them.
+ */
+const FLIGHT = [
+  { x: 0, y: 0, z: 0, size: 5.6 }, { x: -4.6, y: 0.7, z: -3.4, size: 4.8 }, { x: 4.8, y: 0.5, z: -3.8, size: 4.9 },
+  { x: -8.6, y: 1.6, z: -7.4, size: 4.4 }, { x: 9.2, y: 1.3, z: -7.8, size: 4.6 },
+];
+/** Their flight over us: from this beat of the breakdown, so many beats long, from so far behind to so far ahead. */
+const OVER = { start: 18, take: 44, from: -16, to: 66 };
+/** Where they fly beside us in the build. */
+const BESIDE = [{ x: -7.4, y: 1.8, z: 17 }, { x: 7.8, y: -0.6, z: 15 }, { x: -9.6, y: -3.4, z: 23 }, { x: 10.4, y: 3.6, z: 24 }, { x: 8.2, y: 6.2, z: 32 }];
+/** The ship is abreast of us this far through a breakdown; where nobody knows how long it is, at this beat of it. */
+const ABREAST = 0.88, ABREAST_BEAT = 66;
 /** The ones that cross far ahead, side-on: which way, height, how far off, how big, what share of a crossing they start with. */
 const CROSS = [
   { dir: 1, y: 8.4, z: 31, size: 19, at: 0.3 },
@@ -1409,9 +1265,10 @@ function repeating(tex: THREE.DataTexture): THREE.DataTexture {
   tex.needsUpdate = true;
   return tex;
 }
-/** The scene's two textures, made once, by arithmetic only: soft noise (r and g, two fields), and the seabed's hills. */
-let made: { noise: THREE.DataTexture; hills: THREE.DataTexture } | null = null;
-function textures(): { noise: THREE.DataTexture; hills: THREE.DataTexture } {
+/** The scene's own two textures, made once, by arithmetic only: soft noise (r and g, two fields), and the seabed's hills. */
+interface Made { noise: THREE.DataTexture; hills: THREE.DataTexture; hill: (x: number, z: number) => number }
+let made: Made | null = null;
+function textures(): Made {
   if (made) return made;
   let seed = 20261;
   const rnd = function (): number { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -1429,76 +1286,14 @@ function textures(): { noise: THREE.DataTexture; hills: THREE.DataTexture } {
   for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(clamp01(0.5 + h[i] * 1.2));
   const hills = repeating(new THREE.DataTexture(half, M, M, THREE.RedFormat, THREE.HalfFloatType));
   hills.minFilter = THREE.LinearFilter;
-  made = { noise, hills };
+  // (the same heights for what must stand on them, as the shaders read them: a texel a unit, HILL high)
+  const at = function (x: number, z: number): number { return clamp01(0.5 + h[(z & (M - 1)) * M + (x & (M - 1))] * 1.2); };
+  const hill = function (x: number, z: number): number {
+    const x0 = Math.floor(x - 0.5), z0 = Math.floor(z - 0.5), fx = x - 0.5 - x0, fz = z - 0.5 - z0;
+    return 11.6 * mix(mix(at(x0, z0), at(x0 + 1, z0), fx), mix(at(x0, z0 + 1), at(x0 + 1, z0 + 1), fx), fz);
+  };
+  made = { noise, hills, hill };
   return made;
-}
-
-/** A whale, one unit long: nose at z 0.5, tail at -0.5, back up. aPart: see WHALE_VERT. */
-export function whaleGeometry(): THREE.BufferGeometry {
-  const pos: number[] = [], part: number[] = [], idx: number[] = [];
-  // the body: along it, half its width, how far its back and its belly stand from the middle line
-  const S = [0, 0.02, 0.06, 0.12, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.97, 1.0];
-  const W = [0.010, 0.036, 0.056, 0.072, 0.086, 0.096, 0.097, 0.088, 0.071, 0.051, 0.032, 0.017, 0.012, 0.004];
-  const T = [0.004, 0.013, 0.020, 0.030, 0.046, 0.068, 0.076, 0.074, 0.065, 0.05, 0.036, 0.025, 0.017, 0.003];
-  const B = [0.007, 0.036, 0.066, 0.094, 0.112, 0.117, 0.104, 0.086, 0.064, 0.045, 0.032, 0.024, 0.017, 0.003];
-  const at = function (c: number[], s: number): number {
-    let i = 0;
-    while (i < S.length - 2 && s > S[i + 1]) i++;
-    const x = clamp01((s - S[i]) / (S[i + 1] - S[i]));
-    // a smooth curve through the stations
-    const p0 = c[Math.max(0, i - 1)], p1 = c[i], p2 = c[i + 1], p3 = c[Math.min(c.length - 1, i + 2)];
-    const h0 = S[Math.max(0, i - 1)], h1 = S[i], h2 = S[i + 1], h3 = S[Math.min(S.length - 1, i + 2)];
-    const m1 = (p2 - p0) / (h2 - h0) * (h2 - h1), m2 = (p3 - p1) / (h3 - h1) * (h2 - h1);
-    const x2 = x * x, x3 = x2 * x;
-    return (2 * x3 - 3 * x2 + 1) * p1 + (x3 - 2 * x2 + x) * m1 + (3 * x2 - 2 * x3) * p2 + (x3 - x2) * m2;
-  };
-  const M = 72, N = 36;
-  for (let i = 0; i <= M; i++) {
-    const s = Math.pow(i / M, 1.15);
-    for (let j = 0; j <= N; j++) {
-      const v = j / N, a = v * Math.PI * 2;               // 0 the back, a quarter the right side, a half the belly
-      const c = Math.cos(a), sn = Math.sin(a);
-      pos.push(sn * at(W, s), c > 0 ? c * at(T, s) : c * at(B, s), 0.5 - s);
-      part.push(s, v, 0, 0);
-      if (i < M && j < N) { const q = i * (N + 1) + j; idx.push(q, q + N + 1, q + 1, q + 1, q + N + 1, q + N + 2); }
-    }
-  }
-  /** A fin: `U` steps out along it, `V` across; `f` gives the point, its place along the body, and its thickness at (u, v). */
-  const fin = function (what: number, U: number, V: number, f: (u: number, v: number) => number[]): void {
-    for (const side of [1, -1]) { // its two faces, a hair apart
-      const base = pos.length / 3;
-      for (let i = 0; i <= U; i++) for (let j = 0; j <= V; j++) {
-        const u = i / U, v = j / V, p = f(u, v);
-        const th = p[4] * Math.sin(Math.PI * v) * (1 - u) * side;
-        pos.push(p[0] + (what === 3 ? th : 0), p[1] + (what === 3 ? 0 : th), p[2]);
-        part.push(p[3], v, u, what);
-        if (i < U && j < V) { const q = base + i * (V + 1) + j; idx.push(q, q + V + 1, q + 1, q + 1, q + V + 1, q + V + 2); }
-      }
-    }
-  };
-  for (const side of [1, -1]) {
-    fin(1, 18, 8, function (u, v) {                           // the long fins, knobbed along their front edge
-      const len = 0.31, chord = 0.082 * (1 - 0.5 * u) * Math.sqrt(Math.max(0, 1 - Math.pow(u, 6))) + 0.002;
-      const knob = 0.006 * Math.sin(u * 34) * (1 - v) * (u > 0.1 ? 1 : 0);
-      return [side * (0.075 + u * len * 0.82), -0.045 - u * len * 0.24 - 0.03 * u * u, 0.24 - u * len * 0.52 - 0.09 * u * u + (0.5 - v) * chord + knob, 0.27, 0.011];
-    });
-    fin(2, 14, 8, function (u, v) {                           // the flukes
-      const chord = 0.095 * Math.pow(1 - u, 0.75) + 0.004;
-      const lead = -0.455 - 0.085 * u - 0.05 * u * u;           // swept back
-      const z = lead - v * chord - 0.012 * Math.sin(Math.PI * Math.min(1, u * 2.2)) * v;
-      return [side * u * 0.185, 0.012 * u * u, z, 0.5 - z, 0.007];
-    });
-  }
-  fin(3, 6, 6, function (u, v) {                               // the small one on the back
-    const s = 0.655 + 0.05 * u + v * 0.07 * (1 - u);
-    return [0, 0.052 + 0.028 * u, 0.5 - s, s, 0.004];
-  });
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 4));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
 }
 
 /** `count` copies of a small shape, each with four numbers of its own. */
@@ -1564,8 +1359,6 @@ class Wake {
     this.pos.needsUpdate = this.age.needsUpdate = true;
   }
 }
-
-interface Whale { mesh: THREE.Mesh; pose: THREE.Matrix4; glow: THREE.Vector4; swim: { value: number }; turn: { value: number } }
 
 export class LogoTunnel implements Scene {
   name = 'Logo Tunnel';
@@ -1644,7 +1437,8 @@ export class LogoTunnel implements Scene {
     uSchoolA: { value: new THREE.Vector4(9, 3, 30, 0) },
     uSchoolB: { value: new THREE.Vector4(-9, -3, 30, 0) },
   };
-  private whales: Whale[] = [];
+  private stock = new Stock('logo-tunnel');
+  private deep: Deep;
   private wake: Wake;
   // the look on screen: on its way from the one that was there when the chapter changed to the story's own
   private look: Look = Object.assign({}, GROOVE);
@@ -1679,6 +1473,11 @@ export class LogoTunnel implements Scene {
   private company = 0;      // the drops so far, as the whales count them: gliding
   private leaping = 0;      // beats since the leaping began
   private behind = 0;       // how far the pod has fallen behind us
+  private beside = 0;       // beats since the mantas came beside us
+  private aloft = 0;        // 0..1: how much of their flight over us there is, when it comes up in the middle of itself
+  private wreckAt = 0;      // where the ship lies, along our way (units), and on which side of it
+  private wreckSide = 1;
+  private sunk = 0;         // how deep we were on the last frame
   // smoothed state
   private roll = 0;
   private rollDir = 1;
@@ -1711,16 +1510,8 @@ export class LogoTunnel implements Scene {
     const HEAD = GLSL_COMMON + WORLD;
     // The world outside
     add(quad, new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD_VERT, fragmentShader: HEAD + OUTSIDE_FRAG, depthTest: false, depthWrite: false }), 0);
-    // The whales: solid, so near ones hide far ones; each has a pose and a glow of its own
-    const body = whaleGeometry();
-    for (let i = 0; i < POD.length + ESCORT.length + CROSS.length; i++) {
-      const pose = new THREE.Matrix4(), glow = new THREE.Vector4(0, 0, i, 0), swim = { value: 0 }, turn = { value: 0 };
-      const mesh = add(body, new THREE.ShaderMaterial({
-        uniforms: Object.assign({ uPose: { value: pose }, uLife: { value: glow }, uSwim: swim, uTurn: turn }, uniforms),
-        vertexShader: HEAD + WHALE_VERT, fragmentShader: HEAD + WHALE_FRAG, side: THREE.DoubleSide, transparent: true,
-      }), 1);
-      this.whales.push({ mesh, pose, glow, swim, turn });
-    }
+    // The deep: the ship and the ground, and what swims (solid, so near ones hide far ones)
+    this.deep = new Deep(this.scene, uniforms, this.stock, POD.length + ESCORT.length + CROSS.length, FLIGHT.length, textures().hill);
     const additive = { transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false };
     add(swarm([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], [0, 1, 2, 0, 2, 3], MOTES, 777),
       new THREE.ShaderMaterial(Object.assign({ uniforms, vertexShader: HEAD + MOTE_VERT, fragmentShader: MOTE_FRAG }, additive)), 2);
@@ -1737,6 +1528,8 @@ export class LogoTunnel implements Scene {
     add(swarm([-0.6, -0.5, 0, 0.6, -0.5, 0, 0, 0.9, 0], [0, 1, 2], SHARDS, 4711),
       new THREE.ShaderMaterial(Object.assign({ uniforms, vertexShader: HEAD + SHARD_VERT, fragmentShader: HEAD + SHARD_FRAG, side: THREE.DoubleSide }, additive)), 5);
   }
+
+  load(): Promise<void> { return this.stock.load(); }
 
   enter(): void {
     this.rollDir = Math.random() < 0.5 ? -1 : 1;
@@ -1816,7 +1609,7 @@ export class LogoTunnel implements Scene {
     // Another visit (its clock ran back: it counts from 0 on each): as if it had never been shown
     if (t < this.lastT - 1e-3) this.fresh = true;
     this.lastT = t;
-    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.behind = this.settle = this.fishBy = this.stroke = this.crossed = 0; this.dist = this.start; this.wake.clear(); }
+    if (this.fresh) { this.lastBeat = NaN; this.roll = 0; this.lastVariant = -1; this.spin360 = 1; this.figure = 0; this.behind = this.beside = this.settle = this.fishBy = this.stroke = this.crossed = 0; this.dist = this.start; this.wake.clear(); }
     const fresh = this.fresh;
     // beats gone by since the last frame; where the clock itself jumped (a cue, a correction) what the tempo says
     let dBeat = clock - this.lastBeat;
@@ -2053,12 +1846,23 @@ export class LogoTunnel implements Scene {
     u.uMoteIn.value = L.moteIn;
     u.uBurst.value.set(Math.min(since, 5), Math.exp(-since * 0.7) * clamp01((4 - since) / 1.5));
 
+    // --- the ship on the seabed ---
+    // While the ground is out of sight she is put where we shall pass her in good time; from then on she lies still. In a
+    // breakdown longer than anybody knew another one follows, on the other side.
+    if (fresh || Math.min(L.depth, this.sunk) < 0.03) {
+      const inn = this.inn, left = s.beatsLeft, long = typeof left === 'number' && isFinite(left) ? inn + left : ABREAST_BEAT / ABREAST;
+      const glide = (this.before.pace - BREAKDOWN.pace) * this.beats * restOf(this.age);
+      this.wreckAt = camZ + ((ABREAST * long - inn) * BREAKDOWN.pace + glide) * SEG;
+      this.wreckSide = 1;
+    } else if (camZ - this.wreckAt > 45) { this.wreckAt += 230; this.wreckSide = -this.wreckSide; }
+    this.sunk = L.depth;
+    this.deep.lay(this.wreckAt - camZ, this.wreckSide, u.uDist.value, clamp01(L.depth));
     this.swim(s, L, dBeat, bpm, t, bend, count, fresh);
     u.uWake.value = L.wake * (1 - 0.5 * down);
     this.wake.update(this.m4b, u.uLogoPos.value, size, bend, step * SEG);
   }
 
-  /** The whales: where each is, how it beats its tail, how much of it is there. */
+  /** The whales and the mantas: where each is, how it beats its tail or its wings, how much of it is there. */
   private swim(s: Readonly<Story>, L: Look, dBeat: number, bpm: number, t: number, bend: THREE.Vector2, count: number, fresh: boolean): void {
     // (the ones a drop brings come over three beats: a deck may jump past a drop)
     const had = num(s.drops, 0);
@@ -2075,8 +1879,9 @@ export class LogoTunnel implements Scene {
     this.fishBy = (this.fishBy + dBeat * 2 * Math.max(0.35, L.pace)) % 74;
     this.stroke = (this.stroke + dBeat * 60 / bpm * mix(1.5, 3.4, clamp01(L.escort - L.ahead + L.rush))) % (Math.PI * 4);
     const cam = this.u.uCamPos.value;
-    for (let i = 0; i < this.whales.length; i++) {
-      const w = this.whales[i];
+    const whales = this.deep.whales, way = this.u.uDist.value, depth = clamp01(L.depth);
+    for (let i = 0; i < whales.length; i++) {
+      const w = whales[i];
       let x: number, y: number, z: number, size: number, there: number, yaw: number, pitch: number;
       let bow = 0;        // how hard it turns: its body bows and leans into the turn
       if (i < POD.length) {
@@ -2102,6 +1907,7 @@ export class LogoTunnel implements Scene {
       }
       const far = Math.max(0, z);
       x += bend.x * far * far; y += bend.y * far * far;
+      if (depth > 0.03) y = Math.max(y, this.deep.floor(x, z, way, depth) + size * 0.2);   // (over the hills, not through them)
       this.euler.set(pitch, yaw, -bow * 1.6 + Math.sin(t * 0.17 + i) * 0.12);
       w.pose.makeRotationFromEuler(this.euler);
       const m = w.pose.elements, dx = x - cam.x, dy = y - cam.y, d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy + z * z));
@@ -2113,6 +1919,28 @@ export class LogoTunnel implements Scene {
       w.turn.value = -bow;
       w.mesh.visible = there > 0.003;
     }
+    // the mantas: over us and ahead in the breakdown, beside us in the build
+    const on = this.swimBy - OVER.start, q = on < 0 ? -1 : (on % ROUND) / OVER.take, over = q >= 0 && q <= 1 && L.pod > 0.01 && this.beside === 0;
+    this.beside = L.rays > 0.01 ? this.beside + (over ? 0 : dBeat) : 0;     // (a flight over us is flown to its end, and none begins in the build)
+    this.aloft = !over ? 0 : fresh ? 1 : Math.min(1, this.aloft + dBeat / 3);
+    this.deep.mantas.forEach((w, i) => {
+      const f = FLIGHT[i], b = BESIDE[i], drift = Math.sin(t * 0.23 + i * 1.7);
+      let x: number, y: number, z: number, there: number, yaw = 0.05 * drift;
+      if (over) {
+        x = mix(-4, 7, smooth01(q)) + f.x + 0.5 * drift; y = 6.3 + 5 * q + f.y + 0.4 * Math.sin(t * 0.31 + i); z = mix(OVER.from, OVER.to, q) + f.z;
+        yaw += 0.35 * q * (1 - q); there = L.pod * this.aloft * clamp01(q * 8) * clamp01((1 - q) * 5);
+      } else {
+        x = b.x + 0.7 * drift; y = b.y + 0.6 * Math.sin(t * 0.37 + i * 2.1); z = mix(-10, b.z, smooth01(this.beside / 10 - i * 0.12)) - this.behind;
+        there = L.rays * clamp01(this.beside / 2);
+      }
+      const far = Math.max(0, z);
+      w.pose.makeRotationFromEuler(this.euler.set(-0.05 + 0.06 * Math.sin(t * 0.29 + i), yaw, -yaw * 3)).scale(this.v.setScalar(f.size)).setPosition(x + bend.x * far * far, y + bend.y * far * far, z);
+      there *= clamp01((z + 7) / 4);
+      w.glow.set(there, song, i, L.alive);
+      w.swim.value = this.stroke + i * 1.3;
+      w.turn.value = -yaw * 0.3;
+      w.mesh.visible = there > 0.003;
+    });
     // the schools: we drift past them, one and then the other
     const u = this.u;
     [u.uSchoolA.value, u.uSchoolB.value].forEach((c, i) => {
