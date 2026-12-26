@@ -9,7 +9,7 @@ import * as zlib from 'node:zlib';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { CITY, dropWave, IsoCity, planCity, RANGE, TOYS } from '../src/visualizer/scenes/iso-city';
+import { CITY, dropWave, IsoCity, onRoof, planCity, RANGE, TOYS } from '../src/visualizer/scenes/iso-city';
 import { Packed } from '../src/visualizer/stock';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
@@ -612,23 +612,26 @@ test('Iso City: a slow frame moves the logo and the camera no further than its o
   }
 });
 
-test('Iso City: the dancers on a round roof stand on it, and not in what is built on it', function () {
+test('Iso City: the dancers stand on their roof, and not in what is built on it', function () {
   const s = new IsoCity();
-  let n = 0, off = 0, all = 0;
+  let n = 0, off = 0, all = 0, asked = 0, inside = 0;
   for (const q of s.floors) {
-    const r = q.r;
+    const r = q.r, built = onRoof(s.plan, r);
     let many = 0;
     s.dancers.forEach(function (men, k) {
       for (let i = q.from[k]; i < q.to[k]; i += 10, many++) {
-        if (!r.round) continue;
+        if (built.some(function (p) { return Math.abs(men[i + 4] - p[0]) < p[2] && Math.abs(men[i + 5] - p[1]) < p[3]; })) inside++;
+        if (!r.round) { assert.ok(Math.abs(men[i + 4] - r.x) < r.hx && Math.abs(men[i + 5] - r.z) < r.hz, 'on the roof'); continue; }
         const d = Math.hypot(men[i + 4] - r.x, men[i + 5] - r.z);
         n++; if (d > r.hx || d < r.hx * 0.417) off++;
       }
     });
-    assert.equal(many, r.many || Math.min(26, Math.floor(r.hx * r.hz * 36)));
+    asked += r.many || Math.min(26, Math.floor(r.hx * r.hz * 36));
     all += many;
   }
   assert.equal(all, s.dancers.reduce(function (sum, men) { return sum + men.length / 10; }, 0));
+  assert.ok(all > 0.9 * asked, 'nearly everybody found room: ' + all + ' of ' + asked);
+  assert.equal(inside, 0, inside + ' stand in a wall or a machine');
   assert.ok(n > 100, 'round roofs have dancers: ' + n);
   assert.equal(off, 0, off + ' of ' + n + ' stand in the air or in a wall');
 });
@@ -636,6 +639,13 @@ test('Iso City: the dancers on a round roof stand on it, and not in what is buil
 // ---------------------------------------------------------------------------------------------------------------
 // The toys, the figures and the plane
 // ---------------------------------------------------------------------------------------------------------------
+test('Iso City: no crane stands in a pool, a garden or on a landing place', function () {
+  const p = planCity().boxes, cranes = new Set<string>(), key = function (o: number): string { return p.lot[o + 2] + ',' + p.lot[o + 3]; };
+  for (let o = 0; o < p.lot.length; o += 4) if (p.sty[o] === 9) cranes.add(key(o));
+  assert.ok(cranes.size > 8, 'found the cranes: ' + cranes.size);
+  for (let o = 0; o < p.lot.length; o += 4) if (cranes.has(key(o)) && p.sty[o] < 4.5 && p.sty[o + 3] === 1 && p.y[o + 2] === 1) assert.ok(p.sty[o + 1] * 23 % 1 >= 0.62, 'the roof under a crane is bare');
+});
+
 test('Iso City: every toy is as large as the scene takes it to be', function () {
   const raw = zlib.gunzipSync(fs.readFileSync('live/iso-city/toys.bin.gz')), file = new Packed(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
   for (const name of Object.keys(TOYS) as Array<keyof typeof TOYS>) {
