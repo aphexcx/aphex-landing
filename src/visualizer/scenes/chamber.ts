@@ -2,14 +2,15 @@
 //
 //   intro      a huge iron door in the dark, light at its edges: it unlocks ring by ring, and opens
 //   groove     down an endless corridor of eight-sided neon frames; a ring passes on every beat, a heavier one on
-//              the bar; the logo hangs small and far ahead before a glowing gate
+//              the bar; the logo hangs small and far ahead before a glowing gate; now and then steam fills the way to it
 //   breakdown  the gate comes up and it was the way into a cathedral: floating up between its pillars while coloured
-//              light falls through tall windows
+//              light falls through tall windows; we turn to them and leave the logo behind, and later float up the side
+//              aisle, where the pillars pass before it
 //   build      the windows go dark and light up one after another, from the far end towards us; their beams meet behind the
 //              logo under the roof, the roof shakes and light breaks through its cracks
 //   drop       the roof flies off, a shaft of light crashes down, and in it hangs the logo, as wide as the hall
 //   peak       the cathedral is a club: a crowd that jumps, beams from every window, neon rings round the giant logo
-//   outro      the windows go out one by one; hundreds of candles rise past the logo
+//   outro      the windows go out one by one; hundreds of candles rise past the logo, which goes out for a while too
 //
 // Any chapter can follow any other. The corridor and the hall are two raymarched worlds, and the only way between them
 // is the gate: an eight-sided opening through which the other world is seen, and which comes at us until we are through
@@ -242,6 +243,36 @@ float bayGlow(float worldZ, float id) {
   float near = 0.5 + 0.5 * smoothstep(1.0, 12.0, ahead); // the bays right at the camera are dimmer: the eye goes in
   float live = worldZ > uDoor.x ? uLive : 1.0;
   return ((0.6 + 0.3 * h + 0.55 * bar) * (0.8 + 0.4 * uPulse) + w) * near * live;
+}
+// Steam from the vents: it fills the corridor between us and the gate, and we fly into it; r: a ray of the corridor's.
+// rgb its light, a how much of what lies behind it is gone. uSteam: how thick it is, how far it has torn open in the middle
+uniform vec2 uSteam;
+float puff(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+vec4 steamAt(vec3 r) {
+  if (uSteam.x < 0.002) return vec4(0.0);
+  vec2 q = r.xy / max(-r.z, 0.15);
+  float rr = length(q), clear = 1.0, lit = 0.0;
+  for (int i = 0; i < 4; i++) { // four banks of it, each comes at us in its turn, a bank every two bays (the scroll wraps after four rounds)
+    float k = float(i), f = fract(uScroll / ${(S * 8).toFixed(1)} + k * 0.25), there = sin(f * PI);
+    if (there < 0.03 || clear < 0.03) continue; // nothing of it would be seen
+    vec2 u = rot(k * 1.7 + f * 0.25) * q * exp2(2.4 * (1.0 - f)) * 1.15 + k * 17.3;
+    u += 0.9 * vec2(puff(u * 0.9 + 3.1), puff(u * 0.9 + 9.7)); // it curls
+    float body = 0.62 * puff(u) + 0.38 * puff(u * 2.1 + 5.0), n = 0.78 * body + 0.15 * puff(u * 4.3 + 11.0) + 0.07 * puff(u * 9.1 + 3.0);
+    vec2 to = u - k * 17.3; // the side of a billow that looks to the gate is lit, the other is dark
+    float side = n - 0.62 * puff(u - 0.22 * to / max(length(to), 0.2)) - 0.38 * puff((u - 0.22 * to / max(length(to), 0.2)) * 2.1 + 5.0);
+    float bank = smoothstep(1.06 - 1.06 * uSteam.x, 1.36 - 1.10 * uSteam.x, n) * there;
+    lit += clear * bank * max(0.0, 0.06 + 1.5 * n * n * n + 1.9 * side);
+    clear *= 1.0 - 0.92 * bank;
+  }
+  float hole = smoothstep(1.9 * uSteam.y - 0.55, 1.9 * uSteam.y, rr + 0.0001); // (torn: all of it is past us)
+  if (uSteam.y < 0.001) hole = 1.0;
+  // lit from behind by the gate, from the sides by the neon that passes
+  vec3 light = mix(uPortalCol, vec3(1.0), 0.25) * (0.03 + 0.95 * exp(-rr * 2.6)) * (0.8 + 0.35 * uPulse) + uFrameCol * (0.10 + 0.22 * smoothstep(0.1, 1.1, rr));
+  return vec4(light * lit, (1.0 - clear)) * hole;
 }
 vec3 corridorSeen(vec3 p, vec3 r, bool withLogo) {
   float tw = 1e4;
@@ -786,6 +817,7 @@ void main() {
     if (L.z < t) col = col * behindLogo(ro, rd, uLogoCor, uLogoCorRot, t) + uEdgeCol * L.y * L.y * 0.05 * (0.8 + 0.8 * uPulse) * exp(-L.z * 0.03);
   }
 
+  { vec4 st = steamAt(rd) * smoothstep(3.0, 17.0, t); col = col * (1.0 - st.a) + st.rgb; } // what is beside us stands before it
   gl_FragColor = vec4(lastSteps(col, q), 0.0); // (its alpha: how much of the hall's floor a pixel is)
   float vz = t * rdV.z;
   float nd = (uDepthAB.x * vz + uDepthAB.y) / max(-vz, 1e-4);
@@ -1149,12 +1181,14 @@ void main() {
   // the shaft of light falls on its upper edges
   col += uColCol * uCol.x * uInHall * max(nl.y, 0.0) * 0.9;
   col *= uLogoLight;
-  col += uFlame * uCandle * uInHall * (0.55 * max(-nl.y, 0.0) + 0.22 * front * smoothstep(0.12, -0.22, vL.y));
+  col += uFlame * uCandle * uInHall * mix(0.2, 1.0, min(uLogoLight * 1.5, 1.0)) * (0.55 * max(-nl.y, 0.0) + 0.22 * front * smoothstep(0.12, -0.22, vL.y));
   // a line of neon let into the face, following each letter's edge
   float d = (texture2D(uSdf, vec2(vL.x * 0.5 + 0.5, vL.y * 2.0 + 0.5)).r - 0.5) * 0.25;
   float w = max(fwidth(d), 1e-5);
   float line = (1.0 - smoothstep(0.0022, 0.0022 + 1.5 * w, abs(d + 0.0155))) * front * clamp(0.004 / w, 0.0, 1.0);
   col = mix(col, (uEdgeCol * 1.5 + 0.15) * (0.55 + 0.9 * uPulse) * min(uLogoLight * 1.8, 1.0), line * uInlay);
+  vec4 st = steamAt(uCorRot * rdV) * (1.0 - uInHall);
+  col = col * (1.0 - st.a) + st.rgb;
   col = mix(col, mix(uPortalCol, vec3(1.0), 0.2) * 0.06, flooded());
   gl_FragColor = vec4(col * uBlack, 1.0);
 }`;
@@ -1271,11 +1305,6 @@ void main() {
   float pass = by * smoothstep(0.02, 0.45, f) * (1.0 - smoothstep(0.55, 0.95, f));
   c = mix(c, vec3(sign(x0) * (4.5 + 3.0 * aSpin.x), uHallPos.y + 2.5 + 4.0 * aSpin.y, -18.0 + 24.0 * smoothstep(0.1, 0.8, f)), pass);
   float size = (0.34 + 1.4 * pow(aSeed.w, 4.0) + 0.6 * aSpin.w * aSpin.w) * mix(1.0, 0.6, by) * smoothstep(0.0, 0.03, uFly) * (1.0 - smoothstep(60.0, 71.0, -z));
-  // the cone from the camera to the logo, as wide as its letters there, stays clear
-  vec3 way = uLogoHall - uHallPos;
-  float al = clamp(dot(c - uHallPos, way) / max(dot(way, way), 1e-3), 0.0, 1.0);
-  vec3 off = c - uHallPos - way * al;
-  size *= smoothstep(0.9, 1.35, length(vec3(off.x / (1.5 + 1.15 * uLogoS * al), off.y / (1.2 + 0.45 * uLogoS * al), off.z / 6.0)));
   vec3 q = position * (0.62 + 0.76 * vec3(hash11(dot(position, vec3(3.1, 7.7, 5.3)) + aSeed.x * 91.0), hash11(dot(position, vec3(8.3, 2.9, 6.1)) + aSeed.y * 73.0), hash11(dot(position, vec3(4.7, 9.1, 1.9)) + aSeed.z * 57.0)));
   vec3 ax = safeNorm(aSpin.xyz - 0.5 + 1e-3);
   float th = uClock * (0.1 + 0.35 * aSpin.w) + f * 14.0 * (aSpin.x - 0.3), co = cos(th), si = sin(th);
@@ -1388,12 +1417,13 @@ float pIn(float crowd) { return smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, c
 float pHere() { return pIn(uCrowd); }
 vec3 pFoot() { // where they stand, and how high off the floor
   float ph = pBeat(), x = aRand.x * 2.0 - 1.0;
-  return vec3(x * 6.9 + (x < 0.0 ? -7.0 : 7.0) * (1.0 - pIn(uStand)), uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w), -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0);
+  float z = -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0, lane = 2.1 * (1.0 - smoothstep(4.0, 10.0, -z)); // they make way for us (we sway about the nave's middle): nobody walks into the lens
+  return vec3((x < 0.0 ? -1.0 : 1.0) * (lane + abs(x) * (6.9 - lane)) + (x < 0.0 ? -7.0 : 7.0) * (1.0 - pIn(uStand)), uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w), z);
 }
-/** Nothing for one who is not here yet, or who would stand in the camera's face. */
+/** Nothing for one who is not here yet, or is beside us and past. */
 float pSize(vec3 foot) {
   float ahead = -(modelViewMatrix * vec4(foot, 1.0)).z;
-  return (0.94 + 0.16 * aRand.w) * smoothstep(0.0, 0.1, pHere()) * (1.0 - smoothstep(47.0, 58.0, -foot.z)) * step(5.0, ahead);
+  return (0.94 + 0.16 * aRand.w) * smoothstep(0.0, 0.1, pHere()) * (1.0 - smoothstep(47.0, 58.0, -foot.z)) * step(0.5, ahead);
 }
 float pTurn() { return ${Math.PI.toFixed(6)} + (fract(aRand.z * 37.0) - 0.5) * 1.3; } // all of them look down the hall, more or less
 vec3 pTurned(vec3 v) { float a = pTurn(), c = cos(a), k = sin(a); return vec3(c * v.x + k * v.z, v.y, c * v.z - k * v.x); }
@@ -1519,20 +1549,34 @@ export function ride(pos: number, beats: number, rate: number, clock: number | n
 /** The shove of every beat: 0 on the beat itself, so what passes on the beat still does. */
 function shove(phase: number): number { return 0.9 * (1 - Math.pow(1 - phase, 3) - phase); }
 
+/**
+ * When something of the scene comes before the word, or the word is left behind, in the beats of its chapter: [it begins, is all
+ * there, ends from, is over by]. It begins only where the chapter goes on until it is over, and a bar more.
+ */
+/** The gap between two pillars, in units after one of them was beside us; and where we float in the side aisle. */
+const GAP = [1.7, 8.3], AISLE_X = 10.9;
+const STEAM = [36, 44, 54, 58], WINDOW = [34, 45, 60, 71], AISLE = [94, 104, 132, 143], DARK = [18, 26, 42, 50];
+/** How far such a time has come, 0..1..0; `every`: it comes again after so many beats. */
+function during(at: number[], into: number, long: number | null, every = 1e9): number {
+  const m = mod(into, every);
+  if (long !== null && long < into - m + at[3] + 4) return 0;
+  return smooth((m - at[0]) / (at[1] - at[0])) * (1 - smooth((m - at[2]) / (at[3] - at[2])));
+}
+
 /** Where the hall stands in a chapter: its camera, its logo, its lights. */
 export interface HallLook {
-  y: number; pitch: number; yaw: number; roll: number; fov: number; speed: number; // the camera
+  x: number; aisle: number; y: number; pitch: number; yaw: number; roll: number; fov: number; speed: number; // the camera
   d: number; el: number; az: number; s: number; // the logo: how far, how high, how far aside (radians), half its width
   glass: number; dark: number; left: number; right: number; air: number; rose: number;
   beams: number; to: number; col: number; candle: number; rings: number; dance: number; pattern: number; inlay: number; light: number;
   bloom: number; crowd: number;
-  /** How far the logo is turned aside, the light of a breakdown's swell, how many windows have gone out. */
+  /** (x: how far the camera is from the middle of the nave; aisle: over a half it is to go through the pillars into the side aisle.) How far the logo is turned aside, the light of a breakdown's swell, how many windows have gone out. */
   turn: number; swell: number; gone: number;
   /** How far the stones of the roof have risen away, and how many of the rings are lit. */
   lift: number; count: number;
 }
 const HALL: HallLook = {
-  y: 6.5, pitch: 0.03, yaw: 0, roll: 0, fov: 62, speed: 5,
+  x: 0, aisle: 0, y: 6.5, pitch: 0.03, yaw: 0, roll: 0, fov: 62, speed: 5,
   d: 8.7, el: 0.03, az: 0, s: 7.2,
   glass: 0.5, dark: 0.5, left: 0.12, right: 0.12, air: 0.6, rose: 0.9,
   beams: 1, to: 0, col: 0.3, candle: 0, rings: 1, dance: 1, pattern: 1, inlay: 1, light: 0.72, bloom: 0.3, crowd: 1,
@@ -1542,13 +1586,13 @@ const HALL: HallLook = {
 /** The peak's four places to stand, one a phrase: before the logo, down in the crowd, beside it, high over the floor; then the same from the other side. */
 const STANDS: Array<Partial<HallLook>> = [
   {},
-  { y: 2.6, pitch: 0.20, yaw: -0.10, roll: 0.05, el: 0.22, az: -0.09, d: 9.4, rings: 0, beams: 1.4, dance: 0.35 },
+  { y: 1.6, pitch: 0.23, yaw: -0.10, roll: 0.05, el: 0.135, az: -0.09, d: 9.8, rings: 0, beams: 1.4, dance: 0.35 }, // heads and hands before the letters
   { y: 8, pitch: 0.04, yaw: 0.46, roll: -0.07, el: 0.04, az: 0.28, turn: 0.62, d: 10.6, rings: 0.45 },
   { y: 23, pitch: -0.50, yaw: -0.08, roll: 0.03, el: -0.43, az: -0.06, turn: -0.15, d: 12, rings: 0.6, glass: 0.65 },
 ];
 
-/** The hall in a chapter, `p` of the way through it. Pure: whatever came before. */
-export function hallLook(c: Chapter, p: number, variant: number, t: number, into: number): HallLook {
+/** The hall in a chapter, `p` of the way through it, `long` beats long (null: nobody knows). Pure: whatever came before. */
+export function hallLook(c: Chapter, p: number, variant: number, t: number, into: number, long: number | null): HallLook {
   const e = smooth(p);
   const v = mod(Math.floor(variant), 4);
   if (c === 'build') return Object.assign({}, HALL, {
@@ -1568,15 +1612,18 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number, into
     y: 9 + 1.8 * Math.sin(t * 0.11), pitch: 0.07, yaw: 0.12 * Math.sin(t * 0.05), speed: 0.9,
     d: 15, el: 0.09, az: 0.05 * Math.sin(t * 0.05), s: 7.2,
     glass: 0.26, dark: 0.26, left: 0.12, right: 0.30, air: 0.85, rose: 0.32, gone: 0.9 * (1 - Math.exp(-into / 56)), // the windows go out one by one
-    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.75, bloom: 0.6, crowd: 0.8, lift: 1,
+    beams: 0, col: 0.10, candle: 1, rings: 0, dance: 0, pattern: 0, inlay: 0.5, light: 0.75 * (1 - 0.97 * during(DARK, into, long)), // for a while the word is out too, and the candles rise before its dark shape
+    bloom: 0.6, crowd: 0.8, lift: 1,
   });
-  // the breakdown, and what a passage out of the hall leaves behind
+  // the breakdown, and what a passage out of the hall leaves behind. In a long one we turn to the windows and leave the word behind,
+  // and later float up the side aisle, where one pillar after another passes before it
+  const quiet = c === 'breakdown', away = quiet ? during(WINDOW, into, long) : 0, aisle = quiet ? during(AISLE, into, long) : 0;
   return Object.assign({}, HALL, {
-    y: 4.5 + 19 * e + 0.8 * Math.sin(t * 0.17), pitch: 0.20 - 0.24 * e + 0.05 * Math.sin(t * 0.09),
-    yaw: 0.26 * Math.sin(t * 0.063 + 0.6), roll: 0.04 * Math.sin(t * 0.08), speed: 1.5,
+    x: -5.2 * away + 5 * aisle, aisle, y: 4.5 + 19 * e + 0.8 * Math.sin(t * 0.17), pitch: 0.20 - 0.24 * e + 0.05 * Math.sin(t * 0.09),
+    yaw: 0.26 * Math.sin(t * 0.063 + 0.6) * (1 - away) * (1 - aisle) - 1.22 * away, roll: 0.04 * Math.sin(t * 0.08), speed: 1.5 + 0.7 * away + aisle, // (in the aisle a pillar passes in every bar)
     d: 26, el: 0.14 - 0.10 * e, az: 0.05 * Math.sin(t * 0.063 + 0.6), s: 4.2,
     glass: 0.95, dark: 0.95, left: 0.30, right: 1, air: 1, rose: 0.6, swell: 0.9,
-    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 1, bloom: 0.6, crowd: 0,
+    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 1 + 0.4 * aisle, bloom: 0.6, crowd: 0,
   });
 }
 const LOOK_KEYS = Object.keys(HALL) as Array<keyof HallLook>;
@@ -1605,7 +1652,7 @@ function three(n: number): THREE.Color[] { return Array.from({ length: n }, func
 
 /** This frame's music and moment, as both worlds read it (every number checked). */
 interface Now {
-  c: Chapter; p: number; into: number; drops: number; toDrop: number | null;
+  c: Chapter; p: number; into: number; long: number | null; drops: number; toDrop: number | null;
   /** Beats since the last frame: on the music's clock, and a steady count for what eases. */
   db: number; de: number; dt: number; t: number;
   inten: number; pulse: number; high: number;
@@ -1663,7 +1710,7 @@ export class Chamber implements Scene {
     uAir: { value: 1 }, uCrack: { value: 0 }, uDance: { value: 0 }, uBang: { value: 0 }, uBeamOn: { value: 0 }, uSteps: { value: 24 },
     uBeamO: { value: four(BEAMS) }, uBeamD: { value: four(BEAMS) }, uBeamC: { value: three(BEAMS) }, uTile: { value: new THREE.Vector2() },
     // the logo, and what is in the air
-    uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 },
+    uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 }, uSteam: { value: new THREE.Vector2() },
     uSparkZ: { value: 0 }, uStreak: { value: 0.3 }, uSparkAmt: { value: 1 }, uDustAmt: { value: 1 }, uAspect: { value: 16 / 9 }, uSize: { value: 26 }, uHigh2: { value: 0 },
     uFall: { value: 0 }, uMoteAmt: { value: 1 }, uGrit: { value: 0 }, uFly: { value: 0 }, uLift: { value: 0 }, uHot: { value: 0 },
     uCandle: { value: 0 }, uCrowd: { value: 0 }, uStand: { value: 0 }, uHop: { value: 0 }, uRise: { value: 0 }, uFlame: { value: new THREE.Color() },
@@ -1741,6 +1788,8 @@ export class Chamber implements Scene {
   private hush = 1;        // the breath before the drop
   private dusk = 1;        // what is left of the light from before a build
   private calm = 1;
+  private aisle = 0;       // in the nave (0) or in the side aisle (1), and how far on the way to the other
+  private through = 0;
   private near = 0;        // how far the groove has brought the gate and the logo nearer
   private turning = [false, false, false, false];
   private tmpA = new THREE.Color();
@@ -1920,6 +1969,7 @@ export class Chamber implements Scene {
     const phase = clamp(num(a.beatPhase, 0), 0, 1), beat = Math.floor(num(a.beatIndex, 0)), raw = num(a.beatPos, 0), bar = clamp(num(a.barPhase, 0), 0, 1);
     const heard = s.chapter === 'build' && s.toDrop === null ? 1.4 : 1; // from the sound alone a build stands at about two thirds when its drop comes: it runs ahead
     const pNow = clamp(num(s.p, 0) * heard, 0, 1), intoNow = Math.max(0, num(s.beatsIn, 0)), drops = Math.max(0, num(s.drops, 0));
+    const long = s.beatsLeft === null || !Number.isFinite(s.beatsLeft) ? null : intoNow + s.beatsLeft; // how many beats the chapter has
     const variant = num(f.variant, 0), c = s.chapter;
     // Not seen on the page's last frame, or at the start of a new story: it begins as a scene just entered does. The
     // count of the frames says so, not the time: when the page itself stood still, all goes on where it was
@@ -1951,7 +2001,10 @@ export class Chamber implements Scene {
     const want = inHall(c);
     if (fresh || c === 'drop') { this.here = want; this.pass = 0; }
     if (want !== this.here) {
-      if (this.pass === 0 && want) Object.assign(this.look, hallLook(c, p, variant, t, into)); // it stands ready as it comes into sight
+      if (this.pass === 0 && want) { // it stands ready as it comes into sight
+        Object.assign(this.look, hallLook(c, p, variant, t, into, long));
+        this.aisle = this.look.aisle > 0.5 ? 1 : 0; this.through = 0;
+      }
       this.pass += de / (c === 'breakdown' ? 8 : c === 'intro' ? 2 : 4);
     } else this.pass = Math.max(0, this.pass - de / 2); // called off
     if (this.pass >= 1) { this.here = want; this.pass = 0; }
@@ -1977,7 +2030,7 @@ export class Chamber implements Scene {
     u.uLampStep.value = mod(beat, 4);
     u.uSweep.value = -2.2 + bar * 4.4;
 
-    const n: Now = { c, p, into, drops, toDrop: s.toDrop, db, de, dt, t, inten, pulse, high: num(a.high, 0), beat, run, since: this.since, phase, bar, variant, fresh, bang, fk,
+    const n: Now = { c, p, into, long, drops, toDrop: s.toDrop, db, de, dt, t, inten, pulse, high: num(a.high, 0), beat, run, since: this.since, phase, bar, variant, fresh, bang, fk,
       share: hallShare };
     this.colours(f, n);
     this.moveCorridor(n);
@@ -2094,6 +2147,11 @@ export class Chamber implements Scene {
     u.uBeamRot.value = this.beamRot;
     u.uBeamAmt.value = (0.25 + 0.75 * inten) * (0.4 + 1.2 * this.kickE) * wide;
     u.uBeamSpread.value += ((v === 3 ? 0.14 : 0.09) - u.uBeamSpread.value) * ease(1, dt);
+    // Steam: once in sixty-four beats of a groove it fills the way ahead, and tears open again
+    const thick = c === 'groove' ? during([STEAM[0], STEAM[1], STEAM[3], STEAM[3] + 1], n.into, n.long, 64) : 0;
+    const torn = c === 'groove' && thick > 0 ? smooth((mod(n.into, 64) - STEAM[2]) / (STEAM[3] - STEAM[2])) : 0, st = u.uSteam.value;
+    st.x = n.fresh ? thick : st.x + clamp(thick - st.x, -de / 2, de / 2);
+    st.y = n.fresh || st.x === 0 ? torn : st.y + clamp(torn - st.y, -de / 2, de / 2);
     u.uHaze.value = 0.9 + 0.3 * (1 - inten);
     u.uFlare.value = (0.12 + 0.3 * this.kickE) * (0.4 + 0.6 * inten);
 
@@ -2112,16 +2170,25 @@ export class Chamber implements Scene {
     // ---- Its camera, its logo and its lights glide from chapter to chapter; the drop takes them at once ----
     const snap = n.fresh || n.bang;
     if (inHall(c) || n.fresh) {
-      const to = hallLook(c, p, n.variant, t, n.into), k = snap ? 1 : ease(c === 'outro' ? 0.22 : c === 'peak' ? 0.5 : 0.6, de);
+      const to = hallLook(c, p, n.variant, t, n.into, n.long), k = snap ? 1 : ease(c === 'outro' ? 0.22 : c === 'peak' ? 0.5 : 0.6, de);
       for (const key of LOOK_KEYS) L[key] += (to[key] - L[key]) * k;
     }
     // On the peak's beat it passes half a bay; elsewhere it drifts
-    const rate = L.speed / (BAY / 2);
+    // Into the side aisle and back: the way leads between two pillars, so it waits for a gap (and hurries to it)
+    const over = L.aisle > 0.5 ? 1 : 0;
+    if (snap) { this.aisle = over; this.through = 0; }
+    const rate = (L.speed + (over !== this.aisle && this.through === 0 ? 2.5 : 0)) / (BAY / 2);
     if (n.fresh) this.hpos = 0;
-    this.hpos = ride(this.hpos, n.db * (1 + 5 * fk), rate, c === 'peak' && fk === 0 && rate > 0.8 ? n.run : null, 2);
+    this.hpos = ride(this.hpos, n.db * (1 + 5 * fk), rate, fk > 0 ? null : c === 'peak' && rate > 0.8 ? n.run : c === 'breakdown' && over === 1 && this.aisle === 1 && this.through === 0 ? n.run / 2 + 1.16 : null, 2); // (in the aisle: the pillar stands before the word on the bar)
     const kicked = c === 'peak' || c === 'drop' ? 1 : 0;
     this.push = snap ? kicked : this.push + (kicked - this.push) * ease(1, de);
     u.uHScroll.value = mod((this.hpos + shove(n.phase) * this.force * clamp(rate, 0, 1) * this.push) * BAY / 2, HALL_PERIOD);
+    const past = mod(u.uHScroll.value, BAY); // since a pillar was beside us
+    if (this.through > 0 || (over !== this.aisle && past > GAP[0] && past < GAP[0] + 1)) {
+      const k = (past - GAP[0]) / (GAP[1] - GAP[0]);
+      this.through = k >= 0 && k < 1 ? Math.max(this.through, k, 1e-6) : 0;
+      if (this.through === 0) this.aisle = 1 - this.aisle;
+    }
 
     // ---- The windows. In the build they go dark, and light up one after another, on the beat ----
     const known = n.toDrop === null ? 99 : Math.max(0, num(n.toDrop, 99));
@@ -2211,9 +2278,9 @@ export class Chamber implements Scene {
     u.uCorRot.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(this.corQ));
     this.corGroup.matrix.compose(u.uCorPos.value, this.corQ, one.set(1, 1, 1)).invert();
 
-    const shake = this.gather + 1.2 * Math.exp(-n.since * 0.9);
-    u.uHallPos.value.set(0.9 * Math.sin(t * 0.13) + 0.10 * shake * Math.sin(t * 41), Math.max(1.2, L.y + 0.12 * shake * Math.sin(t * 47 + 1)), 0);
-    this.hallQ.setFromEuler(this.euler.set(L.pitch + 0.010 * shake * Math.sin(t * 37 + 2), L.yaw, L.roll + 0.012 * shake * Math.sin(t * 31), 'YXZ'));
+    const shake = this.gather + 1.2 * Math.exp(-n.since * 0.9), way = smooth(this.through), aisle = this.aisle ? 1 - way : way;
+    u.uHallPos.value.set(mix(L.x + 0.9 * Math.sin(t * 0.13) * (1 - Math.min(1, Math.abs(L.x) / 5)), AISLE_X, aisle) + 0.10 * shake * Math.sin(t * 41), Math.max(1.2, L.y + 0.12 * shake * Math.sin(t * 47 + 1)), 0);
+    this.hallQ.setFromEuler(this.euler.set(L.pitch + 0.010 * shake * Math.sin(t * 37 + 2), L.yaw + 0.40 * aisle, L.roll + 0.012 * shake * Math.sin(t * 31), 'YXZ'));
     u.uHallRot.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(this.hallQ));
     this.hallGroup.matrix.compose(u.uHallPos.value, this.hallQ, one.set(1, 1, 1)).invert();
 
@@ -2250,8 +2317,8 @@ export class Chamber implements Scene {
     this.v1.set(0, 0, -cd).sub(u.uCorPos.value).applyMatrix3(this.back(u.uCorRot.value));
     this.qa.setFromEuler(this.euler.set(Math.sin(t * 0.33) * 0.12 - 0.04, Math.sin(t * 0.27) * 0.28, Math.sin(t * 0.09) * 0.25 + this.roll * 0.8, 'XYZ'))
       .premultiply(this.qc.copy(this.corQ).invert());
-    const hd = mix(L.d, 10.5, fk) - pulse * 0.035 * L.s - 1.6 * Math.exp(-n.since * 2.2);
-    const el = mix(L.el, L.pitch, fk), az = mix(L.az, L.yaw, fk);
+    const hd = mix(L.d + 3 * aisle, 10.5, fk) - pulse * 0.035 * L.s - 1.6 * Math.exp(-n.since * 2.2);
+    const el = mix(L.el, L.pitch, fk), az = mix(L.az + 0.52 * aisle, L.yaw, fk); // (seen from the side aisle it hangs across the nave: a pillar covers it whole, and lets it go)
     this.v2.set(-Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(hd);
     this.qb.setFromEuler(this.euler.set(0.35 * el + Math.sin(t * 0.33) * 0.05, az * 0.6 + L.turn + Math.sin(t * 0.27) * 0.12, L.roll * 0.6 + Math.sin(t * 0.19) * 0.02, 'YXZ'));
     // it hangs between the two rows of pillars, as wide as the hall and never in a pillar's way: half its width and its
