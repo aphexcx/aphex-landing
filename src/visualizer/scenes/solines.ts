@@ -32,6 +32,7 @@ import * as THREE from 'three';
 import { Chapter, Story } from '../story';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
 import { Stock } from '../stock';
+import { Burning, FIRE_AT, WordFire } from './fire';
 import { pageRenderer } from './kit';
 
 const TAU = Math.PI * 2;
@@ -218,7 +219,7 @@ vec3 duskAt(vec3 dir, vec2 q) {
 `;
 
 /** The sky: dusk, stars, clouds, the sun (a ball or the logo) and the glass logo before it. */
-const SKY_FS = /* glsl */ `
+const SKY_FS = FIRE_AT + /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D uSunA, uSunB, uSunC;   // the steps of the Sun's time-lapse before, at and after this moment
 uniform vec3 uSunW;                      // and the share of each
@@ -288,17 +289,17 @@ vec2 between(vec2 q) {
   vec2 e = vec2(p.x * 0.82, p.y * 2.3);
   return gWord * vec2(ends * top, exp(-dot(e * e, e * e) * 1.6));
 }
-vec3 wordFire(vec2 q, float sd) {
+vec3 wordFire(vec2 q, float sd, float px) {
   float s = max(sd, 0.0), size = uSun.w * 0.25;
   vec2 flow = q / uSun.w * vec2(1.1, 0.7);
   float t = uTime * 0.020;
-  float n = fbm(flow * 0.5 - vec2(0.0, t) + vec2(0.0, -s * 0.6));
   float streams = pow(clamp(fbm(vec2(flow.x * 1.3, s * 0.5 - t * 1.4)) * 1.35, 0.0, 1.0), 3.0);
-  float h = size * (0.10 + 0.50 * n * n) * (1.0 + 0.45 * uBeat) * (0.6 + 0.6 * uSun2.y);
-  float tongue = smoothstep(0.0, 1.0, 1.0 - s / max(h, 1e-3)) * smoothstep(0.35, 0.65, n);
   vec2 btw = between(q);
-  vec3 c = mix(uMidC * 0.8, uHot, tongue * tongue) * tongue * tongue * 0.75 * (1.0 - 0.93 * btw.x);
-  c += mix(uLn2, uHot, 0.25) * exp(-s / size * 3.4) * (0.06 + 0.9 * streams) * 0.34 * (1.0 - 0.72 * btw.y);
+  // the flames that stand on its edges (fire.ts); a glow behind a thin one would show through it: it stands back
+  float heat = fireAt(q / uSun.w, px / uSun.w) * (1.0 - uMove2.y) * (1.0 - 0.62 * btw.x), hot = 1.0 - exp(-heat * 1.05), back = exp(-heat * 4.0);
+  vec3 body = uMidC * uMidC / max(max(uMidC.r, max(uMidC.g, uMidC.b)), 1e-3);     // the palette's colour, deeper: thin fire is never pale
+  vec3 c = mix(mix(body * 1.5, uMidC * 1.45, smoothstep(0.08, 0.40, hot)), uHot, smoothstep(0.46, 0.92, hot) * 0.85) * hot * (1.15 - 0.32 * uBeat);   // (the page's bloom lifts it on the beat: it gives that back)
+  c += mix(uLn2, uHot, 0.25) * exp(-s / size * 3.4) * (0.06 + 0.9 * streams) * 0.34 * (1.0 - 0.72 * btw.y) * back;
   c += mix(uMidC, uHot, 0.5) * exp(-s / size * 16.0) * 0.34 * (1.0 - 0.45 * btw.x);
   return c * uSun2.y * uSun2.x;
 }
@@ -342,7 +343,7 @@ vec3 sunOver(vec3 sky, vec2 q, float word, float px) {
   gWord = word;
   float sd = sunDist(q);
   if (sd > 1.5) return sky;
-  vec3 c = sky * (1.0 - 0.50 * between(q).y) + (word > 0.5 ? wordFire(q, sd) : ballFire(q, px));
+  vec3 c = sky * (1.0 - 0.50 * between(q).y) + (word > 0.5 ? wordFire(q, sd, px) : ballFire(q, px));
   float in01 = 1.0 - smoothstep(-px, px, sd);
   return in01 > 0.0 ? mix(c, word > 0.5 ? wordFace(q, sd) : ballFace(q, px), in01 * smoothstep(0.0, 0.08, uSun2.x)) : c;
 }
@@ -350,7 +351,7 @@ vec3 sunOver(vec3 sky, vec2 q, float word, float px) {
 vec3 sunBent(vec3 sky, vec2 q, float word, float px) {
   gWord = word;
   float sd = sunDist(q);
-  return mix(sky + (word > 0.5 ? wordFire(q, sd) : ballFire(q, px)) * 0.6, word > 0.5 ? wordFace(q, sd) : ballFace(q, px), 1.0 - smoothstep(-px, px, sd));
+  return mix(sky + (word > 0.5 ? wordFire(q, sd, px) : ballFire(q, px)) * 0.6, word > 0.5 ? wordFace(q, sd) : ballFace(q, px), 1.0 - smoothstep(-px, px, sd));
 }
 void main() {
   vec2 v = (vUv * 2.0 - 1.0) * vec2(uView.x * uView.y, uView.x);
@@ -1315,6 +1316,9 @@ export class Solines implements Scene {
     uCrest: { value: 0 }, uFirst: { value: 3 }, uReach: { value: 0 }, uRail: { value: new THREE.Vector4() }, uWay: { value: 0 }, uSpark: { value: new THREE.Vector4() }, uBub: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
   };
   private stock = new Stock('solines');
+  /** The flames on the word, and how they burn. */
+  private fire = new WordFire();
+  private burning: Burning = { t: 0, tall: 0.3, power: [1, 1, 1, 1, 1], low: 0.1 };
   /** The Sun's time-lapse, and whether the graphics card has all of it: a step sent over when it is first seen would hold that frame up. */
   private sun: THREE.Texture[] = [];
   private sent = false;
@@ -1352,7 +1356,7 @@ export class Solines implements Scene {
   private hush = 1;
 
   constructor() {
-    const u = Object.assign({}, U, this.u);
+    const u = Object.assign({}, U, this.u, this.fire.uniforms);
     const add = (geo: THREE.BufferGeometry, vs: string, fs: string, order: number, o: THREE.ShaderMaterialParameters = {}): THREE.Mesh => {
       const m = new THREE.ShaderMaterial(Object.assign({
         uniforms: u, vertexShader: GLSL_COMMON + WORLD + vs, fragmentShader: GLSL_COMMON + WORLD + fs,
@@ -1395,8 +1399,10 @@ export class Solines implements Scene {
   /** Every file the scene is made of (Scene.load). */
   load(): Promise<void> {
     if (pageRenderer) pageRenderer.domElement.addEventListener('webglcontextrestored', () => { this.sent = false; });
-    return this.stock.load();
+    return Promise.all([this.stock.load(), this.fire.load()]).then(function () { /* both are in */ });
   }
+  /** The passes it draws by itself, for the page's warm-up. */
+  passScenes(): THREE.Object3D[] { return this.fire.passes(); }
 
   /** The Sun at a moment of its time-lapse (steps, in a loop): three of them, so that it is as sharp between two as on one. */
   private lapse(at: number): void {
@@ -1572,6 +1578,11 @@ export class Solines implements Scene {
     u.uLens.value.set(0.15 + 1.5 * hit, 1.3 * Math.exp(-hit * 1.7) * (1 - hit / 3), 2.6 * Math.exp(-hit * 5.5));
 
     moveUniforms(change, Math.max(0, sunY + top), u.uMove.value, u.uMove2.value);
+    // the word burns: higher in the fall and with every kick; down to nothing as it sets, and low behind the giant wave's crest
+    const b = this.burning;
+    b.t = Math.max(0, finite(f.t, 0));
+    b.tall = Math.min(0.40, (0.15 + 0.11 * c.corona + 0.03 * kick * int) * (1 - 0.6 * u.uMove2.value.y) * (1 - 0.5 * under));
+    this.fire.draw(b, u.uSun.value.z > 0);
     this.paint(f, c.route);
     this.split = clamp01(c.split);
     this.bloom = 0.45 - 0.20 * clamp01(finite(a.dropFlash, 0));             // the bang must not flood the letters

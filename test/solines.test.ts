@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { chapterLook, FRONT_HOME, moveUniforms, rideAt, seaHeight, Solines, SUN_UNDER } from '../src/visualizer/scenes/solines';
+import { Burning } from '../src/visualizer/scenes/fire';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
@@ -1001,4 +1002,54 @@ test('Solines: the tile of wind waves is level, one steep on average, the slopes
   }
   assert.ok(ab / Math.sqrt(aa * bb) > 0.98, 'a surface: ' + ab / Math.sqrt(aa * bb));
   assert.ok(seam < inside * 1.5, 'no seam where it repeats: ' + seam + ' against ' + inside);
+});
+
+// ---- the fire on the word (fire.ts) ----
+
+/** How the fire is told to burn in a frame, and whether it is drawn. */
+function burns(s: Solines): { tall: number; on: boolean; b: Burning } {
+  const seen: Array<{ tall: number; on: boolean; b: Burning }> = [];
+  (s as unknown as { fire: { draw(b: Burning, on: boolean): void } }).fire.draw = function (b, on) { seen.push({ tall: b.tall, on, b }); };
+  return new Proxy({} as { tall: number; on: boolean; b: Burning }, { get: function (_, k) { return (seen[seen.length - 1] as unknown as Record<string, unknown>)[k as string]; } });
+}
+/** The highest place a flame can reach, in halves of the word from its middle: the top edge, and the tallest flame's frame on it. */
+const reach = function (tall: number): number { return 0.2 + 0.925 * tall * 1.05 * 1.3; };
+
+test('Solines: the word burns when it is there and not before, and no flame grows past the fire\'s own picture', function () {
+  const s = fresh(), f = burns(s);
+  let i = 0, most = 0;
+  const play = function (chapter: Chapter, drops: number, n: number): void {
+    for (let k = 0; k < n; k++, i++) s.update(tick(146, i, { story: Object.assign({}, STORY_AT_REST, { chapter, drops, p: k / n, beatsIn: k * 146 / 3600, entered: k === 0 }) }));
+  };
+  play('groove', 0, 200);
+  assert.equal(f.on, false, 'the groove has no burning word');
+  play('drop', 1, 1);
+  assert.ok(f.on && f.tall > 0.24, 'on the drop\'s first frame it burns, high: ' + f.tall);
+  for (const [c, d] of [['drop', 1], ['peak', 1], ['breakdown', 1], ['build', 1], ['drop', 2], ['peak', 2]] as Array<[Chapter, number]>) for (let k = 0; k < 4; k++) { play(c, d, 100); assert.ok(f.on && f.tall > 0 && Number.isFinite(f.b.t), c); most = Math.max(most, f.tall); }
+  assert.ok(most <= 0.45, 'no tip is cut: ' + most);
+  play('outro', 2, 900);
+  assert.equal(f.on, false, 'and in the outro it is out');
+});
+
+test('Solines: no flame shows over the giant wave that hides the word, nor over the horizon once it has set', function () {
+  const s = fresh(), f = burns(s);
+  let hidden = 0;
+  for (let i = 0, n = 32 * 25; i < n; i++) {
+    s.update(tick(146, i, { story: Object.assign({}, STORY_AT_REST, { chapter: 'build', drops: 1, p: i / n, beatsIn: i * 146 / 3600, entered: i === 0 }) }));
+    const u = s.u, g = u.uGiant.value, lip = (g.x - u.uEye.value.y) / g.y;     // the crest over the camera, as a slope
+    if (i / n < 0.75) continue;
+    hidden++;
+    assert.ok(u.uSun.value.x + u.uSun.value.w * reach(f.tall) < lip, 'at ' + (i / n).toFixed(2) + ' the flames reach ' + (u.uSun.value.x + u.uSun.value.w * reach(f.tall)).toFixed(3) + ', the crest ' + lip.toFixed(3));
+  }
+  assert.ok(hidden > 100);
+  const t = fresh(), h = burns(t), peak = Object.assign({}, STORY_AT_REST, { chapter: 'peak', drops: 1, p: 0.5, beatsIn: 40 });
+  for (let i = 0; i < 300; i++) t.update(tick(146, i, { story: peak, exit: i < 200 ? 0 : Math.min(1, (i - 200) / 90), own: i >= 200, moment: 'break', moveBeats: 8 }));
+  assert.ok(mv2(t).y === 1 && t.u.uSun.value.x - mv2(t).x + t.u.uSun.value.w * reach(h.tall) < 0, 'the last flame is under the horizon');
+});
+
+test('Solines: the page is told of the fire\'s own pass, so a shader of it that would not run is named as the page opens', function () {
+  const s = new Solines(), all = s.passScenes();
+  let n = 0;
+  all.forEach(function (o) { o.traverse(function (m) { if ((m as THREE.Mesh).material) n++; }); });
+  assert.equal(n, 2, 'its two sheets of flames');
 });
