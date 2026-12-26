@@ -1,9 +1,11 @@
 // The made-up track in other lengths, and a scene that plays it through the deck code (the bridge's messages, Decks, the
 // Director), frame by frame: for what a scene does in a chapter longer than the made-up track has one. Made of its own parts
 // (story/made-up.ts): the same phrases and the same wave, repeated.
+import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
-import { Frame, Scene } from '../src/visualizer/scene';
+import { AT_REST, Frame, Scene } from '../src/visualizer/scene';
+import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Decks } from '../src/visualizer/story/decks';
 import { buildMap, TrackAnalysis } from '../src/visualizer/story/map';
 import { heard, TRACK } from './booth';
@@ -61,5 +63,21 @@ export function play(s: Scene, key: string, a: TrackAnalysis, from: number, to: 
     const f = page.cur.frame as Frame & { audio: AudioFrame };
     s.update(f);
     if (cue || beatAt(ms) >= from) each({ story: f.story, audio: f.audio, beat: beatAt(ms) });
+  }
+}
+
+/**
+ * Tells the scene one chapter itself, from beat `from` to `to`, `len(beat)` beats long as far as anybody knows at that beat
+ * (null: nobody does, as when the microphone tells it; it changes as the decks fall silent, or come on). `each` sees every frame.
+ */
+export function tell(s: Scene, chapter: Chapter, from: number, to: number, drops: number, len: (beat: number) => number | null, each: (beat: number) => void): void {
+  const step = TRACK.bpm / 3600;
+  s.enter();
+  s.resize(1920, 1080);
+  for (let i = 0; from + i * step < to; i++) {
+    const b = from + i * step, l = len(b), a = Object.assign(heard(i / 60, 1 / 60, b), { bpm: TRACK.bpm });
+    const story: Story = Object.assign({}, STORY_AT_REST, { chapter, beatsIn: b, p: 1 - Math.exp(-b / 60), beatsLeft: l === null ? null : Math.max(0, l - b), drops, source: l === null ? 'microphone' : 'decks', entered: i === 0 });
+    s.update(Object.assign({ audio: a, t: i / 60, beats: b, travel: b, dt: 1 / 60, variant: 1, colors: { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.1, 0.1, 0.6) }, story }, AT_REST) as unknown as Frame);
+    each(b);
   }
 }

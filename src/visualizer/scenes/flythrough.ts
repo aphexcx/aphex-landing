@@ -206,6 +206,11 @@ export function bankAt(s: Readonly<Story>): number {
   return 2 * x / BANK_WAY - 1;
 }
 
+/** Is this beat of the chapter one on which a dive or a bank could be under way? */
+function underWay(ch: Chapter, b: number): boolean {
+  return ch === 'breakdown' ? b > SINK_AT && mod(b - SINK_AT, SINK_EVERY) <= 2 * SINK_WAY + SINK_IN : ch === 'outro' && b > BANK_AT && mod(b - BANK_AT, BANK_EVERY) <= BANK_WAY;
+}
+
 /**
  * What the picture is at this moment of the story. A pure function: nothing of what came before is in it. A chapter that can
  * last for minutes goes somewhere with p, so its end is a place its beginning was not: in the groove we gain on the far
@@ -2032,6 +2037,8 @@ export class Flythrough extends Base {
   private lastGate = 0;
   private lastLand = 0;
   private bankX = -1.45;     // where the bank of cloud on the horizon is
+  private bankK = 1;         // how much of it is there
+  private long = Infinity;   // how long the chapter is, as what comes in it takes it
   private tunnels0 = 0;      // the travel the tunnels are counted from
   private dug = 1;           // how far they stand out of the ground
   private passBeats = 99;    // beats since the camera last went under a logo
@@ -2546,11 +2553,15 @@ export class Flythrough extends Base {
     else this.swing += step + (mod(live - this.swing - step + 8, 16) - 8) * (1 - Math.exp(-step / 1.5));
     const ch = st.chapter;
     const inside = Math.max(0, num(st.beatsIn, 0));
-    const T = stateOf(st), S = this.look;
+    const S = this.look;
     const lineTo = 22 + 30 * (1 - smooth(0, 1, num(st.p, 0)));    // we roll up to it all through the intro
     // a jump inside the chapter (a loop, a cue) is a change too
-    const leapt = Math.abs(inside - this.lastIn - step) > 0.2 || Math.abs(num(st.p, 0) - this.lastP) > 0.08 + step * 0.6;
+    const cued = Math.abs(inside - this.lastIn - step) > 0.2, leapt = cued || Math.abs(num(st.p, 0) - this.lastP) > 0.08 + step * 0.6;
     const changed = ch !== this.chapter;
+    // Whether a dive or a bank comes hangs on how long the chapter is, as far as anybody knows. That is settled as it begins:
+    // a length found or lost in the middle of one (the decks come on, or fall silent) waits until it is over
+    if (first || changed || cued || !underWay(ch, inside)) this.long = inside + num(st.beatsLeft, Infinity);
+    const told: Readonly<Story> = Object.assign({}, st, { beatsLeft: this.long - inside }), T = stateOf(told);
     if (first) {
       Object.assign(S, T);
       this.gone = 99; this.over = 1;
@@ -2806,10 +2817,12 @@ export class Flythrough extends Base {
     // (in the clouds nothing comes through to us from the horizon)
     const within = u.uCloud.value.z * smooth(0, 26, Math.min(cy - CLOUD_LO, CLOUD_HI - cy));
     destS.set(S.dest, S.destOn * (1 - within), S.destFire, 0);
-    // the bank of cloud keeps to the chapter's beats; where the music has gone elsewhere it drifts on as it fades, never back
-    const to = bankAt(st) * 1.45, wind = 2.9 / BANK_WAY * step;
-    this.bankX = S.bank < 0.004 ? to : this.bankX + (to < this.bankX - 0.2 ? wind : clamp(to - this.bankX, 0, 2 * wind));
-    this.bgU.uBank.value.set(this.bankX, S.bank);
+    // the bank of cloud keeps to the chapter's beats; where the music has gone elsewhere it drifts on, never back, and is gone
+    // in two beats: then it comes again where the music is
+    const to = bankAt(told) * 1.45, wind = 2.9 / BANK_WAY * step, astray = Math.abs(to - this.bankX) > 0.2;
+    if (S.bank * this.bankK < 0.004) { this.bankX = to; this.bankK = first ? 1 : Math.min(1, this.bankK + step / 2); }
+    else { this.bankX += astray ? wind : clamp(to - this.bankX, 0, 2 * wind); this.bankK = clamp(this.bankK + (astray ? -step : step) / 2, 0, 1); }
+    this.bgU.uBank.value.set(this.bankX, S.bank * smooth(0, 1, this.bankK));
     // (how many of the logo texture's 2048 texels fall on one pixel of it)
     const across = mix(S.dest, DEST_FULL, gather) / (Math.tan(cam.fov * Math.PI / 360) * cam.aspect) * U.uRes.value.x;
     this.bgU.uDestLod.value = clamp(Math.log2(2048 / Math.max(across, 1)), 0, 6);

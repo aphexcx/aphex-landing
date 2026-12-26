@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { Flythrough, bankAt, sunk } from '../src/visualizer/scenes/flythrough';
 import { STORY_AT_REST, Story } from '../src/visualizer/story';
 import { TrackAnalysis } from '../src/visualizer/story/map';
-import { chapters, play, track } from './long-track';
+import { chapters, play, tell, track } from './long-track';
 
 type U1<T> = { value: T };
 type Inner = { path: Float32Array; u: { uLight: U1<THREE.Vector3> }; shellU: { uTunnel: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uBank: U1<THREE.Vector2> } };
@@ -109,6 +109,34 @@ for (const [what, c, at, from, to] of ROUND) test('Flythrough, on the decks: aft
   assert.deepEqual(jumps(run), []);
   assert.ok(range(now, c.from + from, c.from + to)[0] < 0.1, 'hidden: ' + range(now, c.from + from, c.from + to));
   assert.ok(range(now, c.from + to + 9, c.from + to + 11.5)[0] > 0.8, 'and there again soon after: ' + range(now, c.from + to + 9, c.from + to + 11.5));
+});
+
+// A length that is lost or found in the middle (the decks fall silent, or come on), and a chapter nobody knows the end of
+function told(ch: 'breakdown' | 'outro', from: number, to: number, len: (b: number) => number | null): Seen[] {
+  const s = new Flythrough(), out: Seen[] = [];
+  tell(s, ch, from, to, 1, len, function (b) { out.push({ ch, b, beat: b, see: seen(s), roof: 1, bank: (s as unknown as Inner).bgU.uBank.value.clone() }); });
+  return out;
+}
+test('Flythrough: whether a dive or a bank comes is settled as it begins: a length lost or found in the middle of it switches nothing', function () {
+  for (const at of [34, 38, 41, 47]) {
+    const under = told('breakdown', 20, 70, function (b) { return b < at ? null : 50; }), late = told('breakdown', 20, 70, function (b) { return b < at ? 60 : null; });
+    assert.deepEqual(jumps(under), [], 'found at beat ' + at); assert.deepEqual(jumps(late), [], 'lost at beat ' + at);
+    assert.ok(range(under, 41, 43.5)[1] < 0.01, 'what has begun is played to its end'); assert.ok(range(late, 33, 69)[0] > 0.3, 'what has not begins no more: ' + range(late, 33, 69));
+  }
+  for (const at of [15, 20, 25]) {
+    const under = told('outro', 0, 44, function (b) { return b < at ? null : 26; }), late = told('outro', 0, 44, function (b) { return b < at ? 26 : null; });
+    assert.deepEqual(jumps(under), [], 'found at beat ' + at); assert.deepEqual(jumps(late), [], 'lost at beat ' + at);
+    assert.ok(range(under, 19, 21)[0] < 0.1); assert.ok(range(late, 12, 43)[0] > 0.95, 'no bank begins late: ' + range(late, 12, 43));
+  }
+  const long = told('breakdown', 0, 260, function () { return null; });   // the microphone's breakdown, long past every line
+  assert.deepEqual(jumps(long), []); for (const b of [41, 105, 169, 233]) assert.ok(range(long, b, b + 2)[1] < 0.01, 'and it comes round at beat ' + b);
+});
+test('Flythrough, on the decks: one hot cue of eight beats back inside a dive, or before the dawn\'s bank: nothing switches', function () {
+  for (const [at, to, from, till] of [[B.from + 44, B.from + 36, B.from + 41, B.from + 43.5], [B.from + 38, B.from + 30, B.from + 41, B.from + 43.5], [O.from + 20, O.from + 12, O.from + 18, O.from + 23]]) {
+    const run = through(A, at - 10, till + 12, [at, to]);
+    assert.deepEqual(jumps(run), []);
+    assert.ok(range(after(run), from, till)[0] < 0.1, 'it is played again, on its beats'); assert.ok(range(after(run), till + 10, till + 11.5)[0] > 0.8, 'and over');
+  }
 });
 
 /** The story `b` beats into a chapter of `len` beats (null: nobody knows). */

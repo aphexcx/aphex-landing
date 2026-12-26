@@ -2529,6 +2529,7 @@ export class WireEcho extends Base {
     const back = !this.snap && this.was === f.story.chapter && f.story.beatsIn < story.beatsIn && story.beatsIn - f.story.beatsIn < 8.5;
     const p = back ? Math.max(story.p, f.story.p) : f.story.p, beatsIn = back ? story.beatsIn : f.story.beatsIn;
     Object.assign(story, f.story);
+    if (story.beatsLeft !== null) story.beatsLeft = Math.max(0, story.beatsLeft - (beatsIn - story.beatsIn));   // (the chapter is as long as it is, wherever in it the story stands)
     story.p = p; story.beatsIn = beatsIn;
     // the music's own measure takes beats to rise after a drop: the street is awake from the first one
     const int = Math.max(story.chapter === 'drop' ? 0.9 : story.chapter === 'peak' ? 0.7 : 0, Math.min(1, a.intensity));
@@ -2551,7 +2552,8 @@ export class WireEcho extends Base {
     const step = (story.chapter === 'peak' ? PEAK_RATE : TUBE_RATE) * dt;
     L.tubes = cut ? want.tubes : L.tubes + Math.max(-step, Math.min(step, want.tubes - L.tubes));
     // the bank of fog goes across and out on the other side, whatever the music does meanwhile: with its beats, or ahead of them
-    const goal = want.fog > 0 && want.fog > L.fog - 0.3 ? want.fog : L.fog > 0 ? 2 : 0, drift = beats * (goal === 2 && want.fog < 1 ? 0.5 : 0.25);
+    // (it begins at the edge or not at all: where the music lands in the middle of one, or the groove turns out long enough for it too late, it waits for the next)
+    const goal = want.fog > 0 && want.fog > L.fog - 0.3 && (L.fog > 0 || want.fog < 0.2) ? want.fog : L.fog > 0 ? 2 : 0, drift = beats * (goal === 2 && want.fog < 1 ? 0.5 : 0.25);
     L.fog = cut ? want.fog : Math.max(L.fog, Math.min(goal, L.fog + drift));
     if (L.fog >= 2) L.fog = 0;
     // A beat begins as beatPos passes a whole one. Where that beat stands in its bar and its phrase is beatIndex, which

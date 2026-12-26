@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { Look, WireEcho, fogAt, fogFor, outFor, sinkFor } from '../src/visualizer/scenes/neon-echo';
 import { STORY_AT_REST, Story } from '../src/visualizer/story';
 import { TrackAnalysis } from '../src/visualizer/story/map';
-import { chapters, play, track } from './long-track';
+import { chapters, play, tell, track } from './long-track';
 
 const GROUND = -2.25;
 type Inner = { look: Look; body: THREE.Mesh; uTubeOn: { value: Float32Array }; uFog: { value: THREE.Vector2 } };
@@ -94,6 +94,34 @@ for (const [what, c, at, from, to] of ROUND) test('Neon Echo, on the decks: afte
   assert.deepEqual(jumps(run), []);
   assert.ok(range(now, c.from + from, c.from + to)[1] < 0.02, 'gone: ' + range(now, c.from + from, c.from + to));
   assert.ok(range(now, c.from + 14, c.from + 34)[0] > 0.9 && range(now, c.from + to + 26, c.from + to + 29)[0] > 0.9, 'and not before nor long after');
+});
+
+// A length that is lost or found in the middle (the decks fall silent, or come on), and a chapter nobody knows the end of
+function told(ch: 'groove' | 'breakdown', from: number, to: number, len: (b: number) => number | null): Seen[] {
+  const s = new WireEcho(), out: Seen[] = [], v = new THREE.Vector3();
+  tell(s, ch, from, to, 0, len, function (b) { out.push({ ch, b, beat: b, see: seen(s, v) }); });
+  return out;
+}
+test('Neon Echo: whether the fog comes is settled as it begins, and a length lost or found in the middle switches nothing', function () {
+  for (const at of [43, 47, 52, 58]) {
+    const under = told('groove', 30, 80, function (b) { return b < at ? null : 61; }), late = told('groove', 30, 80, function (b) { return b < at ? 61 : null; });
+    assert.deepEqual(jumps(under), [], 'found at beat ' + at); assert.deepEqual(jumps(late), [], 'lost at beat ' + at);
+    assert.ok(range(late, 43, 79)[0] > (at < 43.5 ? 0 : 0.95), 'no fog begins late: ' + range(late, 43, 79));
+    assert.ok(range(under, 72, 79)[0] > 0.95, 'and what has begun is over: ' + range(under, 72, 79));
+  }
+  for (const at of [90, 104, 118, 130]) for (const [a, b] of [[null, 240], [240, null], [128, 240], [240, 128]]) assert.deepEqual(jumps(told('breakdown', at - 6, at + 12, function (x) { return x < at ? a : b; })), [], 'a breakdown of ' + a + ' turns out to have ' + b + ' at beat ' + at);
+  const long = told('groove', 0, 330, function () { return null; });   // the microphone's groove, long past every line
+  assert.deepEqual(jumps(long), []); for (const b of [53, 181, 309]) assert.ok(range(long, b, b + 2)[1] < 0.02, 'and it comes round at beat ' + b);
+});
+test('Neon Echo, on the decks: one hot cue of eight beats back: the length of the chapter stays what it is, and nothing switches', function () {
+  for (const [at, to] of [[B.from + 90, B.from + 82], [B.from + 104, B.from + 96], [B.from + 134, B.from + 126], [G.from + 52, G.from + 44], [P.from + 46, P.from + 38]]) {
+    const s = new WireEcho(), v = new THREE.Vector3(), run: Seen[] = [], lengths = new Set<number>();
+    play(s, 'neonecho', A, at - 6, at + 14, [at, to], function (x) {
+      run.push({ ch: x.story.chapter, b: x.story.beatsIn, beat: x.beat, see: seen(s, v) });
+      const t = (s as unknown as { told: Story }).told; if (x.beat >= to) lengths.add(Math.round(t.beatsIn + t.beatsLeft!)); // (before that it may still be the chapter before)
+    });
+    assert.deepEqual(jumps(run), [], 'from beat ' + at); assert.equal(lengths.size, 1, 'the chapter is told as ' + Array.from(lengths) + ' beats long');
+  }
 });
 
 /** The story `b` beats into a chapter of `len` beats (null: nobody knows). */

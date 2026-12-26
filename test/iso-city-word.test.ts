@@ -11,7 +11,7 @@ import { Frame } from '../src/visualizer/scene';
 import { CITY, IsoCity, bankFor } from '../src/visualizer/scenes/iso-city';
 import { TrackAnalysis } from '../src/visualizer/story/map';
 import { BASE, BEAT, Cdj, MAP, ms, Rig } from './cdj';
-import { chapters, play, track } from './long-track';
+import { chapters, play, tell, track } from './long-track';
 
 const wrap = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); };
 
@@ -212,6 +212,25 @@ const crossing = function (run: Seen[], from: number): [number, number] { const 
 for (const [what, at] of [['as the track plays', 0], ['after a cue from its beat 29 back to its first', 29], ['after a cue from its beat 77 back to its first', 77]] as Array<[string, number]>) test('Iso City, on the decks: in the peak the plane crosses the word on the beats the track says, ' + what, function () {
   const run = at ? after(through(A, P.from + at - 4, P.from + 62, [P.from + at, P.from])) : through(A, P.from, P.from + 62), on = crossing(run, P.from);
   assert.ok(on[0] > 42 && on[0] < 48 && on[1] > 48 && on[1] < 54, 'before the word from beat ' + on[0].toFixed(1) + ' to ' + on[1].toFixed(1) + ' of the peak');
+});
+// A length that is lost or found in the middle (the decks fall silent, or come on), and a chapter nobody knows the end of
+test('Iso City: whether the clouds come is settled as they set out, and a length lost or found in the middle switches nothing', function () {
+  const told = function (from: number, to: number, len: (b: number) => number | null): Seen[] {
+    const dice = Math.random; Math.random = function () { return 0.3; };
+    const s = new IsoCity(), eye = new Sight(s), out: Seen[] = [];
+    tell(s, 'groove', from, to, 0, len, function (b) { const e = eye.see(); out.push({ ch: 'groove', b, beat: b, see: e.seen, plane: e.plane }); });
+    Math.random = dice; return out;
+  };
+  for (const at of [20, 31, 40]) {
+    const under = told(8, 56, function (b) { return b < at ? null : 44; }), late = told(8, 56, function (b) { return b < at ? 44 : null; });
+    assert.deepEqual(jumps(under), [], 'found at beat ' + at); assert.deepEqual(jumps(late), [], 'lost at beat ' + at);
+    assert.ok(late.every(function (x) { return x.see + x.plane > 0.95; }), 'no cloud sets out late');
+  }
+  const long = told(0, 150, function () { return null; }); // the microphone's groove, long past every line
+  assert.deepEqual(jumps(long), []); assert.ok(range(long, 28, 36)[0] < 0.12 && range(long, 124, 132)[0] < 0.12, 'and they come round');
+});
+test('Iso City, on the decks: one hot cue of eight beats back among the clouds, or while the towers climb: nothing switches', function () {
+  for (const [at, to] of [[G.from + 32, G.from + 24], [G.from + 20, G.from + 12], [P.from + 80, P.from + 72], [U.from + 26, U.from + 18]]) assert.deepEqual(jumps(through(A, at - 6, at + 10, [at, to])), [], 'from beat ' + at + ' to ' + to);
 });
 test('Iso City: the clouds go with the city: up on their threads and out of the picture as it sinks, and down again', function () {
   const s = new IsoCity(), at: number[] = []; let n = 0;
