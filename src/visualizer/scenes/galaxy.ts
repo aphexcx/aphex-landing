@@ -2413,14 +2413,18 @@ export class Galaxy implements Scene {
   /**
    * Voyager glides past us while we float over the moon: in from the right, near, then away into the galaxy, turning as it
    * goes. It rides on the moon's frame, so it comes and goes with it. It begins only where there is time for it.
+   * On its first beat all of it, its long boom too, is still beyond the picture's right edge; on its last nothing is left of it.
    */
   private fly(f: Frame, dB: number, first: boolean, pos: number): void {
-    const s = f.story, u = this.u, left = s.beatsLeft === null || s.beatsLeft === undefined ? Infinity : num(s.beatsLeft, 0), in1 = this.inn % PASS_EVERY;
-    if (first || this.lv.moon <= 0.003) this.passed = -1;
-    else if (this.passed >= 0) this.passed = this.passed + dB > PASS ? -1 : this.passed + dB;
-    if (this.passed < 0 && this.lv.moon > 0.003 && s.chapter === 'breakdown' && in1 >= PASS_AT && in1 < PASS_AT + 40 && left > PASS_LEFT) this.passed = 0;
+    const s = f.story, u = this.u, left = s.beatsLeft === null || s.beatsLeft === undefined ? Infinity : num(s.beatsLeft, 0);
+    // where this beat of the breakdown has it; after a cue on, it makes up for the beats left out within two bars
+    const due = Math.max(this.inn, num(s.beatsIn, 0)) % PASS_EVERY - PASS_AT, calm = s.chapter === 'breakdown';
+    if (first || this.lv.moon <= 0.003 || this.passed >= PASS) this.passed = -1;
+    else if (this.passed >= 0) this.passed = Math.min(PASS, this.passed + dB + (calm ? Math.max(0, due - this.passed - dB) * (1 - Math.exp(-dB / 2)) : 0));
+    if (this.passed < 0 && this.lv.moon > 0.003 && calm && due >= 0 && due < 40 && left > PASS_LEFT) this.passed = 0;
     if (this.passed < 0) return;
-    const q = this.passed / PASS, r = 1 - q, ang = 0.40 + 0.72 * r * r * r * r, far = 3.4 + 1.8 * q + 46 * Math.pow(q, 7), el = -0.07 + 0.11 * q;
+    const q = this.passed / PASS, r = 1 - q, r4 = r * r * r * r, come = r4 * r4 * r * r;
+    const ang = 0.40 + 0.72 * r4 + 0.3 * come, far = 3.2 + 2 * q + 46 * Math.pow(q, 7) + 6 * come, el = -0.07 + 0.11 * q;
     const E = u.uMoonE.value, N = u.uMoonN.value, U1 = u.uMoonU.value, m = this.mat, at = this.tmp, size = PROBE * smooth(1, 0.94, q);
     at.copy(u.uMoonC.value).addScaledVector(U1, MOON_R + MOON_ALT + far * Math.sin(el)).addScaledVector(E, far * Math.cos(el) * Math.sin(ang)).addScaledVector(N, far * Math.cos(el) * Math.cos(ang));
     // its dish looks up and back over its shoulder; round that it turns

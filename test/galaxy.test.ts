@@ -9,11 +9,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import * as THREE from 'three';
 import { ENC_END, ENC_FAR, ENC_HIT, Galaxy, HEAD_B, SIM_A, SIM_B, SIM_N, encounterAt, litAt } from '../src/visualizer/scenes/galaxy';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, U } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Packed } from '../src/visualizer/stock';
 
 const BPM = 138, DT = 1 / 60, STEP = DT * BPM / 60;
 const s = new Galaxy();
@@ -662,6 +664,75 @@ test('Galaxy: Voyager glides past in a breakdown that has time for it: in from t
   play('breakdown', 32, { len: 32, each: function () { any = any || g.parts.probe.visible; } });
   assert.ok(!any, 'there is no time for it in 32 beats');
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 8), []);
+});
+
+/** All the corners of the real Voyager (live/galaxy/things.bin.gz), in its own frame. */
+const VOYAGER = (function (): Float32Array {
+  const b = zlib.gunzipSync(fs.readFileSync(path.join(__dirname, '..', '..', 'live', 'galaxy', 'things.bin.gz')));
+  return new Packed(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer).places('voyager.p');
+})();
+/**
+ * What of the whole Voyager is in the picture: '' when nothing of it can be (all its corners lie beyond one side of what the
+ * camera sees, so no strut between two of them crosses it either) and when all of it is smaller than a pixel.
+ */
+function inPicture(): string {
+  const e = new THREE.Matrix4().multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).multiply(g.parts.probe.matrix).elements;
+  const beyond = [Infinity, Infinity, Infinity, Infinity, Infinity], lo = [Infinity, Infinity], hi = [-Infinity, -Infinity], at = [0, 0, 0, 0];
+  for (let i = 0; i < VOYAGER.length; i += 3) {
+    for (let r = 0; r < 4; r++) at[r] = e[r] * VOYAGER[i] + e[4 + r] * VOYAGER[i + 1] + e[8 + r] * VOYAGER[i + 2] + e[12 + r];
+    const w = at[3];
+    [at[0] - w, -at[0] - w, at[1] - w, -at[1] - w, -w].forEach(function (d, k) { beyond[k] = Math.min(beyond[k], d); });
+    for (let k = 0; k < 2; k++) { const q = Math.max(-1, Math.min(1, at[k] / Math.max(w, 0.1))); lo[k] = Math.min(lo[k], q); hi[k] = Math.max(hi[k], q); }
+  }
+  const wide = 960 * (hi[0] - lo[0]), high = 540 * (hi[1] - lo[1]);
+  return beyond.some(function (d) { return d > 0; }) || Math.max(wide, high) < 1 ? '' : wide.toFixed(0) + 'x' + high.toFixed(0) + ' pixels of it';
+}
+const flight = g as unknown as { passed: number };
+
+test('Galaxy: nothing of Voyager is in the picture on the first frame it is drawn, nor on the last, from any view and in a breakdown of any length', function () {
+  const bad: string[] = [];
+  let visits = 0;
+  // a breakdown and the build after it, in beats, from the shortest to the longest a track has. The camera sways with the time: three times of it
+  const lengths = [[16, 16], [24, 24], [32, 32], [48, 32], [64, 32], [64, 64], [80, 64], [96, 32], [100, 32], [128, 64], [136, 64], [144, 32], [160, 48], [164, 32], [180, 32], [208, 48], [240, 32], [272, 32], [288, 64]];
+  lengths.forEach(function ([len, build], n) {
+    for (let variant = 0; variant < 5; variant++) {
+      const drops = (n + variant) % 2, start = 40 + 70 * ((n + 2 * variant) % 3), frame = { variant };
+      const name = len + ' beats, view ' + variant + ', ' + drops + ' drops, from beat ' + start + ': ';
+      let drawn = false, seen = 0, last = '';
+      const each = function (): void {
+        const now = g.parts.probe.visible;
+        if (now && !drawn) { visits++; const first = inPicture(); if (first) bad.push(name + 'it comes with ' + first); }
+        if (!now && drawn && last) bad.push(name + 'it goes with ' + last);
+        if (now) { seen++; last = flight.passed > 74 ? inPicture() : 'all'; } // (all its corners, for the frames that can be its last)
+        drawn = now;
+      };
+      enter(start, variant + 1);
+      play('groove', 16, { drops, frame }); play('breakdown', len, { len, drops, frame, each }); play('build', build, { len: build, drops, frame, each });
+      if ((len >= 64) !== (seen > 0)) bad.push(name + 'drawn on ' + seen + ' frames');
+      if (drawn) bad.push(name + 'it is still there as the drop comes');
+    }
+  });
+  assert.deepEqual(bad.slice(0, 12), []);
+  assert.ok(visits >= 60, 'it came ' + visits + ' times');
+});
+
+test('Galaxy: after a hot cue Voyager is where that beat has it within two bars, and it comes from outside the picture then too', function () {
+  const bad: string[] = [];
+  /** How far on its way it is `beats` after a cue from beat `at` of a breakdown (0: from the groove) to beat `to`. */
+  const cued = function (at: number, to: number, beats: number, len: number): number {
+    let drawn = false;
+    const each = function (): void { const now = g.parts.probe.visible, seen = now && !drawn ? inPicture() : ''; if (seen) bad.push('cue ' + at + ' > ' + to + ': it comes with ' + seen); drawn = now; };
+    enter(); play('groove', 16);
+    if (at > 0) play('breakdown', at, { len, each });
+    play('breakdown', beats, { len, start: to, each });
+    return flight.passed;
+  };
+  for (const [at, to, len] of [[24, 80, 96], [24, 60, 96], [12, 40, 160], [2, 30, 96], [0, 30, 96]]) {
+    const plain = cued(0, 0, to + 8, len), after = cued(at, to, 8, len);
+    if (Math.abs(plain - after) > 5) bad.push('cue ' + at + ' > ' + to + ' of ' + len + ': two bars later it is at beat ' + after.toFixed(1) + ' of its way, played through at ' + plain.toFixed(1));
+  }
+  assert.equal(cued(24, 80, 15.5, 96), -1, 'it is gone as the build begins');
+  assert.deepEqual(bad, []);
 });
 
 test('Galaxy: the record on Voyager turns and sparks on the music\'s beat, wherever in a beat the visit began', function () {
