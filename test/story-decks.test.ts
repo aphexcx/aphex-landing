@@ -322,9 +322,13 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   assert.deepEqual(b.calls.map(function (c) { return c.to; }), ['horizon'], 'a deck off the air is nothing yet');
   b.set(2, { onAir: true });
   b.beats(17);
+  assert.deepEqual(b.calls.map(function (c) { return c.to; }), ['horizon'], 'both on the air: he is mixing');
+  b.set(1, { onAir: false });
+  b.beats(21);
   assert.deepEqual(b.calls.map(function (c) { return c.to; }), ['horizon', 'sign']);
   const line = beatAt(TRACK.beats, b.on[2].ms) - (b.t - b.calls[1].t) * TRACK.bpm / 60;
   assert.ok(line % 16 < 0.6, 'handed over at beat ' + line);
+  b.set(1, { onAir: true });
   b.beats(48);
   assert.equal(b.calls.length, 2, 'both on the air: no more');
   b.set(2, { onAir: false });
@@ -335,16 +339,19 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   const e = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
   e.load(1, track('A'), { playing: true, onAir: true, ms: at(first('outro')) });
   e.run(12);
-  e.load(2, track('B'), { playing: true, onAir: true, ms: at(0) });
-  e.run(0.5);
+  e.load(2, track('B'), { playing: true, onAir: true, ms: at(8) });
+  e.set(1, { onAir: false });
+  e.beats(8.5);
   assert.equal(e.scene, 'sign');
+  e.set(1, { onAir: true });
   e.set(2, { onAir: false });
   e.run(2.1);
   assert.equal(e.scene, 'horizon');
   e.set(2, { onAir: true });
-  e.beats(14);
+  e.set(1, { onAir: false });
+  e.beats(9);
   assert.equal(e.scene, 'horizon', 'and it is four bars to the next');
-  e.beats(18);
+  e.beats(23);
   assert.equal(e.scene, 'sign');
   // and tracks with no scene of their own: the one that was on the screen
   const c = new Booth();
@@ -352,8 +359,10 @@ test('focus 3: a long blend hands over once, at a four-bar line of the new track
   c.run(3);
   const was = c.scene;
   c.load(2, track('B'), { playing: true, onAir: true, ms: at(1) });
+  c.set(1, { onAir: false });
   c.beats(20);
   assert.notEqual(c.scene, was);
+  c.set(1, { onAir: true });
   c.set(2, { onAir: false });
   c.beats(20);
   assert.equal(c.scene, was);

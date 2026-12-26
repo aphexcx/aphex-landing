@@ -254,12 +254,13 @@ export function showStarts(mode: Mode, asked: boolean, ready: boolean, lost = fa
   return mode === 'setup' && asked && ready && (now || !lost);
 }
 
-/** What the intro says while the page sets up. */
-export function readyText(r: Readiness, asked: boolean): string {
+/** What the intro says while the page sets up. `silent`: the scenes that play, but whose hint (Scene.hint) would not run. */
+export function readyText(r: Readiness, asked: boolean, silent: string[] = []): string {
   if (!r.done) {
     return 'getting scenes ready: ' + (r.ready + r.dropped) + ' of ' + r.total + (r.fetching.length ? ' · fetching ' + r.fetching.join(', ') : '') +
       (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + (asked ? ' · the show then waits for another click or key' : '') : asked ? ' · the show starts when they are' : '');
   }
   return r.ready + (r.ready === 1 ? ' scene' : ' scenes') + ' ready' +
-    (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + ' · reload the page to try again' : '');
+    (r.left.length ? ' · WILL NOT PLAY: ' + r.left.join(', ') + ' · reload the page to try again' : '') +
+    (silent.length ? ' · WITHOUT THEIR HINTS: ' + silent.join(', ') : '');
 }

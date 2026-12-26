@@ -59,7 +59,7 @@ test('a whole track from the deck: every chapter of its map in order, one show, 
   assert.ok(s.log.every(function (x) { return x.source === 'decks'; }));
 });
 
-test('the lead passes: the old show keeps its own chapter through its exit, the new one begins in its track\'s', function () {
+test('the lead passes: the old show keeps its own chapter through its exit, the new one begins its intro as it is seen', function () {
   const s = new Set1(['A', 'B', 'C']);
   s.d.lock(s.d.scenes[0], true); s.step(); s.beats(4); s.d.lock(null, false);
   s.play(TRACK, 132 * 4);
@@ -72,7 +72,7 @@ test('the lead passes: the old show keeps its own chapter through its exit, the 
     const prev = s.d.prev;
     if (prev) { out++; const st = prev.frame.story; assert.equal(st.chapter, 'outro'); assert.ok(!st.entered && st.p >= p); p = st.p; }
     const cur = s.d.cur.frame.story;
-    if (s.d.mix > 0 && !seen) { seen = true; assert.deepEqual([cur.chapter, cur.entered, cur.from, cur.source], ['intro', true, null, 'decks']); assert.ok(cur.beatsIn > 16, 'where its track is'); }
+    if (s.d.mix > 0 && !seen) { seen = true; assert.deepEqual([cur.chapter, cur.entered, cur.from, cur.source], ['intro', true, null, 'decks']); assert.ok(cur.beatsIn < 1 && cur.p < 0.05, 'from its beginning, also where the track is half through its own'); }
   });
   assert.ok(out > 100 && seen);
   assert.deepEqual([s.d.change, s.d.cur.scene.name], [null, 'B']);
