@@ -242,9 +242,13 @@ export class Totems {
   private geo: THREE.InstancedBufferGeometry[][] = [];
   private grid = new THREE.Vector4(1e9, 0, 0, TOTEMS_FAR);
   private there: number[] = [];      // who bears a totem round the middle place: its x, z and which thing
+  /** The rubber duck, the garden gnome, and the pictures on all the things: for the scene's hint, filled as the files come in. */
+  readonly duck = new THREE.BufferGeometry();
+  readonly gnome = new THREE.BufferGeometry();
+  readonly pictures: { [name: string]: THREE.IUniform };
 
   constructor(stock: Stock, private cell: number, field: string, people: string, fs: string, lampFS: string, mat: Mat) {
-    const pictures = { uThing: { value: stock.picture('totems.webp', { colour: true }) }, uThingN: { value: stock.picture('totems-n.webp') } };
+    const pictures = this.pictures = { uThing: { value: stock.picture('totems.webp', { colour: true }) }, uThingN: { value: stock.picture('totems-n.webp') } };
     for (let n = 0; n < 2 * THINGS; n++) {               // (fine ones, then the light ones)
       const i = n % THINGS, a = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3), g = new THREE.InstancedBufferGeometry(), l = new THREE.InstancedBufferGeometry();
       a.setUsage(THREE.DynamicDrawUsage);
@@ -266,7 +270,14 @@ export class Totems {
       string.renderOrder = 4;
       this.off.push(a); this.geo.push([g, l]); this.meshes.push(thing, string);
     }
-    stock.model('totems.bin.gz', (p) => { this.geo.forEach(function (g, i) { p.into(g[0], (i < THINGS ? 't' : 'f') + i % THINGS); }); });
+    stock.model('totems.bin.gz', (p) => {
+      this.geo.forEach(function (g, i) { p.into(g[0], (i < THINGS ? 't' : 'f') + i % THINGS); });
+      [this.duck, this.gnome].forEach((one, i) => {        // (the same numbers, so the GPU has them once)
+        const g = this.geo[i][0];
+        for (const k of ['position', 'normal', 'uv']) one.setAttribute(k, g.getAttribute(k));
+        one.setIndex(g.index);
+      });
+    });
   }
 
   /** Those within reach, ahead of the camera more than behind it. */

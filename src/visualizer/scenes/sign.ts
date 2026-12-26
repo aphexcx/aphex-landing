@@ -73,6 +73,7 @@ import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story } from '../story';
 import { Stock } from '../stock';
 import { Base } from './kit';
+import { SignHint } from './sign-hint';
 import { BEARERS, Fineness, NIGHT, PEOPLE, Rows, TOTEM_POLE, Totems, Wheel, askPeople, realPeopleVS } from './sign-real';
 
 /** What the sign says, in this order, one per phrase. Afik adds lines here when he wants more. */
@@ -1851,6 +1852,19 @@ function furGeometry(fds: FurData[], seg: number): THREE.InstancedBufferGeometry
   return g;
 }
 
+/** The locks rooted within `reach` (m) of the bar's left end: for the scene's hint, which shows no more of the sign. */
+function furOfEnd(fds: FurData[], reach: number): THREE.InstancedBufferGeometry {
+  return furGeometry(fds.map(function (fd) {
+    const near: FurData = { root: [], dir: [], p: [], q: [] };
+    for (let i = 0; i < fd.p.length / 4; i++) {
+      if (fd.root[i * 3] > -BAR_X + reach || fd.q[i * 4 + 1] > 0) continue;       // (nor the long ones, the pole's)
+      near.root.push(...fd.root.slice(i * 3, i * 3 + 3)); near.dir.push(...fd.dir.slice(i * 3, i * 3 + 3));
+      near.p.push(...fd.p.slice(i * 4, i * 4 + 4)); near.q.push(...fd.q.slice(i * 4, i * 4 + 4));
+    }
+    return near;
+  }), 12);
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Modelling the people (once): every part of a person that anyone may have, tagged with what it belongs to (PART).
 // The person's own frame: x right, y up from the ground, z back (they face -z); an arm's x, y are its round and z
@@ -2346,6 +2360,7 @@ export class Sign extends Base {
   private rows: Rows[] = [];
   private totems: Totems;
   private wheel: Wheel;
+  hint: SignHint;
   private nights = new Stock('night');           // (the photographed sky is Nixie's too)
   private stock = new Stock('sign');
 
@@ -2586,7 +2601,8 @@ export class Sign extends Base {
     body.position.z = BAR_BACK / 2;
     this.totem.add(body);
     this.furMat = mat(FUR_VS, FUR_FS, { alphaToCoverage: true, side: THREE.DoubleSide });
-    const fur = new THREE.Mesh(furGeometry([furData(LOCK, 1), furData(UNDER, 0.8)], LOCK_SEG), this.furMat);
+    const locks = [furData(LOCK, 1), furData(UNDER, 0.8)];
+    const fur = new THREE.Mesh(furGeometry(locks, LOCK_SEG), this.furMat);
     fur.frustumCulled = false;
     this.totem.add(fur);
     // the stray fibres, after the locks, adding the light they cover
@@ -2641,6 +2657,7 @@ export class Sign extends Base {
     // ---- other people's totems, and the big wheel ----
     this.totems = new Totems(this.stock, CELL, FIELD_GLSL, PEOPLE_GLSL, PEOPLE_FS, LAMP_FS, mat);
     this.totems.meshes.forEach((x) => this.world.add(x));
+    this.hint = new SignHint(GEOM, furOfEnd(locks, 0.52), this.totems.duck, this.totems.gnome, this.totems.pictures);
     this.wheel = new Wheel(this.stock, FIELD_GLSL, LAMP_FS, mat);
     this.wheel.meshes.forEach((x) => this.world.add(x));
 
