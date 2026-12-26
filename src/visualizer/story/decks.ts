@@ -212,6 +212,9 @@ function sinceLine(t: Track, ms: number, every: number): number {
   return mod(beat - phraseFrom(t, beat), every);
 }
 
+/** A chapter without the kick. */
+function kickless(c: Chapter): boolean { return c === 'breakdown' || c === 'build'; }
+
 /** The index of the chapter the track's map has at `ms`. */
 function chapterAt(t: Track, ms: number): number {
   const beat = beatAt(t.data.beats, ms), c = t.map.chapters;
@@ -219,9 +222,6 @@ function chapterAt(t: Track, ms: number): number {
   while (i > 0 && c[i].fromBeat > beat) i--;
   return i;
 }
-
-/** A chapter without the kick. */
-function kickless(c: Chapter): boolean { return c === 'breakdown' || c === 'build'; }
 
 // ---- What a track sounds like, from its waveform ----
 
