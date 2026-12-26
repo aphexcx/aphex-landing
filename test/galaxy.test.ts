@@ -507,7 +507,7 @@ test('Galaxy: from any chapter into any other, on the beat or between two, nothi
 
 test('Galaxy: in every chapter each frame writes every number that the parts in the picture read: a mark set on them is gone a frame later', function () {
   // given once and for all; the camera's own matrices are three's to write
-  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv', 'tSoft', 'uSpin', 'uNearFade', 'uMaxPx'], MARK = 12345.5;
+  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uGround', 'uRockTex', 'uProbeTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv', 'tSoft', 'uSpin', 'uNearFade', 'uMaxPx'], MARK = 12345.5;
   const page = Object.keys(U).map(function (k) { return U[k as keyof typeof U] as unknown; }); // the page's to write
   type Box = { value: unknown };
   /** The numbers read by what is in the picture now, by part and name: the scene's and the parts' own. */
@@ -619,4 +619,64 @@ test('Galaxy: no code of the scene stands behind a comment on its line, where it
   assert.ok(!dead('    a.b = 1; // this.far = 1 at the end') && !dead('    // a line of prose; it ends so;') && !dead('    a.b = 1; // one thing; another'), 'it lets prose be');
   const lines = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'galaxy.ts'), 'utf8').split('\n');
   assert.deepEqual(lines.map(function (l, i) { return (i + 1) + ': ' + l; }).filter(function (l) { return dead(l.replace(/^\d+: /, '')); }), []);
+});
+
+// ------------------------------------------------------------------ Voyager
+/** Where a point stands on the screen (-1..1 each way) and how far off. */
+function onScreen(p: THREE.Vector3): { x: number; y: number; far: number } {
+  const far = p.distanceTo(s.camera.position), q = p.clone().project(s.camera);
+  return { x: q.x, y: q.y, far };
+}
+
+test('Galaxy: Voyager glides past in a breakdown that has time for it: in from the right, clear of the letters and of the ground, never a jump, gone before the next chapter', function () {
+  const at = new THREE.Vector3(), was = new THREE.Vector3(), bad: string[] = [];
+  for (const [len, drops] of [[96, 0], [160, 1], [288, 0]] as Array<[number, number]>) {
+    enter(); play('groove', 16, { drops });
+    let seen = 0, shown = false, near = 99, last = '';
+    play('breakdown', len, { len, drops, each: function () {
+      const now = g.parts.probe.visible, name = len + ' beats, ' + drops + ' drops: ';
+      if (now) {
+        at.setFromMatrixPosition(g.parts.probe.matrix);
+        const q = onScreen(at), stand = at.distanceTo(g.u.uMoonC.value as THREE.Vector3) - 22;
+        if (!shown && q.x < 1.05) bad.push(name + 'it pops up at ' + q.x.toFixed(2));
+        const seenAt = at.clone().applyMatrix4(s.camera.matrixWorldInverse); // from where we are: the moon carries it, and may itself still be coming
+        if (shown && was.distanceTo(seenAt) > 0.12 + 0.06 * q.far) bad.push(name + 'it jumps by ' + was.distanceTo(seenAt).toFixed(2) + ', ' + q.far.toFixed(1) + ' off');
+        was.copy(seenAt);
+        if (stand < 0.9 * 0.42) bad.push(name + 'it is in the ground: ' + stand.toFixed(2));
+        // the dish (0.4 from its middle) keeps clear of the letters
+        const dish = 0.4 / q.far / Math.tan(s.camera.fov * Math.PI / 360) / s.camera.aspect, l = new THREE.Vector3(1, 0, 0).applyMatrix4(g.logo.matrixWorld).project(s.camera).x;
+        if (q.x - dish < l + 0.02 && Math.abs(q.y - at.setFromMatrixPosition(g.logo.matrixWorld).project(s.camera).y) < 0.2) last = name + 'over the letters';
+        near = Math.min(near, q.far); seen++;
+      }
+      shown = now;
+    } });
+    if (last) bad.push(last);
+    if (seen * STEP < 60 || near > 4) bad.push(len + ' beats: seen for ' + (seen * STEP).toFixed(0) + ', nearest ' + near.toFixed(1));
+    if (len === 96 && shown) bad.push('it is still there as the build begins');
+  }
+  enter(); play('groove', 16); let any = false;
+  play('breakdown', 32, { len: 32, each: function () { any = any || g.parts.probe.visible; } });
+  assert.ok(!any, 'there is no time for it in 32 beats');
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 8), []);
+});
+
+test('Galaxy: the record on Voyager turns and sparks on the music\'s beat, wherever in a beat the visit began', function () {
+  const read = function (from: number, own: Partial<Frame>): number[] {
+    enter(from); play('breakdown', 141.25 - from, { len: 200 }); play('breakdown', STEP, { len: 200, start: 141.25 - from, frame: own });
+    const r = g.u.uRecord.value as THREE.Vector2;
+    return [r.x, r.y];
+  };
+  const a = read(100, {}), b = read(100.4, { beats: 7.7 }); // (the scene's own count says something else)
+  assert.ok(Math.abs(Math.sin(a[0] - b[0])) < 0.05, 'how far it has turned: ' + a[0] + ' and ' + b[0]);
+  assert.ok(Math.abs(a[1] - b[1]) < 0.05, 'the beat on it');
+});
+
+test('Galaxy: the flight over the ground begins at Tycho, after a drop at Clavius, and is not thrown back by a cue inside the breakdown', function () {
+  const at = function (): THREE.Vector2 { return (g.u.uMoonAt.value as THREE.Vector2).clone(); };
+  enter(); play('groove', 16); play('breakdown', 1, { len: 96 });
+  const tycho = at(); assert.ok(tycho.distanceTo(new THREE.Vector2(9.35, 4.75)) < 0.3, 'Tycho: ' + tycho.toArray());
+  enter(); play('peak', 16, { drops: 1 }); play('breakdown', 1, { len: 96, drops: 1 });
+  const clavius = at(); assert.ok(clavius.distanceTo(new THREE.Vector2(10.35, 11.3)) < 0.3, 'Clavius: ' + clavius.toArray());
+  const before = at(); play('breakdown', 1, { len: 96, start: 40, drops: 1 });
+  assert.ok(at().distanceTo(before) < 0.3, 'a cue on: ' + at().distanceTo(before));
 });

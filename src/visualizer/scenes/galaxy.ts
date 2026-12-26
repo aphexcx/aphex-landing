@@ -17,7 +17,7 @@
 //
 // Layers, back to front (one THREE.Scene, by renderOrder): sky, logo (depth), far stars and the deep field, stars,
 // gas, the tails (the sheets), the disc, the second galaxy, the ring of the hit, the first cloud, the bright stars,
-// meteors, the moon (writes depth), its rocks, motes, the burst, the letters' rays, the core's light (its own exit).
+// meteors, the moon (writes depth), its rocks, Voyager, motes, the burst, the letters' rays, the core's light (its own exit).
 //
 // Music: the kick's waves, the ignitions, the pops and the burst run on the music's beat (what has a place in a bar goes
 // by beatIndex, which a drop sets anew); the hearts breathe with the pads; hats twinkle; a voice lights the dust. How
@@ -28,6 +28,7 @@ import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Chapter } from '../story';
 import { LOGO_WIDTH, logoGeometry } from '../logo';
 import { pageRenderer } from './kit';
+import { Stock } from '../stock';
 
 const TAU = Math.PI * 2;
 /** Logo scale in the world at size 1 (the logo is then LOGO_WIDTH * this wide). */
@@ -162,80 +163,32 @@ function makeVolume(): THREE.Data3DTexture {
 }
 
 // ---------------------------------------------------------------------------
-/** The moon's ground: one tile of it, MOON_TILE units wide. R: height, G, B: its slopes, A: how light the rock is. */
-const MOON_TILE = 9;
+/**
+ * The moon's ground is the real one: 1040 km of the Moon round Tycho, Maginus, Longomontanus and Clavius, as NASA has
+ * measured it, 1.7 times as tall as it is. A tile of it, MOON_TILE units wide, x to the west and y to the south.
+ */
+const MOON_TILE = 18;
 /** The moon's radius, and the most its ground stands above or below it. */
 const MOON_R = 22;
 const MOON_H = 0.42;
-export function makeMoon(N = 1024): { tex: THREE.DataTexture; height: Float32Array } {
-  const rnd = seeded(31337);
-  const h = new Float32Array(N * N), alb = new Float32Array(N * N).fill(0.5);
-  // rolling ground, tileable
-  [[4, 0.16], [8, 0.08], [16, 0.036], [32, 0.018], [64, 0.009], [128, 0.005]].forEach(function (o) {
-    const P = o[0], amp = o[1];
-    const l = new Float32Array(P * P);
-    for (let i = 0; i < l.length; i++) l[i] = rnd() - 0.5;
-    const c0 = new Int32Array(N), c1 = new Int32Array(N), w = new Float32Array(N);
-    for (let i = 0; i < N; i++) { const x = i * P / N; c0[i] = Math.floor(x); c1[i] = (c0[i] + 1) % P; const f = x - c0[i]; w[i] = f * f * (3 - 2 * f); }
-    let q = 0;
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const a = l[c0[y] * P + c0[x]], b = l[c0[y] * P + c1[x]], c = l[c1[y] * P + c0[x]], d = l[c1[y] * P + c1[x]];
-      const e = a + (b - a) * w[x], g = c + (d - c) * w[x], v = e + (g - e) * w[y];
-      h[q] += v * amp;
-      if (P <= 16) alb[q] += v * (P === 4 ? 0.5 : 0.25);
-      q++;
-    }
-  });
-  // craters, the big old ones first: each digs into what is there
-  const px = N / MOON_TILE;
-  const list: number[] = [];
-  for (let i = 0; i < 2600; i++) list.push(0.03 / Math.sqrt(1 - rnd() * 0.9993));
-  list.sort(function (a, b) { return b - a; });
-  list.forEach(function (r0, n) {
-    const r = Math.min(r0, 1.15);
-    const cx = rnd() * N, cy = rnd() * N, R = r * px, ext = Math.ceil(R * 2.3);
-    const depth = r * (0.27 - 0.12 * Math.min(1, r)) * (0.45 + 0.55 * rnd());
-    const fresh = n > 12 && rnd() < 0.09 ? 1 : 0, ang = rnd() * TAU, rays = 5 + Math.floor(rnd() * 6);
-    const at = h[(Math.floor(cy) % N) * N + (Math.floor(cx) % N)];
-    for (let j = -ext; j <= ext; j++) for (let i = -ext; i <= ext; i++) {
-      const d = Math.sqrt(i * i + j * j) / R;
-      if (d > 2.3) continue;
-      const q = (((Math.floor(cy) + j) % N + N) % N) * N + ((Math.floor(cx) + i) % N + N) % N;
-      let v: number;
-      if (d < 1) {
-        const floor = -depth * (1 - Math.pow(d, 3.2)) + depth * 0.34 * Math.pow(d, 8);
-        const peak = r > 0.45 ? depth * 0.55 * Math.exp(-d * d * 46) : 0;
-        const keep = Math.min(1, d * d * 0.8);
-        v = at * (1 - keep) + h[q] * keep + floor + peak;
-        h[q] = v;
-        alb[q] += (0.05 + 0.2 * fresh) * (1 - d);
-      } else {
-        const o = (d - 1) / 1.3, s = 1 - o;
-        h[q] += depth * 0.34 * s * s * s;
-        if (fresh) { const a = Math.atan2(j, i) + ang; alb[q] += 0.34 * s * Math.pow(0.5 + 0.5 * Math.cos(a * rays + 2 * Math.sin(a * 3)), 4); }
-      }
-    }
-  });
-  let mean = 0;
-  for (let i = 0; i < h.length; i++) mean += h[i];
-  mean /= h.length;
-  const data = new Uint16Array(N * N * 4);
-  const half = THREE.DataUtils.toHalfFloat, k = px / 2;
-  for (let i = 0; i < h.length; i++) h[i] = Math.max(-MOON_H, Math.min(MOON_H, h[i] - mean));
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const q = y * N + x;
-    data[q * 4] = half(h[q]);
-    data[q * 4 + 1] = half((h[y * N + (x + 1) % N] - h[y * N + (x + N - 1) % N]) * k);
-    data[q * 4 + 2] = half((h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x]) * k);
-    data[q * 4 + 3] = half(Math.max(0.12, Math.min(1.2, alb[q])));
-  }
-  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
+/** The place on the ground comes round after so many units: whole tiles, and whole turns of every pattern on it. */
+const GROUND_WRAP = 72;
+/** Where the flight over it begins: Tycho comes towards us; after a drop, Clavius. */
+const GROUND_FROM = [new THREE.Vector2(9.35, 4.75), new THREE.Vector2(10.35, 11.3)];
+/** The ground's heights as the shader marches them: empty until its file is in (each row: steps of a 4095th of its range). */
+function groundHeights(stock: Stock): THREE.DataTexture {
+  const N = 2048, tex = new THREE.DataTexture(null, N, N, THREE.RedFormat, THREE.HalfFloatType);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  return { tex, height: h };
+  stock.model('ground.bin.gz', function (p) {
+    const step = p.numbers('h'), h = new Uint16Array(N * N);
+    for (let y = 0, i = 0; y < N; y++) for (let x = 0, v = 0; x < N; x++, i++) { v += step[i]; h[i] = THREE.DataUtils.toHalfFloat((v / 4095 * 2 - 1) * MOON_H); }
+    tex.image = { data: h as unknown as Uint8Array<ArrayBuffer>, width: N, height: N };
+    tex.needsUpdate = true;
+  });
+  return tex;
 }
 
 // ---------------------------------------------------------------------------
@@ -993,7 +946,7 @@ void main() {
 
 /** The moon: a ball with real relief, marched. Two lights (our galaxy's heart, the one that rises), each with its shadows. */
 const MOON_FS = /* glsl */ `
-uniform sampler2D uMoonTex, uNoise;
+uniform sampler2D uMoonTex, uGround, uNoise; // its heights; its slopes (their root, of 1.2) and how light the ground is
 uniform vec3 uCam, uMoonC, uMoonU, uMoonE, uMoonN, uSunA, uSunB, uSunACol, uSunBCol, uSkyCol, uCrackCol;
 uniform float uPixAng, uCrack;
 uniform vec2 uMoonAt;
@@ -1018,6 +971,11 @@ float shadow(vec2 at, float h0, vec2 dir, float tn, float lod) {
   }
   return smoothstep(0.0, 1.0, lit);
 }
+vec3 land(vec2 at, float lod) {
+  vec3 m = textureLod(uGround, at, lod).rgb;
+  vec2 s = m.xy * 2.0 - 1.0;
+  return vec3(s * abs(s) * 1.2, m.z);
+}
 void main() {
   vec3 rd = normalize(vRay), ro = uCam - uMoonC;
   float b = dot(ro, rd), cc = dot(ro, ro);
@@ -1026,7 +984,7 @@ void main() {
   float sq = sqrt(D), t = max(-b - sq, 0.0), t1 = -b + sq;
   float Di = b * b - cc + (R - HM) * (R - HM);
   if (Di > 0.0) t1 = min(t1, -b - sqrt(Di));
-  float texel = 1024.0 / TL, near = 1.0, tn = t;
+  float texel = 2048.0 / TL, near = 1.0, tn = t;
   float h = 1.0;
   bool hit = false;
   vec3 p; vec2 at;
@@ -1053,11 +1011,12 @@ void main() {
   }
   vec3 n = normalize(p);
   float px = t * uPixAng, lod = log2(max(px * texel, 1.0));
-  vec4 g = textureLod(uMoonTex, at / TL, lod);
+  float h0 = textureLod(uMoonTex, at / TL, lod).r, fine = 2.0 * texel;
+  vec3 g = land(at / TL, log2(max(px * fine, 1.0)));
   // the same ground again, small: grit where the big tile has run out of detail
-  vec4 f1 = textureLod(uMoonTex, at.yx * 6.625 / TL + 0.31, log2(max(px * texel * 6.625, 1.0)));
-  vec4 f2 = textureLod(uMoonTex, at * 31.0 / TL + 0.77, log2(max(px * texel * 31.0, 1.0)));
-  vec2 slope = g.gb + f1.bg * 0.36 + f2.gb * 0.16;
+  vec3 f1 = land(at.yx * 6.625 / 9.0 + 0.31, log2(max(px * fine * 13.25, 1.0)));
+  vec3 f2 = land(at * 31.0 / 9.0 + 0.77, log2(max(px * fine * 62.0, 1.0)));
+  vec2 slope = g.xy + f1.yx * 0.46 + f2.xy * 0.26;
   vec3 Et = uMoonE - n * dot(uMoonE, n);
   Et /= max(length(Et), 1e-4);
   vec3 Nt = cross(Et, n);
@@ -1065,7 +1024,7 @@ void main() {
   vec3 N = normalize(n - Et * slope.x - Nt * slope.y);
   vec3 V = -rd;
   float mv = max(dot(N, V), 0.0);
-  float alb = clamp(g.a * 0.75 + (f1.a - 0.5) * 0.3 + (f2.a - 0.5) * 0.15, 0.08, 1.2);
+  float alb = clamp(g.z * 1.15 - 0.12 + (f1.z - 0.5) * 0.4 + (f2.z - 0.5) * 0.2, 0.08, 1.2);
   vec3 col = vec3(0.0);
   for (int k = 0; k < 2; k++) {
     vec3 L = k == 0 ? uSunA : uSunB, lc = k == 0 ? uSunACol : uSunBCol;
@@ -1078,16 +1037,16 @@ void main() {
     // dust scatters back and forward: brighter against the light at a flat angle, as real regolith is not a painted ball
     float ls = ml / (ml + mv + 0.12);
     float fwd = pow(clamp(dot(rd, L), 0.0, 1.0), 6.0);
-    col += lc * alb * (ls * 1.25 + ml * 0.25) * (1.0 + 1.6 * fwd) * shadow(at, g.r, dir / dl, up / dl, lod);
+    col += lc * alb * (ls * 1.25 + ml * 0.25) * (1.0 + 1.6 * fwd) * shadow(at, h0, dir / dl, up / dl, lod);
   }
   // what the sky and the lit ground around throw into the shadows: enough to read the hollows by
   vec3 back = normalize(uMoonU * 0.8 - uSunA);
-  col += uSkyCol * alb * (0.20 + 0.55 * max(dot(N, uMoonU), 0.0) + 0.95 * pow(max(dot(N, back), 0.0), 2.0)) * (0.45 + 0.55 * smoothstep(-0.16, 0.06, g.r));
+  col += uSkyCol * alb * (0.20 + 0.55 * max(dot(N, uMoonU), 0.0) + 0.95 * pow(max(dot(N, back), 0.0), 2.0)) * (0.45 + 0.55 * smoothstep(-0.12, 0.05, h0));
   // cracks the collision left: light from below, along the ridges of the noise
   if (uCrack > 0.001) {
-    vec2 w = at * (4.0 / (8.0 * TL)) + f1.gb * 0.0009;
+    vec2 w = at * (4.0 / 72.0) + f1.xy * 0.0009;
     float a1 = abs(textureLod(uNoise, w, lod - 2.0).r - 0.52), a2 = abs(textureLod(uNoise, w.yx * 2.0 + 0.4, lod - 1.0).r - 0.5);
-    float wide = textureLod(uNoise, at * (2.0 / (8.0 * TL)) + 0.7, 3.0).b;
+    float wide = textureLod(uNoise, at * (2.0 / 72.0) + 0.7, 3.0).b;
     float vein = max(smoothstep(0.0095, 0.0, a1), 0.75 * smoothstep(0.012, 0.0, a2) * smoothstep(0.35, 0.6, wide));
     float halo = max(smoothstep(0.06, 0.0, a1), 0.6 * smoothstep(0.055, 0.0, a2) * smoothstep(0.35, 0.6, wide));
     col *= 1.0 - 0.7 * vein * uCrack;
@@ -1098,54 +1057,120 @@ void main() {
   gl_FragColor = vec4(col, cover);
 }`;
 
-/** Rocks the two galaxies' pull lifts off the moon in the build. */
+/** A thing's own light and bumps: a normal that is never a division by nothing, and a bump map laid on without tangents. */
+const SOLID = /* glsl */ `
+vec3 unit(vec3 v) { return v / max(length(v), 1e-5); }
+vec3 bumped(vec3 N, vec3 P, vec2 uv, vec2 b) {
+  vec3 px = dFdx(P), py = dFdy(P);
+  vec2 ux = dFdx(uv), uy = dFdy(uv);
+  vec3 a = cross(py, N), c = cross(N, px), T = a * ux.x + c * uy.x, B = a * ux.y + c * uy.y;
+  float m = max(dot(T, T), dot(B, B));
+  if (m < 1e-20) return N;
+  return unit(N + (T * b.x + B * b.y) / sqrt(m));
+}`;
+/** Rocks the two galaxies' pull lifts off the moon in the build: scanned ones (live/galaxy/), no two turned and squeezed alike. */
 const ROCK_VS = /* glsl */ `
 attribute vec3 aFrom;  // on the ground round the traveller: along E, along N, when it lets go (0..1)
 attribute vec4 aRock;  // size, spin, two throws
 uniform vec3 uMoonC, uMoonU, uMoonE, uMoonN;
 uniform float uRise, uRockT;
-uniform sampler2D uNoise;
-varying vec3 vN, vW, vO;
+varying vec3 vN, vW;
+varying vec2 vAt;
 void main() {
   float up = max(uRise - aFrom.z, 0.0);
   float h = up * up * (14.0 + 22.0 * aRock.z) + up * 0.8;
   vec3 n = normalize(uMoonU + (uMoonE * aFrom.x + uMoonN * aFrom.y) / ${MOON_R.toFixed(1)});
-  float a = uRockT * (0.25 + aRock.y) + aRock.w * 6.283, b = uRockT * (0.18 + aRock.z * 0.6) + aRock.y * 6.283;
+  float a = uRockT * (0.25 + aRock.y) / (1.0 + 3.0 * aRock.x) + aRock.w * 6.283, b = uRockT * (0.18 + aRock.z * 0.6) / (1.0 + 3.0 * aRock.x) + aRock.y * 6.283;
   mat3 m = mat3(cos(a), sin(a), 0.0, -sin(a), cos(a), 0.0, 0.0, 0.0, 1.0) * mat3(cos(b), 0.0, -sin(b), 0.0, 1.0, 0.0, sin(b), 0.0, cos(b));
-  // no two alike: the same ball squeezed three ways, broken flat here and there, dented by the noise
-  vec3 sq = vec3(0.7 + 0.6 * aRock.y, 0.55 + 0.5 * aRock.z, 0.75 + 0.5 * aRock.w), o = position;
-  for (int i = 0; i < 9; i++) {
-    float fi = float(i) + aRock.w * 17.0;
-    vec3 cut = normalize(vec3(hash11(fi * 1.7) - 0.5, hash11(fi * 2.3 + 4.0) - 0.5, hash11(fi * 3.1 + 9.0) - 0.5));
-    o -= cut * max(dot(o, cut) - 0.42 - 0.3 * hash11(fi), 0.0);
-  }
-  vec2 du = o.xy * 0.16 + o.zx * 0.11 + aRock.yw;
-  o *= 0.86 + 0.42 * textureLod(uNoise, du, 2.0).r - 0.16 * textureLod(uNoise, du * 2.7, 2.0).g;
-  vO = o + aRock.yzw * 3.0;
-  vN = m * normalize(normal / sq);
+  vec3 sq = vec3(0.85 + 0.3 * aRock.y, 0.85 + 0.3 * aRock.z, 0.85 + 0.3 * aRock.w);
+  vN = m * (normal / sq);
+  vAt = uv;
   vec3 c = uMoonC + n * (${MOON_R.toFixed(1)} - 0.12 + h) + (uMoonE * (aRock.w - 0.5) + uMoonN * (aRock.y - 0.5)) * h * 0.5;
   // one that would fly into the lens is gone before it gets there
-  vW = c + m * (o * sq * aRock.x) * smoothstep(0.0, 0.04, up) * smoothstep(1.3, 3.4, distance(c, cameraPosition));
+  vW = c + m * (position * sq * aRock.x) * smoothstep(0.0, 0.04, up) * smoothstep(1.3, 3.4, distance(c, cameraPosition));
   gl_Position = up > 0.0 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const ROCK_FS = /* glsl */ `
-uniform sampler2D uNoise;
-uniform vec3 uSunA, uSunB, uSunACol, uSunBCol, uSkyCol;
-varying vec3 vN, vW, vO;
+uniform sampler2D uRockTex; // its bumps, and in blue how light the stone is
+uniform vec3 uSunA, uSunB, uSunACol, uSunBCol, uSkyCol, uMoonU;
+varying vec3 vN, vW;
+varying vec2 vAt;
+${SOLID}
 void main() {
-  // the true face of the broken stone, softened by the ball it was
-  vec3 G = cross(dFdx(vW), dFdy(vW));
-  float gl = length(G);
-  G = gl > 1e-12 ? G / gl : normalize(vN);
-  vec3 V = normalize(cameraPosition - vW);
-  if (dot(G, V) < 0.0) G = -G;
-  vec4 n = texture2D(uNoise, vO.xy * 0.55 + vO.zx * 0.37), f = texture2D(uNoise, vO.zy * 1.9 + vO.x);
-  vec3 N = normalize(G * 1.0 + normalize(vN) * 0.25 + (n.rgb - 0.5) * 0.5 + (f.gbr - 0.5) * 0.4);
-  float rim = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0);
-  // the hearts' light, brought round a little so that each has one lit side and one dark
-  vec3 La = normalize(uSunA + V * 0.75), Lb = normalize(uSunB + V * 0.5);
-  vec3 col = uSunACol * (pow(max(dot(N, La), 0.0), 1.4) * 2.1 + rim * 0.12) + uSunBCol * (pow(max(dot(N, Lb), 0.0), 1.4) * 1.5 + rim * 0.12) + uSkyCol * 0.5;
-  gl_FragColor = vec4(col * (0.10 + 0.55 * n.b * n.b + 0.45 * f.b * f.g), 1.0);
+  vec3 t = texture2D(uRockTex, vAt).rgb, V = unit(cameraPosition - vW);
+  vec3 N = bumped(unit(vN), vW, vAt, vec2(t.x - 0.5, 0.5 - t.y) * 2.4);
+  float rim = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0), ground = max(-dot(N, uMoonU), 0.0);
+  // the hearts' light, brought round a little so that each has one lit side and one dark; the lit ground's from below
+  vec3 La = unit(uSunA + V * 0.6), Lb = unit(uSunB + V * 0.45);
+  vec3 col = uSunACol * (max(dot(N, La), 0.0) * 1.9 + rim * 0.25 + ground * 0.16) + uSunBCol * (max(dot(N, Lb), 0.0) * 1.5 + rim * 0.25) + uSkyCol * 0.7;
+  float stone = t.z * t.z;
+  gl_FragColor = vec4(col * (0.10 + 1.35 * stone), 1.0);
+}`;
+
+/** Voyager, as NASA has built it for the screen, with the record of gold on its side. Its place and turn: its matrix (update). */
+const PROBE_VS = /* glsl */ `
+varying vec3 vN, vW, vO;
+varying vec2 vAt;
+void main() {
+  vO = position; vAt = uv;
+  vN = mat3(modelMatrix) * normal;
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vW = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const PROBE_FS = /* glsl */ `
+uniform sampler2D uProbeTex;
+uniform vec3 uSunA, uSunB, uSunACol, uSunBCol, uSkyCol, uEnvBand, uMoonU;
+uniform vec3 uProbeSun; // where our galaxy's heart stands from it, in its own frame
+uniform vec2 uRecord;   // the record: how far it has turned, and the beat on it
+varying vec3 vN, vW, vO;
+varying vec2 vAt;
+${SOLID}
+void main() {
+  vec3 V = unit(cameraPosition - vW), N = unit(vN);
+  if (dot(N, V) < 0.0) N = -N;
+  vec3 base = texture2D(uProbeTex, vAt).rgb;
+  // what is yellow and not pale on it is metal: the foils, the brass, the record
+  float metal = smoothstep(0.35, 0.7, 1.0 - base.b / max(base.r, 0.02)) * smoothstep(0.02, 0.12, base.r);
+  vec3 La = unit(uSunA + V * 0.45 + uMoonU * 0.25), Lb = unit(uSunB + V * 0.35), R = reflect(-V, N);
+  // the dish throws its shadow on what hangs behind it
+  float t = (1.25 - vO.z) / max(uProbeSun.z, 1e-3);
+  vec2 hit = vO.xy + uProbeSun.xy * t;
+  float shade = uProbeSun.z > 0.02 && vO.z < 0.95 ? smoothstep(1.7, 2.0, length(hit)) : 1.0;
+  float a = max(dot(N, La), 0.0) * mix(0.25, 1.0, shade), b = max(dot(N, Lb), 0.0);
+  vec3 lit = uSunACol * (a * 2.1 + 0.42 * max(0.25 - 0.75 * dot(N, uMoonU), 0.0)) + uSunBCol * b * 1.3 + uSkyCol * 1.8;
+  // what its skin mirrors: the heart's glare, the galaxy's bright plane, the lit ground under us
+  float e = dot(R, uMoonU), glare = pow(max(dot(R, La), 0.0), mix(24.0, 60.0, metal));
+  vec3 env = uSunACol * (glare * 2.6 * shade + 0.45 * smoothstep(0.05, -0.4, e)) + uSunBCol * pow(max(dot(R, Lb), 0.0), 30.0) * 1.8 + uEnvBand * exp(-e * e * 14.0) * 0.55;
+  float fres = 0.04 + 0.5 * pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0);
+  vec3 col = base * lit * (1.0 - 0.75 * metal) + env * mix(vec3(fres), base * 1.6, metal);
+  // the record of gold: its grooves catch the light in two fans that turn with the music, brighter on every beat
+  vec2 g = (vAt - vec2(${(74 / 1280).toFixed(5)}, ${(177.5 / 1280).toFixed(5)})) * ${(1280 / 71).toFixed(3)};
+  float r = length(g);
+  if (r < 1.0 && base.r > 0.1) {
+    float w = atan(g.y, g.x) - uRecord.x, fan = pow(abs(cos(w)), 26.0) + 0.6 * pow(abs(cos(w + 1.1)), 60.0);
+    col += vec3(1.0, 0.72, 0.28) * (uSunACol + 0.15) * fan * smoothstep(0.08, 0.3, r) * (0.7 + 2.6 * uRecord.y) * (0.5 + 0.5 * base.r);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+/** The spark the record throws at us while it faces us, on the beat. */
+const SPARK_VS = /* glsl */ `
+uniform vec3 uSparkAt;
+uniform float uSparkR;
+varying vec2 vQ;
+void main() {
+  vec4 c = projectionMatrix * viewMatrix * vec4(uSparkAt, 1.0);
+  vQ = position.xy;
+  gl_Position = c + vec4(position.xy * uSparkR * vec2(uRes.y / uRes.x, 1.0) * c.w, -0.0015 * c.w, 0.0);
+}`;
+const SPARK_FS = /* glsl */ `
+uniform vec3 uSunACol;
+uniform float uSpark;
+varying vec2 vQ;
+void main() {
+  float r = length(vQ), e = smoothstep(1.0, 0.2, r);
+  float star = exp(-abs(vQ.y) * 60.0) * exp(-abs(vQ.x) * 5.0) + 0.6 * exp(-abs(vQ.x) * 60.0) * exp(-abs(vQ.y) * 8.0) + 1.4 * exp(-r * 26.0) + 0.12 * exp(-r * 6.0);
+  gl_FragColor = vec4(vec3(1.0, 0.78, 0.4) * (uSunACol + 0.25) * star * e * uSpark, 1.0);
 }`;
 
 /** The burst: stars thrown out from where the hearts meet, each a streak along its way. */
@@ -1556,6 +1581,12 @@ const MOON_AZ = 0.2;
 const MOON_D = 47, MOON_EL = 0.17, MOON_ALT = 0.95, MOON_LEAN = -0.1;
 /** How far we bow to the moon while we float over it (radians). */
 const MOON_BOW = 0.07;
+/** The large rocks of the build: how far round from ahead, how far off, when each lets go, how large, and its throws. */
+const BOULDERS = [[-0.36, 5.2, 0.16, 0.40, 0.3, 0.35, 0.7], [0.46, 4.6, 0.24, 0.46, 0.6, 0.10, 0.4], [0.86, 5.4, 0.34, 0.52, 0.2, 0.30, 0.6], [0.60, 6.6, 0.44, 0.62, 0.8, 0.45, 0.2], [-0.44, 6.0, 0.52, 0.44, 0.5, 0.20, 0.8], [0.74, 4.4, 0.62, 0.36, 0.4, 0.50, 0.5]];
+/** Voyager's way past us, in beats: how long it takes, how far into a breakdown it comes and how much of that must be left, and how often in a long one. */
+const PASS = 76, PASS_AT = 10, PASS_LEFT = 44, PASS_EVERY = 128;
+/** Its size, and where on it the record of gold is (and which way that looks). */
+const PROBE = 0.21, RECORD_AT = [0.97, 0, 0], RECORD_N = [1, 0, 0];
 /** How many beats the camera takes into each chapter. */
 const GLIDE: { [c in Chapter]: number } = { intro: 8, groove: 12, breakdown: 12, build: 8, drop: 0.6, peak: 12, outro: 16 };
 
@@ -1573,6 +1604,8 @@ export class Galaxy implements Scene {
   kind: Kind = 'break';
   bloom = 0.6;
   split = 1;
+  /** Its files (live/galaxy/). */
+  private stock = new Stock('galaxy');
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 20000);
   /** It tells its own story, and draws the drop's bang itself. */
@@ -1589,6 +1622,9 @@ export class Galaxy implements Scene {
 
   private logo: THREE.Mesh;
   private other: THREE.Mesh;
+  private probe: THREE.Mesh;
+  /** How far Voyager is on its way past us, in beats; below 0: it is not there. */
+  private passed = -1;
   private parts: { [k: string]: THREE.Object3D } = {};
   /**
    * What is soft all over (the sky, the first cloud, the gas, the letters' rays) is drawn at half the picture's size
@@ -1619,6 +1655,8 @@ export class Galaxy implements Scene {
   private lift = 1;
   private route = 0;
   private moonWas = 0;
+  /** Where the ground would be had we come no way yet: set each time the moon comes into view. */
+  private groundFrom = new THREE.Vector2();
   /**
    * How far into its chapter the picture is, in beats, and through it (0..1). A deck can loop inside a chapter (a DJ rolls
    * four beats of an outro, half a beat of a drop): the picture goes on through it and is never thrown back.
@@ -1645,7 +1683,7 @@ export class Galaxy implements Scene {
     uNoise: { value: null as THREE.Texture | null },
     uVol: { value: null as THREE.Texture | null },
     uSim: { value: null as THREE.Texture | null },
-    uMoonTex: { value: null as THREE.Texture | null },
+    uMoonTex: { value: groundHeights(this.stock) }, uGround: { value: this.stock.picture('ground.webp', { repeat: true }) },
     uSdf: U.uSdf,
     uCam: { value: new THREE.Vector3() },
     uLogoN: { value: new THREE.Vector3(0, 0, 1) },
@@ -1685,6 +1723,7 @@ export class Galaxy implements Scene {
     uSunA: { value: new THREE.Vector3(0, 1, 0) }, uSunB: { value: new THREE.Vector3(0, 1, 0) },
     uSunACol: { value: new THREE.Color() }, uSunBCol: { value: new THREE.Color() }, uSkyCol: { value: new THREE.Color() },
     uRise: { value: 0 }, uRockT: { value: 0 },
+    uProbeSun: { value: new THREE.Vector3(0, 0, 1) }, uRecord: { value: new THREE.Vector2() }, uSparkAt: { value: new THREE.Vector3() }, uSparkR: { value: 0.05 }, uSpark: { value: 0 },
     uSince: { value: 100 }, uBurst: { value: 0 }, uRays: { value: 0 },
     uMetBeat: { value: 0 }, uMeteors: { value: 0 },
     uShock: { value: new THREE.Vector4(0, 0, 0, 0) }, uShockCol: { value: new THREE.Color() }, uShockCol2: { value: new THREE.Color() },
@@ -1705,7 +1744,6 @@ export class Galaxy implements Scene {
     this.u.uNoise.value = nz.tex;
     this.u.uSim.value = this.enc.tex;
     this.u.uVol.value = makeVolume();
-    this.u.uMoonTex.value = makeMoon().tex;
     const shared = Object.assign({}, U, this.u);
     const rnd = seeded(20260731);
     const gauss = function (): number { return Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(TAU * rnd()); };
@@ -1873,17 +1911,31 @@ export class Galaxy implements Scene {
     softPart('cloud', 13, screen, QUAD_RAY_VS, CLOUD_FS, { transparent: false }, VOL);
     part('moon', 20, screen, QUAD_RAY_VS, MOON_FS, { blending: THREE.NormalBlending, depthWrite: true, depthFunc: THREE.AlwaysDepth });
     {
-      const base = new THREE.IcosahedronGeometry(1, 3), g = new THREE.InstancedBufferGeometry(), n = 170;
-      g.setAttribute('position', base.getAttribute('position')); g.setAttribute('normal', base.getAttribute('normal'));
-      const at = new Float32Array(n * 3), rk = new Float32Array(n * 4);
+      const n = 170, at: number[][] = [], rk: number[][] = [];
       for (let i = 0; i < n; i++) {
         const d = 1.2 + 11 * Math.pow(rnd(), 1.3), a = (rnd() - 0.5) * 2.3; // ahead of the traveller, across what the camera sees
-        at[i * 3] = Math.sin(a) * d; at[i * 3 + 1] = Math.cos(a) * d; at[i * 3 + 2] = Math.pow(rnd(), 0.75) * 0.95;
-        rk[i * 4] = 0.03 + 0.34 * Math.pow(rnd(), 2.8) * Math.min(1, d / 5); rk[i * 4 + 1] = rnd(); rk[i * 4 + 2] = rnd(); rk[i * 4 + 3] = rnd();
+        at.push([Math.sin(a) * d, Math.cos(a) * d, Math.pow(rnd(), 0.75) * 0.95]);
+        rk.push([0.03 + 0.34 * Math.pow(rnd(), 2.8) * Math.min(1, d / 5), rnd(), rnd(), rnd()]);
       }
-      g.setAttribute('aFrom', new THREE.InstancedBufferAttribute(at, 3)); g.setAttribute('aRock', new THREE.InstancedBufferAttribute(rk, 4));
-      g.instanceCount = n;
-      part('rocks', 21, g, ROCK_VS, ROCK_FS, { transparent: false, depthWrite: true });
+      BOULDERS.forEach(function (b) { at.push([Math.sin(b[0]) * b[1], Math.cos(b[0]) * b[1], b[2]]); rk.push([b[3], b[4], b[5], b[6]]); });
+      // four stones, each whole for the large rocks and simpler for the small ones
+      const own = { uRockTex: { value: this.stock.picture('rocks.webp') } }, stock = this.stock;
+      for (let k = 0; k < 8; k++) {
+        const g = new THREE.InstancedBufferGeometry(), big = k < 4, mine = rk.map(function (_, i) { return i; }).filter(function (i) { return i % 4 === k % 4 && rk[i][0] > 0.11 === big; });
+        stock.model('things.bin.gz', function (p) { p.into(g, (big ? 'rock' : 'small') + k % 4); });
+        g.setAttribute('aFrom', new THREE.InstancedBufferAttribute(new Float32Array(([] as number[]).concat(...mine.map(function (i) { return at[i]; }))), 3));
+        g.setAttribute('aRock', new THREE.InstancedBufferAttribute(new Float32Array(([] as number[]).concat(...mine.map(function (i) { return rk[i]; }))), 4));
+        g.instanceCount = mine.length;
+        part('rocks ' + k, 21, g, ROCK_VS, ROCK_FS, { depthWrite: true, own });
+      }
+    }
+    // ---- Voyager ----
+    {
+      const g = new THREE.BufferGeometry();
+      this.stock.model('things.bin.gz', function (p) { p.into(g, 'voyager'); });
+      this.probe = part('probe', 22, g, PROBE_VS, PROBE_FS, { depthWrite: true, side: THREE.DoubleSide, own: { uProbeTex: { value: this.stock.picture('voyager.webp', { colour: true }) } } }) as THREE.Mesh;
+      this.probe.matrixAutoUpdate = false;
+      part('spark', 23, screen, SPARK_VS, SPARK_FS, ADD);
     }
     // ---- the burst ----
     {
@@ -1951,6 +2003,8 @@ export class Galaxy implements Scene {
 
   private farLift = { value: 1 };
   private blob: { [k: string]: { uGain: { value: number }; uBlobA: { value: THREE.Color }; uBlobB: { value: THREE.Color }; uBlobC: { value: THREE.Color } } } = {};
+
+  load(): Promise<void> { return this.stock.load(); }
 
   enter(): void {
     this.az = Math.random() * TAU;
@@ -2295,9 +2349,12 @@ export class Galaxy implements Scene {
     const toB = this.tmp2.copy(B).sub(heart), dBm = toB.length();
     u.uSunB.value.copy(toB).multiplyScalar(1 / Math.max(1, dBm)).addScaledVector(u.uMoonU.value, 0.14).normalize();
     u.uSunBCol.value.multiplyScalar(this.bVis * Math.min(2.4, 2600 / (dBm * dBm)) * (1 - smooth(ENC_HIT, ENC_HIT + 6, eB)));
-    u.uMoonAt.value.set((tr * 0.021 + f.t * 0.006) % (8 * MOON_TILE), (tr * 0.034 + f.t * 0.010) % (8 * MOON_TILE));
+    const gx = tr * 0.021 + f.t * 0.006, gy = tr * 0.034 + f.t * 0.010, from = GROUND_FROM[num(f.story.drops, 0) % 2];
+    if (first || lv.moon <= 0.003) this.groundFrom.set(from.x - gx, from.y - gy);
+    u.uMoonAt.value.set((((this.groundFrom.x + gx) % GROUND_WRAP) + GROUND_WRAP) % GROUND_WRAP, (((this.groundFrom.y + gy) % GROUND_WRAP) + GROUND_WRAP) % GROUND_WRAP);
     u.uCrack.value = lv.crack * (0.75 + 0.35 * kick * int1 + 0.2 * Math.sin(f.t * 0.6));
     u.uRise.value = lv.rise * 1.02; u.uRockT.value = f.t;
+    this.fly(f, dB, first, pos);
     u.uSince.value = since; u.uBurst.value = lv.burst;
     u.uMetBeat.value = ((pos % 192) + 192) % 192; u.uMeteors.value = lv.moon * lv.moon * (1 - 0.8 * lv.rise);
     u.uRays.value = lv.blaze * (0.42 + 0.35 * kick * int1 + 0.12 * bang);
@@ -2334,7 +2391,9 @@ export class Galaxy implements Scene {
     P.disc.visible = u.uDisc.value > 0.004;
     P.other.visible = u.uOthI.value > 0.003;
     P.moon.visible = lv.moon > 0.003;
-    P.rocks.visible = lv.moon > 0.003 && lv.rise > 0.003;
+    for (let k = 0; k < 8; k++) P['rocks ' + k].visible = lv.moon > 0.003 && lv.rise > 0.003;
+    P.probe.visible = this.passed >= 0;
+    P.spark.visible = P.probe.visible && u.uSpark.value > 0.003;
     P.meteors.visible = u.uMeteors.value > 0.003;
     P.veils.visible = u.uVeil.value > 0.003;
     P.rays.visible = u.uRays.value > 0.003;
@@ -2347,6 +2406,37 @@ export class Galaxy implements Scene {
     P.flood.visible = u.uFlood.value > 0;
     this.gasProj.value = u.uProj.value / 2;
     this.drawSoft(first);
+  }
+
+  /**
+   * Voyager glides past us while we float over the moon: in from the right, near, then away into the galaxy, turning as it
+   * goes. It rides on the moon's frame, so it comes and goes with it. It begins only where there is time for it.
+   */
+  private fly(f: Frame, dB: number, first: boolean, pos: number): void {
+    const s = f.story, u = this.u, left = s.beatsLeft === null || s.beatsLeft === undefined ? Infinity : num(s.beatsLeft, 0), in1 = this.inn % PASS_EVERY;
+    if (first || this.lv.moon <= 0.003) this.passed = -1;
+    else if (this.passed >= 0) this.passed = this.passed + dB > PASS ? -1 : this.passed + dB;
+    if (this.passed < 0 && this.lv.moon > 0.003 && s.chapter === 'breakdown' && in1 >= PASS_AT && in1 < PASS_AT + 40 && left > PASS_LEFT) this.passed = 0;
+    if (this.passed < 0) return;
+    const q = this.passed / PASS, r = 1 - q, ang = 0.40 + 0.72 * r * r * r * r, far = 3.4 + 1.8 * q + 46 * Math.pow(q, 7), el = -0.14 + 0.17 * q;
+    const E = u.uMoonE.value, N = u.uMoonN.value, U1 = u.uMoonU.value, m = this.mat, at = this.tmp, size = PROBE * smooth(1, 0.94, q);
+    at.copy(u.uMoonC.value).addScaledVector(U1, MOON_R + MOON_ALT + far * Math.sin(el)).addScaledVector(E, far * Math.cos(el) * Math.sin(ang)).addScaledVector(N, far * Math.cos(el) * Math.cos(ang));
+    // its dish looks up and back over its shoulder; round that it turns
+    const Z = this.tmp2.copy(U1).multiplyScalar(0.80).addScaledVector(N, -0.42).addScaledVector(E, -0.38).normalize(), X = this.tmp3.crossVectors(N, Z).normalize(), Y = this.side.crossVectors(Z, X);
+    const turn = 2.9 + this.passed * TAU / 120, c = Math.cos(turn), k = Math.sin(turn), px = X.x, py = X.y, pz = X.z;
+    X.multiplyScalar(c).addScaledVector(Y, k); Y.multiplyScalar(c); Y.x -= k * px; Y.y -= k * py; Y.z -= k * pz;
+    m.makeBasis(X, Y, Z);
+    const sun = u.uSunA.value;
+    u.uProbeSun.value.set(sun.dot(X), sun.dot(Y), sun.dot(Z));
+    const rn = this.ahead.set(RECORD_N[0], RECORD_N[1], RECORD_N[2]).transformDirection(m), rec = u.uSparkAt.value.set(RECORD_AT[0], RECORD_AT[1], RECORD_AT[2]);
+    m.scale(this.tmp2.setScalar(size)).setPosition(at);
+    this.probe.matrix.copy(m);
+    this.probe.matrixWorldNeedsUpdate = true;
+    rec.applyMatrix4(m);
+    const beat = num(f.audio && f.audio.beat, 0), sees = this.tmp2.copy(this.camera.position).sub(rec).normalize().dot(rn);
+    u.uRecord.value.set((((pos % 8) + 8) % 8) * TAU / 8, beat);
+    u.uSpark.value = smooth(0.25, 0.75, sees) * (0.12 + 0.88 * beat) * smooth(1, 0.9, q);
+    u.uSparkR.value = 0.34 / Math.max(2, far);
   }
 
   /** The soft layers that are in the picture; all of them on a first frame, so that none is new to the GPU later in the show. */
