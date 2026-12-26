@@ -562,8 +562,8 @@ test('the hint of Chillwave Planet: its rocks lie on the ground as a beat of its
   let down = 0, up = 0;
   throughBoth('Chillwave Planet', function (o, first) {
     if (first) return;
-    const high = h.rocks.map(function (k) { return k.o.position.distanceTo(h.ground.position) - 0.62 - 0.42 * k.size; });
-    if (o.beatPhase < 0.01) { down++; high.forEach(function (x) { assert.ok(x < 0.004, 'on the beat it is ' + x.toFixed(4) + ' up'); }); }
+    const high = h.rocks.map(function (k) { return k.o.position.distanceTo(h.ground.position) - h.ground.scale.x - 0.42 * k.size; });
+    if (o.beatPhase < 0.01) { down++; high.forEach(function (x) { assert.ok(Math.abs(x) < 0.004, 'on the beat it is ' + x.toFixed(4) + ' up'); }); }
     if (o.beatPhase > 0.3 && o.beatPhase < 0.4 && Math.min(...high) > 0.0005) up++;
   });
   assert.ok(down > 40 && up > 100, down + ' down, ' + up + ' up');
