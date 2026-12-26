@@ -1,21 +1,24 @@
 // What Rain Window's parts promise, on made-up tracks: the sun in the lens at the second drop (lens.ts), the flight after the
-// third (pieces.ts, way.ts, air.ts, sky.ts), and the way of the reveal (camera.ts, rain-window.ts). The order of the story is
-// in rain-window-story.test.ts.
+// third (pieces.ts, way.ts, air.ts, sky.ts), the way of the reveal (camera.ts, rain-window.ts), the lightning, and that the first
+// frame it draws reads nothing that was never drawn. The order of the story is in rain-window-story.test.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FINALE, fracture } from '../src/visualizer/scenes/rain-window';
+import { Chapter, CHAPTERS } from '../src/visualizer/story';
+import { initEnv } from '../src/visualizer/scenes/kit';
+import { afterglow, FINALE, fracture, Look, lookFor, RainWindow, Strike } from '../src/visualizer/scenes/rain-window';
 import { WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
 import { INDOORS } from '../src/visualizer/scenes/rain-window/indoors';
 import { glareAt } from '../src/visualizer/scenes/rain-window/lens';
 import { pieceGeometry } from '../src/visualizer/scenes/rain-window/pieces';
 import { PHOTO_AT, speedFor } from '../src/visualizer/scenes/rain-window/way';
 import { strokeTexture } from '../src/visualizer/scenes/rain-window/writing';
-import { at, begins, dry, Gait, heard, inside, length, Part, show, standing, THREE_ROUNDS, v4 } from './rain-window-player';
+import { at, begins, dry, DT, Gait, heard, inside, length, Part, Player, show, Showing, standing, Synth, THREE_ROUNDS, told, v4 } from './rain-window-player';
 
 const SCENE = dry(), EARS = [false, true];
 const PARTS = SCENE as unknown as {
-  fast: number; reveal: number;
+  fast: number; reveal: number; struck: number; strike: Strike; farOff: number;
+  glass: { uniforms: { uBurn: { value: number } } };
   lens: { uGlare: { value: THREE.Vector3 }; sun: THREE.Mesh; passes: THREE.Object3D[] };
   air: { uWhirl: { value: THREE.Vector3 } }; sky: { uWall: { value: THREE.Vector4 } };
 };
@@ -218,4 +221,157 @@ test('Rain Window, the reveal: in a breakdown of 80 beats it is brighter every e
 test('Rain Window, the parts: the made-up tracks have what these tests look for', function () {
   assert.equal(begins(storm(32), 'peak'), 64); assert.equal(at(storm(32), 64).drops, FINALE); assert.equal(length(storm(32)), 240);
   assert.equal(at(second(16, 16), 130).drops, 1);
+});
+
+// ---- The lightning
+test('Rain Window, the lightning: what is left of a strike only falls, in steps', function () {
+  for (const k of [3.2, 3.4, 4.2]) for (let own = 0; own <= 1; own += 0.05) {
+    let was = afterglow(0, k, own), most = 0, least = 1;
+    assert.equal(was, 1);
+    for (let t = 0.002; t < 4; t += 0.002) {
+      const now = afterglow(t, k, own);
+      assert.ok(now <= was && now >= 0, 'it comes up again after ' + t.toFixed(3) + ' s: ' + now + ' after ' + was);
+      if (now > 0.05) { const by = Math.log(was / now) / (0.002 * k); most = Math.max(most, by); least = Math.min(least, by); }   // (1: as fast as e)
+      was = now;
+    }
+    assert.ok(was < 0.001 && most > 1.5 && least < 0.5, 'it holds, and falls: ' + least.toFixed(2) + ' to ' + most.toFixed(2));
+  }
+});
+
+test('Rain Window, the lightning: the first drop sets the word alight, it burns through the storm, and half way to the photograph the weather has put it out', function () {
+  const burn = function (): number { return PARTS.glass.uniforms.uBurn.value; };
+  for (const [calm, build] of [[16, 16], [32, 16], [80, 32]]) for (const ear of EARS) for (const bpm of [124, 174]) {
+    const track = second(calm, build), what = 'a breakdown of ' + calm + by(ear) + ', ' + bpm;
+    let half = -1, photo = -1, stormy = 0;
+    show(track, { ear, bpm, scene: SCENE, from: begins(track, 'build') + 2 }, function (s, b, p) {
+      const u = burn(), r = PARTS.reveal, when = what + ', ' + s.chapter + ' ' + s.drops + ' beat ' + s.beatsIn.toFixed(1) + ': ' + u.toFixed(3);
+      if (s.drops === 0) { assert.equal(u, 0, when + ' before the drop'); return; }
+      if (s.drops === 1 && r === 0) { stormy++; assert.ok(u >= 1, when); return; }
+      if (r < PHOTO_AT / 2) return;
+      assert.equal(lookFor(s, {} as Look, r).burn, 0, when + ': told still from half way on');
+      if (half < 0) { half = p.time; if (calm >= 64) assert.ok(u < 0.06, when + ' at half way'); }
+      if (r >= PHOTO_AT && photo < 0) { photo = b; assert.ok(u < 0.03, when + ' at the photograph\'s moment'); }
+      if (p.time > half + 4.5) assert.equal(u, 0, when + ', long after half way');
+    });
+    assert.ok(stormy > 1000 && photo > 0);
+  }
+});
+
+test('Rain Window, the lightning: the first drop and the third come in a strike of their own on the hit, whatever struck 0.3 seconds before: the storm, a build, an answer to the synth', function () {
+  const FROM: Array<[number, string, Chapter, number, boolean]> = [
+    [1, 'the storm', 'intro', 0, false], [1, 'the storm', 'groove', 0, false], [1, 'a build', 'build', 0, false], [1, 'an answer to the synth', 'breakdown', 0, true],
+    [3, 'the storm', 'peak', 1, false], [3, 'a build', 'build', 2, false], [3, 'an answer to the synth', 'breakdown', 0, true],
+  ];
+  for (const [n, name, chapter, drops, sung] of FROM) for (const ear of EARS) for (const bpm of [124, 174]) {
+    const what = 'drop ' + n + ' after ' + name + ' in the ' + chapter + ' ' + drops + by(ear) + ', ' + bpm, beat = bpm / 3600, y = new Synth(sung ? [1, 4, 7, 10] : []);
+    const p = show([[chapter, 1]], { scene: SCENE, bpm, until: 0.001 }, function () { /* the first frame */ }), frame = p.frame.bind(p);
+    p.frame = function (s, dt) { y.step(DT); const f = frame(s, dt); Object.assign(f.audio, { mid: y.mid, high: y.high }); return f; };
+    // on to a strike, and 0.3 seconds further
+    let b = 4, hit = false;
+    while (!hit && b < 64) { const was = PARTS.struck; p.step(told(chapter, b, 64, drops, { mic: ear, dropAhead: 64 - b })); b += beat; hit = PARTS.struck < was; }
+    assert.ok(hit, what + ': no strike');
+    for (let i = 1; i < 18; i++) { p.step(told(chapter, b, 64, drops, { mic: ear, dropAhead: 64 - b })); b += beat; }
+    const before = PARTS.struck, own = PARTS.strike, light = v4(SCENE, 'uBolt').w;
+    assert.ok(Math.abs(before - 0.3) < 0.02 && !own.big, what + ': it was ' + before.toFixed(2) + ' s ago');
+    if (sung) assert.ok(own.rise! > 0.2, what + ': a soft one');
+    // the hit
+    let top = 0, at = -1, last = 0;
+    for (let i = 0; i < 40; i++) {
+      p.step(told('drop', i * beat, 16, n, { mic: ear, dropAhead: null }));
+      const w = v4(SCENE, 'uBolt').w;
+      if (i === 0) assert.ok(PARTS.strike.big && PARTS.struck < 0.02, what + ': it does not strike');
+      if (w > top) { assert.ok(at === i - 1, what + ': a second flash in frame ' + i); top = w; at = i; } else assert.ok(w <= last + 1e-9, what + ': it comes up again in frame ' + i);
+      last = w;
+    }
+    assert.ok(at < 5 && top > 1 && top > light, what + ': up in ' + (at + 1) + ' frames to ' + top.toFixed(2));
+  }
+});
+
+/** The strikes and the far flickers of a track, on whatever frame each begins. */
+interface Struck { b: number; t: number; aloft: number; bolt: boolean; chapter: Chapter; drops: number }
+function struck(track: Part[], o: Showing): { strikes: Struck[]; far: Struck[]; } {
+  const strikes: Struck[] = [], far: Struck[] = [];
+  let since = 99, off = 99;
+  show(track, Object.assign({ scene: SCENE }, o), function (s, b, p) {
+    const one = { b, t: p.time, aloft: v4(SCENE, 'uAloft').x, bolt: PARTS.strike.bolt, chapter: s.chapter, drops: s.drops };
+    if (PARTS.struck < since) strikes.push(one);
+    if (PARTS.farOff < off) far.push(one);
+    since = PARTS.struck; off = PARTS.farOff;
+  });
+  return { strikes, far };
+}
+
+test('Rain Window, the lightning: an intro of 16 beats has a bolt while we are up in the clouds and another once we are down, as one of 32 has', function () {
+  for (const [len, ear] of [[16, false], [32, false], [16, true]] as Array<[number, boolean]>) for (const bpm of [124, 150, 174]) for (const from of [0, 64, 208]) {   // (whatever the music's count of beats is as it comes in)
+    const bolts = struck([['outro', from], ['intro', len], ['groove', 16]], { ear, bpm, from, until: from + len }).strikes.filter(function (h) { return h.bolt; }), what = len + ' beats' + by(ear) + ', ' + bpm + ', from beat ' + from + ': ' + bolts.map(function (h) { return (h.b - from).toFixed(0) + ' (' + h.aloft.toFixed(3) + ')'; }).join(', ');
+    assert.ok(bolts.some(function (h) { return h.aloft > 0.6; }), 'none up in the clouds: ' + what);
+    // (down: at 0.02 we are a hand's width over where we stand at the window, highAt)
+    assert.ok(bolts.some(function (h) { return h.aloft < 0.02; }), 'none on the ground: ' + what);
+  }
+});
+
+test('Rain Window, the lightning: in the storm after the first drop no far flicker begins within half a second after a strike, and there are never more than two strikes in any sixteen beats', function () {
+  let flickers = 0, all = 0;
+  for (const early of [0, 16, 32, 80, 144]) for (const [ear, peak] of [[false, 96], [true, 48]] as Array<[boolean, number]>) for (const bpm of [120, 150, 174]) {
+    const track: Part[] = [['intro', 16 + early], ['build', 32], ['drop', 16], ['peak', peak], ['breakdown', 32], ['build', 16], ['drop', 16]], drop = begins(track, 'drop'), what = bpm + by(ear) + ', the drop on beat ' + drop;
+    const { strikes, far } = struck(track, { ear, bpm, from: drop - 8, until: drop + 16 + peak }), own = strikes.filter(function (h) { return h.drops === 1; });
+    assert.ok(own[0].b - drop < 0.1, what + ': the drop\'s own is the first');
+    own.forEach(function (h, i) { if (i > 1) assert.ok(h.b - own[i - 2].b > 15.5, what + ': three from beat ' + (own[i - 2].b - drop).toFixed(1) + ' to ' + (h.b - drop).toFixed(1)); });
+    far.forEach(function (f) { strikes.forEach(function (h) { assert.ok(f.t < h.t || f.t - h.t > 0.5, what + ': a flicker ' + (f.t - h.t).toFixed(2) + ' s after the strike of beat ' + (h.b - drop).toFixed(1)); }); });
+    flickers += far.filter(function (h) { return h.drops === 1; }).length; all += own.length;
+  }
+  assert.ok(flickers > 200 && all > 150, flickers + ' flickers, ' + all + ' strikes');
+});
+
+// ---- The first frame it draws (the stand-in for the page's renderer stays from here on: no test after this one)
+/** What a shader asks for only when something is so: the uniform, that condition in the shader's own words, and the same from its uniforms. */
+const ASKED: Array<[string, RegExp, (u: { [name: string]: { value: unknown } }) => boolean]> = [
+  ['uClouds', /uAloft\.x > 0\.0 \? cloudAt\(q\)|if \(uAloft\.x >= 0\.46\)/, function (u) { return (u.uAloft.value as THREE.Vector4).x > 0; }],
+  ['uCloudsFar', /uAloft\.x > 0\.0 \? cloudAt\(q\)/, function (u) { return (u.uAloft.value as THREE.Vector4).x > 0; }],
+  ['uRings', /rain = uAir\.x[^]*if \(rain > 0\.01\)/, function (u) { return (u.uAir.value as THREE.Vector4).x > 0.01; }],
+  ['uSoft', /if \(uGlass\.y > 0\.01\) clear_ = mix\(clear_, texture2D\(uSoft/, function (u) { return (u.uGlass.value as THREE.Vector4).y > 0.01; }],
+  ['uLampsSoft', /uGlass\.y > 0\.01 && uLamps > 0\.01 \? texture2D\(uLampsSoft/, function (u) { return (u.uGlass.value as THREE.Vector4).y > 0.01 && (u.uLamps.value as number) > 0.01; }],
+  // (once the window has broken it is asked for in vain: in a pane that is gone the open view is taken)
+  ['uBroken_', /if \(uAloft\.z > 0\.0\) at \+= texture2D\(uBroken_[^]*mix\(1\.0 - paneAt\(g\), 1\.0, uAloft\.w\)/, function (u) { const a = u.uAloft.value as THREE.Vector4; return a.z > 0 && a.w > 0; }],
+];
+/** What remembers itself from frame to frame: it is read before it is drawn, and begins empty. */
+const REMEMBERS = ['uFilm', 'uFoam'];
+
+test('Rain Window: on the first frame it draws, whatever chapter it comes in, nothing is read that has not been drawn', function () {
+  const drawn = new Set<THREE.Texture>(), none = function (): void { /* no GPU here */ }, missing = new Set<string>(), asked = new Set<string>();
+  let to: THREE.WebGLRenderTarget | null = null, what = '', reads = 0;
+  const marks = function (): void { if (to) to.textures.concat(to.depthTexture || []).forEach(function (t) { drawn.add(t); }); };
+  const look = function (o: THREE.Object3D): void {
+    o.traverseVisible(function (q) {
+      const m = (q as THREE.Mesh).material;
+      if (!(m instanceof THREE.ShaderMaterial)) return;
+      const code = (m.vertexShader + m.fragmentShader).replace(/\/\/.*|\/\*[^]*?\*\//g, '');
+      for (const name of Object.keys(m.uniforms)) {
+        const t = m.uniforms[name].value as THREE.Texture | null;
+        if (!t || !(t.isRenderTargetTexture || (t as THREE.DepthTexture).isDepthTexture) || REMEMBERS.includes(name)) continue;
+        if ((code.match(new RegExp('\\b' + name + '\\b', 'g')) || []).length < 2) continue;      // (it is only declared)
+        reads++;
+        if (drawn.has(t)) continue;
+        const only = ASKED.find(function (a) { return a[0] === name && a[1].test(code); });
+        if (only && !only[2](m.uniforms)) asked.add(name); else missing.add(name + ' in the ' + what);
+      }
+    });
+  };
+  const renderer = {
+    domElement: { addEventListener: none }, autoClear: true, getRenderTarget: function () { return null; }, setRenderTarget: function (t: THREE.WebGLRenderTarget | null) { to = t; }, setClearColor: none, clear: marks,
+    render: function (o: THREE.Object3D) { look(o); marks(); },
+  };
+  try { initEnv(renderer as unknown as THREE.WebGLRenderer); } catch { /* (it is the page's renderer from its first line on; what it lights a room with needs a GPU) */ }
+  for (const chapter of CHAPTERS) for (const drops of chapter === 'intro' ? [0] : [0, 1, 2, 3]) for (const into of chapter === 'intro' || (chapter === 'drop' && drops === FINALE) || (chapter === 'build' && drops === 2) ? [0, 9] : [0]) {
+    const s = new RainWindow(), p = new Player(140, s);
+    (s as unknown as { whole_: boolean }).whole_ = true;                                          // (every file is in)
+    drawn.clear();
+    what = chapter + ' ' + drops + ', beat ' + into;
+    p.step(told(chapter, into, 16, drops, { dropAhead: drops < FINALE ? 40 : null }));
+    assert.ok(drawn.has((s as unknown as { view: THREE.WebGLRenderTarget }).view.texture), what + ': the picture is drawn');
+    look(s.scene);                                                                                // (and then the page draws it)
+  }
+  assert.deepEqual([...missing], []);
+  assert.ok(reads > 2000, reads + ' reads of what is drawn');
+  assert.deepEqual([...asked].sort(), ASKED.map(function (a) { return a[0]; }).sort(), 'the list holds nothing that is drawn anyway');
 });
