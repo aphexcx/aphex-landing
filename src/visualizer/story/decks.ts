@@ -110,6 +110,8 @@ const AT_LINE = 0.5;
 const JUMP_MS = 60;
 /** Decks heard within this long of the end of a silence were already playing: none of them is the newer (seconds). */
 const FOUND_SEC = 1;
+/** The next kick comes once the last has fallen to this, a quarter of a second on: a roll of a kick, or its beat on both decks at a hand-over, is no flicker. */
+const SPENT = 0.1;
 /** How soon a closed socket is tried again (seconds). */
 const RETRY_SEC = 1;
 
@@ -217,6 +219,9 @@ function chapterAt(t: Track, ms: number): number {
   while (i > 0 && c[i].fromBeat > beat) i--;
   return i;
 }
+
+/** A chapter without the kick. */
+function kickless(c: Chapter): boolean { return c === 'breakdown' || c === 'build'; }
 
 // ---- What a track sounds like, from its waveform ----
 
@@ -633,6 +638,15 @@ export class Decks {
     return this.beat;
   }
 
+  /**
+   * A source that stands at `at` beats has played over one of them in this frame. After a jump only what it has played since
+   * counts: a cue onto a beat is that beat, one to between two is none.
+   */
+  private over(src: string, at: number, step: number): boolean {
+    const went = src === this.src ? at - this.srcAt : step;
+    return at - Math.floor(at) < (went < 0 || went > step + 0.1 ? step : went);
+  }
+
   /** No deck leads: the frame is the microphone's. After a deck has led only its beats are counted on from there. */
   private byEar(a: AudioFrame): void {
     this.chapter = '';
@@ -657,7 +671,8 @@ export class Decks {
     const bpm = d.bpm > 0 ? d.bpm : an.bpm;
     const was = this.beat === this.beat ? this.beat : a.beatPos;
     const at = beatAt(an.beats, d.pos);
-    const beat = this.follow(d.n + '/' + d.load, at, Math.max(0, a.dt) * bpm / 60, was);
+    const src = d.n + '/' + d.load, step = Math.max(0, a.dt) * bpm / 60, played = d.playing && this.over(src, at, step);
+    const beat = this.follow(src, at, step, was);
     const k = Math.floor(beat) - Math.round(this.off);
     a.bpm = bpm;
     a.locked = true;
@@ -667,7 +682,7 @@ export class Decks {
     if (a.onPhrase) this.phrasedAt = beat;
 
     // The chapters decide: a breakdown is one until its drop, and the drop is on its first beat
-    const low = s.chapter === 'breakdown' || s.chapter === 'build';
+    const low = kickless(s.chapter);
     a.breakdown = low;
     a.onBreakdown = low && !this.broke;
     a.onFalseReturn = false;
@@ -685,9 +700,12 @@ export class Decks {
     this.intensity += ema(a.dt, target > this.intensity ? 0.3 : 1.5) * (target - this.intensity);
     a.intensity = this.intensity;
 
-    if (!w || !L) return;
-    // The kick is the track's own, on its beat: of a loud master's kicks the microphone hears one in ten
-    a.onKick = a.onBeat && !low && level(w.low, w.perSecond, L.low, d.pos, d.pos + 80) > 0.55;
+    if (!w || !L) { this.kick = a.kick; return; } // the microphone's until the waveform is here
+    // The kick is the track's own: of a loud master's kicks the microphone hears one in ten. It comes as the deck that is heard
+    // plays over a beat of its grid, and that beat's chapter decides, on that deck's map: the story above is the leading deck's,
+    // and it turns only once it is sure
+    const on = timeOf(an.beats, Math.floor(at)), quiet = kickless(t.map.chapters[chapterAt(t, on)].chapter);
+    a.onKick = played && !quiet && this.kick < SPENT && level(w.low, w.perSecond, L.low, on, on + 80) > 0.55;
     this.kick = a.onKick ? 1 : this.kick * Math.exp(-a.dt * 9);
     a.kick = this.kick;
     if (!(a.micState === 'live' && a.hasSignal)) this.hear(a, d, w, L);

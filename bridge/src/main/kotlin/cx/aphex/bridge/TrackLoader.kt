@@ -37,8 +37,11 @@ class TrackLoader<R>(
     private class Held<R>(val ref: R?, val since: Long)
     private val held = HashMap<Int, Held<R>>()
 
-    /** What beat-link told last of a deck. It tells it once, and maybe late: it stays, also while the deck holds another. */
-    private val told = HashMap<Int, LoadedTrack<R>>()
+    /**
+     * What beat-link has told of a deck, by track, since it last had none for it. It tells each once, and maybe late or before
+     * the deck itself does: it stays, also while the deck holds another, and no other track's answer takes its place.
+     */
+    private val told = HashMap<Int, HashMap<R, LoadedTrack<R>>>()
 
     /** The track whose data is asked for and sent: always the one the deck holds. */
     private val onDeck = HashMap<Int, LoadedTrack<R>>()
@@ -66,14 +69,13 @@ class TrackLoader<R>(
      */
     @Synchronized
     fun deck(number: Int, track: LoadedTrack<R>?) {
-        if (told[number] == track) return
         if (track == null) { told.remove(number); return }
-        told[number] = track
-        askForData(number)
+        if (told.getOrPut(number) { HashMap() }.put(track.ref, track) == track) return
+        if (held[number]?.ref == track.ref) askForData(number)
     }
 
     private fun askForData(number: Int) {
-        val track = told[number]?.takeIf { it.ref == held[number]?.ref }?.copy() ?: return
+        val track = told[number]?.get(held[number]?.ref)?.copy() ?: return
         onDeck[number] = track // an object of its own each time: what still runs for an earlier one ends
         workers.execute { gather(number, track) }
     }

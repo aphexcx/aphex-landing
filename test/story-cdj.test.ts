@@ -123,6 +123,34 @@ test('a roll shorter than a beat leaves the page\'s beat at its own pace', funct
   }
 });
 
+test('a kick is never closer to the last than a quarter of a second: in a roll of any length, and where the two decks\' beats meet at a hand-over', function () {
+  const gaps = function (r: Rig, sec: number): { n: number; least: number } {
+    const at: number[] = [];
+    r.each = function () { if (r.a.onKick) at.push(r.t); };
+    r.run(sec);
+    return { n: at.length, least: at.slice(1).reduce(function (m, x, i) { return Math.min(m, x - at[i]); }, Infinity) };
+  };
+  const beat = BEAT / 1000, from = first('groove') + 8;
+  for (const len of [0.125, 0.25, 0.5, 1]) {
+    const { r, decks: [c] } = rig(from - 4);
+    r.run(4 * beat - 0.05);
+    c.loop = [ms(from), ms(from) + len * BEAT];
+    const g = gaps(r, 16 * beat);
+    assert.ok(g.least > 0.25 && g.n >= 8, 'a loop of ' + len + ': ' + g.n + ' kicks on 16 beats, ' + g.least + ' s apart at the least');
+  }
+  for (const behind of [15, 30]) for (let moment = 0; moment < 26; moment++) { // the leading deck goes off at any moment of its beat
+    const { r, decks: [a, b] } = rig(first('groove'), 0);
+    b.playing = b.onAir = false;
+    r.run(8 * beat);
+    b.ms = ms(12) + ((a.ms - BASE.beats[0].ms) % BEAT) - behind; b.playing = b.onAir = true;
+    r.run(2 * beat + moment * 0.017);
+    a.onAir = false;
+    const g = gaps(r, 12 * beat);
+    assert.equal(r.lead!.analysis.title, 'B');
+    assert.ok(g.least > 0.25 && g.n >= 11, 'the next track ' + behind + ' ms behind: ' + g.n + ' kicks on 12 beats, ' + g.least + ' s apart at the least');
+  }
+});
+
 test('a track mixed in on a loop brings its scene, also when the loop holds none of its four-bar lines', function () {
   for (const [from, len] of [[0, 8], [4, 4], [8, 4], [8, 8], [5, 1]]) {
     const { r, decks: [, b] } = rig(first('outro'), from);
