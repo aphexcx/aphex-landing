@@ -159,13 +159,13 @@ float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   vec2 wide = textureLod(uTowers, m.xz * 0.055 + 0.3, 0.0).rg;
   full = 0.06 - 0.16 * uDeck.w * apart + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
   float n = textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62, x = min(skin, n * 2.4 + full);
-  if (gap > 0.0) x = min(x, 1.0 + 3.8 * n - 3.6 * gap);
+  if (gap > 0.0) x = min(x, 1.1 + 6.0 * n - 3.8 * gap);
   crease = 0.5;
   if (x < -0.40) return x;
   float b = textureLod(uPuffs, m * 0.83 + 0.31, max(lod - 0.3, 0.0)).r;
   x += (b - 0.62) * 0.75; crease = b;
   if (x < -0.12) return x;
-  float e = textureLod(uPuffs, m * 2.7 + 0.17, lod + 1.0).g;
+  vec4 fine = textureLod(uPuffs, m * 2.7 + 0.17, lod + 1.0); float e = mix(fine.g, fine.b + 0.05, 0.75 * uDeck.w);   // (the deck has no heads: it is torn)
   crease = mix(b, e, 0.45);
   return x + (e - 0.55) * 0.20;
 }
@@ -189,7 +189,7 @@ void main() {
   vec3 col = vec3(0.0); float far = 0.0, there = -1.0, word = uCloudWord.w * smoothstep(0.42, 0.50, uAloft.x);
   // under the deck there is nothing but it: from where its heaps hang
   float under = uDeck.x - 1.1;
-  if (under > 0.0) t = d.y > 0.02 ? max(t, under / d.y) : 99.0;
+  if (under > 0.0) t = max(t, under / max(d.y, 1e-3));
   apart = smoothstep(-0.4, 1.0, outline(vec3(0.0)));
   vec3 shone = vec3(0.0); bool known = false;
   // (the air in there is lighter where the light comes from, and lighter and lighter before we are out; what stands in full light at its far side is the darker for it: together that is no flash)
