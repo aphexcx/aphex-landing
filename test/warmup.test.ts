@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import * as THREE from 'three';
+import { SCENES } from './scenes';
 import { COMPILE_WAIT, drawWhole, graphsOf, pageElement, programRuns, readyText, showStarts, WARM_T, WarmGpu, Warmup, warmFrame } from '../src/visualizer/warmup';
 import { Director } from '../src/visualizer/director';
 import { AT_REST, Frame, Kind, Scene, updateShared } from '../src/visualizer/scene';
@@ -460,7 +461,9 @@ test('warm-up checks every graph a show draws: a kit show\'s passes with its own
   for (const [name, s] of kits) {
     const gs = graphsOf(s);
     assert.equal(gs[0], s.scene, name + ': its own scene first');
-    assert.deepEqual(gs.slice(1), s.passes.map(function (p) { return p.scene; }), name + ': then every pass, in order');
+    const own = s.passes.map(function (p) { return p.scene; });
+    assert.deepEqual(gs.slice(1, 1 + own.length), own, name + ': then every pass, in order');
+    assert.equal(gs.length, 1 + own.length + (name === 'Nixie' ? 1 : 0), name + ': and nothing more (Nixie: its fire)');
     const mats = new Set<THREE.Material>();
     gs.forEach(function (g) { g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) mats.add(m); }); });
     s.passes.forEach(function (p) { assert.ok(mats.has(p.material), name + ': pass ' + p.id + '\'s program is compiled and checked'); });
@@ -471,6 +474,16 @@ test('warm-up checks every graph a show draws: a kit show\'s passes with its own
   const plain = scene('a plain show');
   (plain as { scene: THREE.Scene }).scene = new THREE.Scene();
   assert.deepEqual(graphsOf(plain), [plain.scene], 'a show without passes: its scene alone');
+});
+
+test('warm-up checks the fire\'s own pass in every show whose word burns: a flame shader that would not run is named as the page opens', function () {
+  for (const name of ['Nixie', 'Particles', 'Solines']) {
+    const s = SCENES.filter(function (x) { return x.name === name; })[0];
+    assert.ok(s, name);
+    let sheets = 0;
+    graphsOf(s).forEach(function (g) { g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m && m.uniforms && m.uniforms.uSheet && m.uniforms.uGrid) sheets++; }); });
+    assert.equal(sheets, 2, name + ': both sheets of flames');
+  }
 });
 
 interface RunsRow { name: string; lost: boolean; program: { diagnostics?: { runnable: boolean } } | undefined; runs: boolean }
