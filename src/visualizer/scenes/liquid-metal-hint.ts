@@ -1,5 +1,5 @@
-// Liquid Metal's hint over another scene (Scene.hint, hints.ts): its metal runs in along the foot of the picture, higher at
-// the sides, and mirrors the show that stands behind it; every kick of its own track sends a ring over it and throws two
+// Liquid Metal's hint over another scene (Scene.hint, hints.ts): its metal runs in at the two lower corners of the picture and
+// mirrors the show that stands behind it; every kick of its own track sends a ring over it and throws two
 // beads. In turn, eight beats apart, a great drop leaps out of it and strikes back into it on a bar line with a crown and a
 // column, and one of the scene's horses bursts out of the metal in the lower left corner, rears and goes under again. As the
 // hint leaves the metal sinks out of the picture, and one last drop falls into it. All of it stays under the largest word a
@@ -17,11 +17,11 @@ import { Herd, HORSE_MOVES, HORSE_SKIN, outOf, poseOf } from './liquid-metal-hor
 // All of it stays under the lowest word there is (test/hint-words.ts: Horizon's), so what stands on it is small
 /** The eye looks from this far: there a unit is a height of the picture. How high on the screen the ground's zero lies, and how far it is tipped towards us (radians). */
 export const FOOT = -0.475;
-/** How far in on the ground the metal reaches when it is in: in the middle, and how much further at the sides; how far its lobes go over that; and where it comes from, under the picture's foot. */
-export const SHORE = -0.045, SIDES = 0.210, LOBES = 0.047, UNDER = -0.16;
+/** How far in on the ground the metal reaches when it is in: in the middle (there it stays under the picture's foot, where a word may stand), and how much further at the sides; how far its lobes go over that; and where it comes from, under the picture's foot. */
+export const SHORE = -0.130, SIDES = 0.295, LOBES = 0.047, UNDER = -0.16;
 const FAR = 5, TILT = 0.30, SIN = Math.sin(TILT), COS = Math.cos(TILT);
 /** The horse: beats it is out for, its size, how far it leans on; its place from the left edge. The corner of the screen it is drawn in. */
-const HORSE = { len: 7.8, under: 2.6, size: 0.118, lean: 0.10, x: 0.100, q: 0.03 }, STALL = { w: 0.19, h: 0.166 };
+const HORSE = { len: 7.8, under: 2.6, size: 0.118, lean: 0.10, x: 0.082, q: 0.03 }, STALL = { w: 0.19, h: 0.166 };
 /** The drop: its size, beats it is in the air (it strikes on a bar line), how high it leaps, and beats until the crown and the column it leaves are gone. */
 const DROP = 0.0145, LEAP = 2, HIGH = 0.066, GONE = 2.85, BASIN = { w: 0.20, h: 0.15 };
 const POINTS = 17, RINGS = 8, BEADS = 6;
@@ -67,7 +67,7 @@ uniform sampler2D uStallPicture, uBasinPicture;
 uniform vec4 uStall, uBasin;              // the parts of the screen those show
 uniform vec4 uStands;                     // how far in the horse and the crown stand, and whether they are there
 varying vec2 vS;
-/** How far in the metal reaches: lobes that creep, and more of it at the sides. */
+/** How far in the metal reaches: lobes that creep, at the sides. */
 float shore(float x) {
   float side = smoothstep(0.68, 1.0, abs(x) / (0.5 * uHintRes.x / uHintRes.y));
   return mix(${UNDER.toFixed(3)}, ${SHORE.toFixed(3)} + ${SIDES.toFixed(3)} * side, uRise) + 0.060 * (vnoise(vec2(x * 2.3 + 7.0, uHintT * 0.07)) - 0.5) + 0.034 * (vnoise(vec2(x * 6.1, uHintT * 0.11 + 9.0)) - 0.5);
@@ -277,7 +277,7 @@ export class LiquidMetalHint implements Hint {
       // (while the hint lingers, faint, over the next scene only a drop falls now and then;
       // and nothing begins while the hint is called off)
       const faint = h.side === 'leaving' && h.level <= 0.5;
-      if (this.calm <= 0 && (this.drops || faint) && h.level > (h.side === 'leaving' ? 0.2 : 0.08) && !off) { this.falls = 0; this.at = 0.07 + 0.05 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
+      if (this.calm <= 0 && (this.drops || faint) && h.level > (h.side === 'leaving' ? 0.2 : 0.08) && !off) { this.falls = 0; this.at = 0.06 + 0.045 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
       else if (this.calm <= 0 && !this.drops && h.level > 0.5) {
         this.horse.age = 0; this.horse.len = HORSE.len; this.turn = 2.62 + 0.24 * (this.rnd() - 0.5); this.ring(HORSE.x - wide, HORSE.q, 1.9); this.drops = true; this.calm = APART;
       }
@@ -288,7 +288,7 @@ export class LiquidMetalHint implements Hint {
     // A kick: a ring, now at this side, now at that, and two beads thrown out of it
     if (o.onKick && rise > 0.6) {
       this.side = -this.side;
-      const x = this.side * (wide - 0.06 - 0.26 * this.rnd()), q = -0.05 + 0.10 * this.rnd();
+      const x = this.side * (wide - 0.04 - 0.10 * this.rnd()), q = -0.06 + 0.06 * this.rnd();
       this.ring(x, q, 0.75);
       for (let i = 0; i < 2; i++) {
         const b = this.beads.reduce(function (p, c) { return c.age / c.long > p.age / p.long ? c : p; });
