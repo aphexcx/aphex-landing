@@ -434,7 +434,7 @@ vec3 env(vec3 r){
         float up = asin(min(e, 1.))*DAWN_FINE;
         float k = (skyAt(lmDawnSky, vec2((atan(r.x, r.y + 1e-7) + .10)*DAWN_FINE + iTime*.0025, up + .015), vec2(2.618, .5585), DAWN_FINE) - .5)*3.2;
         k *= smoothstep(.62, .40, up);
-        c += lmDawn*front*(glow*exp(1.5*min(k, 0.)) + (glow*.9 + mix(disp(aphexColA), vec3(1), .35)*.22)*max(k, 0.)*1.5);
+        c += lmDawn*front*(glow*exp(2.3*min(k, 0.)) + (glow*.9 + mix(disp(aphexColA), vec3(1), .35)*.26)*max(k, 0.)*2.1);
     }
     // the storm's: low clouds lit from inside, and lightning
     if(lmLight.w > 0.){
@@ -573,8 +573,8 @@ float standing(vec3 p){
         if(i >= lmFalls) break;
         vec4 f = lmFall[i];
         if(f.w <= 0. || f.z <= .35 || f.z >= 2.85) continue;
-        float e = length(p.xy - f.xy) - 5.*f.w; // far off, the distance to the room it stands in will do
-        d = e > f.w ? min(d, e) : smin(d, jet(p, f), .02);
+        float e = length(p.xy - f.xy) - 1.3*f.w; // far off, the distance to the room it stands in will do
+        d = e > max(3.*f.w, .07) ? min(d, e) : smin(d, jet(p, f), .02); // (past where it blends into the pool: else a line runs round it)
     }
     return d;
 }
@@ -587,9 +587,7 @@ float liquid(vec3 p){
         if(i >= lmFalls) break;
         vec4 f = lmFall[i];
         if(f.w <= 0. || f.z <= 0. || f.z >= 2.85) continue;
-        float e = length(p.xy - f.xy) - 5.*f.w; // far off, the distance to the room it stands in will do
-        if(e > f.w){ s = min(s, e); continue; }
-        if(f.z > .35) s = smin(s, jet(p, f), .02);
+        if(f.z > .35){ float e = length(p.xy - f.xy) - 1.3*f.w; s = e > max(3.*f.w, .07) ? min(s, e) : smin(s, jet(p, f), .02); } // (as standing)
         if(f.z < 1.6){ float w = splash(p, f); if(w < c){ c = w; soft = f.w*.45; } }
     }
     return smin(smin(d, s*.7, .045), c*.6, soft);
@@ -695,7 +693,7 @@ vec3 steed(vec3 pos, vec3 rd, vec3 n, float deep){
     // polished chrome under an open sky: bright where it looks up, a hard line of light at the horizon, dark below it
     vec3 pale = mix(film(th), vec3(1), .45);
     vec3 sky = pale*(.62*smoothstep(.10, .95, r.z) + .50*smoothstep(-.02, .05, r.z)*exp(-max(r.z - .05, 0.)*7.));
-    vec3 col = (metal(rd, n, th, c) + sky*1.9)*(.20 + .80*open*open);
+    vec3 col = (metal(rd, n, th, c) + sky*2.7)*(.20 + .80*open*open);
     // the light behind them runs along their edges, and lightning flares in it
     col += disp(mix(aphexColB, aphexColA, .35 + .65*n.z*n.z))*(.05 + .85*pow(edge, 2.6))*open*(1. + 1.6*lmBolt.y + .5*aphexBeat*aphexInt);
     return col;
@@ -960,7 +958,8 @@ void mainImage(out vec4 O, in vec2 fc){
         float t = -lo.z/ldir.z;
         if(t > 0. && t < tHit){
             vec2 c = (lo + ldir*t).xy/lmLetA.x;
-            col *= 1. - lmShade*smoothstep(1.3, .95, abs(c.x))*smoothstep(.46, .18, abs(c.y));
+            float high = tHit == tS && tS < FAR ? .30 : .46; // (a horse that stands over the word keeps its light)
+            col *= 1. - lmShade*smoothstep(1.3, .95, abs(c.x))*smoothstep(high, .18, abs(c.y));
         }
     }
 
@@ -1635,15 +1634,15 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         if (at16 === 1 && !strikes && a.beatPos - rode >= 7.5) {
           rode = Math.floor(a.beatPos);
           const side = k % 4 < 2 ? 1 : -1, len = 5.4;
-          go(-0.62 * side, 1.58, 0, len, 0.66, 0.30, 0.21, -0.60 * side);
-          go(0.04 * side, 1.78, 0.25, len, 0.68, 0.12, 0.21, 0.45 * side);
-          go(0.72 * side, 1.52, 0.5, len, 0.64, 0.34, 0.21, 0.70 * side);
-          if (s.drops > 1) { go(-1.30 * side, 1.9, 0.5, len, 0.68, 0.26, 0.21, -0.50 * side); go(1.34 * side, 2.0, 0.25, len, 0.70, 0.30, 0.21, 0.55 * side); }
+          go(-0.62 * side, 1.58, 0, len, 0.62, 0.30, 0.21, -0.60 * side);
+          go(0.04 * side, 1.78, 0.25, len, 0.58, 0.12, 0.21, 0.45 * side);
+          go(0.72 * side, 1.52, 0.5, len, 0.60, 0.34, 0.21, 0.70 * side);
+          if (s.drops > 1) { go(-1.30 * side, 1.9, 0.5, len, 0.60, 0.26, 0.21, -0.50 * side); go(1.34 * side, 2.0, 0.25, len, 0.62, 0.30, 0.21, 0.55 * side); }
         }
         if ((at16 === 8 || at16 === 11) && a.beatPos - reared >= 2.5) {
           reared = Math.floor(a.beatPos);
           const side = (at16 === 8 ? 1 : -1) * (k % 2 ? 1 : -1);
-          go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.66, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
+          go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.62, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
         }
       }
       herd.step(db, s.chapter === 'peak', -cam0.y);
