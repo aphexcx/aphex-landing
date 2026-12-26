@@ -401,7 +401,8 @@ export class Decks {
    * cue point of a deck that was stopped, never gets that far. (Only for a deck that is on: one that stands still, or is
    * searched through off the air, keeps its story where it was last heard.) The leading deck's goes back out of a chapter's
    * first bar only when that is told: until then it plays on by itself (`step` ms), and at the bar's end it waits for a deck
-   * that is still in the chapter. Into a drop it goes from anywhere, but not too soon after the last one.
+   * that is still in the chapter. Into a drop it goes from anywhere, but not too soon after the last one; and out of another
+   * drop by way of the chapter before it: the page and every show know a drop by its coming after something else.
    */
   private tell(d: Deck, step: number): void {
     const t = d.track, c = t ? chapterAt(t, d.pos) : 0;
@@ -416,6 +417,7 @@ export class Decks {
     const sure = d.ms - d.from >= SURE_MS, strikes = leads && all[c].chapter === 'drop' && beatAt(t.data.beats, d.pos) - all[c].fromBeat < 1;
     d.missed = strikes && sure && (d.missed || this.rests());
     if (strikes ? d.missed : holds && d.told < bar) { if (holds) d.told = next; }
+    else if (sure && strikes && all[was].chapter === 'drop' && c - 1 !== was) d.told = edge - 1; // (for one frame: then it strikes)
     else if (sure) { d.told = d.pos; d.from = NaN; d.held = false; }
   }
 
