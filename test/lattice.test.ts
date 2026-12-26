@@ -300,7 +300,7 @@ test('Lattice: a whole track, with a second breakdown and drop: nothing in the c
       }
     }
     assert.ok(nearest > 1.2, story.chapter + ' beat ' + story.beatsIn.toFixed(1) + ': a logo ' + nearest.toFixed(2) + ' from the camera');
-    if ((100 + b) / 16 % 3 > 1.16) assert.ok(covers < 6, 'peak beat ' + story.beatsIn.toFixed(1) + ': ' + covers + ' birds over the big logo');
+    if ((story.beatsIn / 16 + 1) % 3 > 1.16) assert.ok(covers < 6, 'peak beat ' + story.beatsIn.toFixed(1) + ': ' + covers + ' birds over the big logo');
     assert.deepEqual(broken(s), []);
   }
 });
@@ -369,7 +369,7 @@ test('Lattice: the big logo is covered from time to time, and comes back: by a d
     ['a door, open on the phrase\'s first beat', [['groove', 128]], 16, 31, 3, 32, 60],
     ['the next door', [['groove', 128]], 84, 95, 3, 96, 120],
     ['the closed crystal', [['groove', 16], ['breakdown', 160]], 16 + 12, 16 + 48, 34, 16 + 76, 16 + 150],
-    ['the flock', [['drop', 16], ['peak', 96]], 44 + 3, 44 + 16, 2, 44 + 20, 44 + 46],                          // (the music is at a phrase that is a multiple of three at beat 44)
+    ['the flock', [['drop', 16], ['peak', 96]], 48 + 3, 48 + 16, 2, 48 + 20, 48 + 46],
     ['the rows', [['peak', 16], ['outro', 64]], 16 + 14, 16 + 36, 3, 16 + 38, 16 + 42],
   ];
   for (const [name, track, from, to, least, clear, until] of ROWS) {

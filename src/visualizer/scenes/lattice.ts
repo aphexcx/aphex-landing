@@ -707,6 +707,8 @@ const FAST = 26;
 const DOOR = 4, DOOR_FIRST = 32, DOOR_EVERY = 64;
 /** A door's layer has closed so far past the big logo, and opens over so many units; the last one is open this far before us too. */
 const DOOR_SHUTS = 6, DOOR_OPENS = 7;
+/** A deck that goes back by no more beats than this may be held in a loop. */
+const LOOP_BEATS = 16;
 /** The outro's rows swell: from its beat SWELL_FIRST, every SWELL_EVERY beats, a wave that takes SWELL_LASTS to roll through them. */
 const SWELL_FIRST = 12, SWELL_EVERY = 28, SWELL_LASTS = 24;
 /** The flight's count of layers starts again after this many (hours): the crystal's numbers and the dust both come round in it. */
@@ -808,7 +810,9 @@ class Batch {
 interface Tale {
   chapter: Chapter;
   p: number;              // how far through the chapter: held while a loop repeats its last beats
-  b: number;              // beats in it
+  b: number;              // beats in it, running on through a loop and a cue
+  at: number;             // beats in it by the track's own count: what comes round in a chapter (a door, a swell, the flock's phrases) comes by this one
+  cued: boolean;          // the DJ has just gone to another place in it (no loop: farther than one)
   len: number;            // its whole length in beats; NaN: not known
   toDrop: number;         // beats to the next drop; Infinity: not known
   drops: number;
@@ -874,7 +878,7 @@ export class Lattice implements Scene {
   private since = 1e9;                          // beats since the chapter began
   private turnFrom = -2.5 * Math.PI;            // a build's way round the crystal: from here, to the line of the mouth
   private turnTo = 0;
-  private tale: Tale = { chapter: 'groove', p: 0, b: 0, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
+  private tale: Tale = { chapter: 'groove', p: 0, b: 0, at: 0, cued: false, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
   private look = new Float64Array(NLOOK);
   private seedLook = 0;
   private fresh = true;                         // nothing has been drawn since enter()
@@ -887,7 +891,8 @@ export class Lattice implements Scene {
   private loose = 0;                            // how far a loose one that goes by close to us, across the big logo, is left out
   private door = NaN;                           // the door on its way through the tunnel: its last layer (by its own number, see place)
   private doorZ = 0;                            // and where that one is, all open, on the first beat of the phrase
-  private roll = 0;                             // how far the swell has rolled through the rows, in beats
+  private swell = 0;                            // how high the rows swell
+  private roll = 0;                             // how far that has rolled through them, in beats
   private belt = 0;                             // how far the belt round the crystal has gone
   private hush = 1;                             // the lights, going out in the last beat before a drop that is known to come
   private scroll = 0;                           // the flight down the tunnel, in layers
@@ -1111,7 +1116,7 @@ export class Lattice implements Scene {
       case 'outro':
         w[K.R] = 36; w[K.PHI] = 0.10 * Math.sin(b * 0.02); w[K.EL] = 0.03 + 0.02 * Math.sin(b * 0.03); w[K.OY] = 0.4; w[K.FOC] = 1.05;
         w[K.HW] = this.wide(0.30, 36, 1.05); w[K.SPACE] = 0.8; w[K.FOG] = 0.012; w[K.LO] = 1; w[K.NEAR] = 0.5; w[K.SUN] = -0.66; w[K.SUNH] = -0.10 - 0.2 * p; w[K.WAY] = p; w[K.RAILS] = 0; w[K.DUST] = 0.5; w[K.DRIVE] = 0.6; w[K.CORE] = 0.9;
-        { const r = mod(b - SWELL_FIRST, SWELL_EVERY) / SWELL_LASTS; w[K.SWELL] = b < SWELL_FIRST ? 0 : ss(0, 0.2, r) * (1 - ss(0.8, 1, r)); }
+        { const r = mod(s.at - SWELL_FIRST, SWELL_EVERY) / SWELL_LASTS; w[K.SWELL] = s.at < SWELL_FIRST ? 0 : ss(0, 0.2, r) * (1 - ss(0.8, 1, r)); }
         break;
     }
   }
@@ -1125,6 +1130,8 @@ export class Lattice implements Scene {
     const chapter = FORM[s.chapter] === undefined ? 'groove' : s.chapter;
     const len = s.beatsLeft === null || s.beatsLeft === undefined ? NaN : b + finite(s.beatsLeft, NaN);
     const begins = !this.fresh && (chapter !== T.chapter || p < T.p - 0.3);
+    T.cued = !this.fresh && chapter === T.chapter && (b < T.at - LOOP_BEATS || b > T.at + db + 2);
+    T.at = b;
     if (this.fresh || begins) { T.b = b; T.p = p; }
     else {
       const loops = b < T.b - 1e-6 || b >= T.b + 2;
@@ -1201,7 +1208,7 @@ export class Lattice implements Scene {
     this.aim(T, t, this.want);
     const form = FORM[T.chapter];
     if (this.fresh) { this.form = form; this.flown = 1e9; this.scroll = Math.round(finite(f.travel, 0)); this.lastBeats = beats; }
-    else if (form !== this.form || (begins && form === Form.Site)) this.takeOff(form, T.chapter === 'drop' ? 1e9 : db);
+    else if (form !== this.form || (begins && form === Form.Site) || (T.cued && form === Form.Flock)) this.takeOff(form, T.chapter === 'drop' ? 1e9 : db);
     else this.flown += db;
     this.settle(begins, db);
     const v = this.now;
@@ -1214,7 +1221,9 @@ export class Lattice implements Scene {
     const loose = form === Form.Flock || this.flown < FLY + LATE ? 1 : 0;     // (on their way to any formation, too)
     const near = (is: number, to: number): number => this.fresh ? to : is < to ? Math.min(to, is + db / 1.5) : Math.max(to, is - db / 1.5);
     this.part = near(this.part, parts); this.loose = near(this.loose, loose);
-    this.roll = v[K.SWELL] > 1e-4 ? this.roll + db : 0;
+    // (after a cue it may be wanted all at once: it comes and goes in a few beats, from the place it would have by then)
+    this.swell = this.fresh ? v[K.SWELL] : Math.max(this.swell - 0.35 * db, Math.min(this.swell + 0.35 * db, v[K.SWELL]));
+    this.roll = this.swell > 1e-4 && !this.fresh ? this.roll + db : mod(T.at - SWELL_FIRST, SWELL_EVERY);
     this.hush = T.chapter === 'drop' ? 1 : Math.min(dark, this.hush + 3 * db);
 
     // ---- the flight: a layer a beat, and a layer goes by on the beat ----
@@ -1226,7 +1235,8 @@ export class Lattice implements Scene {
     if (this.scroll > SCROLL_WRAP) { this.scroll -= SCROLL_WRAP; this.door += SCROLL_WRAP; }
     this.hangDoor(count, begins);
     // the flock turns on the bar line: its clock is never set, it closes up to the music's
-    if (begins && form !== Form.Flock) this.bars = count / 4;
+    if (form !== Form.Flock) { if (begins) this.bars = count / 4; }
+    else if (this.fresh || this.flown <= db) this.bars = T.at / 4 + 4;     // (as they leave for it, also after a cue: it winds round the big logo in the peak's third phrase, and every third after it)
     let late = count / 4 - this.bars; late -= Math.round(late);
     this.bars += step / 4 * (1 + Math.max(-0.5, Math.min(0.5, late * 3)));
 
@@ -1254,8 +1264,8 @@ export class Lattice implements Scene {
     const T = this.tale, at = (layer: number): number => (layer + this.scroll + 0.5) * CZ - ZH;
     if (this.fresh || at(this.door) > this.eye.z + CZ) this.door = NaN;
     if (T.chapter !== 'groove' || begins || !isNaN(this.door) || this.since < SETTLE.groove) return;     // (first the flight is up to its speed, or the door comes late)
-    const next = DOOR_FIRST + DOOR_EVERY * Math.max(0, Math.ceil((T.b + 9 - DOOR_FIRST) / DOOR_EVERY));
-    const wait = 4 * Math.round((count + next - T.b) / 4) - count;           // on a bar line of the music
+    const next = DOOR_FIRST + DOOR_EVERY * Math.max(0, Math.ceil((T.at + 9 - DOOR_FIRST) / DOOR_EVERY));
+    const wait = 4 * Math.round((count + next - T.at) / 4) - count;           // on a bar line of the music
     if (wait < 9 || wait > 14 || next > T.len - 4) return;
     const then = Math.round(this.scroll + wait);
     this.door = Math.round((this.now[K.R] - DOOR_OPENS + ZH) / CZ - 0.5) - then;
@@ -1416,7 +1426,7 @@ export class Lattice implements Scene {
     const verse = Math.floor(m.count / 16), leadNow = mod(verse, 3), leadWas = mod(verse - 1, 3), leadIn = ss(0, 2, m.count - verse * 16);
     const phrase = Math.floor(tau / 4), phraseF = tau / 4 - phrase, wayNow = mod(phrase, 3), wayWas = mod(phrase - 1, 3);
     const tip = 0.50 * Math.cos(Math.PI * (bar0 + ss(0, 0.35, barF))), tipC = Math.cos(tip), tipS = Math.sin(tip);   // the wheel's tilt: over to the other side
-    const swell = v[K.SWELL], rollZ = -75 + 5 * this.roll;
+    const swell = this.swell, rollZ = -75 + 5 * this.roll;
     const sheetZ = ez * m.bar, sheetK = v[K.SHEET];
     const beltC = Math.cos(0.10), beltS = Math.sin(0.10);
     const perBeat = m.db > 1e-3 ? 1 / m.db : 0, blend = this.fresh || m.db <= 1e-3 ? 0 : 1 - Math.exp(-m.db * 4);

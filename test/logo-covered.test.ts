@@ -10,7 +10,9 @@ import { Lattice } from '../src/visualizer/scenes/lattice';
 import { Letters } from '../src/visualizer/scenes/letters';
 import { Shaderlamp } from '../src/visualizer/scenes/shaderlamp';
 import './scenes'; // (a page for the pictures the scenes draw of the logo)
-import { BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
+import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
+import { madeUp } from './made-up-tracks';
+import { buildMap } from '../src/visualizer/story/map';
 
 const colors = (): Frame['colors'] => ({ a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) });
 type Look = Record<string, number>;
@@ -109,5 +111,48 @@ for (const [name, make, look, most, away] of SCENES) {
     from.forEach(function (b, i) { play(b - 8, 9, once[i % once.length].fromBeat); });
     assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' steps, the largest ' + JSON.stringify(top));
     assert.ok(seen.hidden > 60 && seen.clear > seen.hidden, 'the logo was gone in ' + seen.hidden + ' frames, there in ' + seen.clear + ', the largest steps ' + JSON.stringify(top));
+  });
+}
+
+// A groove and a peak that are long, on cdj.ts's own grid (its player looks its beats up there)
+const LONG = madeUp([['drums', 8], ['full', 36], ['pads', 4], ['rise', 8], ['full', 32], ['drums', 8]], { bpm: BASE.bpm, firstMs: BASE.beats[0].ms, phrases: [['Intro', 8], ['Chorus', 36], ['Down', 4], ['Up', 8], ['Chorus', 32], ['Outro', 8]] });
+const LONG_MAP = buildMap(LONG).chapters;
+/** [the scene, the chapter, the DJ cues from this beat of it back to its first, the logo is next away from beat, to beat (of the track's own count)] */
+const CUED: Array<[string, string, number, number, number]> = [
+  ['Shaderlamp', 'groove', 34, 42, 47], ['Shaderlamp', 'peak', 26, 42, 47],
+  ['Letters', 'groove', 34, 81, 86], ['Letters', 'peak', 26, 25, 30],
+  ['Lattice', 'groove', 34, 23, 29], ['Lattice', 'peak', 26, 32, 42],
+];
+for (const [name, chapter, cue, from, to] of CUED) {
+  test(name + ', a hot cue from beat ' + cue + ' of a long ' + chapter + ' back to its first: the logo goes next where the track\'s own count says, and nothing of it steps', function () {
+    const [, make, look, most, away] = SCENES.find((s) => s[0] === name)!, c = LONG_MAP.find((x) => x.chapter === chapter)!, first = Math.round(c.fromBeat), runUp = chapter === 'groove' ? 24 : 12;
+    assert.ok(c.toBeat - c.fromBeat > 90, 'the ' + chapter + ' is long: ' + JSON.stringify(LONG_MAP.map((x) => [x.chapter, x.fromBeat, x.toBeat])));
+    const rig = new Rig(), deck = new Cdj(1), s = make(), dice = Math.random;
+    Math.random = () => 0.3;
+    try { s.enter(); s.resize(1920, 1080); } finally { Math.random = dice; }
+    deck.load(LONG, 0.05, ms(first + cue - runUp), true); deck.onAir = true;   // (a scene that comes in within a groove has 16 beats of intro of its own first)
+    rig.cdjs.push(deck);
+    let was: Look | null = null, gone = NaN, back = NaN, cued = false, begun = true;
+    const wrong: string[] = [];
+    rig.each = function () {
+      const a = rig.a, st = rig.director.cur.clock.story;
+      s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos * 0.9, dt: a.dt, colors: colors(), variant: Math.floor((a.beatIndex + a.beatPhase) / 16), story: begun ? Object.assign({}, st, { entered: true, from: null }) : st }, AT_REST) as Frame);
+      begun = false;
+      const now = look(s);
+      if (cued) {
+        if (was) for (const k of Object.keys(now)) if (Math.abs(now[k] - was[k]) > (k === 'grown' ? RUSH : most[k])) wrong.push(st.chapter + ' beat ' + st.beatsIn.toFixed(1) + ': ' + k + ' goes from ' + was[k].toFixed(3) + ' to ' + now[k].toFixed(3));
+        // (what the cue found on its way is over by then)
+        if (st.beatsIn > Math.min(12, from - 6) && st.beatsIn < to + 30) { if (away(now)) { if (!(gone > 0)) gone = st.beatsIn; } else if (gone > 0 && !(back > 0)) back = st.beatsIn; }
+      }
+      was = now;
+    };
+    rig.run(runUp * BEAT / 1000);
+    assert.ok(rig.lead && rig.director.cur.clock.story.chapter === chapter && Math.abs(rig.director.cur.clock.story.beatsIn - cue) < 1.5, 'the deck leads, and has come to the cue: ' + JSON.stringify(rig.director.cur.clock.story));
+    cued = true;
+    deck.ms = ms(first);
+    rig.run((to + 24) * BEAT / 1000);
+    assert.ok(gone >= from && gone <= to, 'the logo is away from beat ' + gone.toFixed(1) + ' of the ' + chapter + ', and not between ' + from + ' and ' + to);
+    assert.ok(back > gone, 'and it comes back: ' + back.toFixed(1));
+    assert.deepEqual(wrong.slice(0, 6), []);
   });
 }
