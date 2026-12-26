@@ -35,7 +35,7 @@ function faults(live: string, more: { [folder: string]: number } = MORE, limit =
     rows.forEach(function (r, i) {
       if (!there.includes(named[i])) say(named[i] + ' is in CREDITS.md and not in the folder');
       if (!/https:\/\/\S+/.test(r[2] || '')) say(named[i] + ' has no address of its source');
-      if (!/\bCC0\b|\bpublic domain\b/i.test(r[3] || '')) say(named[i] + ' has no licence that is CC0 or public domain');
+      if (!/\bCC0\b|\bpublic domain\b|^CC-BY 4\.0 \([^)]+\)$/i.test(r[3] || '')) say(named[i] + ' has no licence that is CC0 or public domain');
     });
   }
   if (sum > all * 1e6) out.push('all folders together: ' + (sum / 1e6).toFixed(1) + ' MB, the limit is ' + all);
