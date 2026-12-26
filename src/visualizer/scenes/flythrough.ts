@@ -538,7 +538,7 @@ vec3 dest(vec3 rd, vec3 dirL, vec3 rt, vec3 up, vec3 col, float k) {
 }
 // The bank of cloud that drifts along the horizon at dawn, before the sun and the logo: how much of what is behind it it hides
 float bankOf(vec3 rd, vec3 dirL, vec3 rt) {
-  if (uBank.y < 0.004) return 0.0;
+  if (uBank.y < 0.004 || rd.y > 0.34) return 0.0;      // (it reaches no higher)
   vec2 q = vec2(dot(rd, rt) / max(dot(rd, dirL), 0.05) - uBank.x, rd.y);
   if (abs(q.x) > 1.1 || dot(rd, dirL) < 0.1) return 0.0;
   // crowns in three sizes over a long flat back; what is thrown up from them is torn off by the wind
