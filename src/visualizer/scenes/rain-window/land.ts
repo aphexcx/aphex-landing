@@ -2,7 +2,7 @@
 // this one, what grows on it (grass.ts) and the old pier (pier.ts).
 
 import * as THREE from 'three';
-import { groundAt, hash, Kit, LAKE, mat, mesh, Now, Part, shoreAt, TREE } from './contract';
+import { groundAt, groundSeen, hash, Kit, LAKE, mat, mesh, Now, Part, shoreAt, TREE } from './contract';
 import { ALL_LAND, Growth, LIE, lieAt, pathMid } from './grass';
 import { SHORE } from './lake';
 import { pier } from './pier';
@@ -184,5 +184,5 @@ export class Land implements Part {
     this.standing = rocks.outside.concat(old.outside);
   }
   /** Up in the cloud there is no land any more. */
-  update(n: Now): void { const here = n.look.aloft < 0.55; for (const o of this.outside) o.visible = here; this.growth.update(n, here); }
+  update(n: Now): void { const here = groundSeen(n.look.aloft); for (const o of this.outside) o.visible = here; this.growth.update(n, here); }
 }
