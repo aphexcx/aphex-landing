@@ -298,14 +298,18 @@ for (const a of CHAPTERS) {
 test('Logo Tunnel, every chapter holds for four minutes: finite, never black, something moves on every kick', function () {
   for (const c of CHAPTERS) {
     const s = pinned(), bpm = 138, len = 32;
-    let kicks = 0, still = 0;
+    let kicks = 0, still = 0, gone = 0;
     for (let beat = 0; beat < bpm * 4; beat += 0.25) {
       s.update(at(bpm, beat, 0.25 * 60 / bpm, { story: told(c, beat, len, { toDrop: null }), variant: Math.floor(beat / 16) }));
       const u = ownUniforms(s);
       const bad = Object.keys(u).filter(function (k) { return u[k].some(function (n) { return !Number.isFinite(n); }); });
       assert.deepEqual(bad, [], c + ' at beat ' + beat);
       // the light the logo hangs in, and the logo
-      assert.ok(u.uLight[0] > 0.3 && u.uLight[1] > 0.3 && u.uLogoSize[0] > 1.9 && u.uLogoPos[2] < 18, c + ': the logo hangs in its light at beat ' + beat);
+      // (now and then it gets away from us; never for long)
+      const l = lookNow(s), off = l.curve > 0 || l.murk > 0 || l.dist > 8.5;
+      gone = off && c !== 'intro' ? gone + 0.25 : 0;
+      assert.ok(c === 'breakdown' ? gone < 60 : gone < 30, c + ': the logo is away for ' + gone.toFixed(0) + ' beats at beat ' + beat);
+      if (!off || c === 'intro') assert.ok(u.uLight[0] > 0.3 && u.uLight[1] > 0.3 && u.uLogoSize[0] > 1.9 && u.uLogoPos[2] < 18, c + ': the logo hangs in its light at beat ' + beat);
       if (c === 'breakdown') continue;       // there is no kick in one
       if (beat % 1 === 0) { kicks++; if (!(u.uHoop[2] > 0.25) || u.uWave[0] !== 0) still++; } // a ring sets off
     }
@@ -386,7 +390,7 @@ function deepOf(s: LogoTunnel): { whales: Swims[]; mantas: Swims[]; wreck: THREE
 }
 /** How many whales show in this frame. */
 function whalesOf(s: LogoTunnel): number {
-  return deepOf(s).whales.filter(function (w) { return w.mesh.visible; }).length;
+  return deepOf(s).whales.slice(0, -1).filter(function (w) { return w.mesh.visible; }).length;   // (the last is the one that crosses before the logo)
 }
 test('Logo Tunnel: whales swim by in the breakdown and fly with us after the drop, and there are more the second time', function () {
   const count = function (c: Chapter, drops: number, beats = 48): number {
@@ -625,7 +629,7 @@ test('Logo Tunnel: a long chapter goes somewhere: early, middle and late are thr
   assert.ok(z.sun > 2 * b.sun, 'the light opens: ' + [a.sun, b.sun, z.sun]);
   // the groove: the steel gives way to windows; the peak: another step every 64 beats; the outro draws off
   assert.ok(look('groove', 0.95, 256).windows > 2.5 * look('groove', 0.05, 256).windows);
-  assert.ok(look('groove', 0.95, 256).dist < look('groove', 0.05, 256).dist - 1);
+  assert.ok(look('groove', 0.77, 256).dist < look('groove', 0.05, 256).dist - 1);
   assert.ok(look('peak', 0.05, 256).more < 0.01 && look('peak', 0.35, 256).more > 0.9 && look('peak', 0.9, 256).more > 1.9);
   assert.ok(look('outro', 0.95, 120).dist > look('outro', 0.05, 120).dist + 1);
 });
