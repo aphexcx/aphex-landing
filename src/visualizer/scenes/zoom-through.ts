@@ -37,6 +37,7 @@ import { Frame, Moves, ShaderScene, U } from '../scene';
 import { Stock } from '../stock';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { pageRenderer } from './kit';
+import { ZoomThroughHint } from './zoom-through-hint';
 import { COLOURS, NEBULA, Webb, webbAt } from './zoom-through-webb';
 
 /** Each logo is this many times the next one in; and how high its gap lies above its middle (S and OL in the shader). */
@@ -625,7 +626,7 @@ void main() {
       float glint = exp(-sq((h / LD - uLad.w) * 0.9));
       float far1 = exp(-max(h, 0.0) * 0.055);
       float in1 = smoothstep(-2.3, -1.5, h) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
-      if (webb.a > 0.0 && rol.z / -rdl.z > uWebbAt.x) { col += T * webb.rgb; T *= 1.0 - webb.a; webb = vec4(0.0); } // (the first rung behind it)
+      if (webb.a > 0.0 && rol.z / -rdl.z > uWebbAt.x) { col += T * webb.rgb; tSum += T * webb.a * uWebbAt.x; T *= 1.0 - webb.a; webb = vec4(0.0); } // (the first rung behind it)
       float tw, m;
       vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
                     0.12 + 0.62 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
@@ -1243,6 +1244,7 @@ class ZoomThrough extends ShaderScene {
     exit: { break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
     arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
   };
+  hint = new ZoomThroughHint(this.webb.shape, this.webb.uniforms.uNebula);
   /** It tells its own story, and draws the whole of its drop itself. */
   story: { drop: 'own' } = { drop: 'own' };
 
