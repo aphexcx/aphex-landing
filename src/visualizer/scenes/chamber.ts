@@ -56,7 +56,7 @@ const RINGS = 4;
 const BEAMS = 14;
 const CROWD = 900;
 const KINDS = 8;          // of people
-const NEAR = 20;          // up to here from the camera they are drawn with all their points
+const NEAR = 15;          // up to here from the camera they are drawn with all their points
 /** A deck that goes back less than this inside a chapter loops; further back is a jump. */
 const LOOP_BEATS = 16.5;
 

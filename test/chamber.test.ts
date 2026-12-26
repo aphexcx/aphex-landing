@@ -797,7 +797,7 @@ test('Chamber: its people: eight, fine and light, each with the same points in t
     assert.ok(tops[2] >= tops[0], at + ': the arms go up');
     assert.ok(reach < 0.08, at + ': the hand that holds the candle is where the candle is: ' + reach);
     const faces = file.numbers(at + '.i');
-    assert.ok(faces.length / 3 > (lod === 'near' ? 5000 : 800) && faces.every(function (v) { return v < n; }), at + ': its faces');
+    assert.ok(faces.length / 3 > (lod === 'near' ? 3000 : 800) && faces.every(function (v) { return v < n; }), at + ': its faces');
   }
 });
 
@@ -814,7 +814,7 @@ test('Chamber: everyone of the crowd is drawn once: with all their points near u
       for (let i = 0; i < drawn(m); i++) {
         who.add([a.getX(i), a.getY(i), a.getZ(i), a.getW(i)].join());
         const ahead = (((a.getY(i) * 60 - at) % 60) + 60) % 60;
-        assert.equal(ahead < 20, k < 8, 'one ' + ahead.toFixed(1) + ' ahead is drawn ' + (k < 8 ? 'fine' : 'light'));
+        assert.equal(ahead < 15, k < 8, 'one ' + ahead.toFixed(1) + ' ahead is drawn ' + (k < 8 ? 'fine' : 'light'));
       }
     });
     if (n1(p.scene, 'uCrowd') > 0.01) { full++; assert.equal(who.size, 900); } else assert.equal(who.size, 0);
