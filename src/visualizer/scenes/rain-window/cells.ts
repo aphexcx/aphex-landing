@@ -4,7 +4,7 @@
 // there while we fly by. Over the lake they stand in the clouds behind the hills, and the lake shows them.
 //
 // None is a flash of the sky: it lights its own part of the picture, comes up over some frames, and all of them together have no
-// more than so much light (SHINE). What they light: struckAt() the towers, cellsTo() what is behind them, cellsIn() the air before them.
+// more than so much light (SHINE). What they light: shineAt() the towers, cellsTo() what is behind them, cellsIn() the air before them.
 
 import * as THREE from 'three';
 import { Frame } from '../../scene';

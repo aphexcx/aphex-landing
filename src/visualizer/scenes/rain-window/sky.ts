@@ -150,19 +150,18 @@ float wordAt(vec3 o, out float crease) {
   crease = clamp(0.40 + 0.34 * h + 0.55 * (b - 0.5) + 0.75 * (h - textureLod(uPuffs, at * 2.7 + 0.4 + vec3(-0.06, 0.10, -0.03), 0.0).r), 0.0, 1.3);
   return (0.033 - length(vec2(max(e + 0.030, 0.0), o.z)) + (b - 0.62) * 0.040 + (h - 0.62) * 0.030 + (rag - 0.5) * 0.034) * 22.0;
 }
-/** What a strike, and the cells of light among the towers (cells.ts), light at p. */
-vec3 struckAt(vec3 p, float crease) {
-  float s = 0.0; vec3 to = vec3(0.0);
-  // (the strike comes down among them: they are lit all along its line)
+/** What shines at p, and from which way: a strike, all along its line, and the cells of light among the towers (cells.ts). Under 0: so little no eye sees, and it costs as much as the rest. */
+float shineAt(vec3 p, out vec3 to) {
+  float s = 0.0; to = vec3(0.0);
   if (uBolt.w > 0.002) { vec3 o = vec3(uBolt.x, 0.0, -1.0) * 4.6 - p; o.y = sign(o.y) * max(abs(uBolt.y * 3.4 - p.y) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); s = uBolt.w * (1.2 / (1.0 + 0.6 * o2) + 0.05 / (1.0 + 0.08 * o2)); to = o * s; }
   for (int i = 0; i < uLit; i++) { vec3 o = uCell[i].xyz - p; float l = uCell[i].w / sq(1.0 + dot(o, o) / uCellOf[i].x); s += l; to += o * l; }
-  s -= 0.02; if (s < 0.0) return vec3(0.0);               // (so little no eye sees, and it costs as much as the rest)
-  // it comes through the cloud: how much of it is in the way, a little further on towards the light? Its thin places glow, its heads
-  // stand dark before it; and where nothing is in its way the cloud's face is lit, each head on the side that looks there
   to = unit(to) * 0.26;
-  vec3 w = uFly.xyz + storms(p); float no, x = deepAt(w + storms(to), p.xz + to.xz, leanAt(w), log2(max(length(p) * 0.14, 1.0)), 1, no);
-  return cellC(s) * s * 5.4 / (1.0 + 0.8 * s) * (0.03 + 1.0 / (1.0 + exp(9.0 * (x - 0.06)))) * (0.12 + 1.5 * crease * crease);
+  return s - 0.02;
 }
+/** A cloud in so much of that light, past: how much of it gets here through what is in its way. The cloud's thin places glow, its heads stand dark before it. */
+vec3 shone(float s, float past, float crease) { return cellC(s) * s * 5.4 / (1.0 + 0.8 * s) * (0.03 + past) * (0.12 + 1.5 * crease * crease); }
+/** How much of it gets past the towers: how much of them is there a little further on towards the light? Where nothing is, the cloud's face is lit, each head on the side that looks there. */
+float pastThem(vec3 w, vec2 c, vec2 lean, float lod) { float no; return 1.0 / (1.0 + exp(9.0 * (deepAt(w, c, lean, lod, 1, no) - 0.06))); }
 #define RAGS 5
 #define GAP 0.55
 /** Rags of cloud in our way, sheet behind sheet: each comes at us, grows, and is past, smeared by its speed. They lie over col, T: how much is seen of what is behind them. */
@@ -217,7 +216,8 @@ void main() {
     float heads = (0.15 + 1.25 * crease * crease) * (1.0 - 0.45 * clear * step(at, t));
     lit_ *= textureLod(uTowers, w.xz * 0.055 + 0.3, 0.0).g * (1.0 - 0.80 * under); open_ *= 1.0 - 0.75 * under;   // (the deck over them lets it through in places)
     vec3 c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
-    c += struckAt(p, crease);
+    vec3 to; float s = shineAt(p, to);
+    if (s > 0.0) c += shone(s, pastThem(w + storms(to), p.xz + to.xz, lean, lod), crease);
     c += glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
     c = mix(murk(d.y), c * mix(0.50, 1.0, smoothstep(0.3, 3.6, t)), exp(-max(t - 1.0, 0.0) * 0.085));   // (what is close by lies in our own shade: the word is the light in here)
     col += T * a * c;
