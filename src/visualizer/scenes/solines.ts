@@ -15,6 +15,10 @@
 //   outro      the ride coasts out: a great sun half in the water, slow waves rolling toward it, a ring of light
 //              running out over the lines on every kick
 //
+// The word belongs to that world, and goes where things in it go: in a long groove one great wave takes it, and as we come
+// over the top it is there again; in the breakdown it goes down with the sun, and rises out of the black water under the
+// northern lights; the build's giant wave swallows it; and on the ride it sets, the lights have the sky for a while, and it rises.
+//
 // The sun is the real one: a time-lapse of eight hours from NASA's Solar Dynamics Observatory (live/solines/), a loop over 64
 // beats. The water is a wind sea grown from a spectrum of waves (windSea): each wave that leans the right way mirrors the sun.
 //
@@ -186,7 +190,7 @@ float skySeen(float t, float e) {
 }
 float skySeenAt(vec3 dir) { return dir.z < -0.05 ? skySeen(dir.x / -dir.z, dir.y / -dir.z) : 1.0; }
 
-// What passes through the air before the logo dims, so the letters are read through the ride, the arches and the curtains.
+// What passes through the air before the logo dims a little: the ride, the arches and the curtains go over the letters, and they are read through them.
 // air: how much of it is in the air (0: it lies on the water, which hides the logo itself).
 float clearOf(vec2 frag, float air) {
   if (air <= 0.0) return 1.0;
@@ -197,11 +201,11 @@ float clearOf(vec2 frag, float air) {
   float dim = 0.0;
   if (uSun.z > 0.0) {
     vec2 a = abs(q / uSun.w), soft = vec2(0.30, 0.35) * (1.0 - uRide.z);       // (over the ride its edge is close; among the lights it is soft)
-    dim += 0.86 * uSun.z * (1.0 - smoothstep(1.0, 1.08 + soft.x, a.x)) * (1.0 - smoothstep(0.20, 0.30 + soft.y, a.y));
+    dim += 0.52 * uSun.z * (1.0 - smoothstep(1.0, 1.08 + soft.x, a.x)) * (1.0 - smoothstep(0.20, 0.30 + soft.y, a.y));
   }
   if (uGlass.z > 0.0) {
     vec2 b = abs(glassP(dir));
-    dim += 0.80 * uGlass.z * (1.0 - smoothstep(1.0, 1.25, b.x)) * (1.0 - smoothstep(0.20, 0.42, b.y));
+    dim += 0.45 * uGlass.z * (1.0 - smoothstep(1.0, 1.25, b.x)) * (1.0 - smoothstep(0.20, 0.42, b.y));
   }
   return 1.0 - clamp(dim, 0.0, 1.0) * clamp(air, 0.0, 1.0) * skySeenAt(dir);
 }
@@ -990,6 +994,26 @@ const FLIGHTS: Partial<Look>[] = [
 interface At {
   /** How far through the chapter, beats since the last drop, the music's position, drops so far, the phrase's view. */
   p: number; since: number; pos: number; drops: number; view: number;
+  /** Beats since the chapter began, and how many it has in all (null: nobody knows). */
+  beats: number; len: number | null;
+}
+
+/** Is there room for `n` beats more from the beginning of the 64 that are running? By ear nobody knows: then there is. */
+const room = (at: At, n: number): boolean => at.len === null || at.len - 64 * Math.floor(at.beats / 64) >= n;
+/**
+ * One great wave in a groove, in the first half of every 64 beats after the first: it comes from the horizon, the sun and the word
+ * go down behind it, it lifts us, and on the phrase's first beat we are on its top and both are there again. Its height, and how far off its crest is (under 0: behind us).
+ */
+export function swellOf(at: At): [number, number] {
+  const b = at.beats - 64 * Math.floor(at.beats / 64);
+  if (at.beats < 64 || !room(at, 48)) return [0, 90];
+  const far = b < 24 ? lerp(120, 17, Math.pow(b / 24, 0.85)) : Math.max(17 - 2.15 * (b - 24), -40);
+  return [9 * smooth(b / 12) * (1 - smooth((b - 40) / 6)), lerp(far, 120, smooth((b - 47) / 15))];   // (it has gone by the time its crest is put back)
+}
+/** On the ride the word sets once in 64 beats, and is up again on the first beat of a phrase. How far down it is. */
+export function setOf(at: At): number {
+  const b = at.beats - 64 * Math.floor(at.beats / 64);
+  return room(at, 48) ? smooth((b - 18) / 11) * (1 - smooth((b - 36) / 11)) : 0;
 }
 
 /**
@@ -1013,19 +1037,22 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     } as Partial<Look>);
   }
   if (chapter === 'groove') {
-    return Object.assign(L, v, { sunY: lerp(0.09, 0.20, p), sunR: lerp(0.235, 0.28, p), glassY: lerp(0.12, 0.21, p), a: lerp(0.46, 0.84, p), dusk: lerp(0.85, 1.1, p), clouds: lerp(1, 0.6, p) });
+    const [giant, crest] = swellOf(at), low = clamp01(giant / 5);
+    return Object.assign(L, v, { sunY: lerp(0.09, 0.20, p), sunR: lerp(0.235, 0.28, p), glassY: lerp(0.12, 0.21, p), a: lerp(0.46, 0.84, p), dusk: lerp(0.85, 1.1, p), clouds: lerp(1, 0.6, p),
+      giant, crest, eye: lerp(v.eye as number, 1.6, low), lip: 0.7 - 0.6 * low });
   }
   if (chapter === 'breakdown') {
     // its way hangs on p, so a long one arrives somewhere: low before one far curtain; the lights come over us; and at the
     // end we have tipped up into their crown, and the logo has risen into the middle of it
     const drift = Math.sin(pos * TAU / 64), after = at.drops > 0, way = smooth(p), up = smooth((p - 0.18) / 0.74);
     const far = 1 - smooth(p / 0.5), high = lerp(0.115, 0.60, smooth((p - 0.40) / 0.50));
+    const rises = smooth((p - 0.12) / 0.22);                                // (the glass goes under with the sun, and comes up alone)
     return Object.assign(L, {
       speed: 0.22, a: 0, b: 0, c: 0.02, eye: 1.5 + 1.6 * up + 0.3 * Math.sin(pos * TAU / 32),
       pitch: lerp(0.035, 0.23, way) + 0.27 * up + 0.03 * Math.sin(pos * TAU / 64 + 1.1), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 32 + 0.6), fov: lerp(52, 68, way) + 8 * up,
       // the first time the sun has gone under; after a drop the logo that was the sun glows on the horizon like an ember
       sunY: after ? high : lerp(-0.25, -0.34, p), word: after ? 1 : 0, wordW: lerp(0.42, 0.70, up), hot: after ? lerp(0.55, 1.6, up) : 0.55, corona: after ? lerp(0.35, 0.6, up) : 0.4, rays: after ? lerp(0.25, 0.5, up) : 0.15,
-      glass: after ? 0 : 1, glassY: high, glassW: lerp(0.34, 0.58, up), dark: lerp(0.33, 0.02, up),
+      glass: after ? 0 : 1, glassY: lerp(-0.26, high, rises), glassW: lerp(0.34, 0.58, up), dark: lerp(0.33, 0.02, up),
       dusk: lerp(0.42, after ? 0.18 : 0.26, p), stars: 0.9, clouds: 0.12, haze: 0.42, line: 0.95, wave: 0.55, route: again % 2 ? 1 - 0.6 * way : 0.6 * way,
       lift: 1, veil: 0.50 + 0.38 * way + 0.45 * far + 0.08 * again, tall: 1.1 + 0.7 * far + 1.35 * up + 0.35 * again, reach: lerp(96, -8, clamp01(p / 0.58)),
       arch: 0, spark: 0.30, bubble: 0.75, rise: 1,
@@ -1047,13 +1074,19 @@ export function chapterLook(chapter: Chapter, at: At): Look {
   }
   if (chapter === 'drop' || chapter === 'peak') {
     const fall = chapter === 'drop' ? Math.exp(-at.since * 0.28) : 0;
-    const breath = Math.sin(pos * TAU / 32);
-    return Object.assign(L, {
+    const breath = Math.sin(pos * TAU / 32), set = chapter === 'peak' ? setOf(at) : 0;
+    const ride = Object.assign(L, {
       speed: RIDE / DZ, a: 0.75, b: 0.2, c: 0.3, eye: 1.6, pitch: 0, roll: 0, yaw: 0, fov: 66 + 14 * fall + 1.5 * breath,
       sunY: 0.27, word: 1, wordW: lerp(0.95, 1.16, fall) + 0.02 * breath * (1 - fall) + 0.03 * again, hot: 1.0 + 0.2 * fall, corona: 0.9 + 0.5 * fall + 0.15 * again, rays: 0.55 + 0.6 * fall,
       glass: 0, dusk: chapter === 'peak' ? lerp(0.60, 0.42, p) : 0.60, stars: 0.6, clouds: 0.5, haze: 0.40, wave: 1, line: 0.62, route: mod(Math.round(at.view) + again, 2),
       split: lerp(0.5, 1, fall), ride: 1, arch: chapter === 'drop' ? smooth((at.since - 2) / 4) : 1, spark: chapter === 'peak' ? 0.8 + 0.7 * p : 0.8, bubble: 0,
     } as Partial<Look>, chapter === 'peak' ? FLIGHTS[mod(Math.round(at.view), FLIGHTS.length)] : {});
+    // the word sets into the sea, and the northern lights take the sky until it rises again
+    if (set > 0) {
+      ride.sunY = lerp(ride.sunY, -0.75, set); ride.rays *= 1 - set; ride.corona *= 1 - 0.5 * set; ride.dusk *= 1 - 0.45 * set; ride.stars = lerp(ride.stars, 1, set);
+      ride.lift = lerp(ride.lift, 0.8, set); ride.veil = lerp(ride.veil, 0.6, set); ride.tall = lerp(ride.tall, 1.6, set); ride.reach = 44 * set;   // (they stand off: none sweeps over us with nothing before it)
+    }
+    return ride;
   }
   // the outro: held for as long as the track winds down
   return Object.assign(L, {
@@ -1345,6 +1378,10 @@ export class Solines implements Scene {
   private p = 0;
   private high = 0;
   private deep = 0;
+  /** The beats of it that the picture has told: they run with the music, and go softly where that jumps. */
+  private inn = 0;
+  /** The great wave on the sea is the groove's own. */
+  private swell = false;
   private snap = true;
   /** How far we have come over the water, in bundles of lines; and the one with the intro's first line. */
   private way = 0;
@@ -1464,11 +1501,26 @@ export class Solines implements Scene {
     if (inn < this.deep - 8.5) { this.high = p; this.deep = inn; }
     this.high = Math.max(this.high, p); this.deep = Math.max(this.deep, inn);
     this.p += (this.high - this.p) * (1 - Math.exp(-beats * 1.5));        // an estimate may step: the picture does not
+    this.inn = begins ? this.deep : this.inn + beats + (this.deep - this.inn - beats) * (1 - Math.exp(-beats * 1.5));
     this.shift = Math.min(1, this.shift + beats / this.shiftBeats);
     if (s.chapter === 'drop' && (begins || a.onDrop)) this.dropAt = beat - (a.onDrop ? 0 : inn);   // (a loop inside the drop rides on)
     else if (first || beat < this.dropAt) this.dropAt = -Infinity;        // the clock was set back: that drop is no longer behind us
     const fell = isFinite(this.dropAt) ? Math.min(999, beat - this.dropAt) : 999;
-    const to = chapterLook(s.chapter, { p: this.p, since: fell, pos, drops: Math.max(0, finite(s.drops, 0)), view: finite(f.variant, 0) + u.uSeed.value });
+    const to = chapterLook(s.chapter, { p: this.p, since: fell, pos, drops: Math.max(0, finite(s.drops, 0)), view: finite(f.variant, 0) + u.uSeed.value,
+      beats: Math.max(0, this.inn), len: s.beatsLeft === null || s.beatsLeft === undefined ? null : inn + Math.max(0, finite(s.beatsLeft, 0)) });
+    // the groove's great wave comes and goes with the beats. Where the decks jump, or the groove ends under it, it sinks where it is; only then may its crest be anywhere else
+    const had = this.cur, was = this.aim;
+    if (first || s.chapter === 'drop') this.swell = false;
+    else if (s.chapter === 'groove' && !begins) {
+      this.swell = true;
+      if (was.giant > 0.01 && (Math.abs(to.crest - was.crest) > 6 || was.giant - to.giant > 0.05 + 4 * beats)) { to.giant = Math.max(0, was.giant - 4 * beats); to.crest = was.crest; }
+      else to.giant = Math.min(to.giant, was.giant + 4 * beats);
+    } else if (this.swell) {
+      const way = to.crest - had.crest;
+      if (had.giant > 0.01 && to.giant < 0.01) to.crest = had.crest;
+      else if (Math.abs(way) > 0.5) to.crest = had.crest + Math.max(-25 * beats, Math.min(25 * beats, way));
+      else this.swell = false;
+    }
     // (a new view of the same chapter eases by itself: the numbers aimed at follow the chapter's softly)
     const c = this.cur, aim = this.aim, e = smooth(this.shift);
     const soft = 1 - Math.exp(-Math.max(0, finite(f.dt, 0)) * 1.1);
@@ -1519,9 +1571,9 @@ export class Solines implements Scene {
     // over the water under us and just ahead, whichever is higher (one passes into the other without a kink)
     const ahead = seaAt(0, 1.2) - 0.4;
     let x = 0, y = 0.46 * (h0 + ahead + Math.sqrt((h0 - ahead) * (h0 - ahead) + 0.08)) + c.eye;
-    let pitch = c.pitch + slope * lerp(0.35, 0.62, clamp01(giant / 10)), yaw = c.yaw, roll = c.roll;
+    let pitch = c.pitch + slope * lerp(0.35, 0.62, clamp01(giant / 10)) * lerp(0.25, 1, smooth((c.crest + 6) / 19)), yaw = c.yaw, roll = c.roll;
     // as the giant wave rises the camera keeps its crest near the top of the frame; at the very end it tips over
-    const lip = giant > 0.5 ? (giant - seaHeight(0, 0, STILL, STILL, u.uGiant.value) - c.eye) / Math.max(1, c.crest) : 0;
+    const lip = giant > 0.5 && c.crest > 0 ? (giant - seaHeight(0, 0, STILL, STILL, u.uGiant.value) - c.eye) / Math.max(1, c.crest) : 0;
     const under = smooth((lip - 0.05) / 0.13);
     const up = Math.atan(lip) - lerp(0.30, 0.74, smooth((lip - 0.1) / 0.4)) * c.fov * Math.PI / 360;
     pitch = lerp(pitch, up + slope * 0.08 + c.tip * 0.30, under);

@@ -1,0 +1,170 @@
+// The word (APHEX) as a thing among the scene's own things, in Rain Window, Chillwave Planet and Solines: from time to time
+// something of the scene stands before it, or it goes away, and it comes back. One table for the three, played through the page's
+// own deck code (cdj.ts: a player's packets, Decks, the Director) on made-up tracks as long as real ones:
+//  - each of its moments comes, on the beats it belongs to, and the word is out again when it is over;
+//  - for most of the track the word is there;
+//  - nothing pops: how much of it is covered, and where it stands, never steps in one frame: in a track that simply plays, at
+//    every change of chapter, and after ONE hot cue onto any chapter's first beat (a drop is a cut, and so is Rain Window's cue).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { Frame, Scene, U } from '../src/visualizer/scene';
+import { Story } from '../src/visualizer/story';
+import { buildMap, TrackMap } from '../src/visualizer/story/map';
+import { chillwavePlanet, ChillwavePlanet } from '../src/visualizer/scenes/chillwave-planet';
+import { seaHeight, Solines } from '../src/visualizer/scenes/solines';
+import { BASE, Cdj, Rig } from './cdj';
+import { madeUp, Section } from './made-up-tracks';
+import { dry, inside } from './rain-window-player';
+
+const ASPECT = 16 / 9, BPM = BASE.bpm, BEAT = 60000 / BPM, FIRST = 40;
+/** How the word stands in a frame: how much of it is covered (0 to 1), and where its middle is (half pictures). */
+interface Word { gone: number; x: number; y: number }
+interface Case {
+  name: string; sections: Section[]; scene: Scene; word: () => Word;
+  /** Its moments: chapter and round, the beats of it between which the word has to be gone (`least` of it), and the beat from which it is out again. */
+  moments: Array<{ chapter: string; from: number; to: number; least: number; back: number }>;
+  /** The most of the track in which more than half of it may be covered. */
+  most: number;
+  /** A cue is a cut here: the frames right after it are not looked at. */
+  cuts: boolean;
+}
+
+/** 55 places on the word's box: x and y from -1 to 1. */
+const PLACES: Array<[number, number]> = [];
+for (const x of [-0.95, -0.5, 0, 0.5, 0.95]) for (let y = -1; y <= 1.01; y += 0.2) PLACES.push([x, y]);
+const clamp = function (x: number): number { return Math.max(0, Math.min(1, x)); };
+/** The share of the places that is covered, each softly within so much of its edge. `over`: how far inside what covers it a place is. */
+function share(over: (x: number, y: number) => number, soft: number): number { return PLACES.reduce(function (n, p) { return n + clamp(0.5 + over(p[0], p[1]) / soft); }, 0) / PLACES.length; }
+
+const rain = dry(), chill = chillwavePlanet(), sol = new Solines();
+
+function rainWord(): Word {
+  const s = inside(rain), W = s.uCloudWord.value, sky = (rain as unknown as { sky: Record<string, { value: THREE.Vector4 }> }).sky, bank = sky.uBank?.value, scud = sky.uScud?.value;
+  const low = scud && scud.z > 0 ? scud.z * share(function (x) { return 0.85 * scud.y - Math.abs(W.x + x * W.z - scud.x); }, 0.1) : 0;
+  const closed = bank && bank.x > 0 ? share(function (x, y) { return 2.3 * Math.pow(bank.x, 1.5) - 0.55 - W.z * Math.hypot(0.8 * x, 0.3 * y); }, 0.3) * (1 - share(function (x, y) { return 2.7 * bank.y - 0.6 - W.z * Math.hypot(0.8 * x, 0.3 * y); }, 0.5)) : 0;
+  return { gone: Math.max(low, closed), x: W.x, y: W.y };
+}
+
+const V = new THREE.Vector3();
+function chillWord(): Word {
+  const s = chill as unknown as { uniforms: Record<string, THREE.IUniform>; rocks: THREE.Object3D[]; man: THREE.Object3D } & ChillwavePlanet, u = s.uniforms, box = u.uSignBox.value as THREE.Vector4, planet = u.uTuck?.value as THREE.Vector4 | undefined;
+  const tan = Math.tan(s.camera.fov * Math.PI / 360), q = s.camera.quaternion;
+  const near = [s.rocks[0], s.rocks[1], s.man].filter(function (o) { return o.visible; }).map(function (o) {
+    const at = o.position.clone().applyQuaternion(q.clone().invert()), far = -at.z;
+    return { x: at.x / far / tan, y: at.y / far / tan, r: o.scale.x / far / tan * (o === s.man ? 0.45 : 0.72) };
+  });
+  const roll = u.uRoll.value as THREE.Vector4, gone = share(function (x, y) {
+    const px = box.x + x * box.z, py = box.y + y * box.w, dir = V.set(px * tan * ASPECT, py * tan, -1).applyQuaternion(q);
+    let over = -1;
+    for (const o of near) over = Math.max(over, o.r - Math.hypot(px * ASPECT - o.x, py - o.y));
+    // the plain at the word's own distance (40 units); and the planet, where the word goes behind it
+    if (s.look.surf < 0.5) over = Math.max(over, -(dir.y * 40) - roll.z - 0.45);
+    if (planet && planet.w > 0) { const c = new THREE.Vector3(planet.x, planet.y, planet.z), far = c.length(); over = Math.max(over, Math.asin(planet.w / far) - c.angleTo(dir)); }
+    return over;
+  }, 0.03);
+  return { gone, x: box.x, y: box.y };
+}
+
+function solWord(): Word {
+  const u = sol.u, sun = u.uSun.value, glass = u.uGlass.value, eye = sol.camera.position.y, wave = u.uGiant.value;
+  // the highest water before us, as the camera sees it, or the horizon
+  let lip = 0;
+  for (let d = 0.8; d < 130; d *= 1.12) lip = Math.max(lip, (seaHeight(0, d, u.uSwp.value, u.uSwa.value, wave) - eye) / d);
+  const seen = function (y: number, wide: number): number { return 1 - share(function (_x, k) { return Math.max(0, lip) - (y + k * wide * 0.21); }, 0.05); };
+  // (it is the glass before the sun, or the sun itself; one can give way to the other)
+  const g = clamp(glass.z), w = clamp(sun.z), there = g + w || 1;
+  return { gone: 1 - clamp(g * seen(glass.x, glass.y) + w * seen(sun.x, sun.w)), x: 0, y: (g * glass.x + w * sun.x) / there };
+}
+
+const CASES: Case[] = [
+  {
+    name: 'Rain Window', scene: rain, word: rainWord, cuts: true, most: 0.12,
+    sections: [['drums', 8], ['full', 16], ['pads', 16], ['rise', 8], ['full', 16], ['pads', 12], ['rise', 8], ['full', 16], ['pads', 8], ['rise', 8], ['full', 24], ['drums', 10]],
+    moments: [{ chapter: 'groove 0', from: 29, to: 35, least: 0.95, back: 46 }, { chapter: 'peak 3', from: 23, to: 25.5, least: 0.95, back: 32 }, { chapter: 'peak 3', from: 55, to: 57.5, least: 0.95, back: 64 }],
+  },
+  {
+    name: 'Chillwave Planet', scene: chill, word: chillWord, cuts: false, most: 0.16,
+    sections: [['drums', 16], ['full', 32], ['pads', 32], ['rise', 16], ['full', 62], ['drums', 10]],
+    moments: [{ chapter: 'groove 0', from: 82, to: 85, least: 0.99, back: 96 }, { chapter: 'breakdown 0', from: 36, to: 38, least: 0.8, back: 58 }, { chapter: 'breakdown 0', from: 78, to: 84, least: 0.2, back: 112 },
+      { chapter: 'peak 1', from: 50, to: 53, least: 0.96, back: 64 }, { chapter: 'peak 1', from: 114, to: 117, least: 0.96, back: 128 }, { chapter: 'peak 1', from: 178, to: 181, least: 0.96, back: 192 }],
+  },
+  {
+    name: 'Solines', scene: sol, word: solWord, cuts: false, most: 0.32,
+    sections: [['drums', 16], ['full', 32], ['pads', 40], ['rise', 16], ['full', 32], ['pads', 8], ['rise', 8], ['full', 40], ['drums', 20]],
+    moments: [{ chapter: 'groove 0', from: 82, to: 89, least: 0.9, back: 97 }, { chapter: 'breakdown 0', from: 14, to: 30, least: 0.99, back: 62 }, { chapter: 'peak 1', from: 30, to: 35, least: 0.99, back: 48 }, { chapter: 'peak 2', from: 94, to: 99, least: 0.99, back: 112 }],
+  },
+];
+
+/** The track on a deck, the page's story of it, frame by frame into the scene. `cue`: at a beat, to a beat, ONE hot cue. */
+function deck(c: Case, a: ReturnType<typeof madeUp>, from: number, until: number, cue: [number, number] | null, each: (s: Story, beat: number, since: number) => void): void {
+  const r = new Rig({}, [c.name]), d = new Cdj(1, false), at = function (b: number): number { return FIRST + b * BEAT; }, now = function (): number { return (d.ms - FIRST) / BEAT; };
+  (r.director.cur.scene as unknown as { story: unknown }).story = (c.scene as unknown as { story: unknown }).story;
+  d.load(a, 0.05, at(from), true); d.onAir = d.master = true; r.cdjs.push(d);
+  U.uRes.value.set(1920, 1080);
+  c.scene.enter!(); c.scene.resize!(1920, 1080);
+  let since = NaN;
+  r.each = function () {
+    if (!r.lead) return;
+    const f = r.director.cur.frame as Frame;
+    c.scene.update(f);
+    if (since >= 0) since++;
+    each(f.story as Story, now(), since);
+    if (cue && Number.isNaN(since) && now() >= cue[0]) { d.ms = at(cue[1]); since = 0; }
+  };
+  r.run((until - from) * BEAT / 1000);
+}
+const tracks = CASES.map(function (c) { const a = madeUp(c.sections, { bpm: BPM, firstMs: FIRST }); return { a, map: buildMap(a) }; });
+/** The chapters of a map with their round: 'peak 1' is the one after the first drop. */
+function chaptersOf(m: TrackMap): Array<{ name: string; from: number; to: number }> { let n = 0; return m.chapters.map(function (c) { if (c.chapter === 'drop') n++; return { name: c.chapter + ' ' + n, from: c.fromBeat, to: c.toBeat }; }); }
+/** The most that may change in one frame: of the word's cover, and of its place. After a cue the whole picture goes to another chapter within a few beats: there the cover may go twice as fast, never in one frame. */
+const STEP = 0.16, CUED = 0.32, PLACE = 0.05;
+/** Has something of the word stepped from one frame to the next? (Where it stands counts only while it is seen.) */
+function stepped(a: Word, b: Word, most = STEP): boolean { return Math.abs(a.gone - b.gone) > most || (Math.min(a.gone, b.gone) < 0.97 && Math.hypot(a.x - b.x, a.y - b.y) > PLACE); }
+
+CASES.forEach(function (c, i) {
+  test(c.name + ', the word: something of the scene covers it or takes it away on its beats, it is there again after, for most of the track it is there, and nothing of it pops', function () {
+    const { a, map } = tracks[i], all = chaptersOf(map), end = map.chapters[map.chapters.length - 1].toBeat, seen = new Map<string, Array<[number, number]>>(), steps: string[] = [];
+    let was: Word | null = null, covered = 0, frames = 0;
+    deck(c, a, 0, end - 3, null, function (s) {
+      const w = c.word(), name = s.chapter + ' ' + s.drops, hit = s.chapter === 'drop' && s.beatsIn < 0.4;
+      if (!seen.has(name)) seen.set(name, []);
+      seen.get(name)!.push([s.beatsIn, w.gone]);
+      frames++; if (w.gone > 0.5) covered++;
+      if (was && !hit && stepped(was, w)) steps.push(name + ' beat ' + s.beatsIn.toFixed(2) + ': covered ' + was.gone.toFixed(2) + ' to ' + w.gone.toFixed(2) + ', at ' + was.x.toFixed(2) + ' ' + was.y.toFixed(2) + ' to ' + w.x.toFixed(2) + ' ' + w.y.toFixed(2));
+      was = w;
+    });
+    for (const m of c.moments) {
+      const q = seen.get(m.chapter);
+      assert.ok(q, 'the track has a ' + m.chapter + ': ' + all.map(function (x) { return x.name + ' ' + (x.to - x.from); }).join(', '));
+      const there = q!.filter(function (x) { return x[0] >= m.from && x[0] <= m.to; }), after = q!.filter(function (x) { return x[0] >= m.back && x[0] <= m.back + 4; });
+      assert.ok(there.length > 40 && after.length > 40, m.chapter + ': long enough: ' + there.length + ', ' + after.length);
+      const least = Math.min(...there.map(function (x) { return x[1]; })), most = Math.max(...after.map(function (x) { return x[1]; }));
+      assert.ok(least >= m.least, m.chapter + ', beats ' + m.from + ' to ' + m.to + ': covered ' + least.toFixed(2));
+      assert.ok(most < 0.12, m.chapter + ', from beat ' + m.back + ': it is back, covered ' + most.toFixed(2));
+    }
+    assert.deepEqual(steps.slice(0, 8), [], steps.length + ' steps');
+    assert.ok(covered / frames < c.most, 'covered for ' + (100 * covered / frames).toFixed(1) + ' percent of the track');
+  });
+
+  test(c.name + ', the word: ONE hot cue onto any chapter\'s first beat, from the middle of each of its moments: nothing of it pops', function () {
+    const { a, map } = tracks[i], all = chaptersOf(map), steps: string[] = [];
+    let cues = 0;
+    for (const m of c.moments) {
+      const from = all.find(function (x) { return x.name === m.chapter; })!;
+      // (half way on its way in, while it is gone, and half way out)
+      for (const at of [m.from - 4, (m.from + m.to) / 2, (m.to + m.back) / 2]) for (const to of all) {
+        if (Math.abs(to.from - from.from - at) < 9) continue;                                // (a few beats are a roll)
+        let was: Word | null = null;
+        cues++;
+        deck(c, a, from.from + at - 5, from.from + at + 6, [from.from + at, to.from], function (s, _b, since) {
+          const w = c.word(), hit = s.chapter === 'drop' && s.beatsIn < 1.2;
+          if (was && since > (c.cuts ? 8 : 0) && !hit && stepped(was, w, CUED)) steps.push(m.chapter + ' beat ' + at.toFixed(1) + ' to ' + to.name + ', frame ' + since + ': covered ' + was.gone.toFixed(2) + ' to ' + w.gone.toFixed(2) + ', at ' + was.x.toFixed(2) + ' ' + was.y.toFixed(2) + ' to ' + w.x.toFixed(2) + ' ' + w.y.toFixed(2));
+          was = w;
+        });
+      }
+    }
+    assert.ok(cues > 40, cues + ' cues');
+    assert.deepEqual(steps.slice(0, 12), [], steps.length + ' steps in ' + cues + ' cues');
+  });
+});
