@@ -182,7 +182,7 @@ vec3 struckAt(vec3 p, float crease) {
 void main() {
   vec3 d = unit(ray(vUv)), wd = storms(d), key = normalize(KEY), wk = storms(key), wo = uFly.xyz;
   vec3 sun = vec3(0.40, 0.43, 0.475) + uHaze * 0.8, sky = vec3(0.012, 0.017, 0.025) + uHaze * 0.09, glow = mix(uGlow, vec3(1.0), 0.25);
-  float j = fract(dither(gl_FragCoord.xy) + uDots), t = 0.04 + 0.14 * j, T = 1.0, crease;
+  float j = fract(dither(gl_FragCoord.xy) + uDots), t = 0.06 + 0.16 * j, T = 1.0, crease;
   // round the word the clouds stand back, those before it so that it is seen, those behind it in their own shade
   vec2 u = (d.xy / max(-d.z, 0.1) - uCloudWord.xy) / uCloudWord.z; float at = WORD_FAR / max(-d.z, 0.1), wide = uCloudWord.z * WORD_FAR, deep = WORD_DEEP * wide / max(-d.z, 0.1), clear = smoothstep(1.0, 0.0, length(max(abs(u) - vec2(0.80, 0.12), 0.0) / vec2(0.75, 0.80))) * smoothstep(0.0, 0.12, uCloudWord.w);
   float halo = exp(-2.2 * length(max(abs(u) - vec2(0.85, 0.15), 0.0)));
@@ -191,11 +191,12 @@ void main() {
   float under = uDeck.x - 1.1;
   if (under > 0.0) t = d.y > 0.02 ? max(t, under / d.y) : 99.0;
   apart = smoothstep(-0.4, 1.0, outline(vec3(0.0)));
+  vec3 shone = vec3(0.0); bool known = false;
   // (the air in there is lighter where the light comes from, and lighter and lighter before we are out; what stands in full light at its far side is the darker for it: together that is no flash)
   float leaves = smoothstep(4.0, 0.3, uBody.y) * step(0.002, uBody.z);
   float side = (0.05 + 0.23 * smoothstep(-0.75, 0.55, dot(d, normalize(vec3(-0.55, 0.80, -0.10))))) * (1.0 + 0.8 * leaves);
   for (int i = 0; i < 120; i++) {
-    if (t > 17.0 || T < 0.02) break;
+    if (t > (under > 0.0 ? 15.0 : 17.0) || T < 0.02) break;
     if (there < 0.0 && t > at - deep) there = T;
     vec3 p = d * t, w = wo + wd * t;
     if ((w.y > 7.2 && wd.y > 0.0) || (p.y < under && wd.y <= 0.0)) break;   // (over all of them; out of the deck, and down to the land)
@@ -211,29 +212,37 @@ void main() {
     float lod = log2(max(t * 0.14, 1.0)), out_ = outline(p), x = -9.0, thick = 0.0; bool mass = false;
     bool decks = uDeck.w > 0.0 && p.y < uDeck.y + 1.0;     // (in the deck, not in the cloud in our way)
     vec3 m = decks ? w : w + uMoved.xyz;
-    if (out_ > -1.4) { gap = uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 3.0, at + 1.0, t); x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.40 + 0.18 * abs(uPace.y), skin) * max(uBody.z, uDeck.w); }   // (the faster we go the deeper is its edge: we are never out of its haze in one frame)
+    if (out_ > -1.0) { gap = uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 3.0, at + 1.0, t); x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.40 + 0.18 * abs(uPace.y), skin) * max(uBody.z, uDeck.w); }   // (the faster we go the deeper is its edge: we are never out of its haze in one frame)
     vec2 lean = vec2(0.0);
-    if (out_ < 0.3 && p.y > uDeck.y - 0.4) {               // (the towers stand on the deck; and none stands in the cloud we go through)
+    if (out_ < 0.0 && p.y > uDeck.y) {               // (the towers stand on the deck; and none stands in the cloud we go through)
       float c2; lean = leanAt(w);
       float y = deepAt(w, p.xz, lean, lod, 2, c2) - 1.6 * exp(-t * t * 1.6) * uAloft.x - mix(3.0, 0.75, uHeads) * clear * smoothstep(at + 1.2, at - 0.4, t);   // (what is right before us opens. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
       if (y > x) { x = y; crease = c2; mass = false; }
     }
+    float seen = decks ? uDeck.z * smoothstep(15.0, 8.0, t) : 1.0;   // (far off the deck goes into the light over the horizon)
     float well = 1.0 - 0.35 * uDeck.w * (1.0 - exp(-0.8 * max(uDeck.y - p.y, 0.0)));   // (deep in the deck it is dark, and lighter and lighter towards its top)
     vec3 air = vec3(0.0);
     float go, a = 0.0, top = max((decks ? uDeck.y : uMoved.w) - p.y, 0.0); vec3 c = vec3(0.0);   // (top: how deep under its top)
     if (thick > 0.0 || mass) air = sun * side * lets * well * mix(0.7, 1.0, exp(-0.45 * top)) + sky * 0.8;
     if (x <= 0.0) {
-      go = clamp(-x * 0.60, 0.025 + 0.007 * t, thick > 0.0 ? 0.30 : 1.2);
+      known = false;
+      go = mass ? clamp(-x * 0.75, 0.06 + 0.012 * t, thick > 0.0 ? 0.40 : 1.2) : clamp(-x * 0.60, 0.025 + 0.007 * t, 1.2);
       if (clear > 0.0 && t < at + deep) go = min(go, max(at - 0.98 * deep - t, 0.015 * wide));   // (never past the word unseen)
     } else if (mass) {
       // near by it is thin: one sees into it, and how it goes past; from afar it is as dense as they all are
-      go = (0.035 + 0.026 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * mix(0.5, 17.0, smoothstep(0.4, 4.5, t)));
-      float low = uDeck.w * exp(-1.1 * max(p.y - uDeck.x, 0.0)), od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.28 * shadeOf(m + wk * 0.32, p + key * 0.32) + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
-      float lit_ = (0.85 * exp(-od * mix(5.0, 3.0, apart)) + 0.15 * exp(-od * 0.8)) * lets * well;
-      float heads = 0.10 + 1.55 * crease * crease;
-      c = (sun * mix(0.66, 0.90, apart) * (1.0 - 0.45 * leaves) * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + (low > 0.01 ? uHaze * low * (0.10 + 0.75 * (1.0 - shadeOf(m - vec3(0.0, 0.24, 0.06), p - vec3(0.0, 0.24, 0.06)))) * heads : vec3(0.0));   // (what lights the deck's underside comes from the open horizon)
-      c += glow * uCloudWord.w * 0.45 * halo * exp(-sq((t - at) * 0.33)) * crease * crease;   // (and round its hollow the cloud before it catches its light, and so does the last of it that we fly out of)
-      c = mix(air, c, 0.25 + 0.75 * smoothstep(0.10, 1.3, t));         // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
+      go = (0.095 + 0.019 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * seen * mix(0.5, 17.0, smoothstep(0.4, 4.5, t)));
+      c = air;
+      if (T * a > 0.004 && t > 0.2) {
+        if (known) known = false; else {                   // (the light that one step finds does for the next one too)
+          float s1 = shadeOf(m + wk * 0.11, p + key * 0.11), s2 = shadeOf(m + wk * 0.32, p + key * 0.32), od = 0.11 * s1 + 0.28 * s2 + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
+          shone = sun * mix(0.66, 0.90, apart) * (1.0 - 0.45 * leaves) * (0.85 * exp(-od * mix(5.0, 3.0, apart)) + 0.15 * exp(-od * 0.8)) * lets * well + sky * (1.2 - 0.9 * s2);
+          float low = uDeck.w * exp(-1.1 * max(p.y - uDeck.x, 0.0)); const vec3 DOWN = vec3(0.0, -0.24, -0.06);
+          if (low > 0.01) shone += uHaze * low * (0.85 - 0.75 * shadeOf(m + DOWN, p + DOWN));   // (what lights the deck's underside comes from the open horizon)
+          shone += glow * uCloudWord.w * 0.30 * halo * exp(-sq((t - at) * 0.33)) * crease;      // (and round its hollow the cloud before it catches the word's light, and so does the last of it that we fly out of)
+          known = true;
+        }
+        c = mix(air, shone * (0.10 + 1.55 * crease * crease), 0.25 + 0.75 * smoothstep(0.10, 1.3, t));   // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
+      }
     } else {
       go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
       // the light that gets here: through the heads right before it, and past the towers further off
@@ -244,8 +253,6 @@ void main() {
       lit_ *= textureLod(uTowers, w.xz * 0.055 + 0.3, 0.0).g * (1.0 - 0.80 * dim); open_ *= 1.0 - 0.75 * dim;   // (the deck over them lets it through in places)
       c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
     }
-    float seen = uDeck.w > 0.0 ? mix(1.0, uDeck.z * smoothstep(16.0, 8.0, t), step(p.y, uDeck.y + 0.6)) : 1.0;   // (far off the deck goes into the light over the horizon)
-    a *= seen;
     if (a > 0.0) {
       c += struckAt(p, crease) + glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
       c = mix(murk(d.y), c * mix(mass ? 0.70 : 0.50, 1.0, smoothstep(0.3, 3.6, t)), exp(-max(t - 1.0, 0.0) * 0.085));   // (what is close by lies in our own shade: the word is the light in here)
@@ -255,6 +262,7 @@ void main() {
       float h = 1.0 - exp(-(0.10 + 0.10 * uDeck.w) * thick * seen * go);
       col += T * h * (air + struckAt(p, 0.5) * 0.25); far += T * h * t; T *= 1.0 - h;
     }
+    if (mass && T < 0.05) { col += T * (x > 0.0 ? c : air); far += T * t; T = 0.0; }   // (deep in it: the rest is as this is)
     t += go;
   }
   gFar = vec4(far + T * 17.0); gFar.g = there < 0.0 ? T : there;
@@ -449,10 +457,10 @@ void main() {
   vec2 q = plane(ray(vUv));
   vec4 c = uAloft.x > 0.0 ? cloudAt(q) : vec4(0.0, 0.0, 0.0, 1.0);   // (on the ground nobody has drawn them)
   // what is behind them: the land, until the deck has closed under us, and then the storm
-  float out_ = smoothstep(0.38, 0.46, uAloft.x), up = mix(1.0 - c.a, 1.0, out_);
+  float out_ = smoothstep(0.26, 0.33, uAloft.x), up = mix(1.0 - c.a, 1.0, out_);
   vec3 col = out_ > 0.0 ? mix(c.rgb, airAt(q, c), out_) : c.rgb;
   // (once the window has broken no tree may cover the word: it stands before the land, and only the deck hides it, until it is one of the towers' own. While the window is whole it hangs in the sky behind both)
-  if (uAloft.x < 0.46) col += cloudWord(q) * max(1.06 * c.a - 0.06, 0.0) * (1.0 - out_) * (1.0 - uAloft.w);
+  if (out_ < 1.0) col += cloudWord(q) * max(1.06 * c.a - 0.06, 0.0) * (1.0 - out_) * (1.0 - uAloft.w);
   gl_FragColor = vec4(min(col, vec3(24.0)), up);
 }`;
 /** In the picture itself the word is behind the land only while the window is whole; in the lake it is always there. */
@@ -553,6 +561,6 @@ export class Sky implements Part {
   }
   draw(r: THREE.WebGLRenderer, n: Now): void {
     if (n.look.aloft > 0.002) { r.setRenderTarget(this.clouds); r.render(this.march, this.flat); }
-    if (n.look.aloft < 0.7) { r.setRenderTarget(this.sheet); r.render(this.mirrorPass, this.flat); }
+    if (groundSeen(n.look.aloft)) { r.setRenderTarget(this.sheet); r.render(this.mirrorPass, this.flat); }
   }
 }
