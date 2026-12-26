@@ -182,15 +182,15 @@ export function through(points: readonly (readonly number[])[], x: number, k: nu
 export interface Spot { x: number; y: number; size: number }
 /** A rock's way past us: p of the breakdown, then across, up, radius. From a speck ahead it comes near, goes by slowly and leaves past the edge. */
 type Way = readonly (readonly number[])[];
-const ROCK_A: Way = [[0.02, -0.34, 0.52, 0], [0.14, -0.40, 0.44, 0.09], [0.26, -0.60, 0.24, 0.28], [0.37, -0.80, 0.04, 0.50], [0.47, -1.22, -0.18, 0.64], [0.53, -1.80, -0.34, 0.70]];
+const ROCK_A: Way = [[0.02, 0.42, 0.56, 0], [0.12, 0.34, 0.42, 0.10], [0.21, 0.17, 0.12, 0.42], [0.29, 0.01, -0.07, 0.76], [0.37, -0.32, -0.16, 0.84], [0.46, -1.12, -0.28, 0.88], [0.53, -1.95, -0.38, 0.90]];
 const ROCK_B: Way = [[0.50, -0.28, 0.68, 0], [0.62, -0.38, 0.60, 0.10], [0.75, -0.62, 0.42, 0.28], [0.86, -0.84, 0.24, 0.44], [0.95, -1.24, 0.04, 0.55], [1.00, -1.75, -0.08, 0.60]];
 function spot(w: Way, p: number): Spot { return { x: through(w, p, 1), y: through(w, p, 2), size: through(w, p, 3) }; }
-/** The first rock passes on our left as the breakdown opens, the second above it as the man goes. */
+/** The first rock comes right before the logo, all of it is gone behind it for a moment, and on it goes, past us on our left; the second passes above there as the man goes. */
 export function rockA(p: number): Spot { return spot(ROCK_A, p); }
 export function rockB(p: number): Spot { return spot(ROCK_B, p); }
-/** The man: p of the breakdown, then across, up, half his height, how far he has turned (0: his face to us, a half turn: his back). */
+/** The man floats in from the right until he is before the logo's last letters, and back. p of the breakdown, then across, up, half his height, how far he has turned (0: his face to us, a half turn: his back). */
 const MAN_CALM: Way = [
-  [0.22, 1.50, 0.62, 0.42, 3.50], [0.42, 0.86, 0.30, 0.50, 1.20], [0.62, 0.62, 0.08, 0.62, -0.95], [0.82, 0.62, 0.16, 0.54, -1.50], [1.00, 0.60, 0.28, 0.42, -2.05]];
+  [0.22, 1.50, 0.62, 0.42, 3.50], [0.40, 0.80, 0.26, 0.50, 1.20], [0.50, 0.24, -0.02, 0.62, -0.40], [0.56, 0.14, -0.04, 0.64, -0.85], [0.66, 0.50, 0.10, 0.60, -1.25], [0.82, 0.62, 0.18, 0.54, -1.60], [1.00, 0.60, 0.28, 0.42, -2.05]];
 /** And in the build he goes up toward the planet, ahead of everything that has let go. */
 const MAN_UP: Way = [[0.00, 0.60, 0.28, 0.42, -2.05], [0.50, 0.52, 0.46, 0.27, -2.55], [1.00, 0.34, 0.62, 0.13, -2.95]];
 export function man(p: number, build: boolean): Spot & { turn: number } {

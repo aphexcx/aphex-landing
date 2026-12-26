@@ -502,10 +502,12 @@ test('Solines: a long chapter goes somewhere: early, middle and late are three p
     assert.ok(c.tall > b.tall + 0.4 && c.tall > a.tall + 0.4, 'at the end they stand as rays');
     const logo = (l: typeof a) => drops ? l.sunY : l.glassY, off = (l: typeof a) => Math.abs(Math.atan(logo(l)) - l.pitch) / (l.fov * Math.PI / 360);
     assert.ok(logo(a) < 0.13 && logo(c) > 0.5 && off(c) < 0.25, 'the logo rises from the horizon into the middle of their crown');
+    if (!drops) assert.ok(logo(a) < -0.2 && logo(at(0.4)) > 0.08, 'the first time out of the water: it has gone under with the sun');
+    if (!drops) assert.ok(chapterLook('breakdown', { p: 42 / 288, since: 999, pos: 42, drops, view: 0, beats: 42, len: 288 }).glassY > 0.1, 'and in the longest breakdown it does not stay away longer');
     assert.ok(wide(c) > 0.97 * wide(a) && wide(c) < 0.95, 'it does not shrink on its way, and leaves the drop its size: ' + wide(a).toFixed(2) + ' ' + wide(c).toFixed(2));
     assert.ok(b.pitch > a.pitch + 0.12, 'by the middle we are looking up');
     assert.ok(drops ? c.hot > 2 * a.hot : c.dark < 0.1 && a.dark > 0.25, 'and takes light as it rises');
-    for (let p = 0; p <= 1; p += 0.02) assert.ok(off(at(p)) < 0.62, 'on its way it stays well inside the frame: ' + p.toFixed(2) + ' ' + off(at(p)).toFixed(2));
+    for (let p = 0; p <= 1; p += 0.02) assert.ok(logo(at(p)) < -0.02 || off(at(p)) < 0.62, 'on its way it stays well inside the frame: ' + p.toFixed(2) + ' ' + off(at(p)).toFixed(2));
   }
   const g = (p: number) => chapterLook('groove', { p, since: 999, pos: 5, drops: 0, view: 0 });
   assert.ok(g(1).sunY > g(0).sunY + 0.08 && g(1).a > 1.5 * g(0).a, 'the groove: the sun climbs, the waves rise');

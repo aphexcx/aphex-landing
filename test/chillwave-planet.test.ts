@@ -788,13 +788,18 @@ const things = function (L: C.Look): Array<[string, Spot, number]> {
   return [['the first rock', { x: L.ax, y: L.ay, size: L.as }, 1], ['the second rock', { x: L.bx, y: L.by, size: L.bs }, 1], ['the man', { x: L.mx, y: L.my, size: L.ms }, 0.6]];
 };
 
-test('Chillwave Planet: the rocks and the man never stand before the logo, in no breakdown and no build, also after a drop', function () {
-  let near0 = 0;
-  for (const ch of ['breakdown', 'build'] as Chapter[]) for (const drops of [0, 1]) for (let p = 0; p <= 1; p += 0.005) {
-    const L = C.lookOf(tell(ch, p * 64, 64, { drops }), 0);
-    for (const [name, s, slim] of things(L)) if (seen(s)) { near0++; assert.ok(fromLogo(L, s, slim) > 0.03, ch + ' at ' + p.toFixed(3) + ': ' + name + ' at ' + s.x.toFixed(2) + ', ' + s.y.toFixed(2) + ', ' + s.size.toFixed(2)); }
+test('Chillwave Planet: in the breakdown the first rock passes right before the logo, and then the man, one at a time, and each goes on; in the build and beside the second rock it stands free', function () {
+  for (const drops of [0, 1]) {
+    const before: Record<string, number[]> = {};
+    for (const ch of ['breakdown', 'build'] as Chapter[]) for (let p = 0; p <= 1; p += 0.005) {
+      const L = C.lookOf(tell(ch, p * 64, 64, { drops }), 0), on = things(L).filter(function (q) { return seen(q[1]) && fromLogo(L, q[1], q[2]) <= 0; });
+      assert.ok(on.length < 2, ch + ' at ' + p.toFixed(3) + ': ' + on.map(function (q) { return q[0]; }).join(' and '));
+      for (const q of on) (before[ch + ', ' + q[0]] = before[ch + ', ' + q[0]] || []).push(p);
+    }
+    assert.deepEqual(Object.keys(before), ['breakdown, the first rock', 'breakdown, the man'], 'what comes before it');
+    const rock = before['breakdown, the first rock'], him = before['breakdown, the man'];
+    assert.ok(rock[0] > 0.12 && rock[rock.length - 1] < 0.52 && him[0] > 0.44 && him[him.length - 1] < 0.92, 'the rock from ' + rock[0].toFixed(2) + ' to ' + rock[rock.length - 1].toFixed(2) + ', the man from ' + him[0].toFixed(2) + ' to ' + him[him.length - 1].toFixed(2));
   }
-  assert.ok(near0 > 400, 'they were there: ' + near0);
 });
 
 test('Chillwave Planet, breakdown: two rocks come from far off, pass close by one after the other and are gone; the man comes between them', function () {

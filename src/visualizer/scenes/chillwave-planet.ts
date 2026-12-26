@@ -18,6 +18,10 @@
 //   outro      the planet has sunk; only its ring stands over the horizon, a thin arc over the dark plain; the man is
 //              back on his feet there, looking up at it, and we go by
 //
+// The word is a body among the others, not a sign in front of them (sinks, tucks): once in a long groove it goes down into the
+// river, where the plain ends, and comes up again; in the breakdown the first rock passes right before it, and then the man; stones and boulders fly
+// before it as they come; and on the ring, once in 64 beats, it sets behind the planet and rises from behind it again.
+//
 // How it is built. Every chapter is a pure function of the story (lookOf): a list of numbers that says where the camera,
 // the planet, the ring and the logo stand and how much of everything there is. After a change of chapter what is shown goes
 // from where it stood to that target, so any chapter can follow any other, at any moment, without a jump. The camera
@@ -84,6 +88,8 @@ const KEYS = [
   'bx', 'by', 'bs',          // the second
   'mx', 'my', 'ms', 'mt',    // the man: the same, and how far he has turned
   'lx', 'ly', 'lw', 'lit', 'float', // the logo: where on the screen (half heights), how wide (share of the screen), its light, how freely it drifts
+  'sink',                    // how far the logo has gone down into the river (1: under it)
+  'tuck',                    // how far it is on its way behind the planet (1: behind it)
   'bob',                     // how far we rise and sink (share of the height)
   'wake',                    // how dark its own entrance begins: the page holds that beginning for as long as the hand-over takes
 ] as const;
@@ -106,7 +112,7 @@ const REST: Look = {
   haze: 0.75, stars: 0.5, nebula: 0.45, bars: 1, planet: 1, heat: 0.25,
   river: 1, shine: 1, grid: 1, pulse: 1, dust: 0.25, sand: 0, rain: 0, jets: 1, lift: 0, quake: 0, speed: 5, surf: 0, way: 1, hang: 0,
   ax: -1.62, ay: -0.1, as: 0, bx: -1.62, by: 0.3, bs: 0, mx: 1.5, my: 0.62, ms: 0.42, mt: -2.05,
-  lx: 0, ly: -0.02, lw: 0.3, lit: 0.55, float: 0.25, bob: 0.06, wake: 0.6,
+  lx: 0, ly: -0.02, lw: 0.3, lit: 0.55, float: 0.25, sink: 0, tuck: 0, bob: 0.06, wake: 0.6,
 };
 const CHAPTER: Record<Chapter, Partial<Look>> = {
   intro: { wake: 0, jets: 0, py: -640, haze: 0.3, stars: 1, nebula: 1, bars: 0, planet: 0.25, heat: 0, grid: 0.1, pulse: 0.5, dust: 0.12, speed: 3, lit: 0.45, lw: 0.2, float: 0.5, bob: 0 },
@@ -143,6 +149,19 @@ function sunBy(L: Look, t: number): void {
   L.sx = x * c - z * k; L.sz = x * k + z * c;
 }
 
+/** Is there room for the first `n` of the 64 beats that are running? The decks know how long a chapter is; by ear nobody does. */
+function room(s: Readonly<Story>, n: number): boolean { return s.beatsLeft === null || Math.max(0, s.beatsIn) % 64 + s.beatsLeft >= n; }
+/** A groove that is longer than 64 beats: in each 64 after the first the word goes down into the river, and is up again on a phrase's first beat. How far down it is. */
+export function sinks(s: Readonly<Story>): number {
+  const b = Math.max(0, s.beatsIn), at = b % 64;
+  return b >= 64 && room(s, 32) ? smooth(6, 17, at) * (1 - smooth(22, 32, at)) : 0;
+}
+/** On the ring it sets behind the planet in every 64 beats, and has risen again on the first beat of the next. How far behind it is. */
+export function tucks(s: Readonly<Story>): number {
+  const at = Math.max(0, s.beatsIn) % 64;
+  return room(s, 64) ? smooth(39, 49, at) * (1 - smooth(54, 64, at)) : 0;
+}
+
 /** How far a ring has wound round the planet, `b` beats into the drop that made it. */
 export function sweepAt(b: number): number { return smooth(2.7, 13.8, b); }
 
@@ -173,7 +192,7 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
     const k = smooth(0, 1, p);
     L.py -= 120 * (1 - k); L.pz -= 330 * (1 - k);
     sunBy(L, 0.9 * (k - 0.5));
-    L.heat = mix(0.1, 0.5, k); L.jets = mix(0.6, 1.25, k); L.bars = mix(0.5, 1.1, k); L.nebula = mix(0.3, 0.75, k); L.speed *= mix(0.85, 1.25, k);
+    L.heat = mix(0.1, 0.5, k); L.jets = mix(0.6, 1.25, k); L.bars = mix(0.5, 1.1, k); L.nebula = mix(0.3, 0.75, k); L.speed *= mix(0.85, 1.25, k); L.sink = sinks(s);
   } else if (s.chapter === 'breakdown') {
     // Two minutes of it must not be one picture: we climb all the way, from low over the plain until the moon is a curved
     // edge far below and the whole planet hangs before us, and its day passes over it
@@ -229,7 +248,7 @@ export function lookOf(s: Readonly<Story>, variant: number): Look {
     // everything runs faster
     const k = smooth(0, 1, p);
     sunBy(L, L.way * (1.15 * k - 0.5));
-    L.heat = mix(0.35, 0.85, k); L.nebula = mix(0.7, 1.35, k); L.speed = mix(11.5, 18, k); L.ringOut += 0.35 * k; L.dust = mix(0.2, 0.6, k); L.planet *= mix(0.9, 1.15, k);
+    L.heat = mix(0.35, 0.85, k); L.nebula = mix(0.7, 1.35, k); L.speed = mix(11.5, 18, k); L.ringOut += 0.35 * k; L.dust = mix(0.2, 0.6, k); L.planet *= mix(0.9, 1.15, k); L.tuck = tucks(s);
     if (twice) { L.ring2 = L.sweep2 = 1; L.nebula *= 1.2; }
   } else {
     // The arc sinks a little as the track winds down, and stays
@@ -620,6 +639,9 @@ vec3 heavens(vec3 ro, vec3 rd, int q) {
 // The logo as a mirror sees it: a ray against its plane, the letters' neon and face
 const SIGN = /* glsl */ `
 uniform sampler2D uSdf;
+uniform vec4 uTuck;                   // the planet, where the logo goes behind it: its middle, its radius (0: the logo is before it)
+/** Does the planet stand before what is at v? */
+bool hidden(vec3 v) { float b = dot(uTuck.xyz, normalize(v)); return uTuck.w > 0.0 && b > 0.0 && dot(uTuck.xyz, uTuck.xyz) - b * b < uTuck.w * uTuck.w; }
 uniform vec3 uSignAt, uSignX, uSignY; // its middle, its two axes (each as long as a logo unit)
 uniform vec4 uSign;                   // its light, how full its face is, the sheen's place, the hit of the drop
 float signDist(vec2 p) {
@@ -827,6 +849,7 @@ const SIGN_FS = /* glsl */ `
 uniform vec3 uSignZ;
 varying vec3 vPos, vN, vObj;
 void main() {
+  if (hidden(vPos)) discard;
   vec3 V = normalize(vPos), n = normalize(vN);
   vec2 p = vObj.xy / ${g(LOGO_WIDTH / 2)};
   float fres = pow(1.0 - sat(dot(-V, n)), 3.0);
@@ -850,7 +873,9 @@ void main() {
 // The light it throws round itself: a sheet behind it, added
 const HALO_FS = /* glsl */ `
 varying vec2 vUv;
+varying vec3 vPos;
 void main() {
+  if (hidden(vPos)) discard;
   vec2 p = (vUv - 0.5) * vec2(3.2, 1.6);
   float d = max(signDist(p), 0.0);
   vec2 e = sat2((0.5 - abs(vUv - 0.5)) * 5.0);
@@ -892,13 +917,6 @@ float besideHim(vec3 at, float r) { // r: the radius of what stands there
   if (uManAt.w <= 0.0 || c.w <= 0.0) return 1.0;
   float d = length((c.xy / c.w - uManAt.xy) * vec2(uRes.x / uRes.y, 1.0)) - r * projectionMatrix[1][1] / c.w;
   return mix(smoothstep(0.85, 1.25, d / uManAt.z), 1.0, smoothstep(1.2, 1.8, c.w / uManAt.w));
-}
-// The same for the logo: 0 before it, 1 clear of it, or well behind it
-float clearOf(vec3 at, float r) {
-  vec4 c = projectionMatrix * viewMatrix * vec4(at, 1.0);
-  if (c.w <= 0.0) return 1.0;
-  vec2 d = max(abs(c.xy / c.w - uSignBox.xy) - uSignBox.zw - 0.8 * r * vec2(projectionMatrix[0][0], projectionMatrix[1][1]) / c.w, 0.0) / vec2(0.07, 0.12);
-  return mix(smoothstep(0.0, 1.0, length(d)), 1.0, smoothstep(42.0, 58.0, c.w));
 }
 struct Stone { vec3 at; float size; vec2 map; float up, loose, turned; };
 `;
@@ -945,8 +963,8 @@ Stone stoneAt() {
     turned = up * 0.45; // it turns as it rises: one on the ground lies still, however long the show has played
   }
   size *= 1.3; // (a scan fills less of its ball than the round stones did that these places were made for)
-  // none may ever fill the picture, or stand before the logo or the man
-  size *= smoothstep(1.2, 5.0, length(at)) * clearOf(at, size) * besideHim(at, size);
+  // none may ever fill the picture, or stand before the man; before the logo they may
+  size *= smoothstep(1.2, 5.0, length(at)) * besideHim(at, size);
   return Stone(at, size, p, up + hung, spin, turned);
 }
 `;
@@ -973,7 +991,7 @@ Stone stoneAt() {
     at = vec3(p.x - uRoll.x + out1 * gone * 34.0 * c, landLod(p, max(1.0, along * 0.0375)).x + 0.16 * size + up - uRoll.z - ${g(MOON_R)} * (1.0 - cos(th)), -along - gone * 50.0 * (b - 0.3));
     loose = min(go + gone, 1.0);
   }
-  size *= clearOf(at, size) * besideHim(at, size);
+  size *= besideHim(at, size);
   return Stone(at, size, p, up, loose, turned);
 }
 `;
@@ -1393,6 +1411,7 @@ export class ChillwavePlanet implements Scene {
   private over = 1;        // beats that change is drawn out over
   private fresh = true;    // the next frame is this visit's first
   private told: Story = Object.assign({}, STORY_AT_REST); // the story as this show tells it: a DJ's loop does not run it back
+  private sunk = 0; private tucked = 0; // how far the word is down in the groove, and behind the planet in the peak
   private place = 0;       // where in its chapter the music was, a frame ago
   private lastVariant = 0;
   private lastT = 0;
@@ -1431,7 +1450,7 @@ export class ChillwavePlanet implements Scene {
       uNoise: { value: noiseTexture() }, uGround: { value: this.ground.texture },
       uPlanet: v4(), uPole: v3(), uE1: v3(), uE2: v3(), uPoleB: v3(), uE1B: v3(), uE2B: v3(), uRing: v4(), uRingB: v4(), uSun: v3(), uAir: v4(), uBall: v4(), uHit: v4(), uBang: v4(), uMoonlet: v4(),
       uStarAt: { value: new THREE.Vector2() }, uPx: f1(), uSkyTime: f1(),
-      uSignAt: v3(), uSignX: v3(), uSignY: v3(), uSignZ: v3(), uSign: v4(),
+      uSignAt: v3(), uSignX: v3(), uSignY: v3(), uSignZ: v3(), uSign: v4(), uTuck: v4(),
       uRoll: v4(), uWater: v4(), uGridK: v4(), uKey: v3(), uR: v3(), uUp: v3(), uF: v3(),
       uSignBox: v4(), uSignShade: f1(), uHang: { value: new THREE.Vector2() }, uStone: v4(), uFX: v3(), uFY: v3(), uFZ: v3(), uRingRun: f1(), uShutter: f1(), uNightDim: f1(), uDust: v4(), uFlow: v4(),
       uManAt: v4(), uFeet: { value: new THREE.Vector2() }, uLimbs: v4(), uArms: { value: new THREE.Vector2() },
@@ -1454,7 +1473,7 @@ export class ChillwavePlanet implements Scene {
     this.stand(all, add);
     this.sign = add(logoGeometry({ depth: 0.55, bevel: 0.05 }), material(SIGN_VS, NOISE + SKY + SIGN + SIGN_FS, {}), 0);
     add(quad, material(SKY_VS, NOISE + SKY + SKY_FS, { depthWrite: false }), 5); // after the solid things: what they hide costs nothing
-    this.halo = add(new THREE.PlaneGeometry(1.6 * LOGO_WIDTH, 0.8 * LOGO_WIDTH), material('varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    this.halo = add(new THREE.PlaneGeometry(1.6 * LOGO_WIDTH, 0.8 * LOGO_WIDTH), material('varying vec2 vUv; varying vec3 vPos; void main() { vUv = uv; vPos = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       FALL + 'float sat(float x) { return clamp(x, 0.0, 1.0); } vec2 sat2(vec2 x) { return clamp(x, 0.0, 1.0); }' + SIGN + HALO_FS, glow), 11);
     const water: THREE.ShaderMaterialParameters = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
     const banks = many(strip(200, 24), 4, 77), bank = banks.getAttribute('seed') as THREE.InstancedBufferAttribute;
@@ -1567,6 +1586,12 @@ export class ChillwavePlanet implements Scene {
     }
     this.told = now;
     const to = lookOf(now, f.variant);
+    // (what comes round in a long chapter keeps the music's own count, not ours, which stays ahead of it after a loop: the word goes away on
+    // the phrase, whatever the DJ did before. In a loop it follows that count back and forth no faster than it goes by itself)
+    const mine = s.chapter === 'groove' ? sinks(s) : 0, behind = s.chapter === 'peak' ? tucks(s) : 0, most = 0.2 * beats;
+    if (this.fresh || !same || sought) { this.sunk = mine; this.tucked = behind; }
+    else { this.sunk += Math.max(-most, Math.min(most, mine - this.sunk)); this.tucked += Math.max(-most, Math.min(most, behind - this.tucked)); }
+    to.sink = this.sunk; to.tuck = this.tucked;
 
     // ---- Where we are: from what was shown when the last change began, to the target; always between the two ----
     if (this.fresh) {
@@ -1715,12 +1740,23 @@ export class ChillwavePlanet implements Scene {
     // ---- The logo: placed on the screen, turned a little in space ----
     // (two logos at once read as none: it comes as its own entrance begins to move, and goes as its own exit ends)
     const here = !f.own || f.moment === 'drop' ? 1 : f.exit > 0 ? 1 - smooth(0.6, 1, f.exit) : f.arrive >= 0 ? smooth(0, 0.3, f.arrive) : 1;
-    const D = 40, half = Math.max(1e-3, here) * L.lw * tan * this.aspect * D;
+    // (it goes down where the plain ends: before it does it moves off that far; behind the planet it is further off, and smaller)
+    const D = mix(40, 230, smooth(0, 0.18, L.sink)), lw = L.lw * (1 - 0.28 * L.tuck), half = Math.max(1e-3, here) * lw * tan * this.aspect * D;
     this.sign.visible = this.halo.visible = here > 0.002;
     u.uSignShade.value = here * mix(0.5, 0.3, smooth(0.4, 0.75, L.lw));
     const at = u.uSignAt.value as THREE.Vector3;
-    at.copy(F).addScaledVector(R, L.lx * tan).addScaledVector(Up, L.ly * tan).multiplyScalar(D);
-    at.y += Math.sin(f.t * 0.6) * 0.25 * L.float;
+    at.copy(F).addScaledVector(R, L.lx * tan).addScaledVector(Up, (L.ly - 0.85 * L.sink) * tan);
+    if (L.tuck > 0) {
+      // behind the planet: from its place along the shortest way toward the planet's middle, until its rim is well before all of it
+      const to = new V3(P.x, P.y, P.z).normalize(), from = at.clone().normalize(), wide = Math.atan(half / D) + 0.05, apart = Math.acos(Math.min(1, to.dot(from)));
+      const stop = Math.max(0, Math.asin(Math.min(1, PLANET_R / Math.hypot(P.x, P.y, P.z))) - wide), turn = new V3().crossVectors(from, to).normalize();
+      at.copy(from.applyAxisAngle(turn, L.tuck * Math.max(0, apart - stop)));
+      at.divideScalar(Math.max(0.05, at.dot(F)));
+    }
+    const px = at.dot(R) / tan / this.aspect, py = at.dot(Up) / tan; // (where that is on the picture, in half widths and half heights)
+    u.uTuck.value.set(P.x, P.y, P.z, PLANET_R * smooth(0, 0.12, L.tuck)); // (it has set out before it is behind anything; and where a cue leaves it before the planet, the planet lets go of it bit by bit)
+    at.multiplyScalar(D);
+    at.y += Math.sin(f.t * 0.6) * 0.25 * L.float * D / 40;
     const m = this.sign, k = half / (LOGO_WIDTH / 2) * (1 + 0.02 * pulse * L.pulse);
     m.position.copy(at);
     m.quaternion.copy(cam.quaternion);
@@ -1731,7 +1767,7 @@ export class ChillwavePlanet implements Scene {
     m.updateMatrixWorld();
     const SX = u.uSignX.value as THREE.Vector3, SY = u.uSignY.value as THREE.Vector3, SZ = u.uSignZ.value as THREE.Vector3;
     SX.set(1, 0, 0).applyQuaternion(m.quaternion).multiplyScalar(half); SY.set(0, 1, 0).applyQuaternion(m.quaternion).multiplyScalar(half); SZ.set(0, 0, 1).applyQuaternion(m.quaternion);
-    (u.uSignBox.value as THREE.Vector4).set(L.lx / this.aspect, L.ly, L.lw, L.lw * this.aspect * 0.25);
+    (u.uSignBox.value as THREE.Vector4).set(px, py, lw, lw * this.aspect * 0.25);
     // the page's own bloom swells with the drop: held back while the water is before us, so the letters keep their edges
     this.bloom = 0.8 - 0.32 * Math.exp(-this.hit * 0.5);
     this.split = 0.3 + 0.4 * Math.exp(-this.hit * 1.5);
