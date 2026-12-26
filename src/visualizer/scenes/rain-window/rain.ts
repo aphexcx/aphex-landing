@@ -88,7 +88,7 @@ void main() {
   float a = uVeilAt.y * (0.20 + 1.0 * s) * smoothstep(0.0, 1.0, uAir.x * 1.05) * mix(0.75, 1.0, uAir.y) * smoothstep(0.0, 2.9, h);
   a *= mix(1.0, 0.30, smoothstep(0.05, 0.26, (vP.y - uStand.y) / d));   // (up there it is the clouds we want to see)
   a += 0.13 * fall * uAir.x * (0.15 + 1.1 * s) * smoothstep(0.0, 2.9, h);
-  a = clamp(a, 0.0, 0.92) * (1.0 - smoothstep(0.05, 0.4, uAloft.x));
+  a = clamp(a, 0.0, 0.92) * (1.0 - smoothstep(0.05, 0.24, uAloft.x));
   vec3 col = (uHaze * mix(0.52, 0.70, s) + vec3(0.018, 0.022, 0.028)) * (1.0 + 0.5 * fall) + boltC(0.6) * uBolt.w * (0.012 + 0.0016 / (sq((vP.x - uStand.x) / d - uBolt.x) + 0.012));   // (a strike lights the rain round its line)
   gl_FragColor = vec4(col * a, a);
 }`;
@@ -119,7 +119,7 @@ export class Rain implements Part {
   enter(): void { this.goes.set(0, 0, 0); this.stood.copy(this.kit.outside.position); for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = 0; }
   update(n: Now): void {
     const rain = c01(n.look.rain), t = n.clock, seen = rain > 0.01;
-    this.outside.forEach(function (o, i) { o.visible = seen && (i >= VEILS.length || n.look.aloft < 0.4); });   // (up there no veil hangs)
+    this.outside.forEach(function (o, i) { o.visible = seen && (i >= VEILS.length || n.look.aloft < 0.24); });   // (in the clouds and over them no veil hangs)
     if (!seen) return;
     // the gusts: they lean it over, and let it stand up again
     const gust = 0.72 + 0.26 * Math.sin(t * 0.83) * Math.sin(t * 0.37 + 1) + 0.22 * Math.sin(t * 1.9 + 2 * Math.sin(t * 0.5)), wind = n.wind * gust;

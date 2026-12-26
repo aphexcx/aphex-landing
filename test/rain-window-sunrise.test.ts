@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { BAR, POST, WIN } from '../src/visualizer/scenes/rain-window/contract';
 import { NOTCH, PHOTO_AT, sunHigh, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
-import { begins, dry, inside, length, ONE_ROUND, Part, seen, show, standing, Thing, v4 } from './rain-window-player';
+import { begins, dry, inside, length, ONE_ROUND, Part, seen, show, standing, Thing, THREE_ROUNDS, v4 } from './rain-window-player';
 
 const SCENE = dry();
 const PRIVATE = SCENE as unknown as { reveal: number; inn: number; eye: { now: number[] } };
@@ -222,4 +222,15 @@ test('Rain Window, the walk: in the room nobody runs: no chapter faster than it 
   }
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
   assert.ok(whole > 40 && legs >= 16, whole + ' ways from rest to rest, ' + legs + ' of them from place to place in a peak');
+});
+
+test('Rain Window, the sunrise: the glow is the second round\'s and its day\'s: there is none before the first drop\'s storm is over, none once the clouds have gathered for the third drop, and none up in the storm', function () {
+  for (const ear of [false, true]) {
+    let most = 0;
+    show(THREE_ROUNDS, { ear, bpm: 150, fps: 30, scene: SCENE }, function (s, b) {
+      const l = inside(SCENE).look, storm = s.drops < 1 || s.drops > 2 || (s.drops === 1 && (s.chapter === 'drop' || s.beatsIn < 1)) || (s.drops === 2 && s.chapter === 'build' && s.p > 0.95);
+      if (storm) assert.ok(l.dawn < 0.02, (ear ? 'by ear' : 'by the decks') + ', ' + s.chapter + ' ' + s.drops + ', beat ' + b.toFixed(1) + ': the sky glows: ' + l.dawn.toFixed(3)); else most = Math.max(most, l.dawn);
+    });
+    assert.ok(most > 0.8, 'and it is there: ' + most.toFixed(2));
+  }
 });
