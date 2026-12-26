@@ -786,7 +786,7 @@ void main() {
 }`;
 
 const LOGO_FS = /* glsl */ `
-uniform float uRim, uTile, uHeat;
+uniform float uRim, uTile, uHeat, uInBall;   // (uInBall: coming out of the ball the letters are dark, and brighten as they stand before it)
 uniform float uMirror;               // in the picture the floor mirrors: how much darker the logo is there
 uniform float uPast;                 // 1: this is the half past the surface, drawn in that picture only
 uniform float uLogoH;
@@ -916,7 +916,7 @@ void main() {
   // its own move: the metal is hot where it cuts the mirror (its reflection meets it there at a seam of light)
   if (uSink.x > 0.0) emit += mix(uR0, vec3(1.0), 0.5) * exp(-sq((vW.y - FLOOR_Y) / 0.07)) * 1.4 * uSink.x;
   col += emit;
-  gl_FragColor = vec4(min(col, vec3(24.0)) * (past ? 1.0 : 1.0 - uMirror), 1.0);
+  gl_FragColor = vec4(min(col, vec3(24.0)) * (past ? 1.0 : 1.0 - uMirror) * (1.0 - 0.72 * uInBall), 1.0);
 }`;
 
 // Gates: one quad per gate, drawn as glowing outlines with lamps, and shutters of light that slam open on the bar.
