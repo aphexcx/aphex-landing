@@ -33,6 +33,7 @@ import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { logoGeometry, logoSdfTexture } from '../logo';
 import { Chapter } from '../story';
+import { Burning, FIRE_AT, WordFire } from './fire';
 import { Base, persp } from './kit';
 
 const N_LOGO = 150000;
@@ -993,10 +994,10 @@ void main() {
 // A soft copy of the logo glowing behind the sparks (the shared logo texture, blurred by its mipmaps), and its flames.
 // vP: the place in the logo's own units (the letters reach from -5 to 5 across and from -1 to 1 up).
 const CARD_VS = 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
-const CARD_FS = GLSL_COMMON + NOISE + /* glsl */ `
+const CARD_FS = GLSL_COMMON + FIRE_AT + /* glsl */ `
 uniform vec3 uGlowCol, uFireA, uFireB, uFireC;
-uniform float uGlow, uClock;
-uniform vec3 uFlame;      // how much fire, the kick's gust, how high it has grown
+uniform float uGlow;
+uniform float uFlame;     // how much fire
 varying vec2 vP;
 // one blurred tap of the logo's glow (or, sharp, of the logo itself), fading out just past the texture's edges (the A
 // and the X touch them, and the clamped edge column would otherwise smear sideways to the card's ends)
@@ -1004,11 +1005,6 @@ float tap(vec2 p, float bias) {
   vec2 uv = vec2(p.x * 0.1 + 0.5, p.y * 0.4 + 0.5);
   vec2 inb = smoothstep(vec2(-0.08), vec2(0.0), uv) * (1.0 - smoothstep(vec2(1.0), vec2(1.08), uv));
   return texture2D(uLogo, uv, bias).g * inb.x * inb.y;
-}
-float body(vec2 p, float bias, float soft) {                  // soft: how far past the texture's edge it takes to fade out
-  vec2 uv = vec2(p.x * 0.1 + 0.5, p.y * 0.4 + 0.5);
-  vec2 past = max(abs(uv - 0.5) - 0.5, 0.0);
-  return texture2D(uLogo, uv, bias).r * (1.0 - smoothstep(0.0, soft, max(past.x, past.y)));
 }
 void main() {
   vec2 p = vP;
@@ -1023,29 +1019,12 @@ void main() {
     }
     col += uGlowCol * g * uGlow * e.x * e.y;
   }
-  if (uFlame.x > 0.0) {
-    // tongues of flame: what of the letters lies below this place, looked for down a path the hot air bends
-    float t = uClock;
-    vec2 w1 = vec2(vn2(p * vec2(0.9, 0.7) + vec2(3.1, -t * 1.5)), vn2(p * vec2(0.9, 0.7) + vec2(11.7, -t * 1.7))) - 0.5;
-    vec2 w2 = vec2(vn2(p * vec2(2.6, 1.9) + vec2(5.3, -t * 3.4)), vn2(p * vec2(2.6, 1.9) + vec2(17.1, -t * 3.0))) - 0.5;
-    float tall = 3.4 * (0.72 + 0.45 * uFlame.z + 0.35 * uFlame.y);
-    float acc = 0.0;
-    float step0 = hash21(gl_FragCoord.xy + fract(t) * 61.0);     // no bands: every pixel looks at places of its own
-    for (int i = 0; i < 14; i++) {
-      float k = (float(i) + 0.25 + 0.5 * step0) / 14.0;
-      float hh = k * k * tall;
-      vec2 o = p - vec2(0.0, hh) + (w1 * 1.5 + w2 * 0.7) * vec2(1.0, 0.5) * (0.12 + hh * 0.75);
-      acc += body(o, 1.0 + 3.0 * k, 0.02 + 0.10 * k) * (1.0 - k);
-    }
-    acc *= 0.19;
-    float n = vn2(p * vec2(2.2, 1.0) + w1 * 1.6 - vec2(0.0, t * 2.7)) * 0.6 + vn2(p * vec2(5.3, 2.3) + w2 * 1.2 - vec2(0.0, t * 4.6)) * 0.4;
-    // tongues: the higher over the letters, the less of the noise is flame, until it tears off in tips
-    float near = min(1.0, acc * 2.3);
-    float f = near * smoothstep(0.80 - 0.46 * near, 1.12 - 0.32 * near, n + 0.12) * (0.55 + 0.45 * near);
-    float hot = f * uFlame.x;
-    vec3 fc = mix(uFireC * 1.4, uFireB, smoothstep(0.02, 0.36, hot));
-    fc = mix(fc, uFireA, smoothstep(0.55, 1.0, hot) * 0.4);
-    col += fc * hot * (0.80 + 0.30 * uFlame.y);
+  if (uFlame > 0.0) {
+    // the flames that stand on the letters (fire.ts), in the fire's own colours; where flames lie over each other it is white
+    float h = fireAt(p * 0.2, max(fwidth(vP.x), fwidth(vP.y)) * 0.2) * uFlame;
+    float hot = 1.0 - exp(-h * 1.15);
+    vec3 fc = mix(mix(uFireC * 1.4, uFireB, smoothstep(0.02, 0.36, hot)), uFireA, smoothstep(0.48, 0.95, hot) * 0.85);
+    col += fc * hot * (1.22 - 0.34 * uBeat * uInt);         // (on the beat the page's bloom lifts it: it gives that back, or it would flash)
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -1059,6 +1038,20 @@ uniform vec3 uFireA, uFireB, uFireC;
 uniform float uClock, uCoal;
 uniform vec4 uBody;       // burnt away (the ash's share), in what order, the coal's glow, the fire
 varying vec2 vP;
+// blocks of about one unit: how far this place is from the split between its own block and the next
+float splitAt(vec2 p) {
+  vec2 n = floor(p), f = p - n, to = vec2(0.0);
+  float near = 9.0, d = 9.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(float(i), float(j)), r = g + 0.15 + 0.7 * vec2(hash21(n + g), hash21(n + g + 31.7)) - f;
+    if (dot(r, r) < near) { near = dot(r, r); to = r; }
+  }
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(float(i), float(j)), r = g + 0.15 + 0.7 * vec2(hash21(n + g), hash21(n + g + 31.7)) - f, across = r - to;
+    if (dot(across, across) > 1e-5) d = min(d, dot(0.5 * (to + r), across) / length(across));
+  }
+  return max(d, 0.0);
+}
 void main() {
   vec2 uv = vec2(vP.x * 0.1 + 0.5, vP.y * 0.4 + 0.5);
   float d = (texture2D(uSdf, uv).r - 0.5) * 2.5;          // logo units from the outline, negative inside
@@ -1068,16 +1061,16 @@ void main() {
   float left = o + 0.08 - uBody.x * 1.12;                 // how long this place still has
   if (left < 0.0) discard;
   float edge = exp(-left * 42.0) * smoothstep(0.0, 0.08, uBody.x);
-  // cracks: thin lines where two noises meet
-  float c1 = abs(vn2(vP * 2.4 + 0.6 * vn2(vP * 5.0 + 2.0)) - 0.5);
-  float c2 = abs(vn2(vP * 6.1 + 3.0) - 0.5);
-  float crack = exp(-c1 * 34.0) + 0.55 * exp(-c2 * 22.0);
+  // cracks: wood that chars splits into blocks, and those into smaller ones; the light in a split comes and goes along it
+  vec2 bent = vP + 0.10 * (vec2(vn2(vP * 4.0), vn2(vP * 4.0 + 7.0)) - 0.5) + 0.03 * (vec2(vn2(vP * 15.0), vn2(vP * 15.0 + 7.0)) - 0.5);
+  float c1 = splitAt(bent * vec2(2.6, 3.4)), c2 = splitAt(bent * vec2(6.8, 8.2) + 5.0);
+  float crack = exp(-c1 * (16.0 + 26.0 * grain)) * (0.45 + 1.1 * vn2(vP * 2.3 + 11.0)) + 0.45 * exp(-c2 * 20.0) * smoothstep(0.35, 0.65, vn2(vP * 1.9 + 3.0));
   float heat = vn2(vP * vec2(0.55, 1.1) + vec2(uClock * 0.10, -uClock * 0.16));
   float glow = (crack * (0.25 + 1.5 * heat * heat) + 0.10 * heat) * uBody.z;
   // on fire it is hot from its edges inwards; burnt down whole patches of it glow, go to ash and light up again
   float rim = exp(d * 7.0), patchy = vn2(vP * vec2(0.8, 1.3) + vec2(-uClock * 0.11, uClock * 0.07)) * 0.65 + grain * 0.35;
   glow += uBody.w * rim * (0.35 + 0.35 * heat);
-  glow += uCoal * (0.15 + 0.85 * smoothstep(0.38, 0.72, patchy)) * (0.45 + 0.75 * grain) * 0.95;
+  glow += uCoal * (0.15 + 0.85 * smoothstep(0.38, 0.72, patchy)) * (0.45 + 0.75 * grain) * mix(0.42, 1.35, min(crack, 1.0)); // the blocks are ash, their splits burn
   vec3 col = uFireC * 0.012;
   col += mix(uFireC, uFireB, clamp(glow * 1.3, 0.0, 1.0)) * glow * 0.62;
   col += mix(uFireB, uFireA, edge) * edge * 0.9;
@@ -1279,9 +1272,11 @@ export class Particles extends Base {
     uLogoScr: { value: new THREE.Vector2() }, uSkyA: { value: new THREE.Color() }, uSkyB: { value: new THREE.Color() },
     uShaft: { value: 0.3 }, uClock: { value: 0 }, uAir: { value: new THREE.Vector4() },
   };
-  private card = { uGlowCol: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uFlame: { value: new THREE.Vector3() } };
+  private card = { uGlowCol: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uFlame: { value: 0 } };
   private bodyU = { uBody: { value: new THREE.Vector4() } };
   private orbU = { uOrb: { value: new THREE.Vector4() } };
+  private fire = new WordFire();
+  private burning: Burning = { t: 0, tall: 0, power: [1, 1, 1, 1, 1], low: 0.7 };
   private cardMesh: THREE.Mesh;
   private bodyMesh: THREE.Mesh;
   private orbMesh: THREE.Mesh;
@@ -1366,7 +1361,7 @@ export class Particles extends Base {
 
     // The glow behind the logo and its flames
     const cardMat = new THREE.ShaderMaterial({
-      uniforms: Object.assign({}, U, this.u, this.card, { uClock: this.sky.uClock }), vertexShader: CARD_VS, fragmentShader: CARD_FS,
+      uniforms: Object.assign({}, U, this.u, this.card, this.fire.uniforms), vertexShader: CARD_VS, fragmentShader: CARD_FS,
       transparent: true, depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending,
     });
     const cardGeo = new THREE.PlaneGeometry(17, 7);
@@ -1442,6 +1437,8 @@ export class Particles extends Base {
     });
     this.orbMesh = add(quadGeometry(N_ORB, new THREE.InstancedBufferAttribute(randoms(N_ORB * 4), 4), oB, oB), orbMat, 9);
   }
+
+  load(): Promise<void> { return this.fire.load(); }
 
   enter(): void {
     this.clock = 0;
@@ -1590,7 +1587,8 @@ export class Particles extends Base {
     // brings is there at once. A jump into the middle of a drop (a cue) only glides quickly.
     const hitDrop = ch === 'drop' && (st.entered || first) && st.beatsIn < 2;
     this.sinceDrop = hitDrop ? st.beatsIn / bps : first ? 99 : Math.min(99, this.sinceDrop + dt);
-    this.outOf = hitDrop ? st.beatsIn : first ? 99 : Math.min(99, this.outOf + db);
+    // (brought in later in a drop, or by a cue, it is as far out of the burst as the drop is: the pullback and the wings still come)
+    this.outOf = ch === 'drop' && (st.entered || first) ? st.beatsIn : first ? 99 : Math.min(99, this.outOf + db);
     const w = this.want(ch, this.way, this.outOf);
     const s8 = this.is;
     // The breath before a drop that is known to come; a loop of the last beats lets it out again
@@ -1801,7 +1799,9 @@ export class Particles extends Base {
     const lg = (1 - ae) * (1 - pt) * clamp01(1 - 1.25 * s8.ash);
     const gust = (a.kick || 0) * hit;
     this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * lg * lg * lg * (1 - 0.6 * s8.fire) * (1 - 0.88 * s8.coal);
-    this.card.uFlame.value.set(s8.fire * lg * lg * lg, gust, s8.rage);
+    this.card.uFlame.value = s8.fire * lg * lg * lg;
+    this.burning.t = this.clock; this.burning.tall = 0.285 + 0.10 * s8.rage + 0.03 * gust;
+    this.fire.draw(this.burning, s8.fire * lg > 0);
     this.cardMesh.scale.setScalar(s8.big);
     this.cardMesh.position.set(0, this.hop, 0.19 * (0.75 + 0.25 * s8.big));   // just behind the body
     this.cardMesh.visible = lg > 0;
