@@ -60,6 +60,8 @@ const name = function (p: Place): string { return p.chapter + ' ' + p.drops; };
 const boltLight = function (): number { return v4(SCENE, 'uBolt').w; }, sunLight = function (): number { return 1.5 * GLARE.value.y; };
 /** One of them comes up: SEEN, a flash one sees, a drop's that is held back too; FULL, one of the whole sky. */
 const SEEN = 0.2, FULL = 0.5;
+/** A drop's own flash with all its light: well over what one is that is held back (0.35 to 0.47). */
+const WHOLE = 0.8;
 interface Lit { sec: number; beat: number; own: boolean; top: number }
 class Sky {
   all: Lit[] = [];
@@ -76,12 +78,13 @@ class Sky {
       this.was[k] = v;
     });
   }
-  /** What is wrong with them: two whole ones within a second and a half; a third in sixteen beats, held back or not, that is not a drop's own. */
+  /** What is wrong with them: two whole ones within a second and a half; a third in sixteen beats, held back or not, that is not a drop's own; a drop's own that is held back though nothing was seen in the second and a half before it. */
   wrong(): string {
     const { all } = this, how: string[] = [];
     all.forEach(function (h, i) {
       if (i && h.sec - all[i - 1].sec < 1.45 && Math.min(h.top, all[i - 1].top) > FULL) how.push('two within ' + (h.sec - all[i - 1].sec).toFixed(2) + ' s');
       if (i > 1 && !h.own && h.beat - all[i - 2].beat < 15) how.push('three within ' + (h.beat - all[i - 2].beat).toFixed(1) + ' beats, the last the storm\'s own');
+      if (h.own && h.top < WHOLE && !all.slice(0, i).some(function (q) { return h.sec - q.sec < 1.55; })) how.push('the drop is held back to ' + h.top.toFixed(2) + ' and nothing was seen before it');
     });
     return how.join(', ');
   }
@@ -137,6 +140,25 @@ test('Rain Window, a cue: onto one of the four beats before a drop, so that the 
   assert.deepEqual(wrong, [], wrong.length + ' of ' + cues);
   assert.deepEqual(none, []);
   assert.ok(whole > 100, 'most of them whole: ' + whole);
+});
+
+test('Rain Window, coming in: wherever the show brings the scene in, before a drop or in one, and whatever cue follows, no flash is counted that nobody has seen: the drop that comes is held back only where something struck before it', function () {
+  const wrong: string[] = [];
+  let came = 0, drops = 0;
+  const count = function (k: Sky, what: string): void { const w = k.wrong(); came++; if (k.all.some(function (h) { return h.own; })) drops++; if (w) wrong.push(what + ': ' + w); };
+  for (const bpm of [124, 138, 174]) for (const to of PLACES.filter(function (q) { return q.chapter === 'drop'; })) for (const early of [0.1, 0.5, 1, 2, 3, 4, 6]) {
+    const k = new Sky(), from = to.from - early;
+    tells(TRACK, from, [from, from], early + 17, function (s) { k.frame(s, bpm, 1 / 60); }, bpm);
+    count(k, bpm + ', it comes in ' + early + ' before ' + name(to));
+  }
+  // it comes in somewhere in the second round's drop, or after it, and a second later the DJ cues onto a drop
+  for (const to of PLACES.filter(function (q) { return q.chapter === 'drop' && q.drops !== 2; })) for (const p of PLACES.filter(function (q) { return q.drops === 2; })) for (const into of [0.5, 3.5, 5, 7, 9, 12]) {
+    const k = new Sky(), from = p.from + into;
+    tells(TRACK, from, [from + 1.5, to.from], 17, function (s) { k.frame(s, BPM, 1 / 60); });
+    count(k, 'it comes in ' + into + ' into the ' + name(p) + ', a cue to ' + name(to) + ' a beat and a half on');
+  }
+  assert.deepEqual(wrong, [], wrong.length + ' of ' + came);
+  assert.ok(drops > 0.95 * came, drops + ' drops of ' + came);
 });
 
 test('Rain Window, the sky: where a drop comes straight out of a groove or a peak and the decks know of it, the storm keeps away before it: no two flashes in a second and a half, no three in sixteen beats, the drop\'s own counted', function () {
