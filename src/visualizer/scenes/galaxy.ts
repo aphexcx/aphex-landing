@@ -2054,8 +2054,9 @@ export class Galaxy implements Scene {
     } else if (c === 'breakdown') {
       w.moon = 1; w.river = 1; w.neb = 0.5; w.spin = 0.8; w.waves = 0.5; w.heart = after ? 0.85 : 0.6; w.pops = 0;
       // in the second half of a long one the heart sets behind the moon, the logo with it, and rises again before the build
-      const left = num(s.beatsLeft, NaN), len = left === left ? inn + left : p > 0.02 ? inn / p : 0;
-      w.set = smooth(44, 72, len) * smooth(SET[0], SET[1], p) * (1 - smooth(SET[2], SET[3], p));
+      // (by the track's own count, not by ours, which runs on through a cue back)
+      const told = Math.max(0, num(s.beatsIn, 0)), q = clamp01(num(s.p, 0)), left = num(s.beatsLeft, NaN), len = left === left ? told + left : q > 0.02 ? told / q : 0;
+      w.set = smooth(44, 72, len) * smooth(SET[0], SET[1], q) * (1 - smooth(SET[2], SET[3], q));
     } else if (c === 'build') {
       w.moon = 1; w.rise = p; w.river = 1 - 0.5 * p; w.neb = 0.55; w.spin = 0.8; w.heart = 0.6; w.gas = 0.5 + 0.7 * p; w.burn = Math.max(w.burn, 0.35 * p); w.pops = 0.4 * p;
       enc = encounterAt(p);
@@ -2064,7 +2065,7 @@ export class Galaxy implements Scene {
       enc = ENC_HIT + (ENC_END * 0.74 - ENC_HIT) * (1 - Math.pow(1 - clamp01(inn / 16), 1.7));
     } else if (c === 'peak') {
       w.merge = 1; w.burn = 0.7; w.gas = 1.4; w.heart = 1.5; w.pops = 1; w.spin = 2.6 + 0.6 * more; w.drift = 1.3; w.burst = 0.22; w.veil = 1;
-      w.fell = this.fallen(inn, s.beatsLeft);
+      w.fell = this.fallen(Math.max(0, num(s.beatsIn, 0)), s.beatsLeft); // (the track's own count: a cue back moves its phrases with it)
       w.pops = 0.6 + 0.6 * p; w.heart = (1.25 + 0.5 * p) * (1 - w.fell);
       enc = ENC_END * (0.74 + 0.1 * (1 - Math.exp(-inn / 40)) + 0.16 * p); // the tails draw out as long as it lasts
     } else {
@@ -2074,8 +2075,8 @@ export class Galaxy implements Scene {
   }
 
   /** In a long peak the giant's heart falls in on itself, and the logo with it; what is left is light. On a phrase line it is there again. */
-  private fallen(inn: number, left: number | null | undefined): number {
-    const n = Math.floor(inn / FALL_EVERY), b = inn - n * FALL_EVERY - FALL_AT;
+  private fallen(told: number, left: number | null | undefined): number {
+    const b = told - Math.floor(told / FALL_EVERY) * FALL_EVERY - FALL_AT;
     if (b <= 0 || b >= FALL_LONG || (left !== null && left !== undefined && FALL_LONG - b > num(left, 0))) return 0;
     return smooth(0, 7, b) * (1 - smooth(FALL_LONG - 8, FALL_LONG - 3, b)); // (its size follows two beats behind)
   }

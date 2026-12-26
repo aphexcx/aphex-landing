@@ -18,6 +18,8 @@ import { madeUp } from './made-up-tracks';
 
 // on cdj.ts's own grid: its beats are where that player looks for them
 const TRACK = madeUp([['drums', 8], ['pads', 24], ['rise', 8], ['full', 36], ['drums', 8]], { bpm: BASE.bpm, firstMs: BASE.beats[0].ms, phrases: [['Intro', 8], ['Down', 24], ['Up', 8], ['Chorus', 36], ['Outro', 8]] });
+/** One with a peak so long that Galaxy's heart falls in twice in it. */
+const LONG = madeUp([['pads', 8], ['rise', 8], ['full', 78]], { bpm: BASE.bpm, firstMs: BASE.beats[0].ms, phrases: [['Down', 8], ['Up', 8], ['Chorus', 78]] });
 const CH = buildMap(TRACK).chapters;
 const place = function (c: Chapter): { from: number; to: number } { const x = CH.find(function (q) { return q.chapter === c; })!; return { from: Math.round(x.fromBeat), to: Math.round(x.toBeat) }; };
 
@@ -56,15 +58,15 @@ const SHOWS: Show[] = [
   } },
 ];
 
-/** The page plays the track from beat `from`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`; it plays on to `to`. */
-function watch(show: Show, from: number, to: number, cue: [number, number] | null, each: (at: Seen, c: Chapter, beatsIn: number) => void): string[] {
+/** The page plays the track from beat `from`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`; it plays on to `to`. `heard`: beats since that cue (before it, or without one: -1). */
+function watch(show: Show, from: number, to: number, cue: [number, number] | null, each: (at: Seen, c: Chapter, beatsIn: number, heard: number) => void, track = TRACK): string[] {
   const dice = Math.random; Math.random = function () { return 0.3; };
   let s: Scene;
   try { s = show.make(); s.resize(1920, 1080); s.enter(); } finally { Math.random = dice; }
   const rig = new Rig({}, [show.name]), deck = new Cdj(1), wrong: { [k: string]: string } = {};
   (rig.director.cur.scene as unknown as { story: unknown }).story = s.story;
-  deck.load(TRACK, 0.05, ms(from), true); deck.onAir = deck.master = true; rig.cdjs.push(deck);
-  let was: Seen | null = null, thrown = Infinity, last: Chapter | null = null, cued = cue === null, n = 0;
+  deck.load(track, 0.05, ms(from), true); deck.onAir = deck.master = true; rig.cdjs.push(deck);
+  let was: Seen | null = null, thrown = Infinity, last: Chapter | null = null, cued = cue === null, n = 0, heard = -1;
   rig.each = function () {
     if (!rig.lead) return;
     const f = rig.director.cur.frame as Frame, st = f.story, now = (s.update(f), show.see(s));
@@ -77,8 +79,9 @@ function watch(show: Show, from: number, to: number, cue: [number, number] | nul
       if (!(d <= now.steps[k][1]) && !wrong[k]) wrong[k] = k + ' steps by ' + d.toFixed(3) + ' in a frame (' + st.chapter + ', beat ' + st.beatsIn.toFixed(1) + ')';
     }
     was = now;
-    each(now, st.chapter, st.beatsIn);
-    if (!cued && (deck.ms - BASE.beats[0].ms) / BEAT >= cue![0]) { deck.ms = ms(cue![1]); cued = true; }
+    if (heard >= 0) heard += 0.017 * 1000 / BEAT;
+    each(now, st.chapter, st.beatsIn, heard);
+    if (!cued && (deck.ms - BASE.beats[0].ms) / BEAT >= cue![0]) { deck.ms = ms(cue![1]); cued = true; heard = 0; }
   };
   rig.run((cue ? cue[0] - from + to - cue[1] : to - from) * BEAT / 1000);
   assert.ok(cued && n > 200, 'it was played: ' + n + ' frames');
@@ -106,7 +109,7 @@ for (const [name, c, least, most, back] of MOMENTS) test(name + ', on the decks:
   assert.ok(before, 'it stands there first');
   assert.ok(away >= least && away <= most, 'it is wholly away for ' + away.toFixed(1) + ' beats, meant: ' + least + ' to ' + most);
   if (back) assert.ok(end, 'it stands there again as the chapter ends');
-  else assert.ok(!end && (drop || name === 'Horizon'), 'it stays away to the end');
+  else { assert.ok(!end, 'it stays away to the end'); assert.ok(drop, 'the drop brings it back'); }
 });
 
 const B = place('breakdown'), U = place('build'), D = place('drop'), P = place('peak'), O = place('outro');
@@ -119,7 +122,46 @@ const CUES: Array<[what: string, at: number, to: number]> = [
 ];
 for (const show of SHOWS) for (const [what, at, to] of CUES) test(show.name + ', on the decks: a cue ' + what + ': neither the word nor what covers it steps, and it is there again', function () {
   let there = false;
-  const wrong = watch(show, at - 12, to + 26, [at, to], function (now, c, inn) { if (now.there && inn > 3 && c === CH.find(function (q) { return Math.round(q.fromBeat) === to; })!.chapter) there = true; });
+  const wrong = watch(show, at - 12, to + 26, [at, to], function (now, c, _inn, heard) { if (now.there && heard > 4 && c === CH.find(function (q) { return Math.round(q.fromBeat) === to; })!.chapter) there = true; });
   assert.deepEqual(wrong, []);
-  assert.ok(there, 'the word stands there in the chapter cued to');
+  assert.ok(there, 'the word stands there after the cue, in the chapter cued to');
+});
+
+// What takes the word away goes by the track's own count of the chapter, whatever cue came before: after a cue back it goes
+// and comes on the same beats as in plain play. (A scene's own count runs on through such a cue.)
+/** Where in chapter `c` the word goes wholly away and where it is seen again, in beats of the track's count; `cue` as in watch(). */
+function times(show: Show, c: Chapter, from: number, to: number, cue: [number, number] | null, track = TRACK): number[][] {
+  const out: number[][] = [];
+  let was = false;
+  const wrong = watch(show, from, to, cue, function (at, ch, inn, heard) {
+    const now = at.away && ch === c && inn > (cue ? 6 : 8) && (cue === null || heard > 2); // (by then what was left of it at the cue has gone)
+    if (now && !was) out.push([inn, Infinity]);
+    if (!now && was) out[out.length - 1][1] = inn;
+    was = now;
+  }, track);
+  assert.deepEqual(wrong, []);
+  return out;
+}
+const same = function (a: number[][], b: number[][]): boolean { return a.length === b.length && a.every(function (x, i) { return x.every(function (v, k) { return v === b[i][k] || Math.abs(v - b[i][k]) < 1; }); }); };
+const said = function (x: number[][]): string { return x.map(function (v) { return v[0].toFixed(1) + ' to ' + v[1].toFixed(1); }).join(', ') || 'never'; };
+for (const [name, c] of MOMENTS) test(name + ', on the decks: after a cue from late in the ' + c + ' back onto its first beat the word goes and comes on the same beats of the track as ever', function () {
+  const show = SHOWS.find(function (q) { return q.name === name; })!, p = place(c), len = p.to - p.from, at = p.from + (c === 'build' ? 26 : c === 'breakdown' ? 90 : 104);
+  const plain = times(show, c, p.from - 6, p.to - 1, null), again = times(show, c, at - 14, p.to - 1, [at, p.from]);
+  assert.ok(plain.length > 0 && plain[0][0] < len, 'it goes away: ' + said(plain));
+  assert.ok(same(plain, again), 'in plain play from beat ' + said(plain) + '; after the cue ' + said(again));
+});
+for (const back of ['peak', 'drop'] as Chapter[]) test('Galaxy, on the decks: a cue from beat 84 of a long peak back onto the ' + back + '\'s first beat: its heart falls in at 64 and at 192 of the track\'s count, and the word is there again after each', function () {
+  const chapters = buildMap(LONG).chapters, first = function (c: Chapter): number { return Math.round(chapters.find(function (q) { return q.chapter === c; })!.fromBeat); };
+  const show = SHOWS[1], from = first('peak'), end = chapters.find(function (q) { return q.chapter === 'peak'; })!.toBeat;
+  assert.ok(end - from >= 230, 'the peak is long enough: ' + (end - from));
+  const starts: number[] = [], home: number[] = [];
+  let fell = 0;
+  const wrong = watch({ name: show.name, make: function () { const s = show.make(); (watch as unknown as { scene: Scene }).scene = s; return s; }, see: show.see }, from + 70, from + 230, [from + 84, first(back)], function (at, c, inn, heard) {
+    const now = ((watch as unknown as { scene: { lv: { fell: number } } }).scene).lv.fell;
+    if (heard > 10 && c === 'peak') { if (now > 0.01 && fell <= 0.01) starts.push(inn); if (at.there && starts.length > home.length && inn > starts[starts.length - 1] + 20) home.push(inn); }
+    fell = now;
+  }, LONG);
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(starts.map(function (b) { return Math.floor(b / 2) * 2; }), [64, 192], 'they begin at ' + starts.map(function (b) { return b.toFixed(1); }).join(', '));
+  assert.deepEqual(home.map(function (b, i) { return b < [100, 228][i]; }), [true, true], 'it is there again at ' + home.map(function (b) { return b.toFixed(1); }).join(', '));
 });
