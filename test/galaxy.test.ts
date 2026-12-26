@@ -9,11 +9,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import * as THREE from 'three';
 import { ENC_END, ENC_FAR, ENC_HIT, Galaxy, HEAD_B, SIM_A, SIM_B, SIM_N, encounterAt, litAt } from '../src/visualizer/scenes/galaxy';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, U } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Packed } from '../src/visualizer/stock';
 
 const BPM = 138, DT = 1 / 60, STEP = DT * BPM / 60;
 const s = new Galaxy();
@@ -507,7 +509,7 @@ test('Galaxy: from any chapter into any other, on the beat or between two, nothi
 
 test('Galaxy: in every chapter each frame writes every number that the parts in the picture read: a mark set on them is gone a frame later', function () {
   // given once and for all; the camera's own matrices are three's to write
-  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv', 'tSoft', 'uSpin', 'uNearFade', 'uMaxPx'], MARK = 12345.5;
+  const once = ['uSdf', 'uNoise', 'uVol', 'uSim', 'uMoonTex', 'uGround', 'uRockTex', 'uProbeTex', 'uHW', 'uSpikes', 'uCamWorld', 'uProjInv', 'tSoft', 'uSpin', 'uNearFade', 'uMaxPx'], MARK = 12345.5;
   const page = Object.keys(U).map(function (k) { return U[k as keyof typeof U] as unknown; }); // the page's to write
   type Box = { value: unknown };
   /** The numbers read by what is in the picture now, by part and name: the scene's and the parts' own. */
@@ -619,4 +621,137 @@ test('Galaxy: no code of the scene stands behind a comment on its line, where it
   assert.ok(!dead('    a.b = 1; // this.far = 1 at the end') && !dead('    // a line of prose; it ends so;') && !dead('    a.b = 1; // one thing; another'), 'it lets prose be');
   const lines = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'scenes', 'galaxy.ts'), 'utf8').split('\n');
   assert.deepEqual(lines.map(function (l, i) { return (i + 1) + ': ' + l; }).filter(function (l) { return dead(l.replace(/^\d+: /, '')); }), []);
+});
+
+// ------------------------------------------------------------------ Voyager
+/** Where a point stands on the screen (-1..1 each way) and how far off. */
+function onScreen(p: THREE.Vector3): { x: number; y: number; far: number } {
+  const far = p.distanceTo(s.camera.position), q = p.clone().project(s.camera);
+  return { x: q.x, y: q.y, far };
+}
+
+test('Galaxy: Voyager glides past in a breakdown that has time for it: in from the right, clear of the letters and of the ground, never a jump, gone before the next chapter', function () {
+  const at = new THREE.Vector3(), was = new THREE.Vector3(), bad: string[] = [];
+  for (const [len, drops] of [[96, 0], [160, 1], [288, 0]] as Array<[number, number]>) {
+    enter(); play('groove', 16, { drops });
+    let seen = 0, shown = false, near = 99, last = '';
+    play('breakdown', len, { len, drops, each: function () {
+      const now = g.parts.probe.visible, name = len + ' beats, ' + drops + ' drops: ';
+      if (now) {
+        at.setFromMatrixPosition(g.parts.probe.matrix);
+        const q = onScreen(at), stand = at.distanceTo(g.u.uMoonC.value as THREE.Vector3) - 22;
+        if (!shown && q.x < 1.05) bad.push(name + 'it pops up at ' + q.x.toFixed(2));
+        const seenAt = at.clone().applyMatrix4(s.camera.matrixWorldInverse); // from where we are: the moon carries it, and may itself still be coming
+        if (shown && was.distanceTo(seenAt) > 0.12 + 0.06 * q.far) bad.push(name + 'it jumps by ' + was.distanceTo(seenAt).toFixed(2) + ', ' + q.far.toFixed(1) + ' off');
+        was.copy(seenAt);
+        if (stand < 0.9 * 0.42) bad.push(name + 'it is in the ground: ' + stand.toFixed(2));
+        // its dish, its long boom and its two antennas keep clear of the letters (their place in its own frame: read off the model)
+        const box = new THREE.Box3(), word = g.logo.geometry.boundingBox || (g.logo.geometry.computeBoundingBox(), g.logo.geometry.boundingBox!);
+        for (const x of [word.min.x, word.max.x]) for (const y of [word.min.y, word.max.y]) box.expandByPoint(new THREE.Vector3(x, y, 0).applyMatrix4(g.logo.matrixWorld).project(s.camera));
+        for (const end of [[0.1, -12.7, 8.92], [3.87, -2.72, -2], [-3.88, -2.72, -2], [1.85, 0, 2.2], [-1.85, 0, 2.2]]) for (let k = 0.2; k <= 1; k += 0.1) {
+          const p = new THREE.Vector3(end[0], end[1], end[2]).multiplyScalar(k).applyMatrix4(g.parts.probe.matrix).project(s.camera);
+          if (p.x < box.max.x + 0.01 && p.x > box.min.x - 0.01 && p.y < box.max.y + 0.02 && p.y > box.min.y - 0.02) last = name + 'over the letters at beat ' + (seen * STEP + 10).toFixed(0) + ' with ' + end;
+        }
+        near = Math.min(near, q.far); seen++;
+      }
+      shown = now;
+    } });
+    if (last) bad.push(last);
+    if (seen * STEP < 60 || near > 4) bad.push(len + ' beats: seen for ' + (seen * STEP).toFixed(0) + ', nearest ' + near.toFixed(1));
+    if (len === 96 && shown) bad.push('it is still there as the build begins');
+  }
+  enter(); play('groove', 16); let any = false;
+  play('breakdown', 32, { len: 32, each: function () { any = any || g.parts.probe.visible; } });
+  assert.ok(!any, 'there is no time for it in 32 beats');
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 8), []);
+});
+
+/** All the corners of the real Voyager (live/galaxy/things.bin.gz), in its own frame. */
+const VOYAGER = (function (): Float32Array {
+  const b = zlib.gunzipSync(fs.readFileSync(path.join(__dirname, '..', '..', 'live', 'galaxy', 'things.bin.gz')));
+  return new Packed(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer).places('voyager.p');
+})();
+/**
+ * What of the whole Voyager is in the picture: '' when nothing of it can be (all its corners lie beyond one side of what the
+ * camera sees, so no strut between two of them crosses it either) and when all of it is smaller than a pixel.
+ */
+function inPicture(): string {
+  const e = new THREE.Matrix4().multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).multiply(g.parts.probe.matrix).elements;
+  const beyond = [Infinity, Infinity, Infinity, Infinity, Infinity], lo = [Infinity, Infinity], hi = [-Infinity, -Infinity], at = [0, 0, 0, 0];
+  for (let i = 0; i < VOYAGER.length; i += 3) {
+    for (let r = 0; r < 4; r++) at[r] = e[r] * VOYAGER[i] + e[4 + r] * VOYAGER[i + 1] + e[8 + r] * VOYAGER[i + 2] + e[12 + r];
+    const w = at[3];
+    [at[0] - w, -at[0] - w, at[1] - w, -at[1] - w, -w].forEach(function (d, k) { beyond[k] = Math.min(beyond[k], d); });
+    for (let k = 0; k < 2; k++) { const q = Math.max(-1, Math.min(1, at[k] / Math.max(w, 0.1))); lo[k] = Math.min(lo[k], q); hi[k] = Math.max(hi[k], q); }
+  }
+  const wide = 960 * (hi[0] - lo[0]), high = 540 * (hi[1] - lo[1]);
+  return beyond.some(function (d) { return d > 0; }) || Math.max(wide, high) < 1 ? '' : wide.toFixed(0) + 'x' + high.toFixed(0) + ' pixels of it';
+}
+const flight = g as unknown as { passed: number };
+
+test('Galaxy: nothing of Voyager is in the picture on the first frame it is drawn, nor on the last, from any view and in a breakdown of any length', function () {
+  const bad: string[] = [];
+  let visits = 0;
+  // a breakdown and the build after it, in beats, from the shortest to the longest a track has. The camera sways with the time: three times of it
+  const lengths = [[16, 16], [24, 24], [32, 32], [48, 32], [64, 32], [64, 64], [80, 64], [96, 32], [100, 32], [128, 64], [136, 64], [144, 32], [160, 48], [164, 32], [180, 32], [208, 48], [240, 32], [272, 32], [288, 64]];
+  lengths.forEach(function ([len, build], n) {
+    for (let variant = 0; variant < 5; variant++) {
+      const drops = (n + variant) % 2, start = 40 + 70 * ((n + 2 * variant) % 3), frame = { variant };
+      const name = len + ' beats, view ' + variant + ', ' + drops + ' drops, from beat ' + start + ': ';
+      let drawn = false, seen = 0, last = '';
+      const each = function (): void {
+        const now = g.parts.probe.visible;
+        if (now && !drawn) { visits++; const first = inPicture(); if (first) bad.push(name + 'it comes with ' + first); }
+        if (!now && drawn && last) bad.push(name + 'it goes with ' + last);
+        if (now) { seen++; last = flight.passed > 74 ? inPicture() : 'all'; } // (all its corners, for the frames that can be its last)
+        drawn = now;
+      };
+      enter(start, variant + 1);
+      play('groove', 16, { drops, frame }); play('breakdown', len, { len, drops, frame, each }); play('build', build, { len: build, drops, frame, each });
+      if ((len >= 64) !== (seen > 0)) bad.push(name + 'drawn on ' + seen + ' frames');
+      if (drawn) bad.push(name + 'it is still there as the drop comes');
+    }
+  });
+  assert.deepEqual(bad.slice(0, 12), []);
+  assert.ok(visits >= 60, 'it came ' + visits + ' times');
+});
+
+test('Galaxy: after a hot cue Voyager is where that beat has it within two bars, and it comes from outside the picture then too', function () {
+  const bad: string[] = [];
+  /** How far on its way it is `beats` after a cue from beat `at` of a breakdown (0: from the groove) to beat `to`. */
+  const cued = function (at: number, to: number, beats: number, len: number): number {
+    let drawn = false;
+    const each = function (): void { const now = g.parts.probe.visible, seen = now && !drawn ? inPicture() : ''; if (seen) bad.push('cue ' + at + ' > ' + to + ': it comes with ' + seen); drawn = now; };
+    enter(); play('groove', 16);
+    if (at > 0) play('breakdown', at, { len, each });
+    play('breakdown', beats, { len, start: to, each });
+    return flight.passed;
+  };
+  for (const [at, to, len] of [[24, 80, 96], [24, 60, 96], [12, 40, 160], [2, 30, 96], [0, 30, 96]]) {
+    const plain = cued(0, 0, to + 8, len), after = cued(at, to, 8, len);
+    if (Math.abs(plain - after) > 5) bad.push('cue ' + at + ' > ' + to + ' of ' + len + ': two bars later it is at beat ' + after.toFixed(1) + ' of its way, played through at ' + plain.toFixed(1));
+  }
+  assert.equal(cued(24, 80, 15.5, 96), -1, 'it is gone as the build begins');
+  assert.deepEqual(bad, []);
+});
+
+test('Galaxy: the record on Voyager turns and sparks on the music\'s beat, wherever in a beat the visit began', function () {
+  const read = function (from: number, own: Partial<Frame>): number[] {
+    enter(from); play('breakdown', 141.25 - from, { len: 200 }); play('breakdown', STEP, { len: 200, start: 141.25 - from, frame: own });
+    const r = g.u.uRecord.value as THREE.Vector2;
+    return [r.x, r.y];
+  };
+  const a = read(100, {}), b = read(100.4, { beats: 7.7 }); // (the scene's own count says something else)
+  assert.ok(Math.abs(Math.sin(a[0] - b[0])) < 0.05, 'how far it has turned: ' + a[0] + ' and ' + b[0]);
+  assert.ok(Math.abs(a[1] - b[1]) < 0.05, 'the beat on it');
+});
+
+test('Galaxy: the flight over the ground begins at Tycho, after a drop at Clavius, and is not thrown back by a cue inside the breakdown', function () {
+  const at = function (): THREE.Vector2 { return (g.u.uMoonAt.value as THREE.Vector2).clone(); };
+  enter(); play('groove', 16); play('breakdown', 1, { len: 96 });
+  const tycho = at(); assert.ok(tycho.distanceTo(new THREE.Vector2(9.35, 4.75)) < 0.3, 'Tycho: ' + tycho.toArray());
+  enter(); play('peak', 16, { drops: 1 }); play('breakdown', 1, { len: 96, drops: 1 });
+  const clavius = at(); assert.ok(clavius.distanceTo(new THREE.Vector2(10.35, 11.3)) < 0.3, 'Clavius: ' + clavius.toArray());
+  const before = at(); play('breakdown', 1, { len: 96, start: 40, drops: 1 });
+  assert.ok(at().distanceTo(before) < 0.3, 'a cue on: ' + at().distanceTo(before));
 });
