@@ -48,8 +48,8 @@ function mix(a: number, b: number, k: number): number { return a + (b - a) * k; 
 /** Where it hangs at a moment of the breakdown, as seen along the way we look when we have turned over: to the side and up (as
  *  tangents), how far off, how large (1: ten metres of it), how far its mirror is turned away from us (radians). */
 export function webbAt(p: number, round: number, side: number, aside: number): { x: number; y: number; off: number; size: number; turn: number; roll: number } {
-  const k = clamp01(p), rise = 1 - Math.pow(1 - k, 2.2), near = Math.min(2, Math.max(0, round));
-  return { x: side * 0.56 + 0.6 * aside, y: mix(-0.86, 0.10, rise), off: 2.3, size: (0.46 + 0.07 * near) * (1 + 0.16 * k), turn: side * mix(1.75, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
+  const k = clamp01(p), rise = 1 - Math.pow(1 - k, 3), near = Math.min(2, Math.max(0, round));
+  return { x: side * 0.50 + aside, y: mix(-0.62, 0.22, rise), off: 2.3, size: (0.46 + 0.07 * near) * (1 + 0.16 * k), turn: side * mix(1.75, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
 }
 
 export class Webb {
