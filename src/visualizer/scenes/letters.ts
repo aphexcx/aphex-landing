@@ -61,6 +61,9 @@ const CHIPS = 420;
 const RIPPLES = 8;
 const WAVES = 4;
 const SLAB = 2;             // the floor's slabs: their size
+const WALL_N = 19;          // a wall of them before the word: so many side by side
+const WALL_Z = 5;           // how far in front of the word a wall of them rises
+const WALL_AT = 32, WALL_EVERY = 64; // the peak's beats it has sunk by, on a phrase line: at the first, and so many after it
 const SLABS_X = 34;
 const SLABS_Z = 34;
 /**
@@ -511,8 +514,24 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
 
+/** A wall of the floor's slabs: columns that stand up out of it between us and the word, and sink again. */
+const WALL_VS = /* glsl */ `
+attribute vec3 aCol;              // where (x), how late it rises, how high
+uniform float uRise, uBeatK;      // how far the wall has risen; the kick, in its columns
+varying vec3 vWP;
+varying vec3 vN;
+varying vec3 vL;
+varying float vLift;
+void main() {
+  float up = smoothstep(aCol.y * 0.55, aCol.y * 0.55 + 0.45, uRise), h = up * (aCol.z + 0.5 * uBeatK * fract(aCol.z * 7.3));
+  vLift = h; vL = position; vN = normal;
+  vWP = vec3(aCol.x + position.x * ${(SLAB * 0.97).toFixed(3)}, ${FY} - 0.02 + (position.y + 0.5) * h, ${WALL_Z.toFixed(1)} + position.z * ${(SLAB * 0.97).toFixed(3)});
+  gl_Position = h < 0.02 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(vWP, 1.0);
+}`;
+
 const SLAB_FS = /* glsl */ `
 uniform vec3 uShockCol, uBody;
+uniform float uMeter;             // a wall's column is a meter: how far up the music stands in it (under 0: a slab, no meter)
 varying vec3 vWP;
 varying vec3 vN;
 varying vec3 vL;
@@ -520,6 +539,7 @@ varying float vLift;
 ${SQ}
 ${NOISE}
 ${LIGHT}
+float own1(float x) { return fract(sin(x * 12.9898 + 4.1) * 43758.5453); }
 void main() {
   vec3 N = normalize(vN);
   vec3 toCam = cameraPosition - vWP;
@@ -533,7 +553,15 @@ void main() {
   vec2 e = 0.5 - abs(vL.xz);
   float px = fwidth(vL.x) + fwidth(vL.z) + 1e-4;
   float rim = 1.0 - smoothstep(0.012, 0.012 + px * 1.5, min(e.x, e.y));
-  col += uShockCol * on * (top * rim * 0.8 + (1.0 - top) * (0.05 + 0.7 * sq(clamp(0.5 - vL.y, 0.0, 1.0))));
+  if (uMeter < 0.0) col += uShockCol * on * (top * rim * 0.8 + (1.0 - top) * (0.05 + 0.7 * sq(clamp(0.5 - vL.y, 0.0, 1.0))));
+  else {
+    // its edges are drawn in light, and rungs of it climb with the music
+    float up = (vL.y + 0.5) * vLift, py = fwidth(up) + 1e-4, side = 0.5 - max(abs(vL.x) * abs(N.z), abs(vL.z) * abs(N.x)), ps = fwidth(side) + 1e-4;
+    float edge = max(1.0 - smoothstep(0.012, 0.012 + 1.5 * ps, side), 1.0 - smoothstep(0.03, 0.03 + 1.5 * py, vLift - up)) * (1.0 - top);
+    float rung = smoothstep(0.10 - py, 0.10 + py, abs(fract(up * 3.0) - 0.5)) * smoothstep(0.08, 0.08 + ps, side) * abs(N.z);
+    float level = vLift * (0.18 + (0.3 + 0.5 * own1(floor(vWP.x * 0.5))) * uMeter);
+    col += uShockCol * on * (max(edge, top * rim) * 0.8 + rung * (1.0 - smoothstep(level - 0.15, level + 0.15, up)) * 0.42 + 0.04 * (1.0 - top));
+  }
   gl_FragColor = vec4(fogged(col, dist), 1.0);
 }`;
 
@@ -1939,6 +1967,17 @@ function toLine(z: number, way: number, gap: number, go: number): number {
   return Math.max(-0.35 * go, Math.min(0.5 * go, way + gap * Math.round((z - way) / gap) - z));
 }
 
+/**
+ * How far the wall of slabs stands before the word, at beat `n` of the music in the chapter: in a peak it rises over four
+ * beats, from the sides to the middle, hides the word for three, and is gone again on the phrase's first beat.
+ */
+export function wallFor(s: Readonly<Story>, n: number): number {
+  const x = s.chapter === 'peak' && n >= WALL_AT - 8 ? mod(n - WALL_AT + 8, WALL_EVERY) : 0;
+  return smooth(0, 4, x) * (1 - smooth(6.6, 8, x));
+}
+/** The phrase of eight in a groove in which the camera leaves the word behind and goes on down the hall, and how long it takes. */
+const PASSES = 7, RUN_PASS = 7;
+
 /** How fast the world runs past outside the drop, in units a beat. The hall stands still. */
 function paceFor(s: Readonly<Story>, open: number): number {
   if (s.chapter === 'peak') return PEAK_SPEED;
@@ -1973,7 +2012,9 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
     const e = smooth(0.05, 1, s.p);
     setShot(out, mix(-4.6, -1.0, e) + 0.6 * d1, mix(-0.75, 0.0, e) + 0.12 * d2, mix(8.6, 17, e), mix(0.4, 0, e), mix(-1.1, 0.9, e), mix(-3, 0, e), mix(44, 40, e), 0);
   } else if (s.chapter === 'groove') {
-    if (v === 0) setShot(out, 1.2 * d1, mix(3.9, 2.9, s.p) + 0.4 * d2, mix(27, 22, s.p), 0, 3.4, -20, 38, 0);
+    // once in eight phrases past the word and on, towards the A: it is behind us until the next one
+    if (mod(variant, 8) === PASSES) setShot(out, 13 + 1.5 * d1, -0.4 + 0.3 * d2, -13, 2.5, 9, -60, 46, 0.03 * d2);
+    else if (v === 0) setShot(out, 1.2 * d1, mix(3.9, 2.9, s.p) + 0.4 * d2, mix(27, 22, s.p), 0, 3.4, -20, 38, 0);
     else if (v === 1) setShot(out, sg * (-12 + 1.5 * d1), -1.05, 18 + d2, sg * 1.2, 2.6, -4, 40, 0);
     else if (v === 2) setShot(out, sg * (7 + 2 * d1), 7.5 + 0.8 * d2, 22, 0, 0.6, -5, 38, 0);
     else setShot(out, sg * (11.5 + d1), 0.4 + 0.4 * d2, 15, sg * 0.4, 1.7, -3, 42, 0);
@@ -2003,7 +2044,9 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
   } else {
     // slowly away from it, from its side, so that the A of light stands beside the word and not behind a letter of it
     const e = 1 - Math.exp(-s.beatsIn / 150), z = mix(12, 23, e);
-    setShot(out, 0.54 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, 0.7, mix(0.6, 1.6, e), 0, 42, 0);
+    // (and once it looks away from the word, out over the water, and comes back to it)
+    const off = smooth(28, 38, s.beatsIn) * (1 - smooth(46, 58, s.beatsIn));
+    setShot(out, 0.54 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, mix(0.7, 0.54 * z + 6, off), mix(0.6, 1.6, e) + 0.8 * off, mix(0, -2, off), 42 - 10 * off, 0.02 * off);
   }
   if (wide > 1) { out.x *= wide; out.z = out.lz + (out.z - out.lz) * wide; }
   return out;
@@ -2060,6 +2103,9 @@ export class Letters extends Base {
   private doorU: Uni;
   private beams: THREE.Mesh[] = [];
   private beamU: Uni[] = [];
+  private wallMesh: THREE.Mesh;
+  private wall = 0;           // how far the wall of slabs has risen
+  private meter = { value: 0 }; // how high the music stands in it
   private mists: THREE.Mesh[] = [];
   private mistU: Uni[] = [];
   private ghostU: Uni;
@@ -2202,7 +2248,10 @@ export class Letters extends Base {
     const slabGeo = instanced(box, { aCell: [cells, 3] });
     const wv: THREE.Vector4[] = [];
     for (let i = 0; i < WAVES; i++) wv.push(new THREE.Vector4(0, 0, 1, 0));
-    this.slabU = Object.assign({ uWave: { value: wv }, uShiftZ: { value: 0 }, uRow: { value: 0 }, uNear: { value: 0.22 }, uShockCol: { value: new THREE.Color() }, uBody: this.barU.uBody }, this.lightU);
+    this.slabU = Object.assign({ uWave: { value: wv }, uShiftZ: { value: 0 }, uRow: { value: 0 }, uNear: { value: 0.22 }, uRise: { value: 0 }, uBeatK: { value: 0 }, uMeter: { value: -1 }, uShockCol: { value: new THREE.Color() }, uBody: this.barU.uBody }, this.lightU);
+    const cols = new Float32Array(WALL_N * 3);
+    for (let i = 0; i < WALL_N; i++) { const k = i - (WALL_N - 1) / 2, d = Math.abs(k) / ((WALL_N - 1) / 2); cols.set([k * SLAB, 1 - d, 3.9 + 1.1 * hash(i + 0.5) - 0.8 * d], i * 3); }
+    this.wallMesh = this.add(instanced(box, { aCol: [cols, 3] }), { uniforms: Object.assign({}, this.slabU, { uMeter: this.meter }), vertexShader: WALL_VS, fragmentShader: SLAB_FS }, 0);
     this.add(slabGeo, { uniforms: this.slabU, vertexShader: SLAB_VS, fragmentShader: SLAB_FS }, 0);
 
     // ---- The hall: pillars, and a frame across each pair of them, in line with the A at its end (as LIGHT mirrors them) ----
@@ -2341,7 +2390,7 @@ export class Letters extends Base {
     this.rips.forEach(function (r) { r.amt = 0; r.at = -99; });
     this.waves.forEach(function (w) { w.h = 0; w.at = -99; });
     (this.ghostU.uMissing.value as number[]).fill(0);
-    this.blast = this.whirl = 0;
+    this.blast = this.whirl = this.wall = 0;
     this.shake = this.knock = this.lift = this.pace = this.dist = this.gateD = this.gateLit = this.hallD = this.stride = 0;
     this.knockAt = this.dropAt = this.sweepAt = -99;
     this.slot = this.rip = this.wave = 0;
@@ -2704,6 +2753,11 @@ export class Letters extends Base {
     }
     this.slabU.uNear.value = 0.22 * smooth(0.45, 0.75, st.grid);
     this.slabU.uShiftZ.value = mod(dist, SLAB);
+    // (what it wants may jump with the music: then it goes there in a few beats)
+    const rise = wallFor(s, m.pos - this.bars.start), pace = Math.max(0, db) * 0.9;
+    this.wall += Math.max(-pace, Math.min(pace, rise - this.wall));
+    this.slabU.uRise.value = this.wall * mv.home; this.slabU.uBeatK.value = this.meter.value = a.beat * amp;
+    this.wallMesh.visible = this.slabU.uRise.value > 0.002;
     this.slabU.uRow.value = Math.floor(dist / SLAB);
     glowNorm((this.slabU.uShockCol.value as THREE.Color).copy(edge), 0.4);
 
@@ -2814,7 +2868,7 @@ export class Letters extends Base {
     if (!first && (turned || jumped || key !== this.lastShotKey)) {
       for (let i = 0; i < SHOT_KEYS.length; i++) this.off[SHOT_KEYS[i]] = o[SHOT_KEYS[i]];
       this.runShot = 0;
-      this.runShotLen = turned || jumped ? RUN_SHOT[s.chapter] : RUN_PHRASE[s.chapter] || 4;
+      this.runShotLen = turned || jumped ? RUN_SHOT[s.chapter] : s.chapter === 'groove' && (key === PASSES || this.lastShotKey === PASSES) ? RUN_PASS : RUN_PHRASE[s.chapter] || 4;
     } else this.runShot += db;
     this.lastShotKey = key;
     const left = first ? 0 : 1 - glideIn(this.runShot / this.runShotLen);

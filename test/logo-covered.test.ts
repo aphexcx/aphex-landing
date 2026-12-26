@@ -1,0 +1,108 @@
+// Shaderlamp, Letters and Lattice let the logo go from time to time: a valve closes over it, a wall of slabs rises before
+// it, the camera leaves it behind, a crystal, a flock or a swell of small logos covers it. On the decks, through the page's
+// own deck code: whatever does it comes and goes over beats, as the track plays on through every change of chapter and
+// after a hot cue on to any chapter's first beat, from the moment the logo is gone as from any other. Only a drop cuts.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { AT_REST, Frame, Scene } from '../src/visualizer/scene';
+import { Lattice } from '../src/visualizer/scenes/lattice';
+import { Letters } from '../src/visualizer/scenes/letters';
+import { Shaderlamp } from '../src/visualizer/scenes/shaderlamp';
+import './scenes'; // (a page for the pictures the scenes draw of the logo)
+import { BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
+
+const colors = (): Frame['colors'] => ({ a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) });
+type Look = Record<string, number>;
+const uni = (s: unknown, group: string, name: string): any => (s as Record<string, Record<string, THREE.IUniform>>)[group][name].value;
+
+/** How far the camera has turned, and gone, since the scene began: added up frame by frame. And how far off its line the word is (radians). */
+const ways = new WeakMap<object, { p: THREE.Vector3; f: THREE.Vector3; turned: number; went: number }>();
+function camera(s: Scene): Look {
+  const c = s.camera, f = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion), k = ways.get(s) || { p: c.position.clone(), f: f.clone(), turned: 0, went: 0 };
+  k.turned += f.angleTo(k.f); k.went += c.position.distanceTo(k.p);
+  k.p.copy(c.position); k.f.copy(f);
+  ways.set(s, k);
+  return { turned: k.turned, went: k.went, off: f.angleTo(c.position.clone().negate()) };
+}
+/** How wide the hole of Shaderlamp's valve is, against the frame at its place or the tube it hangs in (1: nothing of the leaves is in the picture). */
+function hole(s: any): number {
+  const V = s.uValve.value as THREE.Vector4, high = V.x / (s.uFocal.value as number), wide = high * 16 / 9;
+  return V.z > 0 ? Math.max(0, Math.min(1, V.y / Math.min(0.866 * wide + 0.5 * high, 1.2 * s.uBody.value.x))) : 1;
+}
+/** What hides the big logo of Lattice: how much of its letters small ones cover; and, added up frame by frame, how much of them came or went by growing and shrinking alone, and the farthest any flew. */
+const sums = new WeakMap<object, { size: Float32Array; pos: Float32Array; grown: number; gone: number }>();
+function hides(s: Lattice): Look {
+  const c = s.camera, v = new THREE.Vector3(), R = c.position.length(), H = uni(s, 'u', 'uHero').x as number, k = sums.get(s) || { size: s.size.slice(), pos: s.pos.slice(), grown: 0, gone: 0 };
+  c.updateMatrixWorld(true);
+  const m = c.matrixWorldInverse;
+  let hidden = 0, grown = 0, gone = 0;
+  for (let i = 0, o = 0; i < s.size.length; i++, o += 3) {
+    const a = s.size[i], b = k.size[i];
+    if (a < 0.02 && b < 0.02) continue;
+    v.set(s.pos[o], s.pos[o + 1], s.pos[o + 2]).applyMatrix4(m);
+    const f = -R / v.z, w = a * 1.4 * f;
+    if (v.z > -1 || v.z < 1 - R || Math.abs(v.x * f) > H + w || Math.abs(v.y * f) > H * 0.25 + w * 0.25) continue;
+    hidden += Math.min(1, w * w / (H * H));
+    const w0 = b * 1.4 * f; grown += Math.abs(Math.min(1, w * w / (H * H)) - Math.min(1, w0 * w0 / (H * H)));
+    if (a > 0.25 && b > 0.25) gone = Math.max(gone, Math.hypot(s.pos[o] - k.pos[o], s.pos[o + 1] - k.pos[o + 1], s.pos[o + 2] - k.pos[o + 2]));
+  }
+  k.size.set(s.size); k.pos.set(s.pos); k.grown += grown; k.gone += gone;
+  sums.set(s, k);
+  return { hidden: Math.min(1, hidden), grown: k.grown, gone: k.gone };
+}
+
+/** After a cue the small logos of Lattice rush past us to their new places: then as much of them may come and go in a frame as before any hid the big one. */
+const RUSH = 1.05;
+/** [the scene, what tells how far the logo is hidden or away, the most each may move in a frame of 17 ms, is it hidden?] */
+const SCENES: Array<[string, () => Scene, (s: any) => Look, Look, (l: Look) => boolean]> = [
+  ['Shaderlamp', () => new Shaderlamp(), (s) => ({ hole: hole(s) }), { hole: 0.06 }, (l) => l.hole < 0.05],
+  ['Letters', () => new Letters(), (s) => Object.assign({ wall: uni(s, 'slabU', 'uRise') }, camera(s)), { wall: 0.05, turned: 0.12, went: 3, off: 9 }, (l) => l.wall > 0.9 || l.off > 0.75],
+  ['Lattice', () => new Lattice(), hides, { hidden: 9, grown: 0.45, gone: 7 }, (l) => l.hidden > 0.7],
+];
+
+for (const [name, make, look, most, away] of SCENES) {
+  test(name + ' on the decks: what hides the logo comes and goes over beats, at every change of chapter and after a hot cue on to any chapter', function () {
+    const top: Look = {}, wrong: string[] = [], seen = { hidden: 0, clear: 0 };
+    /** Plays from the track's beat `from` (the first eight beats bring the scene there), cues to `to` if there is one, plays on: looks at every frame. */
+    const play = (from: number, beats: number, to?: number): void => {
+      const rig = new Rig(), deck = new Cdj(1), s = make();
+      const r = Math.random; Math.random = () => 0.3;
+      try { s.enter(); s.resize(1920, 1080); } finally { Math.random = r; }
+      rig.send({ t: 'track', deck: 1, analysis: named('A') });
+      deck.ms = ms(Math.max(0, from)); deck.playing = deck.onAir = true;
+      rig.cdjs.push(deck);
+      let was: Look | null = null, watch = false, chapter = '', cut = 0, first = true;
+      rig.each = function () {
+        const a = rig.a, st = rig.director.cur.clock.story;
+        s.update(Object.assign({ audio: a, t: rig.t, beats: a.beatPos, travel: a.beatPos * 0.9, dt: a.dt, colors: colors(), variant: Math.floor((a.beatIndex + a.beatPhase) / 16), story: first ? Object.assign({}, st, { entered: true, from: null }) : st }, AT_REST) as Frame);
+        first = false;
+        const now = look(s);
+        if (st.chapter !== chapter) { if (st.chapter === 'drop') cut = rig.t + 0.6; chapter = st.chapter; }
+        if (away(now)) seen.hidden++; else seen.clear++;
+        if (was && watch && rig.t > cut) for (const k of Object.keys(now)) {
+          top[k] = Math.max(top[k] || 0, Math.abs(now[k] - was[k]));
+          if (Math.abs(now[k] - was[k]) > (k === 'grown' && to !== undefined ? RUSH : most[k])) wrong.push((to === undefined ? 'played on' : 'cued from beat ' + from + ' to ' + to) + ', ' + st.chapter + ' beat ' + st.beatsIn.toFixed(1) + ': ' + k + ' goes from ' + was[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' in one frame');
+        }
+        was = now;
+      };
+      rig.run(8 * BEAT / 1000);
+      watch = true;
+      if (to !== undefined) deck.ms = ms(to);
+      rig.run(beats * BEAT / 1000);
+    };
+    const at = MAP.chapters.map((c) => c.fromBeat);
+    for (const b of at) if (b > 0) play(b - 20, 28);
+    // on through a peak, where a wall, a valve and a flock come and go; and out of it as the wall stands
+    const peak = MAP.chapters.find((c) => c.chapter === 'peak')!.fromBeat;
+    play(peak + 14, 36);
+    play(peak + 21, 9, at[0]);
+    // out of every place where the logo is hidden or on its way, on to every kind of chapter
+    const from: number[] = [];
+    MAP.chapters.forEach(function (c, i) { const len = (at[i + 1] || at[i] + 48) - c.fromBeat; for (const x of [0.2, 0.5, 0.85]) from.push(c.fromBeat + Math.round(len * x)); });
+    const once = MAP.chapters.filter((c, i, all) => all.findIndex((x) => x.chapter === c.chapter) === i);
+    from.forEach(function (b, i) { play(b - 8, 9, once[i % once.length].fromBeat); });
+    assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' steps, the largest ' + JSON.stringify(top));
+    assert.ok(seen.hidden > 60 && seen.clear > seen.hidden, 'the logo was gone in ' + seen.hidden + ' frames, there in ' + seen.clear + ', the largest steps ' + JSON.stringify(top));
+  });
+}
