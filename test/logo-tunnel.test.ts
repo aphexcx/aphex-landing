@@ -480,7 +480,7 @@ function sink(o: { beats: number; from?: number; fresh?: boolean; mic?: boolean;
   }
 }
 const SINKS: Array<[string, Parameters<typeof sink>[0]]> = [
-  ['a breakdown of 128 beats', { beats: 128 }], ['of 64', { beats: 64 }], ['of 32', { beats: 32 }], ['of 256', { beats: 256 }],
+  ['a breakdown of 128 beats', { beats: 128 }], ['of 64', { beats: 64 }], ['of 32', { beats: 32 }], ['of 256', { beats: 256 }], ['of a length nobody knew, and very long', { beats: 400, mic: true, step: 0.25 }],
   ['cued into its middle', { beats: 128, from: 60 }], ['the scene comes on in its middle', { beats: 128, from: 50, fresh: true }], ['heard by the microphone', { beats: 96, mic: true }],
 ];
 for (const [name, o] of SINKS) test('Logo Tunnel, the ship, ' + name + ': we pass her while we are down there, and she never jumps while the ground is in sight', function () {
@@ -489,7 +489,7 @@ for (const [name, o] of SINKS) test('Logo Tunnel, the ship, ' + name + ': we pas
     const d = deepOf(s), ahead = d.wreck.y;
     assert.equal(d.bottom.every(function (m) { return m.visible === depth > 0.03; }), true, 'beat ' + beat);
     if (depth > 0.03 && wasDepth > 0.03) {
-      assert.ok(was - ahead > -1e-3 && was - ahead < 1.5 || was < -44, 'beat ' + beat + ': from ' + was.toFixed(1) + ' to ' + ahead.toFixed(1));
+      assert.ok(was - ahead > -1e-3 && was - ahead < 1.5 || was < -69 && ahead > 180, 'beat ' + beat + ': from ' + was.toFixed(1) + ' to ' + ahead.toFixed(1));
       if (was > 0 && ahead <= 0 && Number.isNaN(passed)) { passed = beat; side = d.wreck.w; }
     }
     deepest = Math.max(deepest, depth); was = depth > 0.03 ? ahead : NaN; wasDepth = depth;
@@ -647,7 +647,12 @@ test('Logo Tunnel, fault: every pattern along the way repeats where the counters
   for (const m of src.match(/\buDist\) \* \([\d.]+ \/ 256\.0\)/g) || []) whole(4096 * parseFloat(m.split('(')[1]) / 256, m);
   const units = src.match(/uDist \/ [\d.]+/g) || [];
   for (const m of units) whole(4096 / parseFloat(m.slice(8)), m);
-  assert.ok(seen >= 8, 'patterns seen: ' + seen);
+  // (the web of light repeats every 256 / 9 units, the hills every 128, the sand every 32: each place that reads one, by its scale)
+  for (const m of src.match(/\bweb\(q \* [\d.]+/g) || []) whole(4096 * parseFloat(m.slice(8)) * 9 / 256, m);
+  for (const m of src.match(/uDist\)\) \* [\d.]+, 0\.0\)/g) || []) whole(4096 * parseFloat(m.slice(9)) * 9 / 256, m);
+  for (const m of src.match(/\bq \/ [\d.]+/g) || []) whole(4096 / parseFloat(m.slice(4)), m);
+  assert.deepEqual(src.match(/uDist \* [\d.]+/g), null, 'a scale of its own on the way: say it where this test sees it');
+  assert.ok(seen >= 12, 'patterns seen: ' + seen);
   // and the counters themselves step by whole wraps, a move that runs the way back in it too
   const s = pinned();
   let last: Record<string, number[]> | null = null;
@@ -709,6 +714,8 @@ test('Logo Tunnel, fault: brought back without enter(), it shows what a fresh on
       back.update(f()); fresh.update(f());
       assert.deepEqual(ownUniforms(back), ownUniforms(fresh), c + ' frame ' + i);
       assert.equal(whalesOf(back), whalesOf(fresh));
+      const placed = function (s: LogoTunnel): unknown { const d = deepOf(s); return [d.mantas.map(function (w) { return w.mesh.visible ? w.pose.elements.map(function (x) { return Math.round(x * 1e6); }) : null; }), d.bottom[0].visible ? [Math.round(d.wreck.x * 1e3), Math.round(d.wreck.y * 1e3)] : null]; };
+      assert.deepEqual(placed(back), placed(fresh), c + ' frame ' + i + ': the mantas and the ship');
     }
   }
 });

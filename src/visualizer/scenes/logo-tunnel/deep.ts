@@ -224,7 +224,7 @@ void main() {
   vec3 n = unit(vec3(-lean.x + rip.x * 1.5, 1.0, -lean.y - rip.y * 1.5), vec3(0.0, 1.0, 0.0));
   // the light falls low over the ripples, and the web of the surface plays on them
   float sun = clamp(dot(n, vec3(0.52, 0.62, 0.59)) * 1.5 - 0.35, 0.0, 1.0);
-  float w1 = web(q * 1.4, 0.0);
+  float w1 = web(q * 1.5, 0.0);   // (scales of the way are such that a wrap of uDist is a whole number of patterns)
   vec3 col = (uCSea * 0.55 + uCRay * (0.02 + 0.15 * sun * (0.45 + 1.9 * w1) + 0.62 * lampOn(n, vW))) * (0.35 + 1.0 * sand.r);
   // round the ship it is dark, and in her, where one looks through the breach, black
   vec2 d = w - uShip[3].xz, bow = normalize(uShip[0].xz + vec2(1e-6, 0.0));
@@ -370,7 +370,7 @@ void main() {
   vec3 skin = texture2D(uSkin, vUv).rgb;
   vec3 n = bumped(unit(vN, vec3(0.0, 1.0, 0.0)), vW, vUv, skin.gb * 2.0 - 1.0);
   float sun = clamp(dot(n, SUNWARD) * 0.70 + 0.30, 0.0, 1.0);
-  float lit = sun * sun * (0.6 + 1.9 * web(vW.xz * 1.2 + vec2(0.0, uDist * 1.2), 0.0) * clamp(n.y + 0.2, 0.0, 1.0));
+  float lit = sun * sun * (0.6 + 1.9 * web((vW.xz + vec2(0.0, uDist)) * 1.25, 0.0) * clamp(n.y + 0.2, 0.0, 1.0));
   float rim = 1.0 - clamp(dot(n, v), 0.0, 1.0);
   vec3 col = (uCSea * 0.75 + uCRay * (0.09 + 1.1 * lit) + mix(uCRay, uCLogo, 0.4) * lampOn(n, vW) * 1.8) * mix(skin.r, 0.55, 0.3 * ss(0.4, 0.9, n.y)) + uCRay * rim * rim * rim * 0.12;
   col *= ss(-0.05, 0.8, high) * 0.6 + 0.4;
@@ -426,7 +426,7 @@ export class Deep {
     let r = 97;
     const rnd = function (): number { r = (r * 16807) % 2147483647; return r / 2147483647; };
     for (let i = 0; i < ROCKS; i++) {
-      const close = i < 8, a = rnd() * Math.PI * 2, far = close ? 1 : 1.7 + 2.2 * rnd();
+      const close = i < 8, a = rnd() * Math.PI * 2, far = close ? 1 : 1.5 + 1.1 * rnd();
       at.push(Math.cos(a) * 9 * far, Math.sin(a) * 21 * far, close ? 3 + 4 * rnd() : 4 + 8 * rnd() * rnd(), rnd() * 6.28);
     }
     rocks.setAttribute('aRock', new THREE.InstancedBufferAttribute(new Float32Array(at), 4));

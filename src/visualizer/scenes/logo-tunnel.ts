@@ -1859,7 +1859,7 @@ export class LogoTunnel implements Scene {
       const glide = (this.before.pace - BREAKDOWN.pace) * this.beats * restOf(this.age);
       this.wreckAt = camZ + ((ABREAST * long - inn) * BREAKDOWN.pace + glide) * SEG;
       this.wreckSide = 1;
-    } else if (camZ - this.wreckAt > 45) { this.wreckAt += 230; this.wreckSide = -this.wreckSide; }
+    } else if (camZ - this.wreckAt > 70) { this.wreckAt += 260; this.wreckSide = -this.wreckSide; }   // (she and her rocks are behind us, and far out of sight ahead)
     this.sunk = L.depth;
     this.deep.lay(this.wreckAt - camZ, this.wreckSide, u.uDist.value, clamp01(L.depth));
     this.swim(s, L, dBeat, bpm, t, bend, count, fresh);
