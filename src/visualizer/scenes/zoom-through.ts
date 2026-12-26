@@ -37,6 +37,7 @@ import { Frame, Moves, ShaderScene, U } from '../scene';
 import { Stock } from '../stock';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { pageRenderer } from './kit';
+import { ZoomThroughHint } from './zoom-through-hint';
 import { COLOURS, NEBULA, Webb, webbAt } from './zoom-through-webb';
 
 /** Each logo is this many times the next one in; and how high its gap lies above its middle (S and OL in the shader). */
@@ -1243,6 +1244,7 @@ class ZoomThrough extends ShaderScene {
     exit: { break: { own: 12, under: 'fade' }, return: { own: 3, under: 'fade' }, phrase: 'zoom-through' },
     arrive: { drop: { own: 1, under: 'cut' }, return: { own: 3, under: 'fade' }, phrase: { own: 3, under: 'fade' } },
   };
+  hint = new ZoomThroughHint(this.webb.shape, this.webb.uniforms.uNebula);
   /** It tells its own story, and draws the whole of its drop itself. */
   story: { drop: 'own' } = { drop: 'own' };
 
