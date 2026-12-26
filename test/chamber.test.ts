@@ -10,10 +10,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { AT_REST, Frame } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story } from '../src/visualizer/story';
 import { Chamber, inHall, ride } from '../src/visualizer/scenes/chamber';
+import { Packed } from '../src/visualizer/stock';
 
 type Values = { [name: string]: { value: unknown } };
 interface Inside { u: Values; here: boolean; pass: number; logo: THREE.Mesh; corridor: THREE.Mesh; hall: THREE.Mesh; route: number }
@@ -526,7 +528,7 @@ test('Chamber: what is decided for a whole thing is decided by its middle, never
     seen++;
     const main = m.vertexShader.slice(m.vertexShader.lastIndexOf('void main()'));
     // where the instance's own shape comes in: its corner on a quad, or its vertex on a solid
-    const shape = Math.min.apply(null, [main.search(/aCorner/), main.search(/q \* size/)].filter(function (i) { return i >= 0; }));
+    const shape = Math.min.apply(null, [main.search(/aCorner/), main.search(/q \* size/), main.search(/pPlace\(q, foot, size\)/)].filter(function (i) { return i >= 0; }));
     assert.ok(shape < Infinity);
     assert.ok(!/\bsize\s*[*+]?=/.test(main.slice(shape)), 'its size is settled before its shape comes in:' + main.slice(shape, shape + 300));
     const thrown = /gl_Position = ([^?;]*)\?/.exec(main);
@@ -770,4 +772,52 @@ test('Chamber: whatever one frame holds, no number breaks, in it or after it', f
     p.play(c, 1, { into: 2, length: 32 });
     assert.deepEqual(broken(p.scene), [], 'after ' + what + ' in ' + c);
   }
+});
+
+test('Chamber: its people: eight, fine and light, each with the same points in three poses, on their feet, and the candle in their hand', function () {
+  const raw = gunzipSync(readFileSync('live/chamber/people.bin.gz')), file = new Packed(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+  const hands = file.numbers('hands');
+  assert.equal(hands.length, 24);
+  for (const lod of ['near', 'far']) for (let i = 0; i < 8; i++) {
+    const at = lod + i, poses = [0, 1, 2].map(function (k) { return file.numbers(at + '.p' + k); }), n = poses[0].length / 4, tops: number[] = [];
+    let reach = Infinity;
+    poses.forEach(function (p, k) {
+      assert.equal(p.length, n * 4, at + ': as many points in every pose');
+      assert.equal(file.numbers(at + '.n' + k).length, n * 4, at + ': and a normal for each');
+      let low = Infinity, top = -Infinity;
+      for (let v = 0; v < n; v++) {
+        const y = p[v * 4 + 1] / 12000;
+        low = Math.min(low, y); top = Math.max(top, y);
+        if (k === 1) reach = Math.min(reach, Math.hypot(p[v * 4] / 12000 - hands[i * 3], y - hands[i * 3 + 1], p[v * 4 + 2] / 12000 - hands[i * 3 + 2]));
+      }
+      assert.ok(Math.abs(low) < 0.03, at + ' stands on the floor: ' + low);
+      tops.push(top);
+    });
+    assert.ok(tops[0] > 1.5 && tops[0] < 2, at + ' is as tall as people are: ' + tops[0]);
+    assert.ok(tops[2] >= tops[0], at + ': the arms go up');
+    assert.ok(reach < 0.08, at + ': the hand that holds the candle is where the candle is: ' + reach);
+    const faces = file.numbers(at + '.i');
+    assert.ok(faces.length / 3 > (lod === 'near' ? 3000 : 800) && faces.every(function (v) { return v < n; }), at + ': its faces');
+  }
+});
+
+test('Chamber: everyone of the crowd is drawn once: with all their points near us, light far off; and nobody where there is no crowd', function () {
+  const p = new Player(), crowd = (p.scene as unknown as { crowd: THREE.Mesh[] }).crowd;
+  const drawn = function (m: THREE.Mesh): number { return m.visible ? (m.geometry as THREE.InstancedBufferGeometry).instanceCount : 0; };
+  let full = 0;
+  p.play('breakdown', 3, { length: 32 });
+  assert.equal(crowd.reduce(function (n, m) { return n + drawn(m); }, 0), 0);
+  p.play('peak', 40, { length: 64, each: function () {
+    const who = new Set<string>(), at = n1(p.scene, 'uHScroll');
+    crowd.forEach(function (m, k) {
+      const a = m.geometry.getAttribute('aRand');
+      for (let i = 0; i < drawn(m); i++) {
+        who.add([a.getX(i), a.getY(i), a.getZ(i), a.getW(i)].join());
+        const ahead = (((a.getY(i) * 60 - at) % 60) + 60) % 60;
+        assert.equal(ahead < 15, k < 8, 'one ' + ahead.toFixed(1) + ' ahead is drawn ' + (k < 8 ? 'fine' : 'light'));
+      }
+    });
+    if (n1(p.scene, 'uCrowd') > 0.01) { full++; assert.equal(who.size, 900); } else assert.equal(who.size, 0);
+  } });
+  assert.ok(full > 500, 'and there was a crowd in ' + full + ' frames');
 });
