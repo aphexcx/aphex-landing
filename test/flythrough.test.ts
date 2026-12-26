@@ -580,6 +580,11 @@ test('Flythrough: no car hides the far logo: where one stands before its letters
     }
   });
   assert.ok(before > 50, 'cars do come before the logo in these chapters: ' + before);
+  const g = new Flythrough();
+  g.enter();
+  tell(g, 145, [{ ch: 'intro', beats: 32 }], function (x) {
+    for (let i = 0; i < inner(g).carSolid.count; i++) if (inner(g).carSolid.getX(i) !== 1) bad.push('intro ' + x.inside.toFixed(2) + ': car ' + i + ' on the grid is only ' + inner(g).carSolid.getX(i).toFixed(2) + ' solid');
+  });
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
 });
 

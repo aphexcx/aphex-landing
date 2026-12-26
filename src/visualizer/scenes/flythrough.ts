@@ -3053,7 +3053,8 @@ export class Flythrough extends Base {
       // before the far logo it is seen through (its lights stay): the logo's place as destP() has it, its foot on the horizon
       const g = this.u.uLights.value.w, wide = mix(S.dest, DEST_FULL, g), L = this.u.uLight.value, eye = this.camera.position, d = Math.max(-cz, 8);
       const beside = Math.abs((cx - eye.x) / d - (L.x - eye.x) / CORE_Z) - wide - 2.8 / d, top = (cy + 2.6 - eye.y) / d, foot = (cy - eye.y) / d;
-      const hides = mix(S.destOn, 1, g) * smooth(0.03, 0, beside) * smooth(-0.004, 0.016, top) * smooth(0.45 * wide + 0.015, 0.45 * wide - 0.005, foot);
+      // (on the grid they stand under its foot: there the kick's shake of the camera alone would make them flicker)
+      const hides = mix(S.destOn, 1, g) * smooth(0, 0.5, S.go) * smooth(0.03, 0, beside) * smooth(-0.004, 0.016, top) * smooth(0.45 * wide + 0.015, 0.45 * wide - 0.005, foot);
       this.carSolid.setX(i, 1 - 0.94 * hides);
       this.roadU.uCars.value[i].set(cx - this.pathAt(cz, 0), cz - 4.8 * Math.cos(way), (1 - S.fly) * this.carTurn.getW(i) * (1 - 0.7 * hides), RIV_COL[i]);
     }
