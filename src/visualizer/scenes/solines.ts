@@ -503,7 +503,7 @@ void main() {
   float lace = 0.55 + 0.9 * texture2D(uNoise, w * vec2(0.05, 0.0125) + vec2(0.0, t * 0.01)).x;
   col += mix(uMidC, uHot, thin * thin * 0.6) * pow(thin, 5.0) * back * back * lace * smoothstep(0.5, 6.0, uGiant.x) * uRail.w * uSun2.x * (1.0 - uMove2.y);
   float streak = texture2D(uNoise, w * vec2(0.22, 0.0125)).y * 0.6 + texture2D(uNoise, w * vec2(0.61, 0.025) + 0.3).z * 0.4;
-  col += mix(uLn2, uHot, 0.3) * smoothstep(0.56, 0.86, streak) * smoothstep(0.04, 0.5, thin) * 0.16 * smoothstep(0.5, 6.0, uGiant.x) * (0.5 + 0.8 * uKick * uInt) * (1.0 - uMove2.z);
+  col += mix(uLn2, uHot, 0.3) * smoothstep(0.56, 0.86, streak) * smoothstep(0.04, 0.5, thin) * 0.16 * smoothstep(0.5, 6.0, uGiant.x) * min(1.6 * uRail.w, 1.0) * (0.5 + 0.8 * uKick * uInt) * (1.0 - uMove2.z);   // (they go with the light in the crest: under us they would beat over half the picture)
   float sw = smoothstep(0.3, 1.2, h0 - gi) * back;
   col += uMidC * sw * sw * 0.10 * uSun2.w * lace * (1.0 - uMove2.y);
   // pools of light under the nearest lines
@@ -1045,7 +1045,7 @@ export function chapterLook(chapter: Chapter, at: At): Look {
   if (chapter === 'groove') {
     const [giant, crest] = swellOf(at), low = clamp01(giant / 5);
     return Object.assign(L, v, { sunY: lerp(0.09, 0.20, p), sunR: lerp(0.235, 0.28, p), glassY: lerp(0.12, 0.21, p), a: lerp(0.46, 0.84, p), dusk: lerp(0.85, 1.1, p), clouds: lerp(1, 0.6, p),
-      giant, crest, eye: lerp(v.eye as number, 1.6, low), lip: lerp(0.7, 0.08 + 1.3 * smooth((crest - 6) / 9), low) });   // (the sun shines through it until we are on its top)
+      giant, crest, eye: lerp(v.eye as number, 1.6, low), lip: lerp(0.7, 0.04 + 1.1 * smooth((crest - 7) / 9), low) });   // (the sun shines through it until we are on its top)
   }
   if (chapter === 'breakdown') {
     // its way hangs on p, so a long one arrives somewhere: low before one far curtain; the lights come over us; and at the
