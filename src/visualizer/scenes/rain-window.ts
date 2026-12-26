@@ -256,9 +256,9 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   // the first drop's build: the storm comes back, each strike nearer than the one before, the last of them well before the drop's own
   if (s.chapter === 'build') return bar === 2 ? { near: lerp(0.12, 0.60, c01(s.p)), gain: lerp(0.36, 0.62, c01(s.p)), bolt: s.p > 0.4 } : null;
   if (s.chapter === 'intro') return bar === 1 || bar === 3 ? { near: 0.6 + 0.4 * hash(beat), gain: 0.74, bolt: true } : null;
-  if (s.chapter === 'groove' && s.p > 0.5) return bar === 1 || bar === 3 ? { near: 0.3 + 0.5 * hash(beat * 0.7), gain: 0.6, bolt: hash(beat * 1.3) > 0.3 } : null;   // (its second half: more of them)
+  if (s.chapter === 'groove' && s.p > 0.5) return bar === 1 || bar === 3 ? { near: 0.3 + 0.5 * hash(beat * 0.7), gain: 0.42, bolt: hash(beat * 1.3) > 0.3 } : null;   // (its second half: more of them; none as strong as the drop's)
   if (bar !== first) return null;
-  if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.6, bolt: h > 0.4 };
+  if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.42, bolt: h > 0.4 };
   return mod(phrase, 2) === 0 ? { near: 0.1 + 0.2 * h, gain: 0.4, bolt: false } : null;
 }
 
