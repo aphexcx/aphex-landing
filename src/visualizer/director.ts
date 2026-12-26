@@ -142,7 +142,8 @@ export class Director {
   private recent: Scene[] = [];
   /** The shared effect the last drop plays over the show, while it plays. */
   private bang: { style: number; seed: number; beats: number; p: number } | null = null;
-  private broken = new Set<Scene>();
+  /** The scenes that will not play any more, each with why (as the opening page says it, warmup.ts). */
+  readonly broken = new Map<Scene, string>();
   private pal = 0;
   private colors = makeColors();
   private target = makeColors();
@@ -230,7 +231,7 @@ export class Director {
   private enter(scene: Scene): boolean {
     if (this.broken.has(scene)) return false;
     try { scene.enter(); return true; } catch (e) {
-      this.broken.add(scene);
+      this.broken.set(scene, 'it would not run');
       if (this.locked === scene) this.locked = null; // a key or ?scene= lock lets go at once
       console.error(e);
       return false;
@@ -465,10 +466,11 @@ export class Director {
     this.shownNow(s);
     this.nextPalette();
     this.settle(slot);
+    this.fill(slot, a, 'in'); // whole at once: this frame may still draw with it (the warm-up's round goes on)
   }
 
-  markBroken(s: Scene, a: AudioFrame): void {
-    this.broken.add(s);
+  markBroken(s: Scene, a: AudioFrame, why = 'it would not run'): void {
+    if (!this.broken.has(s)) this.broken.set(s, why);
     if (this.locked === s) this.locked = null;
     if (this.next && this.next.scene === s) this.next = null; // a key's or a lock's change waiting to bring it in
     if (this.prev && this.prev.scene === s) this.settle(this.cur);
