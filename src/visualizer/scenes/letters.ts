@@ -44,11 +44,12 @@ const HALL_GONE = 160;      // travelled this far, all of the hall is behind the
 
 // The open world
 const GATE_N = 10;          // every second one flies only from the second drop on
-const GATE_GAP = 16;        // world units between gates
+const GATE_GAP = 16;        // world units between gates (as from row to row of the hall)
 const GATE_LOOP = GATE_N * GATE_GAP;
+const GATE_BEHIND = 30;     // that far behind the word a gate begins again far ahead
 const GATE_PX = 0.186;      // world units per SVG pixel for the gates (the A's notch is then 18 units wide)
-const PEAK_SPEED = 8;       // world units a beat: a gate (of the first five) passes the word on every bar line
-/** The distance travelled wraps here: a whole number of every pattern it moves (floor 64, gates 160, trails 96, slabs 2). */
+const PEAK_SPEED = 8;       // world units a beat: a gate (of the first five) goes through the word on every bar line
+/** The distance travelled wraps here: a whole number of every pattern it moves (floor 64, trails 96, slabs 2). */
 export const DIST_WRAP = 960;
 
 const SPARKS = 1200;
@@ -1417,7 +1418,7 @@ export class Bars {
    * planned in beats counts from it (m.pos - start): a scene may be first seen anywhere between two beats, and the
    * story's own count (beatsIn) is then that much off the kick, all through the chapter.
    */
-  private start = 0;
+  start = 0;
   /** How many of the music's beats it has from there, fixed with it (32 when nobody knows): whole ones, all inside the chapter. */
   private span = 32;
   private lastIn = 0;
@@ -1913,10 +1914,34 @@ export function nearing(s: Readonly<Story>): { hall: number; outside: number } {
   return { hall, outside };
 }
 
-/** How fast the world runs past, in units a beat. The hall stands still; the drop takes the word down it and out. */
-export function paceFor(s: Readonly<Story>, open: number): number {
+/** The way through a drop: at [beat, units behind us, units a beat]. After it the peak's even speed. */
+const DROP_WAY = [[3, 0, 0], [8, 16, 5], [10, 32, 8], [12, 48, 11], [13, 64, 16], [14, 80, 16], [15, 96, 16], [16, 112, PEAK_SPEED]];
+/**
+ * How far the drop has taken us, `n` beats of the music after its downbeat: slowly, then faster and faster down the hall
+ * and out. Everything that goes through the word stands 16 units from the next (the hall's rows, the gates with those
+ * between them), and the A of light in line with them. The way is a whole number of those 16 on the beats above, so all
+ * of them go through the word on a beat.
+ */
+function dropWay(n: number): number {
+  const W = DROP_WAY, last = W[W.length - 1];
+  if (n <= W[0][0]) return 0;
+  if (n >= last[0]) return last[1] + (n - last[0]) * last[2];
+  let i = 0;
+  while (n >= W[i + 1][0]) i++;
+  const [a, from, va] = W[i], [b, to, vb] = W[i + 1], len = b - a, u = (n - a) / len, u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * from + (u3 - 2 * u2 + u) * len * va + (3 * u2 - 2 * u3) * to + (u3 - u2) * len * vb;
+}
+/**
+ * What stands at z after a step of `go` units has to move on top of it, to be a whole number of `gap` from `way`:
+ * slower or faster than the world, until it is, and never backwards.
+ */
+function toLine(z: number, way: number, gap: number, go: number): number {
+  return Math.max(-0.35 * go, Math.min(0.5 * go, way + gap * Math.round((z - way) / gap) - z));
+}
+
+/** How fast the world runs past outside the drop, in units a beat. The hall stands still. */
+function paceFor(s: Readonly<Story>, open: number): number {
   if (s.chapter === 'peak') return PEAK_SPEED;
-  if (s.chapter === 'drop') return 20 * Math.pow(clamp01((s.beatsIn - 3) / 13), 1.2);
   if (s.chapter === 'groove') return 0.6 * open;
   if (s.chapter === 'build') return (0.3 + 2 * s.p * s.p) * open;
   return 0.3 * open;
@@ -2084,6 +2109,8 @@ export class Letters extends Base {
   private want: Stage = Object.assign({}, STAGES.groove);
   private dist = 0;                  // the world's way, wrapped at DIST_WRAP
   private pace = 0;
+  private gateD = 0;                 // the gates' own way: the world's, held to the music's bars in the drop and the peak
+  private gateLit = 0;               // how brightly they stood there on the last frame
   private hallD = 0;                 // how far the hall has run past
   private up = 1;                    // how far it stands
   private farA = 0;                  // how far the A outside is lit, and where it stands
@@ -2314,7 +2341,7 @@ export class Letters extends Base {
     this.waves.forEach(function (w) { w.h = 0; w.at = -99; });
     (this.ghostU.uMissing.value as number[]).fill(0);
     this.blast = this.whirl = 0;
-    this.shake = this.knock = this.lift = this.pace = this.dist = this.hallD = this.stride = 0;
+    this.shake = this.knock = this.lift = this.pace = this.dist = this.gateD = this.gateLit = this.hallD = this.stride = 0;
     this.knockAt = this.dropAt = this.sweepAt = -99;
     this.slot = this.rip = this.wave = 0;
     this.wasEntering = this.falling = false;
@@ -2374,8 +2401,10 @@ export class Letters extends Base {
     const kick = a.kick * amp;
     const beat = a.beat * amp;
 
-    // ---- The way: how fast the world runs, whether the hall still stands ----
-    this.travel(s, m, db, fresh);
+    // ---- The bars, and the way: how fast the world runs, whether the hall still stands ----
+    const bars = this.bars;
+    bars.step(s, m, db, f.variant);
+    this.travel(s, m, db, fresh, turned);
     const open = clamp01(Math.max(1 - this.up, smooth(70, 122, this.hallD > 0 ? this.hallD + this.stride : 0)));
 
     // ---- The stage's light ----
@@ -2385,9 +2414,7 @@ export class Letters extends Base {
     const st = this.stage;
     for (let i = 0; i < LIGHTS.length; i++) st[LIGHTS[i]] += (this.want[LIGHTS[i]] - st[LIGHTS[i]]) * kl;
 
-    // ---- The bars ----
-    const bars = this.bars;
-    bars.step(s, m, db, f.variant);
+    // ---- What happened to the word ----
     this.happen(s, t, beats, m.index, mv);
     this.placeBars(m, t, mv);
     this.voice += (clamp01(s.vocal) - this.voice) * (fresh ? 1 : 1 - Math.exp(-dt * 4));
@@ -2407,27 +2434,37 @@ export class Letters extends Base {
   }
 
   /** The world's way, and the hall: it stands before the first drop, the drop runs down it, after that it is gone. */
-  private travel(s: Readonly<Story>, m: Music, db: number, fresh: boolean): void {
+  private travel(s: Readonly<Story>, m: Music, db: number, fresh: boolean, turned: boolean): void {
     const inside = s.drops === 0 && s.chapter !== 'drop' && s.chapter !== 'peak';
     if (fresh) { this.up = inside || (s.chapter === 'drop' && s.drops <= 1) ? 1 : 0; this.hallD = 0; }
     const open = 1 - this.up;
-    const want = paceFor(s, this.hallD > 0 ? 1 : open);
-    if (fresh || s.chapter === 'drop') this.pace = want;
-    else this.pace += (want - this.pace) * (1 - Math.exp(-db * 0.5));
-    let go = this.pace * db;
-    if (s.chapter === 'peak') {
-      // so that a gate passes the word on the bar line
-      let err = mod(2 + PEAK_SPEED * mod(m.pos, 4) - this.dist, 32);
-      if (err > 16) err -= 32;
-      go += Math.max(-0.35 * go, Math.min(0.5 * go, err * 0.2 * db));
+    // In the drop and the peak the way is the music's: how far past a bar line of the peak it is, now (else NaN)
+    const n = m.pos - this.bars.start;
+    const way = s.chapter === 'drop' ? dropWay(n) - dropWay(16) : s.chapter === 'peak' ? PEAK_SPEED * mod(m.pos, 4) : NaN;
+    let go: number;
+    if (s.chapter === 'drop') {
+      go = dropWay(n) - dropWay(n - db);
+      if (db > 0) this.pace = go / db;
+    } else {
+      const want = paceFor(s, this.hallD > 0 ? 1 : open);
+      if (fresh) this.pace = want;
+      else this.pace += (want - this.pace) * (1 - Math.exp(-db * 0.5));
+      go = this.pace * db;
     }
     this.dist = mod(this.dist + go, DIST_WRAP);
+    this.gateD += go;
+    if (way === way) {
+      // every second gate on the bar line: put there with the hit and while nobody sees them, else they slide there
+      const put = fresh || this.gateLit < 0.01 || (turned && s.chapter === 'drop');
+      this.gateD += toLine(this.gateD, way, 2 * GATE_GAP, put ? Infinity : go);
+    }
+    this.gateD = mod(this.gateD, GATE_LOOP);
     if (inside) {
       if (this.hallD > 0) { this.up -= db / 2; if (this.up <= 0 || this.hallD > HALL_GONE) { this.up = 0; this.hallD = 0; } }
       else if (this.up <= 0 && this.farA > 0) this.farA = Math.max(0, this.farA - db / 2);   // the A outside goes out first
       else this.up = Math.min(1, this.up + db / 5);
     } else if (this.up > 0) {
-      if (s.chapter === 'drop' || s.chapter === 'peak') this.hallD += go;
+      if (way === way) this.hallD += go + toLine(this.hallD + this.stride + go, way, HALL_GAP, go);
       if (this.hallD > HALL_GONE) { this.up = 0; this.hallD = 0; }
       else if (s.chapter !== 'drop' && this.hallD < 60) this.up = Math.max(0, this.up - db / 3);   // it was not run down: it sinks
       else if (s.chapter !== 'drop' && s.chapter !== 'peak') this.up = Math.max(0, this.up - db / 3);
@@ -2442,7 +2479,7 @@ export class Letters extends Base {
     else if (this.up > 0) { this.farA = 0; this.farZ = FAR_Z; }
     else if (!inside) {
       // (one that a drop has left near in front of the peak does not draw back: we fly on through it)
-      if (this.farZ > FAR_Z && (s.chapter === 'drop' || (s.chapter === 'peak' && this.farZ > near.outside + 12))) this.farZ += go;
+      if (this.farZ > FAR_Z && (s.chapter === 'drop' || (s.chapter === 'peak' && this.farZ > near.outside + 12))) this.farZ += go + toLine(this.farZ + go, way, HALL_GAP, go);
       else this.farZ += Math.max(-3 * db, Math.min(3 * db, (near.outside - this.farZ) * (1 - Math.exp(-db * 0.5))));
       if (this.farZ > 25) { this.farA = 0; this.farZ = FAR_Z; }                       // through: it is behind the camera
       this.farA = Math.min(1, this.farA + db / 8);
@@ -2679,12 +2716,13 @@ export class Letters extends Base {
 
     // ---- Gates, and the A at the hall's end ----
     const twin = this.twin += ((s.drops >= 2 ? 1 : 0) - this.twin) * (this.lastChapter === null ? 1 : 1 - Math.exp(-db * 1.5));
+    this.gateLit = st.gates * open * mv.gates;
     for (let i = 0; i < GATE_N; i++) {
-      const z = mod(dist + i * GATE_GAP, GATE_LOOP) - GATE_LOOP + GATE_GAP + 14;
+      const z = mod(this.gateD + shove + i * GATE_GAP - GATE_BEHIND, GATE_LOOP) - GATE_LOOP + GATE_BEHIND;
       this.gates[i].position.z = z;
       const u = this.gateU[i];
       glowNorm((u.uCol.value as THREE.Color).copy(C[i % 2 ? 1 : 4]), 0.28);
-      const far = smooth(GATE_GAP + 14 - GATE_LOOP, 44 + GATE_GAP - GATE_LOOP, z);
+      const far = smooth(GATE_BEHIND - GATE_LOOP, GATE_BEHIND + 30 - GATE_LOOP, z);
       u.uAmt.value = far * st.gates * open * mv.gates * (i % 2 ? twin * 0.8 : 1);
       // a gate flares as it passes the word, and on each kick
       u.uFlare.value = (Math.exp(-Math.abs(z) * 0.4) * 0.8 + kick * 0.3) * mv.gates * Math.min(1, st.gates * 1.5);
