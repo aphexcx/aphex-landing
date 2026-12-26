@@ -4,8 +4,10 @@
 // backwards, begin and end without a pop, and stay finite and bounded at any tempo.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import * as THREE from 'three';
 import { chapterLook, FRONT_HOME, moveUniforms, rideAt, seaHeight, Solines, SUN_UNDER } from '../src/visualizer/scenes/solines';
+import { Burning } from '../src/visualizer/scenes/fire';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
@@ -913,9 +915,10 @@ test('Solines shaders: what runs on a wrapped clock repeats on it (the ride\'s 6
     for (const r of text.matchAll(/\bs \* TAU \/ ([^;,)]+)/g)) { beats++; assert.ok(/^\d+\.0/.test(r[1]) && 64 % parseFloat(r[1]) === 0, 'a period of ' + r[1] + ' beats'); }
     assert.ok(!/uRide\.x\)? \* (?!2\.0|0\.5|TAU|RIDE)/.test(text), 'the ride\'s beat times a bare number');
     for (const r of text.matchAll(/\bw \* vec2\(([\d.]+), ([\d.]+)\)/g)) { laps++; const n = parseFloat(r[2]) * 3200; assert.ok(Math.abs(n - Math.round(n)) < 1e-6, 'noise at ' + r[2] + ' a unit: ' + n + ' laps'); }
+    for (const r of text.matchAll(/\bwaves\(w, vec2\((-?[\d.]+), (-?[\d.]+)\)/g)) for (const k of [r[1], r[2]]) { laps++; const n = parseFloat(k) * 3200; assert.ok(Math.abs(n - Math.round(n)) < 1e-6, 'a tile of waves at ' + k + ' a unit: ' + n + ' laps'); }
     for (const r of text.matchAll(/mod\([^;]*?- uWay([^,]*), ([\d.]+)\)/g)) { laps++; assert.ok(r[1].trim() === '' && 3200 % parseFloat(r[2]) === 0, 'a box of ' + r[2] + r[1]); }
   }
-  assert.ok(beats > 5 && laps > 8, 'found them: ' + beats + ', ' + laps);
+  assert.ok(beats > 5 && laps > 12, 'found them: ' + beats + ', ' + laps);
 });
 
 test('Solines: a new count of the bars is followed softly, and a jump of the beat clock is no travel', function () {
@@ -938,4 +941,125 @@ test('Solines: a new count of the bars is followed softly, and a jump of the bea
   assert.ok(run(240, 0, 2) < 0.2, 'half a bar off: the swell glides there');
   run(10, 500, 502);
   assert.deepEqual(badUniforms(s), []);
+});
+
+// ---- the Sun's time-lapse, and the wind's waves ----
+
+/** What a place on the Sun shows whose light at step i of the time-lapse is `light(i)`. */
+function sunShows(s: Solines, light: (i: number) => number): number {
+  const all = (s as unknown as { sun: THREE.Texture[] }).sun, w = s.u.uSunW.value as THREE.Vector3;
+  const at = [s.u.uSunA.value, s.u.uSunB.value, s.u.uSunC.value].map(function (t) { const i = all.indexOf(t as THREE.Texture); assert.ok(i >= 0, 'a step of the time-lapse'); return light(i); });
+  assert.ok(Math.abs(w.x + w.y + w.z - 1) < 1e-9 && Math.min(w.x, w.y, w.z) >= 0, 'shares of one picture: ' + w.toArray());
+  return at[0] * w.x + at[1] * w.y + at[2] * w.z;
+}
+
+test('Solines: the Sun\'s time-lapse runs on with the music and never jumps, over the end of its loop too', function () {
+  for (const chapter of ['groove', 'outro'] as Chapter[]) {
+    const s = fresh(), n = (s as unknown as { sun: THREE.Texture[] }).sun.length;
+    // two places whose light goes up and down once in the loop, a quarter of it apart: together they tell how far it has come
+    let way = 0, was = 0, most = 0, least = 9;
+    for (let i = 0; i < 60 * 60; i++) {
+      s.update(tick(140, i, { story: Object.assign({}, STORY_AT_REST, { chapter, p: 0.5, beatsIn: 20 + i * 140 / 3600 }) }));
+      const at = Math.atan2(sunShows(s, function (k) { return Math.sin(k / n * 2 * Math.PI); }), sunShows(s, function (k) { return Math.cos(k / n * 2 * Math.PI); }));
+      const step = Math.atan2(Math.sin(at - was), Math.cos(at - was)) / (2 * Math.PI) * n;
+      if (i > 0) { way += step; most = Math.max(most, step); least = Math.min(least, step); }
+      was = at;
+    }
+    assert.ok(least >= -1e-6 && most < 0.12, chapter + ': steps of the time-lapse in a frame: ' + least + ' to ' + most);
+    assert.ok(Math.abs(way / n - 140 / 64) < 0.05, chapter + ': a loop lasts 64 beats: ' + way / n + ' loops in a minute at 140');
+  }
+});
+
+test('Solines: the Sun\'s pictures hold the part of the sky that the shader reads from them, and every one is as large', function () {
+  const files = fs.readdirSync('live/solines').filter(function (f) { return f.endsWith('.webp'); });
+  assert.equal(files.length, 48);
+  const box = /vec2\(\(p\.x \+ ([\d.]+)\) \/ ([\d.]+), \(([\d.]+) - p\.y\) \/ ([\d.]+)\)/.exec(SHADERS[1])!.slice(1).map(Number);
+  assert.ok(Math.abs(box[0] * 2 - box[1]) < 1e-9, 'the Sun is in the middle');
+  for (const f of files) {
+    const b = fs.readFileSync('live/solines/' + f);                         // the size stands in the head of a WebP's picture
+    assert.equal(b.toString('latin1', 8, 16), 'WEBPVP8 ', f);
+    const w = b.readUInt16LE(26) & 0x3fff, h = b.readUInt16LE(28) & 0x3fff;
+    assert.ok(w === 2340 && Math.abs(w / h - box[1] / box[3]) < 2e-3, f + ' is ' + w + ' x ' + h);
+  }
+});
+
+test('Solines: the tile of wind waves is level, one steep on average, the slopes of one surface, and knows their squares', function () {
+  const t = fresh().u.uWind.value as THREE.DataTexture, d = t.image.data as unknown as Uint16Array, n = t.image.width, half = THREE.DataUtils.fromHalfFloat;
+  let x = 0, y = 0, both = 0, seam = 0, inside = 0;
+  for (let i = 0; i < n * n; i++) {
+    const a = half(d[i * 4]), b = half(d[i * 4 + 1]);
+    x += a; y += b; both += a * a + b * b;
+    if (i % 97 === 0) assert.ok(Math.abs(half(d[i * 4 + 2]) - a * a) < 0.01 + a * a * 0.01 && Math.abs(half(d[i * 4 + 3]) - b * b) < 0.01 + b * b * 0.01, 'the squares at ' + i);
+  }
+  for (let j = 0; j < n; j++) { seam += Math.abs(half(d[j * n * 4]) - half(d[(j * n + n - 1) * 4])); inside += Math.abs(half(d[(j * n + 200) * 4]) - half(d[(j * n + 199) * 4])); }
+  assert.ok(Math.abs(x) / (n * n) < 1e-3 && Math.abs(y) / (n * n) < 1e-3, 'it does not lean');
+  assert.ok(Math.abs(both / (n * n) - 1) < 0.01, 'its slopes: ' + both / (n * n));
+  // of one surface: how the slope to the side changes ahead is how the slope ahead changes to the side
+  let ab = 0, aa = 0, bb = 0;
+  for (let j = 1; j < n - 1; j += 3) for (let i = 1; i < n - 1; i += 3) {
+    const k = j * n + i, a = half(d[(k + n) * 4]) - half(d[(k - n) * 4]), b = half(d[(k + 1) * 4 + 1]) - half(d[(k - 1) * 4 + 1]);
+    ab += a * b; aa += a * a; bb += b * b;
+  }
+  assert.ok(ab / Math.sqrt(aa * bb) > 0.98, 'a surface: ' + ab / Math.sqrt(aa * bb));
+  assert.ok(seam < inside * 1.5, 'no seam where it repeats: ' + seam + ' against ' + inside);
+});
+
+// ---- the fire on the word (fire.ts) ----
+
+/** How the fire is told to burn in a frame, and whether it is drawn. */
+function burns(s: Solines): { tall: number; on: boolean; b: Burning } {
+  const seen: Array<{ tall: number; on: boolean; b: Burning }> = [];
+  (s as unknown as { fire: { draw(b: Burning, on: boolean): void } }).fire.draw = function (b, on) { seen.push({ tall: b.tall, on, b }); };
+  return new Proxy({} as { tall: number; on: boolean; b: Burning }, { get: function (_, k) { return (seen[seen.length - 1] as unknown as Record<string, unknown>)[k as string]; } });
+}
+/** The highest place a flame can reach, in halves of the word from its middle: the top edge, and the tallest flame's frame on it. */
+const reach = function (tall: number): number { return 0.2 + 0.925 * tall * 1.05 * 1.3; };
+
+test('Solines: the word burns when it is there and not before, and no flame grows past the fire\'s own picture', function () {
+  const s = fresh(), f = burns(s);
+  let i = 0, most = 0;
+  const play = function (chapter: Chapter, drops: number, n: number): void {
+    for (let k = 0; k < n; k++, i++) s.update(tick(146, i, { story: Object.assign({}, STORY_AT_REST, { chapter, drops, p: k / n, beatsIn: k * 146 / 3600, entered: k === 0 }) }));
+  };
+  play('groove', 0, 200);
+  assert.ok(!f.on && s.u.uBurn.value === 0, 'the groove has no burning word');
+  play('drop', 1, 1);
+  assert.ok(f.on && f.tall > 0.24, 'on the drop\'s first frame it burns, high: ' + f.tall);
+  for (const [c, d] of [['drop', 1], ['peak', 1], ['breakdown', 1], ['drop', 2], ['peak', 2]] as Array<[Chapter, number]>) for (let k = 0; k < 4; k++) { play(c, d, 100); assert.ok(f.on && f.tall > 0 && Number.isFinite(f.b.t), c); most = Math.max(most, f.tall); }
+  assert.ok(most <= 0.45, 'no tip is cut: ' + most);
+  play('outro', 2, 900);
+  assert.ok(!f.on && s.u.uBurn.value === 0, 'and in the outro it is out');
+  // when nothing burns the fire is not drawn, and its last picture stays: the shader may look at it by the fire's share only
+  const sky = SHADERS.filter(function (x) { return x.includes('float fireAt('); });
+  assert.equal(sky.length, 1);
+  assert.deepEqual((sky[0].match(/ = fireAt\([^;]*;/g) || []).map(function (x) { return x.includes(') * uBurn *'); }), [true], 'it is read once, by its share');
+});
+
+test('Solines: the giant wave puts the fire out before it hides the word, the drop lights it again, and no flame shows over the horizon once the word has set', function () {
+  const s = fresh(), f = burns(s);
+  let i = 0, was = 1, out = 0;
+  const step = function (chapter: Chapter, drops: number, p: number, beatsIn: number, entered: boolean): number {
+    s.update(tick(146, i++, { story: Object.assign({}, STORY_AT_REST, { chapter, drops, p, beatsIn, entered }) }));
+    return s.u.uBurn.value;
+  };
+  for (let k = 0; k < 400; k++) step('breakdown', 1, k / 400, k * 146 / 3600, k === 0);
+  assert.ok(f.on && s.u.uBurn.value === 1, 'the ember of the breakdown burns');
+  for (let k = 0, n = 32 * 25; k < n; k++) {
+    const now = step('build', 1, k / n, k * 146 / 3600, k === 0);
+    assert.ok(now <= was + 1e-9 && was - now < 0.05, 'it goes out, and not in a step: ' + was + ' to ' + now);
+    was = now;
+    if (k / n > 0.5) { out++; assert.ok(now === 0 && !f.on, 'out at ' + (k / n).toFixed(2)); }
+  }
+  assert.ok(out > 300);
+  assert.ok(step('drop', 2, 0, 0, true) === 1 && f.on, 'on the drop\'s first frame it burns whole');
+  const t = fresh(), h = burns(t), peak = Object.assign({}, STORY_AT_REST, { chapter: 'peak', drops: 1, p: 0.5, beatsIn: 40 });
+  for (let i = 0; i < 300; i++) t.update(tick(146, i, { story: peak, exit: i < 200 ? 0 : Math.min(1, (i - 200) / 90), own: i >= 200, moment: 'break', moveBeats: 8 }));
+  assert.ok(t.u.uBurn.value === 0 && mv2(t).y === 1 && t.u.uSun.value.x - mv2(t).x + t.u.uSun.value.w * reach(h.tall) < 0, 'the last flame is under the horizon');
+});
+
+test('Solines: the page is told of the fire\'s own pass, so a shader of it that would not run is named as the page opens', function () {
+  const s = new Solines(), all = s.passScenes();
+  let n = 0;
+  all.forEach(function (o) { o.traverse(function (m) { if ((m as THREE.Mesh).material) n++; }); });
+  assert.equal(n, 2, 'its two sheets of flames');
 });
