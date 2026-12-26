@@ -112,6 +112,8 @@ export interface Sees {
   place: THREE.Vector3; head: number; bend: number; way: number; fast: number;
   /** How high up in the plane one unit ahead the picture reaches. */
   top: number;
+  /** Are we inside a cloud? There one does not see far. */
+  within: boolean;
   /** The word: its middle and half its width in the plane one unit ahead. */
   word: THREE.Vector4;
   /** The whole sky was lit a moment ago, or a hot cue has just brought us here, or the weather is fair: none begins now. */
@@ -194,7 +196,7 @@ export class Cells implements Part {
     const off = !a.onBeat && !this.half && a.beatPhase >= 0.5;
     if (a.onBeat) this.half = false; else if (off) this.half = true;
     if (!o.still && (a.onBeat || off)) {
-      if (up && a.onBeat && !this.crawls && crawlsFor(s, a.beatIndex)) this.strike(o);
+      if (up && a.onBeat && !this.crawls && !o.within && crawlsFor(s, a.beatIndex)) this.strike(o);
       else { const n = Math.max(litFor(s, a.beatIndex, off, up), up && s.drops >= FINALE && (s.chapter === 'peak' || s.chapter === 'drop') && this.since > 90 / a.bpm ? 1 : 0); for (let i = 0; i < n; i++) this.light(o, i === 0 ? 0 : 0.07 + 0.13 * hash(this.count * 1.3)); }
     }
     this.show(o.head);
@@ -203,15 +205,22 @@ export class Cells implements Part {
   /** One more, `wait` seconds from now. */
   private light(o: Sees, wait: number): void {
     if (this.all.length >= CELLS) return;
-    const n = ++this.count, up = o.aloft > 0.55, h = function (k: number): number { return hash(n * 2.17 + k * 5.3); };
+    const n = ++this.count, up = o.aloft > 0.55, ahead = o.fast * 0.25, h = function (k: number): number { return hash(n * 2.17 + k * 5.3); };   // (ahead: how far we are in the middle of it)
     if (!up) {
       // under the clouds: they are over the hills, ten units off, where we see the sky, and softer than up there
       const x = (h(1) - 0.5) * 1.5, y = lerp(0.05, Math.max(0.08, Math.min(0.28, o.top)), h(2));
       this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.85 : o.story.drops === 0 ? 0.65 : 0.5) * (0.7 + 0.3 * h(4)), 1, wait);
       return;
     }
+    if (o.within) {
+      // in the cloud with us: it lights that from within, before us or a little to one side, and we go by it while it burns
+      const x = (h(1) < 0.5 ? -1 : 1) * (0.15 + 0.60 * h(2)), y = -0.25 + 0.55 * h(3), z = 2.0 + 1.6 * h(4) + ahead;
+      TO.set(x * z, y * z, -z); inStorm(TO, o.head);
+      this.put(n, TO.clone(), false, 1.2 + 0.6 * h(6), 0.65 * (0.7 + 0.3 * h(7)), 1, wait);
+      return;
+    }
     // near by as we pass (from one side), in a tower ahead, or far off behind them: of so many places the one that is best for that
-    const kind = h(5) < 0.24 ? 0 : h(5) < 0.62 ? 1 : 2, ahead = o.fast * 0.25;   // (where we are in the middle of it)
+    const kind = h(5) < 0.24 ? 0 : h(5) < 0.62 ? 1 : 2;
     let best = -99, bx = 0, by = 0, bz = 0;
     for (let k = 0; k < 14; k++) {
       const r = function (j: number): number { return hash(n * 3.3 + k * 7.1 + j * 1.9); }, side = r(1) < 0.5 ? -1 : 1;
