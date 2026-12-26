@@ -379,7 +379,7 @@ test('hints: the opening page names a scene whose hint would not run, beside the
 // What every scene's hint has to keep to
 
 /** The scenes that have no hint yet. A scene that gets one leaves this list; nothing is ever added to it. */
-const OWED = ['Galaxy', 'Chamber', 'Flythrough', 'Logo Tunnel', 'Particles', 'Zoom Through', 'Neon Echo', 'Horizon', 'Iso City', 'Nixie', 'Chillwave Planet',
+const OWED = ['Flythrough', 'Logo Tunnel', 'Zoom Through', 'Neon Echo', 'Iso City', 'Chillwave Planet',
   'Solines', 'Cyber Fuji', 'Dancing Cubes', 'Liquid Metal', 'Sign'];
 
 test('hints: the scenes here are the ones the page builds, and each has a hint or is still owed one', function () {
@@ -442,6 +442,7 @@ for (const s of SCENES) if (s.hint) test('the hint of ' + s.name + ': a few smal
       for (const n of code.matchAll(/\bnormalize\s*\(([^;]*)/g)) assert.ok(/,\s*-?[1-9]\d*\.\d*\)\)/.test(n[1]), 'unit() has an answer for no length: normalize(' + n[1]);
       assert.ok(!/\/\s*length\s*\(/.test(code), 'a division by a length that can be 0: unit()');
       assert.ok(!/\bpow\s*\(\s*(1\.0\s*-|[a-z.]+\s*-)/.test(code), 'a power of what can be a hair under 0');
+      assert.ok(!/\bpow\s*\(\s*0?\.5\s*[-+]\s*0?\.5\s*\*\s*(sin|cos)/.test(code), 'a power of a wave that can be a hair under 0: max(..., 0.0)');
     }
     Object.keys(m.uniforms).forEach(function (k) { assert.ok(['uLogo', 'uSdf'].indexOf(k) < 0, k); });
   }
@@ -483,6 +484,29 @@ test('the hint of Rain Window: lightning and a leaf begin on a beat of its own t
   const h = hintOf('Rain Window'), storm = materials(h).filter(function (m) { return m.uniforms.uStorm; })[0].uniforms.uStorm;
   const leaf = h.scene.children.filter(function (o) { return ((o as THREE.Mesh).material as THREE.ShaderMaterial).uniforms.uLeaf; })[0];
   strikes('Rain Window', { lightning: function () { return storm.value.w; }, leaf: function () { return leaf.visible ? 1 : 0; } });
+});
+/** The first uniform of a hint with this name. */
+function uniformOf(name: string, u: string): THREE.IUniform { return materials(hintOf(name)).filter(function (m) { return m.uniforms[u]; })[0].uniforms[u]; }
+test('the hints of Horizon, Nixie and Galaxy: a bead, a tube, a rolling numeral and a kick\'s wave begin on a beat of their own track, a bead on a bar line, whenever they came in', function () {
+  const bead = uniformOf('Horizon', 'uBead'), face = uniformOf('Nixie', 'uFace'), disc = uniformOf('Galaxy', 'uDisc');
+  strikes('Horizon', { bead: function () { return bead.value.y; } });
+  strikes('Galaxy', { wave: function () { return disc.value.z; } });
+  strikes('Nixie', { numeral: function () { return face.value.some(function (f: THREE.Vector4) { return f.z < 0.12; }) ? 1 : 0; } });
+  // the Moon and the tubes go step by step: between two beats nothing new begins
+  const eclipse = uniformOf('Horizon', 'uEclipse'), burn = function (): number { return face.value.filter(function (f: THREE.Vector4) { return f.w > 1e-3; }).length; };
+  let beads = 0, on = false, moon = eclipse.value.x, lit = 0, steps = 0;
+  play(hintOf('Horizon'), 'coming', 96, function (o) {
+    const now = bead.value.y > 0;
+    if (now && !on) { beads++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'a bead on beat ' + o.beatInBar + ' of a bar'); }
+    if (o.beatPhase > 0.7) assert.ok(Math.abs(eclipse.value.x - moon) < 1e-3, 'the Moon rests before the next beat');
+    on = now; moon = eclipse.value.x;
+  }, 0.4);
+  play(hintOf('Nixie'), 'coming', 48, function (o) {
+    const now = burn();
+    if (now > lit) { steps++; assert.ok(o.beatPhase < 0.12, 'a tube strikes at ' + o.beatPhase.toFixed(2) + ' of a beat'); }
+    lit = now;
+  }, 0.4);
+  assert.ok(beads >= 3 && steps >= 3, beads + ' beads, ' + steps + ' tubes');
 });
 test('the hint of Machine: its ring and its panels stand where its track is, whichever fraction of a beat it came in on', function () {
   const h = hintOf('Machine'), ring = materials(h).filter(function (m) { return m.uniforms.uRing; })[0].uniforms.uRing, got: number[][] = [];

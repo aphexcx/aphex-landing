@@ -28,6 +28,8 @@ export const PARTS = /* glsl */ `
 /** A colour at full strength, its light held back, so that every palette glows alike. */
 vec3 hue(vec3 c) { vec3 n = c / max(max(c.r, max(c.g, c.b)), 0.02); return n * min(1.0, 0.36 / max(lum(n), 0.01)); }
 float sq(float x) { return x * x; }
+/** The alpha that leaves no more than most of the picture's light at uv: what glows there can be many times brighter than white. */
+float hold(vec2 uv, float most) { return 1.0 - min(1.0, most / max(lum(behind(uv, 3.0)), 1e-3)); }
 vec3 turned(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 vec3 back(vec4 q, vec3 v) { return turned(vec4(-q.xyz, q.w), v); }
 /** What chrome with normal n shows at \`at\` (0..1 of the picture): the picture about it, drawn together as a bent mirror does, and a long lamp over it. */

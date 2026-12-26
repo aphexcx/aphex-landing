@@ -716,22 +716,51 @@ test('Galaxy: nothing of Voyager is in the picture on the first frame it is draw
   assert.ok(visits >= 60, 'it came ' + visits + ' times');
 });
 
-test('Galaxy: after a hot cue Voyager is where that beat has it within two bars, and it comes from outside the picture then too', function () {
-  const bad: string[] = [];
-  /** How far on its way it is `beats` after a cue from beat `at` of a breakdown (0: from the groove) to beat `to`. */
-  const cued = function (at: number, to: number, beats: number, len: number): number {
-    let drawn = false;
-    const each = function (): void { const now = g.parts.probe.visible, seen = now && !drawn ? inPicture() : ''; if (seen) bad.push('cue ' + at + ' > ' + to + ': it comes with ' + seen); drawn = now; };
-    enter(); play('groove', 16);
-    if (at > 0) play('breakdown', at, { len, each });
-    play('breakdown', beats, { len, start: to, each });
-    return flight.passed;
+test('Galaxy: Voyager never streaks: whatever hot cue comes, on or back, no frame moves it further across the picture than its ordinary visit does, and it comes and goes unseen', function () {
+  const bad: string[] = [], few: number[] = [];
+  for (let i = 0; i < VOYAGER.length; i += 3 * 23) few.push(VOYAGER[i], VOYAGER[i + 1], VOYAGER[i + 2]); // enough of it for how it moves
+  let was: Float64Array | null = null;
+  /** How far this frame has moved it, in pixels of 1920x1080: the corner that moved most of those in the picture now, from wherever it was, in the picture or out of it. */
+  const moved = function (): number {
+    const e = new THREE.Matrix4().multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).multiply(g.parts.probe.matrix).elements;
+    const now = new Float64Array(few.length / 3 * 2);
+    let most = 0;
+    for (let i = 0, k = 0; i < few.length; i += 3, k += 2) {
+      const x = few[i], y = few[i + 1], z = few[i + 2], w = Math.max(0.01, e[3] * x + e[7] * y + e[11] * z + e[15]); // (behind us: thousands of pixels off)
+      const px = now[k] = 960 * (1 + (e[0] * x + e[4] * y + e[8] * z + e[12]) / w), py = now[k + 1] = 540 * (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / w);
+      if (was && px > 0 && px < 1920 && py > 0 && py < 1080) most = Math.max(most, Math.hypot(px - was[k], py - was[k + 1]));
+    }
+    was = now;
+    return most;
   };
-  for (const [at, to, len] of [[24, 80, 96], [24, 60, 96], [12, 40, 160], [2, 30, 96], [0, 30, 96]]) {
-    const plain = cued(0, 0, to + 8, len), after = cued(at, to, 8, len);
-    if (Math.abs(plain - after) > 5) bad.push('cue ' + at + ' > ' + to + ' of ' + len + ': two bars later it is at beat ' + after.toFixed(1) + ' of its way, played through at ' + plain.toFixed(1));
-  }
-  assert.equal(cued(24, 80, 15.5, 96), -1, 'it is gone as the build begins');
+  /** The furthest it moves in a frame through a breakdown of `len` beats, with a cue from beat `at` to beat `to`, and the build after it. */
+  const run = function (len: number, at: number, to: number, view: number): number {
+    const name = 'cue ' + at + ' > ' + to + ' of ' + len + ', view ' + view + ': ', frame = { variant: view };
+    let most = 0, drawn = false, last = '';
+    const each = function (): void {
+      const now = g.parts.probe.visible;
+      if (!now) { if (drawn && last) bad.push(name + 'it goes with ' + last); was = null; }
+      else {
+        if (!drawn) { const first = inPicture(); if (first) bad.push(name + 'it comes with ' + first); }
+        most = Math.max(most, moved());
+        last = flight.passed > 70 || flight.passed < 5 ? inPicture() : 'all';
+      }
+      drawn = now;
+    };
+    enter(40 + 37 * view, view + 1);
+    play('groove', 16, { frame });
+    if (at > 0) play('breakdown', at, { len, frame, each });
+    play('breakdown', len - to, { len, start: to, frame, each }); play('build', 32, { len: 32, frame, each });
+    if (drawn) bad.push(name + 'it is still there as the drop comes');
+    return most;
+  };
+  const plain = Math.max(run(96, 0, 0, 0), run(96, 0, 0, 2), run(160, 0, 0, 4));
+  assert.ok(plain > 8 && plain < 20, 'played through, a frame moves it at most ' + plain.toFixed(1) + ' pixels');
+  const cues = [[96, 12, 76], [96, 24, 80], [96, 14, 22], [96, 13, 40], [96, 20, 50], [96, 30, 60], [96, 45, 70], [96, 0, 30], [96, 2, 30], [96, 40, 12], [96, 80, 16], [64, 15, 40], [160, 12, 40], [160, 16, 120], [240, 12, 212], [288, 14, 214], [240, 30, 140], [288, 150, 20], [288, 60, 260]];
+  cues.forEach(function ([len, at, to], i) {
+    const most = run(len, at, to, i % 5);
+    if (most > 1.3 * plain) bad.push('cue ' + at + ' > ' + to + ' of ' + len + ', view ' + i % 5 + ': a frame moves it by ' + most.toFixed(0) + ' pixels, played through by ' + plain.toFixed(0));
+  });
   assert.deepEqual(bad, []);
 });
 

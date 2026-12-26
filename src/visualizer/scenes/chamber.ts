@@ -24,6 +24,7 @@ import { logoGeometry } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
 import { Chapter } from '../story';
+import { ChamberHint } from './chamber-hint';
 
 // ---- The corridor (world units) ----
 const S = 4.5;            // length of one bay (bulkhead to bulkhead): one bay a beat
@@ -1372,7 +1373,7 @@ void main() {
 // The crowd: people on the floor after the drop, each jumping with the beat and landing on it. They are eight, dressed and
 // combed (live/chamber/people.bin.gz), each in three poses with the same points: arms down, a hand raised before the chest, arms up
 const PERSON = /* glsl */ `
-uniform float uCrowd, uHop, uCandle;
+uniform float uCrowd, uStand, uHop, uCandle; // uStand: the most the crowd has been since it began to come
 uniform vec3 uFlame;
 attribute vec4 aRand;
 float pBeat() { return fract(uPhase + 0.10 * (aRand.z - 0.5) + 1.0); }
@@ -1382,11 +1383,12 @@ float pArms() {
   float ph = pBeat(), k = fract(aRand.x * 57.0), on = smoothstep(0.05, 0.6, uHop); // three in four dance; the others have their hands before them, or down
   return mix(on * (k > 0.25 ? 2.0 - 0.26 * sq(2.0 * ph - 1.0) : k > 0.10 ? 0.9 : 0.0), 1.0, pHolds());
 }
-/** How far they have come: they walk in out of the dark of the side aisles, one after another, as the floor fills. */
-float pHere() { return smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, uCrowd); }
+/** How much of them is here; and how far they have come: they walk in out of the dark of the side aisles, one after another, as the floor fills, and go where they stand. */
+float pIn(float crowd) { return smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, crowd); }
+float pHere() { return pIn(uCrowd); }
 vec3 pFoot() { // where they stand, and how high off the floor
   float ph = pBeat(), x = aRand.x * 2.0 - 1.0;
-  return vec3(x * 6.9 + (x < 0.0 ? -7.0 : 7.0) * (1.0 - pHere()), uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w), -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0);
+  return vec3(x * 6.9 + (x < 0.0 ? -7.0 : 7.0) * (1.0 - pIn(uStand)), uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w), -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0);
 }
 /** Nothing for one who is not here yet, or who would stand in the camera's face. */
 float pSize(vec3 foot) {
@@ -1664,7 +1666,7 @@ export class Chamber implements Scene {
     uSdf: U.uSdf, uInHall: { value: 0 }, uSweep: { value: 0 }, uInlay: { value: 0 }, uLogoLight: { value: 1 },
     uSparkZ: { value: 0 }, uStreak: { value: 0.3 }, uSparkAmt: { value: 1 }, uDustAmt: { value: 1 }, uAspect: { value: 16 / 9 }, uSize: { value: 26 }, uHigh2: { value: 0 },
     uFall: { value: 0 }, uMoteAmt: { value: 1 }, uGrit: { value: 0 }, uFly: { value: 0 }, uLift: { value: 0 }, uHot: { value: 0 },
-    uCandle: { value: 0 }, uCrowd: { value: 0 }, uHop: { value: 0 }, uRise: { value: 0 }, uFlame: { value: new THREE.Color() },
+    uCandle: { value: 0 }, uCrowd: { value: 0 }, uStand: { value: 0 }, uHop: { value: 0 }, uRise: { value: 0 }, uFlame: { value: new THREE.Color() },
   };
   // Each world's own share of the gate: the one that lies around it (1), the one seen through it (2), or no gate (0)
   private corSide = { value: 0 };
@@ -1687,6 +1689,8 @@ export class Chamber implements Scene {
 
   private h = 1080;
   private fresh = true;
+  /** What of it is seen over the scene before it, and after it. */
+  hint: ChamberHint;
   private lastBeat = NaN;
   private lastStep = NaN;
   private lastNotch = 0;
@@ -1762,7 +1766,8 @@ export class Chamber implements Scene {
 
   constructor() {
     this.u.uGlass.value = this.stock.picture('windows.webp');
-    this.u.uRose.value = this.stock.picture('rose.webp');
+    const rose = this.u.uRose.value = this.stock.picture('rose.webp');
+    this.hint = new ChamberHint(rose);
     const all = Object.assign({}, U, this.u);
     const world = (fragment: string, side: { value: number }): THREE.Mesh => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -1896,7 +1901,7 @@ export class Chamber implements Scene {
     this.straight = this.since = 99;
     this.push = this.rose = this.gather = 0;
     this.turning = [false, false, false, false];
-    u.uFall.value = u.uRise.value = u.uGrit.value = 0;
+    u.uFall.value = u.uRise.value = u.uGrit.value = u.uStand.value = 0;
     u.uBeamSpread.value = 0.09;
   }
 
@@ -2178,6 +2183,7 @@ export class Chamber implements Scene {
 
     u.uCandle.value = L.candle;
     u.uCrowd.value = L.crowd;
+    u.uStand.value = L.crowd > 0.01 ? Math.max(u.uStand.value, L.crowd) : 0;
     u.uHop.value = L.pattern * n.inten; // the crowd dances as long as the windows beat
     this.people(L.crowd > 0.01);
     this.candles.forEach(function (m) { m.visible = L.candle > 0.01; });
