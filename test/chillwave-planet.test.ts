@@ -844,7 +844,11 @@ test('Chillwave Planet, outro: the man stands on the plain beside the way, clear
   } });
   assert.ok(there > 600 && large > 0.12, 'there for ' + there + ' frames, ' + large);
   assert.ok(!him.visible, 'and then he is behind us');
-  play(s, 'groove', beat, 4); assert.ok(!him.visible, 'he belongs to the outro');
+  // a deck jumps out of the outro while he stands there: he goes over two beats, not in a frame
+  beat = play(s, 'peak', beat, 12); beat = play(s, 'outro', beat, 30, { length: 39 });
+  let size = him.scale.x; assert.ok(him.visible && size > 1.5, 'there again, the next time');
+  play(s, 'groove', beat, 3, { each: function (at) { const now = him.visible ? him.scale.x : 0; assert.ok(size - now < 0.1, 'at ' + at + ': ' + size + ' to ' + now); size = now; } });
+  assert.equal(size, 0, 'he belongs to the outro');
 });
 
 test('Chillwave Planet: the stones are the 1500 they always were, the boulders stand well off the river, on both banks', function () {
@@ -855,6 +859,14 @@ test('Chillwave Planet: the stones are the 1500 they always were, the boulders s
   for (const s of g) assert.ok(Math.abs(s[0]) - s[2] > 14, 'room for the river and for us: ' + s);
   for (const wrap of [C.ROLL_WRAP, C.RING_RUN]) near(wrap / C.GREAT_FIELD, Math.round(wrap / C.GREAT_FIELD), 1e-9, 'the boulders repeat without a seam');
   for (const n of C.SOIL) assert.equal(n, Math.round(n), 'the soil repeats whole in the tile, along the way and across');
+});
+
+test('Chillwave Planet: the shade under the stones is drawn on the plain and before the sky, which it must not darken', function () {
+  const all: Array<{ order: number; m: THREE.ShaderMaterial }> = [];
+  show().scene.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (m) all.push({ order: o.renderOrder, m }); });
+  const sky = all.filter(function (x) { return /uSignShade;/.test(x.m.fragmentShader); }), dark = all.filter(function (x) { return x.m.blendDst === THREE.SrcColorFactor; });
+  assert.ok(sky.length === 1 && dark.length === 2);
+  for (const d of dark) assert.ok(!d.m.transparent && !sky[0].m.transparent && d.order > 1 && d.order < sky[0].order, 'three sorts by this order only among what is not transparent');
 });
 
 test('Chillwave Planet: what the scene takes out of its model files is in them, whole', function () {

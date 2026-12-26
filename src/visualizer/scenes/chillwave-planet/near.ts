@@ -69,10 +69,10 @@ void main() {
 // The light up there: the sun on the side it stands, the planet's wide glow behind them, a little of the stars
 const UP_THERE = /* glsl */ `
 uniform vec4 uPlanet;
-vec3 upThere(vec3 n, vec3 V, vec3 p) {
+vec3 upThere(vec3 n, vec3 V, vec3 p, float sunny) {
   vec3 ball = unit(uPlanet.xyz - p), sun = mix(mix(uColB, uColA, 0.6), silver(), 0.45);
   float s = dot(n, uSun);
-  return (lightOn(n, V, ball, 0.42, 0.10) + sun * (max(s, 0.0) * 1.35 + 0.25 * sat(s * 0.5 + 0.5))) * uBall.x;
+  return (lightOn(n, V, ball, 0.42, 0.10) + sun * sunny * (max(s, 0.0) + 0.20 * sat(s * 0.5 + 0.5))) * uBall.x;
 }
 `;
 export const NEAR_ROCK_FS = UP_THERE + /* glsl */ `
@@ -84,7 +84,7 @@ void main() {
   float skin = texture2D(uSkin, vT).r, base = stoneOf(skin);
   vec2 b = texture2D(uSkinN, vT).rg * 2.0 - 1.0;
   vec3 n = bumped(unit(vN), vPos, vT, vec2(b.x, -b.y) * 1.25);
-  vec3 col = base * 0.62 * mix(vec3(1.0), 0.35 + mix(uColB, uColA, 0.5), 0.45) * upThere(n, V, vPos); // (moon rock is dark, and takes the colour of the place)
+  vec3 col = base * 0.52 * mix(vec3(1.0), 0.16 + mix(uColB, uColA, 0.35), 0.80) * upThere(n, V, vPos, 1.35); // (moon rock is dark, and takes the colour of the place)
   float line = 1.0 - min(1.0, abs(n3(vObj * 2.3 + 3.0) - 0.5) * 11.0), low = fall(0.26, 0.44, skin);
   col += mix(uColB, uColA, 0.4) * line * line * line * (0.05 + low) * smoothstep(0.45, 0.75, n3(vObj * 3.1 + 9.0)) * (0.10 + 0.7 * uHit.y);
   gl_FragColor = vec4(col * (1.0 - uHit.w), 1.0);
@@ -132,11 +132,14 @@ void main() {
   vec2 b = texture2D(uSkinN, vT).rg * 2.0 - 1.0;
   vec3 n = bumped(unit(vN), vPos, vT, vec2(b.x, -b.y));
   if (dot(n, V) > 0.2) n = -n;
-  vec3 col = (0.004 + root * root * 1.05) * upThere(n, V, vPos);
+  root = mix(root, 0.27 + 0.70 * root, smoothstep(0.05, 0.16, root));              // (the dust on the cloth is grey, not soot)
+  vec3 col = (0.018 + root * root) * upThere(n, V, vPos, 1.0);
+  col /= 1.0 + 0.5 * max(col.r, max(col.g, col.b));                              // white cloth in full light keeps its folds
+  if (!gl_FrontFacing) col *= 0.06;                                              // inside a sleeve it is dark
   col += mix(uColB, silver(), 0.5) * pow(sat(dot(unit(uSun - V), n)), 24.0) * 0.10 * uBall.x;
   gl_FragColor = vec4(col * (1.0 - uHit.w), 1.0);
 }`;
-/** His visor is a gold mirror: the planet and the logo are in it, the moon's edge below (goes after NOISE, SKY and SIGN). */
+/** His visor is a gold mirror: the planet and the logo are in it, the moon's edge below (goes after NOISE, SKY and SIGN). The planet is in it also when he looks at us, with nothing but the dark behind us: it shows us what he has been looking at. */
 export const VISOR_FS = /* glsl */ `
 varying vec3 vPos, vN, vObj;
 varying vec2 vT;
@@ -144,11 +147,12 @@ void main() {
   vec3 V = unit(vPos), n = unit(vN);
   if (dot(n, V) > 0.0) n = -n;
   vec3 r = unit(reflect(V, n)), gold = mix(vec3(1.0, 0.68, 0.24), uColA, 0.22);
-  float e = asin(clamp(r.y, -1.0, 1.0)) + uHit.z, ground = fall(-0.03, 0.03, e);
+  float e = asin(clamp(r.y, -1.0, 1.0)) + uHit.z, ground = fall(-0.10, 0.06, e);
   float c = n3(r * 3.1 + 5.0);
-  vec3 sky = heavens(vPos, r, 1) + mix(deep(), uColB, 0.5) * (0.05 + 0.9 * c * c * c) * uAir.z, soil = mix(deep(), uColB, 0.5) * (0.05 + 0.10 * n3(r * 21.0) + 0.45 * exp(e * 7.0)) * uBall.x;
+  vec3 sky = heavens(vPos, vec3(r.xy, -abs(r.z)), 1) + mix(deep(), uColB, 0.5) * (0.05 + 0.9 * c * c * c) * uAir.z, soil = mix(deep(), uColB, 0.5) * (0.05 + 0.05 * n3(r * 13.0) + 0.45 * exp(e * 7.0)) * uBall.x;
   vec4 sg = signMirror(vPos, r, 0.02);
   vec3 col = mix(sky, soil, ground);
+  col = mix(col, vec3(dot(col, vec3(0.30, 0.59, 0.11))), 0.55);                  // (gold takes most of the colour out of what it mirrors: it is never green)
   col = mix(col, sg.rgb, sg.a) + sg.rgb * (1.0 - sg.a);
   float edge = pow(1.0 - sat(dot(-V, n)), 4.0);
   col = col * mix(gold, vec3(1.0), edge) * (0.80 + 0.20 * edge) * 1.8;
@@ -184,7 +188,7 @@ export function rockA(p: number): Spot { return spot(ROCK_A, p); }
 export function rockB(p: number): Spot { return spot(ROCK_B, p); }
 /** The man: p of the breakdown, then across, up, half his height, how far he has turned (0: his face to us, a half turn: his back). */
 const MAN_CALM: Way = [
-  [0.22, 1.50, 0.62, 0.40, 3.50], [0.42, 0.86, 0.30, 0.50, 1.20], [0.62, 0.62, 0.08, 0.62, -0.95], [0.82, 0.62, 0.16, 0.54, -1.50], [1.00, 0.60, 0.28, 0.42, -2.05]];
+  [0.22, 1.50, 0.62, 0.42, 3.50], [0.42, 0.86, 0.30, 0.50, 1.20], [0.62, 0.62, 0.08, 0.62, -0.95], [0.82, 0.62, 0.16, 0.54, -1.50], [1.00, 0.60, 0.28, 0.42, -2.05]];
 /** And in the build he goes up toward the planet, ahead of everything that has let go. */
 const MAN_UP: Way = [[0.00, 0.60, 0.28, 0.42, -2.05], [0.50, 0.52, 0.46, 0.27, -2.55], [1.00, 0.34, 0.62, 0.13, -2.95]];
 export function man(p: number, build: boolean): Spot & { turn: number } {

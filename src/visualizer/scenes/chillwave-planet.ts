@@ -104,7 +104,7 @@ const REST: Look = {
   ring: 0, ringIn: 1.38, ringOut: 2.15, sweep: 0, ring2: 0, sweep2: 0,
   haze: 0.75, stars: 0.5, nebula: 0.45, bars: 1, planet: 1, heat: 0.25,
   river: 1, shine: 1, grid: 1, pulse: 1, dust: 0.25, sand: 0, rain: 0, jets: 1, lift: 0, quake: 0, speed: 5, surf: 0, way: 1, hang: 0,
-  ax: -1.62, ay: -0.1, as: 0, bx: -1.62, by: 0.3, bs: 0, mx: 1.5, my: 0.62, ms: 0, mt: 3.5,
+  ax: -1.62, ay: -0.1, as: 0, bx: -1.62, by: 0.3, bs: 0, mx: 1.5, my: 0.62, ms: 0.42, mt: -2.05,
   lx: 0, ly: -0.02, lw: 0.3, lit: 0.55, float: 0.25, bob: 0.06, wake: 0.6,
 };
 const CHAPTER: Record<Chapter, Partial<Look>> = {
@@ -679,8 +679,8 @@ void main() {
   // finer than the baked tile, near the camera: the soil at its own size, and the same as broad lumps, turned by a quarter
   vec2 q1 = vMap / ${g(TILE)} * ${g(SOIL[0])}, q2 = vMap.yx / ${g(TILE)} * ${g(SOIL[1])};
   vec3 b1 = texture2D(uSoilN, q1).rgb * 2.0 - 1.0, b2 = texture2D(uSoilN, q2).rgb * 2.0 - 1.0;
-  float near = exp(-dist / 70.0), bank = smoothstep(0.0, 2.0, s);
-  vec2 sl = G.yz + (vec2(-b1.x, b1.y) / max(b1.z, 0.3) * 1.35 + vec2(b2.y, -b2.x) / max(b2.z, 0.3) * 0.85) * near * bank;
+  float near = exp(-dist / 70.0), bank = smoothstep(0.0, 2.0, s), earth = smoothstep(0.0, 0.7, s);
+  vec2 sl = G.yz + (vec2(-b1.x, b1.y) / max(b1.z, 0.3) * 1.05 + vec2(b2.y, -b2.x) / max(b2.z, 0.3) * 0.40) * near * earth;
   vec3 n0 = normalize(vec3(-sl.x, 1.0, sl.y));
   vec3 n = normalize(n0 + (up - vec3(0.0, 1.0, 0.0)) * n0.y);
   // light from the planet: low, from ahead, with the long shadows of the crater walls
@@ -701,7 +701,7 @@ void main() {
   float tone = 0.5 + 0.5 * n3(vec3(vMap * ${w(0.21)}, 1.0));
   float sea = smoothstep(-0.35, 0.45, textureLod(uGround, vMap / ${g(ROLL_WRAP)} + vec2(0.62, 0.4), 5.0).x + 0.7 * (n3(vec3(vMap * ${w(0.04)}, 3.0)) - 0.5));
   vec3 soil = mix(mix(deep(), uColB, 0.28), vec3(dot(mix(deep(), uColB, 0.4), vec3(0.4))), 0.45) * (0.10 + 0.12 * tone + 0.24 * G.w) * (0.38 + 0.72 * sea);
-  soil *= mix(1.0, pow(max(texture2D(uSoil, q1).r * 2.1, 0.0), 1.6) * sat(0.30 + texture2D(uSoil, q2).r * 1.50), sat(near * 1.6) * bank);
+  soil *= mix(1.0, pow(max(texture2D(uSoil, q1).r * 2.12, 0.0), 2.4) * sat(0.30 + texture2D(uSoil, q2).r * 1.50), sat(near * 1.6) * earth);
   vec3 lightCol = mix(uColB, uColA, 0.55);
   float lit = max(sun, 0.0); lit = lit * lit * 1.5 + 0.25 * lit;
   vec3 col = soil * lightCol * lit * shade * 3.0 * uGridK.w;
@@ -886,10 +886,18 @@ uniform vec3 uFX, uFY, uFZ; // the ring's axes where we are: outward, up, back a
 uniform float uRingRun;
 uniform vec2 uHang;   // how far some of them have risen to hang round us, how far those have turned
 uniform vec4 uManAt;  // the man on the picture: his middle, half his height, how far off he is (0: not there)
-float besideHim(vec3 at) {
+float besideHim(vec3 at, float r) { // r: the radius of what stands there
   vec4 c = projectionMatrix * viewMatrix * vec4(at, 1.0);
-  if (uManAt.w <= 0.0 || c.w <= 0.0 || c.w > uManAt.w * 1.2) return 1.0;
-  return smoothstep(1.0, 1.35, length((c.xy / c.w - uManAt.xy) * vec2(uRes.x / uRes.y, 1.0)) / uManAt.z);
+  if (uManAt.w <= 0.0 || c.w <= 0.0) return 1.0;
+  float d = length((c.xy / c.w - uManAt.xy) * vec2(uRes.x / uRes.y, 1.0)) - r * projectionMatrix[1][1] / c.w;
+  return mix(smoothstep(0.85, 1.25, d / uManAt.z), 1.0, smoothstep(1.2, 1.8, c.w / uManAt.w));
+}
+// The same for the logo: 0 before it, 1 clear of it, or well behind it
+float clearOf(vec3 at, float r) {
+  vec4 c = projectionMatrix * viewMatrix * vec4(at, 1.0);
+  if (c.w <= 0.0) return 1.0;
+  vec2 d = max(abs(c.xy / c.w - uSignBox.xy) - uSignBox.zw - 0.8 * r * vec2(projectionMatrix[0][0], projectionMatrix[1][1]) / c.w, 0.0) / vec2(0.07, 0.12);
+  return mix(smoothstep(0.0, 1.0, length(d)), 1.0, smoothstep(42.0, 58.0, c.w));
 }
 struct Stone { vec3 at; float size; vec2 map; float up, loose, turned; };
 `;
@@ -920,7 +928,7 @@ Stone stoneAt() {
     float hit = max(uStone.y, 0.0);
     float gone = 1.0 - exp(-hit * (0.25 + 0.5 * c));
     up += gone * (30.0 + 190.0 * a);
-    float h = landLod(p, 0.4).x;
+    float h = landLod(p, max(0.4, along * 0.0375)).x; // (as fine as the plain's own mesh is there)
     at = vec3(p.x - uRoll.x + sign(side) * gone * 40.0 * c, h + up - uRoll.z - ${g(MOON_R)} * (1.0 - cos(th)), -along - gone * 60.0 * (b - 0.3));
     if (fract(seed.w * 91.3) < 0.09) {
       // one in eleven hangs in the air round us, wherever we are
@@ -936,7 +944,7 @@ Stone stoneAt() {
     turned = up * 0.45; // it turns as it rises: one on the ground lies still, however long the show has played
   }
   // none may ever fill the picture, or stand before the logo or the man
-  size *= smoothstep(1.2, 5.0, length(at)) * clear(at) * besideHim(at);
+  size *= smoothstep(1.2, 5.0, length(at)) * clearOf(at, size) * besideHim(at, size);
   return Stone(at, size, p, up + hung, spin, turned);
 }
 `;
@@ -960,10 +968,10 @@ Stone stoneAt() {
     turned = up * 0.09;
     float gone = 1.0 - exp(-max(uStone.y, 0.0) * (0.22 + 0.4 * c));
     up += gone * (30.0 + 150.0 * a);
-    at = vec3(p.x - uRoll.x + out1 * gone * 34.0 * c, landLod(p, 1.5).x + 0.34 * size + up - uRoll.z - ${g(MOON_R)} * (1.0 - cos(th)), -along - gone * 50.0 * (b - 0.3));
+    at = vec3(p.x - uRoll.x + out1 * gone * 34.0 * c, landLod(p, max(1.0, along * 0.0375)).x + 0.16 * size + up - uRoll.z - ${g(MOON_R)} * (1.0 - cos(th)), -along - gone * 50.0 * (b - 0.3));
     loose = min(go + gone, 1.0);
   }
-  size *= clear(at) * besideHim(at);
+  size *= clearOf(at, size) * besideHim(at, size);
   return Stone(at, size, p, up, loose, turned);
 }
 `;
@@ -975,9 +983,11 @@ varying vec2 vHot;
 void main() {
   Stone s = stoneAt();
   vec3 h = vec3(fract(seed.w * 217.1), fract(seed.w * 431.7), fract(seed.w * 97.3)), ax = normalize(h - 0.5 + 1e-3);
-  float an = 30.0 * fract(seed.w * 57.3) + s.turned * (0.25 + 0.9 * h.z), co = cos(an), si = sin(an);
-  vec3 q = position * co + cross(ax, position) * si + ax * dot(ax, position) * (1.0 - co);
-  vN = normal * co + cross(ax, normal) * si + ax * dot(ax, normal) * (1.0 - co);
+  // it lies on its broad side, turned any way and a little tilted; loose, it tumbles from there about an axis of its own
+  float an = s.turned * (0.25 + 0.9 * h.z), co = cos(an), si = sin(an), yaw = h.x * TAU, ti = 0.5 * (h.y - 0.5);
+  mat3 lie = mat3(cos(yaw), 0.0, -sin(yaw), 0.0, 1.0, 0.0, sin(yaw), 0.0, cos(yaw)) * mat3(cos(ti), sin(ti), 0.0, -sin(ti), cos(ti), 0.0, 0.0, 0.0, 1.0);
+  vec3 q0 = lie * position, n0 = lie * normal, q = q0 * co + cross(ax, q0) * si + ax * dot(ax, q0) * (1.0 - co);
+  vN = n0 * co + cross(ax, n0) * si + ax * dot(ax, n0) * (1.0 - co);
   vPos = s.at + q * s.size;
   vRock = position * 2.0 + h * 30.0;
   vT = uv;
@@ -1047,6 +1057,18 @@ varying vec3 vCol;
 void main() {
   float d = length(vec2(max(abs(vQ.x) - vQ.w, 0.0), vQ.y)) / vQ.z;
   gl_FragColor = vec4(vCol * exp(-1.8 * d * d) * uNightDim, 1.0);
+}`;
+/** The soil that runs off a boulder as it tears loose: grains that fall from its underside, slowly, as things fall here, until it is clean. */
+const SHED_VS = STREAK.replace('attribute vec4 seed;', 'attribute vec4 grain;') + /* glsl */ `
+void main() {
+  Stone s = stoneAt();
+  float run = smoothstep(0.1, 0.9, s.up) * fall(8.0, 24.0, s.up);
+  if (uStone.w > 0.5 || s.size < 0.05 || run < 0.01) { none(); return; }
+  float life = 1.5 + 1.7 * grain.x, age = fract(uSkyTime / life + grain.y) * life, was = max(age - 0.05, 0.0), an = grain.z * TAU, r = s.size * 0.8 * sqrt(max(grain.w, 0.0));
+  vec3 from = s.at + vec3(cos(an) * r, -s.size * (0.62 - 0.35 * grain.w), sin(an) * r);
+  vec3 now = from - vec3(0.0, 0.3 * age + 0.9 * age * age, 0.0), old = from - vec3(0.0, 0.3 * was + 0.9 * was * was, 0.0);
+  if (now.y < s.at.y - s.up - 0.16 * s.size) { none(); return; } // it has reached the plain
+  streak(now, old, 0.045 + 0.10 * grain.x * grain.x, mix(uColB, uColA, 0.20) * 0.42 * run * smoothstep(0.0, 0.12, age) * (1.0 - age / life) * (0.15 + 0.85 * clear(now)));
 }`;
 /** The dust that hangs in the air, the sand that streams up in the build, the silver rain: one box round the camera. */
 const DUST_VS = /* glsl */ `
@@ -1322,6 +1344,8 @@ function moonGeometry(rings: number, sides: number): THREE.BufferGeometry {
   out.setIndex(idx);
   return out;
 }
+/** Grains of soil that run off each boulder. */
+const SHED = 90;
 /** A long strip: position = (0..1 along, -1..1 across). */
 function strip(along: number, across: number): THREE.BufferGeometry {
   const out = new THREE.PlaneGeometry(1, 2, along, across);
@@ -1377,6 +1401,7 @@ export class ChillwavePlanet implements Scene {
   private spin = 0;
   private hit = 99;        // beats since the drop's hit
   private feet = 0;        // where along the way the man stands in the outro
+  private stands = 0;      // how much of him is there
   private back = 1;        // the stones' size as they come back after a drop
   private poured = 0;      // how much of the river in the air is drawn
   private calm = 1;        // how far the fountains are back after it
@@ -1390,7 +1415,7 @@ export class ChillwavePlanet implements Scene {
   private listening = false;
   private sign: THREE.Mesh; private halo: THREE.Mesh;
   private stock = new Stock('chillwave-planet'); // live/chillwave-planet/
-  private stones: THREE.Object3D[] = []; private shades: THREE.Object3D[] = [];
+  private stones: THREE.Object3D[] = []; private shades: THREE.Object3D[] = []; // (the shades: what is only on the plain)
   private rocks: THREE.Mesh[] = []; private man = new THREE.Group(); private watcher = new THREE.Group();
   private spray: THREE.Mesh; private sheets: THREE.Mesh; private walls: THREE.Mesh; private moon: THREE.Mesh;
 
@@ -1457,9 +1482,14 @@ export class ChillwavePlanet implements Scene {
       this.stones.push(add(scan(at(share(loose.specks, k, SCANS.length)), 'rocks.bin.gz', 'r' + name + 'c'), stone, 0), add(scan(at(share(loose.seen, k, SCANS.length)), 'rocks.bin.gz', 'r' + name + 'b'), stone, 0));
       if (g >= 0) this.stones.push(add(scan(at(share(great, g, GREAT_SCANS.length)), 'rocks.bin.gz', 'r' + name + 'a'), made(NOISE + LAND + LIT + GREAT + STONE_VS, NOISE + LIT_FS + SURFACE + ROCK_FS, own), 0));
     });
-    const dark: THREE.ShaderMaterialParameters = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor };
+    // (not `transparent`: three would draw them after the sky, and where a sheet stands out over the horizon it would darken that)
+    const dark: THREE.ShaderMaterialParameters = { depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor };
     const sheet = function (n: number, m: number): THREE.BufferGeometry { const q = new THREE.PlaneGeometry(2, 1, n, m); q.translate(0, 0.5, 0); return q; };
     this.shades.push(add(at(loose.seen, sheet(2, 5)), made(NOISE + LAND + LIT + LOOSE + SHADE_VS, NOISE + SHADE_FS, {}, dark), 2), add(at(great, sheet(6, 14)), made(NOISE + LAND + LIT + GREAT + SHADE_VS, NOISE + SHADE_FS, {}, dark), 2));
+    const r = rng(91), grain: number[] = [], shed = at(([] as number[][]).concat(...great.map(function (s) { return Array.from({ length: SHED }, function () { return s; }); })), new THREE.PlaneGeometry(2, 2));
+    for (let i = 0; i < great.length * SHED * 4; i++) grain.push(r());
+    shed.setAttribute('grain', new THREE.InstancedBufferAttribute(new Float32Array(grain), 4));
+    this.shades.push(add(shed, made(NOISE + LAND + LIT + GREAT + SHED_VS, STREAK_FS, {}, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), 12));
     for (const name of ['05', '02']) this.rocks.push(add(scan(new THREE.BufferGeometry(), 'rocks.bin.gz', 'r' + name + 'd'), made(NEAR_VS, NOISE + LIT_FS + SURFACE + NEAR_ROCK_FS, face('rock' + name)), 0));
     const suit = worn('suit'), visor = worn('visor'), dress = face('suit'), mirror = NOISE + SKY + SIGN + 'vec3 unit(vec3 v) { return v / max(length(v), 1e-6); }' + VISOR_FS, both = { side: THREE.DoubleSide };
     const still = { uLimbs: { value: new THREE.Vector4(0.02, -0.05, 0.06, 0.02) }, uArms: { value: new THREE.Vector2(-0.45, -0.32) } };
@@ -1633,12 +1663,14 @@ export class ChillwavePlanet implements Scene {
     this.back = thrown ? 0 : Math.min(1, this.back + beats / 6);
     u.uStone.value.set(L.lift, onRing ? over2 : thrown ? this.hit : -1, (thrown ? 1 - smooth(9, 13, this.hit) : smooth(0, 1, this.back)) * (onRing ? smooth(160, 40, over2) : smooth(700, 90, h)) * swap, onRing ? 1 : 0);
     // The outro: the man is back on the plain, on his feet, looking up at the ring; we come from behind him and go by
-    if (s.chapter === 'outro' && (first || was.chapter !== 'outro')) this.feet = (this.roll + 116) % ROLL_WRAP;
-    const ahead = ((this.feet - roll + 40 + ROLL_WRAP) % ROLL_WRAP) - 40, him = s.chapter === 'outro' && !onRing && ahead > -6 && ahead < 130 ? swap : 0, feet = u.uFeet.value as THREE.Vector2;
+    if (s.chapter === 'outro' && (first || (was.chapter !== 'outro' && this.stands < 0.01))) this.feet = (this.roll + 116) % ROLL_WRAP;
+    this.stands = s.chapter === 'outro' ? (first ? 1 : Math.min(1, this.stands + beats / 4)) : first ? 0 : Math.max(0, this.stands - beats / 2);
+    const ahead = ((this.feet - roll + 40 + ROLL_WRAP) % ROLL_WRAP) - 40, him = !onRing && ahead > -6 && ahead < 130 ? this.stands : 0, feet = u.uFeet.value as THREE.Vector2;
     this.watcher.visible = him > 0.01;
     feet.set(riverX(this.feet) + 13, this.feet);
     this.watcher.position.set(feet.x - this.side, -h - ahead * ahead / (2 * MOON_R), -ahead);
-    this.watcher.rotation.y = 2.85; this.watcher.scale.setScalar(1.6 * him);
+    this.watcher.rotation.set(0.15, 2.35, 0, 'XYZ'); // (he leans back a little to look up)
+    this.watcher.scale.setScalar(1.6 * him);
     const lying = u.uStone.value.z > 0.001;
     for (const m of this.stones) m.visible = lying;
     for (const m of this.shades) m.visible = lying && !onRing;
@@ -1706,7 +1738,7 @@ export class ChillwavePlanet implements Scene {
   private near(f: Frame, tan: number, pitch: number, yaw: number, roll: number): void {
     const L = this.look, t = f.t, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, -yaw, roll, 'YXZ')); // (without the shaking of the build: it is the ground that shakes)
     const put = (o: THREE.Object3D, s: Spot, radius: number): void => {
-      o.visible = s.size > 0.012 && Math.abs(s.x) < 1.1 + 1.3 * s.size && Math.abs(s.y) < 1.2 + 1.3 * s.size;
+      o.visible = s.size > 0.012 && Math.abs(s.x) < 1 + 1.25 * s.size / this.aspect && Math.abs(s.y) < 1 + 1.25 * s.size;
       if (!o.visible) return;
       const far = radius / (s.size * tan);
       o.position.set(s.x * tan * this.aspect, s.y * tan, -1).multiplyScalar(far).applyQuaternion(q);
@@ -1718,11 +1750,13 @@ export class ChillwavePlanet implements Scene {
     a.rotation.set(0.4 + this.tumble * 0.13, this.tumble * 0.21, 0.3);
     b.rotation.set(1.1 - this.tumble * 0.10, 2 + this.tumble * 0.17, -0.4);
     const m = this.man, u = this.uniforms;
-    u.uManAt.value.set(L.mx, L.my, Math.max(L.ms, 0.01), L.ms > 0.012 ? 1.6 / (L.ms * tan) : 0);
-    put(m, { x: L.mx + 0.010 * Math.sin(t * 0.23 + 1), y: L.my + 0.018 * Math.sin(t * 0.37), size: L.ms }, 1.6);
+    // as the build takes us down to the plain he falls slower than we do, and then we have him beside us again
+    const w = left(this.gone / this.over), lag = this.told.chapter === 'build' ? 1.1 * w * (1 - w) : 0;
+    put(m, { x: L.mx + 0.010 * Math.sin(t * 0.23 + 1), y: L.my + lag + 0.018 * Math.sin(t * 0.37), size: L.ms }, 1.6);
+    u.uManAt.value.set(L.mx, L.my + lag, Math.max(L.ms, 0.01), m.visible ? 1.6 / (L.ms * tan) : 0);
     m.quaternion.copy(q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16 + 0.10 * Math.sin(t * 0.17), L.mt, 0.27 + 0.12 * Math.sin(t * 0.13 + 2), 'ZXY')));
     u.uLimbs.value.set(0.42 + 0.12 * Math.sin(t * 0.43), 0.86 + 0.12 * Math.sin(t * 0.37 + 2), 0.78 + 0.16 * Math.sin(t * 0.43 + 0.9), 1.18 + 0.14 * Math.sin(t * 0.37 + 3));
-    u.uArms.value.set(0.16 + 0.10 * Math.sin(t * 0.33 + 1), 0.36 + 0.10 * Math.sin(t * 0.29));
+    u.uArms.value.set(-0.34 + 0.12 * Math.sin(t * 0.33 + 1), 0.52 + 0.13 * Math.sin(t * 0.29));
   }
 
   /** The planet's or the second ring's axes from a pole: E1 to the right as we see it, where the river meets the ring. */
