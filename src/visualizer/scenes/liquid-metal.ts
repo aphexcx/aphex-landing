@@ -945,8 +945,10 @@ void mainImage(out vec4 O, in vec2 fc){
         col += disp(aphexColB)*exp(-max(ld, 0.)/(.1*S))*.05*(.5 + aphexBeat)*lmLetB.w*wet;
         // the letters' outline, all that is left of them: light on the water, bent by its ripples
         if(lmOut.y > 0.){
-            float o = abs(outline(q + n.xy*.05));
-            col += lmOut.y*wet*(mix(disp(aphexColA), vec3(1), .2)*exp(-o*o/.000009)*(1.5 + 2.2*aphexBeat) + disp(aphexColB)*exp(-o/.02)*(.22 + .5*aphexBeat));
+            // (as it comes and goes it is beads of light, that the metal's stream carries off)
+            float o = abs(outline(q + n.xy*.05 + .07*(1. - lmOut.y)*(vec2(noise(q*6. + lmFlow*.2), noise(q*6. + 9. - lmFlow*.2)) - .5)));
+            float bits = smoothstep(0., .22, 1.22*lmOut.y - noise(q*30.));
+            col += bits*wet*(mix(disp(aphexColA), vec3(1), .2)*exp(-o*o/.000009)*(1.5 + 2.2*aphexBeat) + disp(aphexColB)*exp(-o/.02)*(.22 + .5*aphexBeat));
         }
         float fog = (1. - exp(-max(tP - 1.7, 0.)*.5))*lmTune.z;
         col = mix(col, hz, fog);
@@ -1124,7 +1126,7 @@ const ROGUE = 0.1; // how much higher the great wave of a phrase is
 const OVER = 0.3;  // and the one a herd rides in on: it goes over the giant letters and takes them down with it
 /** How far that wave has the letters under, by the beats since it set out: they go down as it breaks over them (its crest is
  *  there at 6.6) and come up again, dripping, before the next phrase. */
-export function underOf(wave: number): number { return smooth(5.7, 7, wave) * (1 - smooth(11.6, 14.6, wave)); }
+export function underOf(wave: number): number { return smooth(5.7, 7, wave) * (1 - smooth(12.8, 15.8, wave)); }
 
 function at(list: Shot[], i: number): Shot { return list[((i % list.length) + list.length) % list.length]; }
 
@@ -1171,6 +1173,7 @@ export function poseOf(s: Story, variant: number, fallen = 0, bars = s.beatsIn /
         // back out of it as we go down again
         const gone = smooth(0.12, 0.34, inLook);
         o.deep = -0.2 * gone; o.melt = 0.8 * gone; o.lit *= 1 - gone; o.outline = smooth(0.18, 0.34, inLook) * (1 - smooth(0.46, 0.66, inLook));
+        o.dof *= 1 - 0.8 * gone; // (the metal itself is what one looks at then: sharp)
       }
       if (again) { o.dist *= 1.3; o.focus = o.dist; } // bigger letters want more room
       shot += look;
@@ -1671,8 +1674,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const wx = Math.sin(rogue.w), wy = Math.cos(rogue.w); // out along the wave
       if (s.chapter === 'peak' && a.onBeat && met > 0.99) {
         const n = n16, at16 = ((n % 16) + 16) % 16, k = Math.floor(n / 16);
-        const go = function (across: number, out: number, wait: number, len: number, size: number, lean: number, on: number, turn: number): void {
-          herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean, base: 0 });
+        const go = function (across: number, out: number, wait: number, len: number, size: number, lean: number, on: number, turn: number, low = 0): void {
+          herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean, low, base: 0 });
         };
         // (once each, however short a loop the DJ holds over their beat)
         // (none in the look from above: its picture ends under their heads)
@@ -1689,7 +1692,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
           reared = Math.floor(a.beatPos);
           const side = (at16 === 8 ? 1 : -1) * (k % 2 ? 1 : -1);
           // (where the wave has taken the letters down, one rears up in their place, close to us)
-          if (at16 === 8 && under > 0.9) go(0.1 * side, 0.16, 0, 5.2, 0.62, 0.02, 0.03, 0.8 * side);
+          if (at16 === 8 && under > 0.9) go(0.1 * side, 0.16, 0, 6, 0.62, 0.02, 0.03, 0.8 * side, 0.13);
           else go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.62, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
         }
       }

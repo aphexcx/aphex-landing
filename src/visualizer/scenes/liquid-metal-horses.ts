@@ -25,6 +25,8 @@ export interface Horse {
   across: number; out: number; on: number; slant: number;
   /** How far it looks past us (radians), how large it is, how far it leans on (radians). */
   turn: number; size: number; lean: number;
+  /** How much deeper than the others it stands, in its own measure: the metal is drawn up round one that is close to us. */
+  low: number;
   /** How high the metal stands where it is: it follows the sea within a quarter of a beat. */
   base: number;
 }
@@ -69,7 +71,7 @@ export class Herd {
 
   constructor(stock: Stock) {
     for (let i = 0; i < HORSES; i++) {
-      this.horses.push({ age: 0, len: 0, across: 0, out: 0, on: 0, slant: 0, turn: 0, size: 0, lean: 0, base: 0 });
+      this.horses.push({ age: 0, len: 0, across: 0, out: 0, on: 0, slant: 0, turn: 0, size: 0, lean: 0, low: 0, base: 0 });
       this.uniforms.lmHump.value.push(new THREE.Vector4());
     }
     this.uniforms.lmHerd.value = this.target.texture;
@@ -128,11 +130,11 @@ export class Herd {
       if (out <= 0) { h.base = sea; hump.set(0, 0, 0, 1); continue; }
       h.base += (sea - h.base) * (1 - Math.exp(-db * 5));
       const stroke = Math.PI * beat + i * 2.1, pose = poseOf(h, out, stroke);
-      at[n * 4] = spot.x; at[n * 4 + 1] = spot.y; at[n * 4 + 2] = h.base + h.size * pose.high; at[n * 4 + 3] = Math.PI / 2 - this.bearing - h.slant + h.turn;
+      at[n * 4] = spot.x; at[n * 4 + 1] = spot.y; at[n * 4 + 2] = h.base + h.size * (pose.high - h.low * out); at[n * 4 + 3] = Math.PI / 2 - this.bearing - h.slant + h.turn;
       how[n * 4] = h.size; how[n * 4 + 1] = pose.nose; how[n * 4 + 2] = stroke; how[n * 4 + 3] = pose.wild;
       // the metal heaves up as it breaks through, and stays drawn up round it
       const breaks = Math.exp(-Math.pow((h.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((h.age - h.len + 0.7) / 0.5, 2));
-      hump.set(spot.x, spot.y, h.size * (0.10 + 0.16 * breaks) * smooth(0, 0.3, out), h.size * 0.34);
+      hump.set(spot.x, spot.y, h.size * (0.10 + 0.5 * h.low + 0.16 * breaks) * smooth(0, 0.3, out), h.size * 0.34);
       n++;
     }
     this.geometry.instanceCount = n;

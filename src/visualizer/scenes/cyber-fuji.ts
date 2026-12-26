@@ -418,10 +418,11 @@ vec4 mistOn(vec3 ro, vec3 rd, float far) {
       + vol(vec3(p.x * 0.062 / s + dir * uMist.z * 2.0, p.y * 0.17, k * 0.21 + 0.4)) * 0.34;
     float d = smoothstep(0.42, 0.66, n + 0.08 * uMist.x) * exp(-p.y * 2.4 / uMist.y);
     float o = clamp(d * uMist.x * (0.05 + 0.18 * k), 0.0, 0.92);
-    // the bank: it thickens out of its own noise, and its top is ragged
-    o = max(o, 0.84 * smoothstep(0.86, 1.10, n + 0.75 * uBank) * fall(11.0, 4.0, p.y + 9.0 * (0.5 - n)));
-    o *= clamp((far - t) / 7.0, 0.0, 1.0) * smoothstep(3.0, 12.0, t);
-    sum += tr * o * light * (0.75 + 0.5 * n);
+    // the bank: patches first, that close as it thickens; its crown stands over the far shore, under the summit, torn and lit by the moon
+    float crown = rd.y / -rd.z + 0.34 * (0.5 - n), low = 0.78 - 0.74 * uBank;
+    float b = 0.86 * smoothstep(low, low + 0.2, n) * smoothstep(0.0, 0.12, uBank) * fall(0.17, 0.10, crown);
+    o = max(o, b) * clamp((far - t) / 7.0, 0.0, 1.0) * smoothstep(3.0, 12.0, t);
+    sum += tr * o * light * (0.75 + 0.5 * n + b * (1.5 * smoothstep(0.03, 0.15, crown) + 1.1 * (n - 0.5)));
     tr *= 1.0 - o;
   }
   return vec4(sum, tr);
@@ -609,6 +610,7 @@ void main() {
 const FUJI_FS = WORLD + /* glsl */ `
 uniform sampler2D tSurf, tLava, tShade, uRibs, uCracks;
 uniform vec4 uSnow;      // x where its line stands (height), y its own light, z whiteness over all, w contour light
+uniform float uSoul;     // the light of the word that has gone down into the lake: how far up the gullies it has come, 0 .. 1 the crater
 uniform vec4 uCrack;     // x how high the cracks have climbed (height), y their light, z the vent, w flow (scrolls)
 uniform vec4 uLava;      // x how far down the rivers have run (0..1), y their heat, z the slug of the beat (0..1), w its light
 uniform float uWide;     // how far the rivers have left their beds
@@ -694,10 +696,16 @@ void main() {
   if (uCrack.y > 0.003) {
     float up = fall(0.0, -3.0, h - uCrack.x + (g1 - 0.5) * 7.0);
     float tip = exp(-abs(h - uCrack.x + (g1 - 0.5) * 7.0) * 0.45);
-    float thin = smoothstep(0.14, 0.46, vein), web = thin * thin + 0.8 * smoothstep(0.25, 0.9, r.x);
+    float thin = smoothstep(0.14, 0.46, vein), web = (thin * thin + 0.8 * smoothstep(0.25, 0.9, r.x)) * mix(0.3, 1.0, smoothstep(0.5, 6.0, h)); // (at the foot, where all of them meet, less of each)
     float beatK = 0.55 + 0.75 * uBeat;
     col += hot(web * (0.35 + 0.65 * tip) * up * beatK) * uCrack.y * 1.5;
     col += uWarm * 0.10 * up * uCrack.y * smoothstep(0.1, 0.5, vein) * beatK;
+  }
+  // ---- and the word's own light among them, from where it sank up to the crater: that is where it comes out again ----
+  if (uSoul > 0.003) {
+    float d = h - mix(-1.0, SUMMIT + 0.5, uSoul), wide = vP.x / mix(11.0, 3.0, uSoul);
+    float glow = (exp(-d * d * 0.16) + 0.45 * step(d, 0.0) * exp(d * 0.16)) * exp(-wide * wide) * smoothstep(-4.0, 4.0, vP.z) * smoothstep(0.0, 0.1, uSoul);
+    col += (uMidc * 2.2 + white(uPale, 0.4) * 0.5) * glow * (0.10 + 1.5 * smoothstep(0.10, 0.42, vein)) * (0.75 + 0.45 * uBeat);
   }
   // ---- the rivers ----
   if (uLava.y > 0.003) {
@@ -994,7 +1002,7 @@ const SMOTHER_FS = WORLD + /* glsl */ `
 uniform sampler2D uSdf;
 uniform vec3 uSmother;   // x how far it has spread, y how far it has lifted off, z its rise (integrated, tiles at 1)
 varying vec3 vL, vE;
-const vec3 LO = vec3(-8.4, -2.8, 0.72), HI = vec3(8.4, 3.0, 3.4);
+const vec3 LO = vec3(-9.4, -2.9, 0.72), HI = vec3(9.4, 3.2, 3.4);
 float dens(vec3 p) {
   float g = uSmother.x, o = uSmother.y, h = max(p.y + 1.5, 0.0);
   vec3 e = min(p - LO, HI - p), q = vec3(p.x * 0.27, p.y * 0.23 - uSmother.z, p.z * 0.27);
@@ -1003,11 +1011,12 @@ float dens(vec3 p) {
   // a column out of the crater, that widens as it climbs; then what it has carried up rolls out to both sides
   float up = 3.6 * smoothstep(0.0, 0.5, g), out1 = smoothstep(0.25, 1.0, g), x = p.x - 1.6 * o * o;
   float stem = (1.0 - smoothstep(0.3, 1.5, length(vec2(x, 0.8 * (p.z - 1.7))) / (0.34 + 0.36 * h))) * fall(up, up - 1.6, h) * smoothstep(-1.9, -1.2, p.y) * (1.0 - 0.8 * o);
-  vec2 R = vec2(mix(0.8, 7.6, out1), mix(0.7, 2.45, out1));
-  float cap = 1.0 - smoothstep(0.35, 1.2, length(vec2(x, p.y - mix(0.9, -0.15, out1) - 1.7 * o) / R)), body = max(stem * 1.1, cap * smoothstep(0.22, 0.45, g)) * walls;
+  vec2 R = vec2(mix(0.8, 8.2, out1), mix(0.7, 2.6, out1));
+  float cap = 1.0 - smoothstep(mix(0.35, 0.68, out1), 1.2, length(vec2(x, p.y - mix(0.9, -0.05, out1) - 1.7 * o) / R)), body = max(stem * 1.1, cap * smoothstep(0.22, 0.45, g)) * walls;
   if (body < 0.01) return 0.0;
   float b = bil(q) * 0.60 + bil(q * 2.0 + vec3(0.3, -uSmother.z, 0.0)) * 0.27 + bil(q * 5.0 + vec3(0.1, -uSmother.z * 2.0, 0.7)) * 0.16;
-  return clamp((b + body * 0.92 - 1.04 - 0.75 * o) * 4.6, 0.0, 1.0);
+  b = 0.52 + (b - 0.52) * (1.0 + 1.8 * o); // (as it lifts off it tears open: holes, no thinning veil)
+  return clamp((b + body * 0.96 - 1.03 - 0.8 * o) * 4.6, 0.0, 1.0);
 }
 void main() {
   vec3 rd = normalize(vL - vE), inv = 1.0 / (rd + vec3(equal(rd, vec3(0.0))) * 1e-5);
@@ -1021,7 +1030,7 @@ void main() {
     vec3 p = vE + rd * t;
     float d = dens(p);
     if (d > 0.01) {
-      float sh = exp(-dens(p + normalize(vec3(-p.x * 0.2, -1.0, 0.7)) * 0.3) * 3.6), o = 1.0 - exp(-d * dt * 7.0);
+      float sh = exp(-dens(p + normalize(vec3(-p.x * 0.2, -1.0, 0.7)) * 0.3) * 3.6), o = 1.0 - exp(-d * dt * 14.0);
       // lit by the crater under it, and by the burning letters it lies on
       vec2 u = p.xy / 5.0, a = vec2(1.0, 0.25), n = clamp(u, -a, a);
       float word = max((texture2D(uSdf, n * vec2(0.5, 2.0) + 0.5).r - 0.5) * 0.25 + length(u - n), 0.0), fire = exp(-(p.y + 1.5) * 0.75) * (1.0 + 0.5 * uBeat);
@@ -1687,17 +1696,18 @@ export interface Look {
   // over the summit the smoke (how far it has spread before it, how far it has lifted off again)
   bank: number;
   sunk: number;
+  soul: number;     // the light of it that climbs the mountain from there
   smother: number;
   lifted: number;
   split: number;    // of the page's colour split
 }
 const KEYS: Array<keyof Look> = ['sun', 'day', 'stars', 'fire', 'clouds', 'mist', 'mistTop', 'fog', 'veil', 'moon', 'moonAt', 'grid', 'neon', 'edge',
   'pills', 'gates', 'torii', 'ripple', 'tremble', 'ice', 'snowLine', 'snowGlow', 'white', 'crackTo', 'crack', 'lavaTo', 'lava', 'crater', 'gridFire', 'wide', 'molten', 'round',
-  'ash', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoW', 'logoHeat', 'frost', 'logoLight', 'bank', 'sunk', 'smother', 'lifted', 'split'];
+  'ash', 'throwN', 'sparks', 'petals', 'flakes', 'snowing', 'lamps', 'rise', 'cranes', 'branch', 'logoAt', 'logoW', 'logoHeat', 'frost', 'logoLight', 'bank', 'sunk', 'soul', 'smother', 'lifted', 'split'];
 // (not sunAt: the sun never slides along the horizon, see update())
 /** How many beats a value takes to come most of the way to a new chapter's (left out: GLIDE). Slow things are slow. */
 const GLIDE = 2.5;
-const SLOW: { [k in keyof Look]?: number } = { molten: 6, wide: 6, branch: 5, sun: 5, mist: 5, mistTop: 6, white: 3.5, snowLine: 3.5, lava: 6, ice: 4, petals: 4, lamps: 3, logoAt: 4, logoW: 4, ash: 5, frost: 4, moonAt: 5, logoHeat: 4, bank: 4, sunk: 3 };
+const SLOW: { [k in keyof Look]?: number } = { molten: 6, wide: 6, branch: 5, sun: 5, mist: 5, mistTop: 6, white: 3.5, snowLine: 3.5, lava: 6, ice: 4, petals: 4, lamps: 3, logoAt: 4, logoW: 4, ash: 5, frost: 4, moonAt: 5, logoHeat: 4, bank: 4, sunk: 3, soul: 1.5 };
 
 const SMALL = 15.5;     // the logo's width on the far shore: a quarter of the screen
 export const HUGE = 88; // and over the summit
@@ -1721,7 +1731,7 @@ export function lookOf(s: Story): Look {
     sun: mix(-0.06, 0.19, up), sunAt: 0, day: 1, stars: 0.1, fire: 0, clouds: 0.42, mist: 0.22, mistTop: 5, fog: 0.10, veil: 0, moon: 0, moonAt: 0.1,
     grid: 1, neon: 1, edge: 1, pills: 1, gates: 1, torii: 0, ripple: 0.5, tremble: 0, ice: 0, snowLine: 11.5, snowGlow: 0.1, white: 0,
     crackTo: -8, crack: 0, lavaTo: 0, lava: 0, crater: 0.05 * after, gridFire: 0, wide: 0, molten: 0, round: 0, ash: 0, throwN: 0, sparks: 0, petals: 0.05, flakes: 0, snowing: 0,
-    lamps: 0, rise: 0, cranes: 1, branch: 0, logoAt: 0, logoW: SMALL, logoHeat: 0, frost: 0, logoLight: 1, bank: 0, sunk: 0, smother: 0, lifted: 0, split: 0.8,
+    lamps: 0, rise: 0, cranes: 1, branch: 0, logoAt: 0, logoW: SMALL, logoHeat: 0, frost: 0, logoLight: 1, bank: 0, sunk: 0, soul: 0, smother: 0, lifted: 0, split: 0.8,
   };
   switch (s.chapter) {
     case 'intro': {
@@ -1756,7 +1766,8 @@ export function lookOf(s: Story): Look {
       l.crackTo = mix(-2, SUMMIT + 6, Math.pow(p, 1.15)); l.crack = 0.55 + 0.75 * p; l.crater = 0.1 + 0.2 * after + 1.0 * e; l.lava = 0.16 * after * (1 - p); l.lavaTo = after;
       l.split = 0.2; l.cranes = 1 - ramp(p, 0, 0.3); l.branch = 1 - ramp(p, 0.1, 0.55); l.petals = 0.9; l.lamps = 1; l.rise = ramp(p, 0.04, 1); l.sparks = 0.35 * e; l.ash = 0.34 * after + 0.06 * e;
       l.logoLight = 0.62 + 0.5 * p; l.logoHeat = 0.5 * e; l.logoW = SMALL * (1 - 0.3 * e);
-      l.sunk = ramp(p, 0.2, 0.62); // the trembling lake takes the word down: it comes back out of the mountain
+      // the trembling lake takes the word down; its light climbs the gullies to the crater, where it comes out again
+      l.sunk = ramp(p, 0.2, 0.62); l.soul = clamp01((p - 0.6) / 0.38); l.mist += 0.3 * l.sunk;
       break;
     }
     case 'drop':
@@ -2277,7 +2288,7 @@ export class CyberFuji extends Base {
     this.fujiU = {
       tSurf: { value: m.surf }, tLava: { value: m.lava }, tShade: { value: m.shade },
       uRibs: { value: this.stock.picture('ribs.webp', { repeat: true }) }, uCracks: { value: this.stock.picture('cracks.webp', { repeat: true }) }, uShake: { value: new THREE.Vector2() }, uHull: { value: 0 },
-      uSnow: v4(), uCrack: v4(), uLava: v4(), uPulse: { value: new THREE.Vector2() }, uWide: { value: 0 }, uGrid: this.floorU.uGrid, uMolten: this.floorU.uMolten,
+      uSnow: v4(), uSoul: { value: 0 }, uCrack: v4(), uLava: v4(), uPulse: { value: new THREE.Vector2() }, uWide: { value: 0 }, uGrid: this.floorU.uGrid, uMolten: this.floorU.uMolten,
     };
     const fuji = add(geo, 0, FUJI_VS, FUJI_FS, this.fujiU, {}, 1);
     fuji.position.z = CENTRE_Z;
@@ -2338,8 +2349,8 @@ export class CyberFuji extends Base {
     const halo = add(new THREE.PlaneGeometry(3, 1.4), 4, HALO_VS, HALO_FS, { uAura: this.auraU }, OVER);
     halo.scale.setScalar(LOGO_WIDTH / 2);
     halo.position.z = -0.45;
-    const cloud = new THREE.BoxGeometry(16.8, 5.8, 2.68);
-    cloud.translate(0, 0.1, 2.06);
+    const cloud = new THREE.BoxGeometry(18.8, 6.1, 2.68);
+    cloud.translate(0, 0.15, 2.06);
     this.smother = add(cloud, 6, SMOTHER_VS, SMOTHER_FS, { uSmother: this.smotherU }, OVER, 1);
     this.logo.add(body, halo, this.smother);
     this.scene.add(this.logo);
@@ -2354,7 +2365,7 @@ export class CyberFuji extends Base {
 
     // ---- in the air ----
     add(farFirst(swarm(200, 3)), 6, LAMP_VS, LAMP_FS, { uLamp: this.lampU, uOut: this.outU }, OVER);
-    add(swarm(2230, 4, 8), 7, BOMB_VS, BOMB_FS, { uThrow: this.throwU, uThrowB: this.throwB }, OVER);
+    add(swarm(2230, 4, 8), 5.5, BOMB_VS, BOMB_FS, { uThrow: this.throwU, uThrowB: this.throwB }, OVER);
     for (let i = 0; i < 2; i++) {
       const g = new THREE.InstancedBufferGeometry(), R = rng(60 + i), n = 88, s = new Float32Array(n * 4);
       for (let j = 0; j < n; j++) { s[j * 4] = R(); s[j * 4 + 1] = R(); s[j * 4 + 2] = R(); s[j * 4 + 3] = j % 8; }
@@ -2636,6 +2647,7 @@ export class CyberFuji extends Base {
     (fu.uCrack.value as THREE.Vector4).set(l.crackTo, l.crack * dim, 0.12 + 0.88 * more, this.flow);
     (fu.uLava.value as THREE.Vector4).set(l.lavaTo, l.lava * dim, ph * 1.2 - 0.06, lvl);
     fu.uWide.value = l.wide;
+    fu.uSoul.value = l.soul;
     const run = comesOn(ph) * (1 - ramp(ph, 0.75, 1)) * lvl;
     (fu.uPulse.value as THREE.Vector2).set(ph * (SUMMIT + 5) - 1, run);
     this.edgeU.value.set(l.edge * dim, clamp01(l.fire * 0.8 + 0.6 * l.snowGlow), 0, 0);

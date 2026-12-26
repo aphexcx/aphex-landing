@@ -657,7 +657,7 @@ void main() {
       float tw, m;
       vec4 c = slab(ro, rd, sg, sg * A, sg * (A - TH), OL, 0.0, vec3(0.0), 1.0, base + float(j), pulse,
                     litAt(Lj, 0.05) * told, flareAt(Lj) * mix(0.35, 1.0, hush), open, tw, m);
-      told *= 1.0 - uGone * (1.0 - smoothstep(0.34, 0.62, m0)); // (it comes up out of the light)
+      told *= sq(1.0 - uGone * (1.0 - smoothstep(0.34, 0.62, m0))); // (it comes up out of the light)
       c.a *= smoothstep(0.02, 0.25, told);
       c.rgb *= mix(1.0, smoothstep(0.34, 0.80, m0), uGone);
       col += T * c.a * c.rgb;
@@ -1503,7 +1503,7 @@ class ZoomThrough extends ShaderScene {
  */
 export const THROUGH = 12;
 export function through(age: number): number { return 0.42 * smooth(age / 2.4) + 0.12 * smooth(age / 10) + 0.46 * smooth((age - 8) / (THROUGH - 8)); }
-function darkOf(age: number): number { return smooth(age / 1.5) * (1 - smooth((age - 9) / 3)); }
+function darkOf(age: number): number { return smooth(age / 1.1) * (1 - smooth((age - 9) / 3)); }
 
 /** How far its own move has gone, 0..1 (0 while no own move plays; a frame's bad value counts as none). */
 function moveOf(f: Frame): number {
