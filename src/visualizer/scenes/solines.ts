@@ -1520,8 +1520,8 @@ export class Solines implements Scene {
     if (first || s.chapter === 'drop') this.swell = false;
     else if (s.chapter === 'groove' && !begins) {
       this.swell = true;
-      if (was.giant > 0.01 && (Math.abs(to.crest - was.crest) > 6 || was.giant - to.giant > 0.05 + 4 * beats)) { to.giant = Math.max(0, was.giant - 4 * beats); to.crest = was.crest; }
-      else to.giant = Math.min(to.giant, was.giant + 4 * beats);
+      if (was.giant > 0.01 && (Math.abs(to.crest - was.crest) > 0.1 + 8 * beats || was.giant - to.giant > 0.05 + 2.5 * beats)) { to.giant = Math.max(0, was.giant - 2.5 * beats); to.crest = was.crest; }
+      else to.giant = Math.min(to.giant, was.giant + 2.5 * beats);
     } else if (this.swell) {
       const way = to.crest - had.crest;
       if (had.giant > 0.01 && to.giant < 0.01) to.crest = had.crest;
