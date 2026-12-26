@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
+import { Stock } from '../stock';
 import { Chapter, Story } from '../story';
 
 /** World units travelled per beat. */
@@ -249,8 +250,10 @@ function covered(a: number, b: number, d: number): number {
 }
 
 const FRAG = /* glsl */ `
-uniform sampler2D uSdf, uNoise, uMoonMap;
-uniform float uSeed, uZ, uPhr;
+uniform sampler2D uSdf, uNoise;
+uniform sampler2D uMoonMap, uMoonN;       // the real Moon's near side: its ground's light; its slopes and heights
+uniform sampler2D uNight, uNightStars;    // the real Milky Way: its soft light and how warm that is; its stars
+uniform float uSeed, uZ, uPhr, uTurnSky;
 uniform float uBP;      // the music's running beat position (audio.beatPos), wrapped at 4096
 uniform vec4 uCam;      // x height, y side, z roll, w pitch (how far over the horizon it looks, radians)
 uniform vec4 uCam2;     // x yaw, y focal length, z a voice 0..1, w the breath before the drop (1: none)
@@ -470,19 +473,55 @@ vec3 aurora(float az, float el) {
   return c;
 }
 
-// The moon's face at uv (-1..1 across it). lit: the light on it; body: 1 on its disc
-vec3 moonFace(vec2 uv, vec2 toSun) {
+// The Moon's face at uv (-1..1 across it), as NASA has measured it: how light its ground is, how it slopes, how high it
+// stands. px: a pixel, in its radii. Its mountains stand taller than they do (TALL), so that the low sun shows them.
+#define TALL 3.4
+#define MOON_HIGH (0.0042 * TALL)        // what a whole step of the height picture is worth, in radii
+vec3 moonFace(vec2 uv, vec2 toSun, float px) {
   float r2 = min(dot(uv, uv), 1.0);
   float z = sqrt(1.0 - r2);
-  vec4 m = texture2D(uMoonMap, uv * 0.5 + 0.5);
-  vec3 n = normalize(vec3(uv, z) - vec3((m.rg - 0.5) * 2.4, 0.0) * (0.35 + 0.65 * z));
+  float lod = max(log2(1024.0 * px) - 0.35, 0.0);  // (known from its size: the read stands inside a branch)
+  vec2 at = uv * 0.5 + 0.5;
+  float ground = textureLod(uMoonMap, at, lod).r;
+  vec3 m = textureLod(uMoonN, at, lod).rgb * 2.0 - 1.0;
+  float open = smoothstep(0.02, 0.42, z);          // at its edge a pixel holds many mountains: they and their shadows ease off
+  vec2 g = m.xy * abs(m.xy) * 0.6 * TALL * open;
+  vec3 ball = vec3(uv, z);
+  vec3 n = normalize(ball - vec3(g, -dot(g, uv) / max(z, 0.25)));
   float ph = uMoon.w * 1.5707963;                  // new: the sun is behind it; full: behind us
   vec3 l = vec3(toSun * cos(ph), sin(ph));
-  float lam = clamp(dot(n, l) * 1.25 + 0.03, 0.0, 1.0);
-  float soft = clamp(dot(vec3(uv, z), l) * 3.0 + 0.25, 0.0, 1.0);   // no crater catches light deep in its night
-  float alb = 0.22 + 0.95 * m.b;
+  float up = dot(ball, l);                         // how high the sun stands there
+  float lam = max(dot(n, l), 0.0);
+  // dust lights up flat, not round: a full moon is as bright at its edge as in its middle
+  float dusty = lam / (lam + max(n.z, 0.0) * 0.8 + 0.05) * 1.9;
+  // (the day ends softer where it ends near the edge; the last thread of it is gone before the sun is covered)
+  float light = mix(lam * 1.25, dusty, 0.7) * smoothstep(-0.10, mix(0.34, 0.02, smoothstep(0.15, 0.6, z)), up) * smoothstep(-0.97, -0.70, uMoon.w);
+  if (light > 0.0 && up < 0.5) {
+    // the mountains' shadows, long where the sun is low
+    float lit = 1.0, s = 0.005, h0 = m.z * MOON_HIGH + 0.0005;
+    for (int i = 0; i < 11; i++) {
+      vec3 q = ball * (1.0 + h0) + l * s;
+      float far = length(q);
+      float over = far - 1.0 - (textureLod(uMoonN, q.xy / far * 0.5 + 0.5, lod + 0.8).b * 2.0 - 1.0) * MOON_HIGH;
+      lit = min(lit, 0.6 + over / (0.0012 + s * 0.022));
+      if (lit <= 0.0 || far > 1.0 + MOON_HIGH) break;
+      s *= 1.36;
+    }
+    light *= mix(1.0, smoothstep(0.0, 1.0, lit), open);
+  }
+  float alb = 1.62 * ground - 0.04;
   vec3 tint = mix(nW, mix(nA, nB, 0.35), 0.35);
-  return tint * (pow(lam, 0.95) * soft * alb * 0.82 + 0.010 * alb * (1.0 - uEcl.x));
+  return tint * (light * alb * 0.82 + 0.010 * alb * (1.0 - uEcl.x));
+}
+
+// The Milky Way, photographed: 200 degrees of sky across, the band rising to the right over the letters. x its soft
+// light, y how warm it is, z its stars
+vec3 milky(float az, float y) {
+  vec2 q = vec2(az / 3.4906585 + 0.5, (0.80 - y) / 0.82);
+  float fine = log2(1760.0 / (uRes.y * uCam2.y));  // the stars' picture has so many points to a radian
+  vec2 soft = textureLod(uNight, q, max(fine - 1.0, 0.0)).rg;
+  float st = textureLod(uNightStars, q, max(fine, 0.0)).r;
+  return vec3(soft.x * soft.x * 1.1, soft.y, st * st * 4.0);
 }
 
 // Clouds: long thin bands
@@ -533,7 +572,7 @@ vec3 sky(vec3 rd, float detail) {
   // Stars (as the light goes: at night, and in the middle of the day under the moon), one by one
   float starry = max(NIGHT, DARK);
   if (detail > 1.5) {
-    float turn = uTime * 0.0012;                   // the sky turns, very slowly
+    float turn = uTurnSky;                         // the sky turns, very slowly
     vec2 sg = vec2(az + turn, el) * 85.0;
     vec2 ci = floor(sg);
     vec2 cf = fract(sg) - 0.5;
@@ -549,24 +588,21 @@ vec3 sky(vec3 rd, float detail) {
     float star = shown * mag * exp(-dd * dd / (2.0 * ssz * ssz)) * (0.0036 / (ssz * ssz)) * tw * (0.6 + uHigh * 0.7);
     vec3 dust = vec3(0.0);
     if (starry > 0.01) {
-      // the milky way: a band of dust and faint stars across the sky
-      float mb = (rd.y - 0.36) * 0.86 - rd.x * 0.5;
-      float band = exp(-sq(mb / 0.13));
-      vec2 mq = vec2(az + turn, el) * 7.0;
-      float mn = vnoise(mq + 70.0) * 0.55 + vnoise(mq * 2.3 + 31.0) * 0.3 + vnoise(mq * 5.1 + 3.0) * 0.15;
-      float lane = smoothstep(0.35, 0.65, vnoise(mq * vec2(1.4, 1.9) + 11.0) * 0.6 + mn * 0.4 + 0.25 * abs(mb) / 0.13);
-      dust = mix(nC, mix(nB, nA, 0.4), mn) * band * (0.2 + mn) * lane * 0.075;
+      vec3 mw = milky(az + turn, el) * vec3(1.0 - 0.55 * MOON_UP * clamp(uMoon.w, 0.0, 1.0), 1.0, 1.0 - 0.6 * max(DARK, MOON_UP * clamp(uMoon.w, 0.0, 1.0)));
+      dust = mix(mix(nC, nB, 0.35), mix(nB, nA, 0.55), clamp(mw.y * 1.3 + mw.x * 0.5, 0.0, 1.0)) * mw.x * 0.27;
+      star += mw.z * (0.5 + uHigh * 0.35) * starry;
       vec2 fg = vec2(az + turn, el) * 210.0;
       vec2 fi = floor(fg);
       float fh = hash21(fi + uSeed + 5.0);
       float fsz = max(0.09, 210.0 / (uRes.y * uCam2.y));
       float fd = length(fract(fg) - 0.5 - (vec2(hash21(fi + 2.2), hash21(fi + 8.8)) - 0.5) * 0.6);
-      star += step(0.955 - 0.25 * band, fh) * exp(-fd * fd / (2.0 * fsz * fsz)) * (0.0081 / (fsz * fsz)) * 0.3 * starry;
+      star += step(0.972 - 0.30 * min(mw.x, 0.6), fh) * exp(-fd * fd / (2.0 * fsz * fsz)) * (0.0081 / (fsz * fsz)) * 0.3 * starry;
     }
     col += (mix(nA, vec3(0.6), 0.6) * star + dust * starry) * smoothstep(0.02, 0.2, el) * (0.35 + 0.75 * starry) * (1.0 - 0.5 * uSky.y * (1.0 - DARK));
   }
   vec3 bead = vec3(0.0);                           // the last light of the sun: the breath before the drop leaves it
-  if (uShow.z > 0.01 && detail > 0.5 && el > 0.03) col += aurora(az, el) * uShow.z;
+  vec3 curtain = uShow.z > 0.01 && detail > 0.5 && el > 0.03 ? aurora(az, el) * uShow.z : vec3(0.0);
+  col += curtain;
 
   // Glow around the sun: swells on the kick, the bass, the first beats of a phrase and the drop; it is the
   // afterglow over the horizon while the sun sets, and goes with its last light (every light of the sun: SUN_UP)
@@ -683,9 +719,9 @@ vec3 sky(vec3 rd, float detail) {
       float hz = smoothstep(-0.01, 0.16, el);                  // low in the air it is dimmer and warmer
       col += mix(nB, nW, 0.5) * full * full * (0.085 * exp(-max(mr - 1.0, 0.0) * 5.0) + 0.05 * exp(-max(mr - 1.0, 0.0) * 1.3)) * (1.0 - body) * (0.4 + 0.6 * hz) * (1.0 + 0.8 * uCam2.z);
       if (body > 0.0) {
-        vec3 dusk = uSky.y * (1.0 - DARK) * (mix(nC, nB, 0.25) * 0.11 * exp(-h * 2.4));   // air in front of its dark side
-        vec3 mc = moonFace(mv / uMoon.z, toSun) * mix(mix(nB, nA, 0.4) / 0.6, vec3(1.0), hz) * (0.55 + 0.45 * hz);
-        col = mix(col, dusk + mc * (1.0 - 0.9 * uEcl.x), body);
+        vec3 dusk = max(uSky.y * mix(nC, nB, 0.25) * 0.11 * exp(-h * 2.4), air(h, az) * 0.9 + curtain * 0.8 * smoothstep(0.6, 1.0, NIGHT)) * (1.0 - DARK);   // the air in front of its dark side, and in the deep night what glows in that air
+        vec3 mc = moonFace(mv / uMoon.z, toSun, mpx * (detail > 1.5 ? 0.667 : 2.0)) * mix(mix(nB, nA, 0.4) / 0.6, vec3(1.0), hz) * (0.55 + 0.45 * hz);
+        col = mix(col, dusk * (1.0 - min(max(mc.r, max(mc.g, mc.b)) * 1.5, 0.7)) + mc * (1.0 - 0.9 * uEcl.x), body);
       }
     }
     // the last bead of the sun on the moon's edge
@@ -1210,88 +1246,14 @@ function noiseTexture(): THREE.DataTexture {
   return tex;
 }
 
-/**
- * The moon's near side, drawn once: craters of every size on a ball, dark plains, the bright rays of the young ones.
- * rg: its slope (0.5: none), b: how bright its ground is. The same on every load.
- */
-function drawMoon(N: number): THREE.DataTexture {
-  let sd = 90210;
-  const rnd = function (): number { sd = (Math.imul(sd, 1103515245) + 12345) & 0x7fffffff; return ((sd >> 8) & 0x3fffff) / 0x400000; };
-  const H = new Float32Array(N * N), B = new Float32Array(N * N);
-  // smooth noise over the disc, added up in octaves
-  const octave = function (out: Float32Array, cells: number, amp: number): void {
-    const G = cells + 2, g = new Float32Array(G * G);
-    for (let i = 0; i < g.length; i++) g[i] = rnd() - 0.5;
-    for (let y = 0; y < N; y++) {
-      const fy = y / N * cells, iy = Math.floor(fy), v = ease(fy - iy);
-      for (let x = 0; x < N; x++) {
-        const fx = x / N * cells, ix = Math.floor(fx), u = ease(fx - ix), k = iy * G + ix;
-        out[y * N + x] += amp * ((g[k] * (1 - u) + g[k + 1] * u) * (1 - v) + (g[k + G] * (1 - u) + g[k + G + 1] * u) * v);
-      }
-    }
-  };
-  octave(B, 4, 1); octave(B, 9, 0.6); octave(B, 21, 0.32);
-  octave(H, 24, 0.014); octave(H, 60, 0.008); octave(H, 150, 0.0042); octave(H, 330, 0.0016);
-  for (let i = 0; i < B.length; i++) B[i] = 0.80 - 0.58 * ease((B[i] + 0.02) / 0.22); // the plains
-  octave(B, 80, 0.10); octave(B, 200, 0.08);
-  const crater = function (r: number, rays: boolean): void {
-    // anywhere on the ball's near side; seen at a slant near its limb, as on the real one
-    const a = rnd() * Math.PI * 2, z = 0.12 + 0.88 * rnd(), s = Math.sqrt(1 - z * z), cx = Math.cos(a) * s, cy = Math.sin(a) * s;
-    const reach = rays ? r * 9 : r * 1.7, deep = r * 0.24, spin = rnd() * 6;
-    const x0 = Math.max(0, Math.floor((cx - reach + 1) * N / 2)), x1 = Math.min(N - 1, Math.ceil((cx + reach + 1) * N / 2));
-    const y0 = Math.max(0, Math.floor((cy - reach + 1) * N / 2)), y1 = Math.min(N - 1, Math.ceil((cy + reach + 1) * N / 2));
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const px = (x + 0.5) / N * 2 - 1, py = (y + 0.5) / N * 2 - 1, r2 = px * px + py * py;
-      if (r2 >= 1) continue;
-      const dz = Math.sqrt(1 - r2) - z, dx = px - cx, dy = py - cy;
-      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / r, k = y * N + x;
-      if (d < 1.7) {
-        const wall = d < 1 ? deep * (Math.max(d * d, 0.35) - 1) : 0;       // a flat floor, steep walls
-        const rim = deep * 0.26 * Math.exp(-(d - 1) * (d - 1) / (d < 1 ? 0.012 : 0.09));
-        const peak = r > 0.075 ? deep * 0.32 * Math.exp(-d * d / 0.02) : 0;
-        H[k] += wall + rim + peak;
-        B[k] += (rays ? 0.35 : 0.05) * Math.exp(-(d - 1) * (d - 1) / 0.12);
-      }
-      if (rays && d > 0.8 && d < 9) {
-        const an = Math.atan2(dy, dx) + spin;
-        const streak = Math.max(0, Math.sin(an * 7 + Math.sin(an * 3) * 2) * 0.6 + Math.sin(an * 17 + 1) * 0.4);
-        B[k] += 0.34 * streak * Math.exp(-d / 3.2) * Math.min(1, (d - 0.8) * 2);
-      }
-    }
-  };
-  for (let i = 0; i < 1500; i++) crater(0.006 + 0.012 * rnd() * rnd(), false);
-  for (let i = 0; i < 260; i++) crater(0.016 + 0.035 * rnd() * rnd(), false);
-  for (let i = 0; i < 26; i++) crater(0.05 + 0.06 * rnd(), false);
-  for (let i = 0; i < 5; i++) crater(0.022 + 0.02 * rnd(), true);
-  const data = new Uint8Array(N * N * 4);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const k = y * N + x;
-    const gx = (H[y * N + Math.min(N - 1, x + 1)] - H[y * N + Math.max(0, x - 1)]) * N / 4;
-    const gy = (H[Math.min(N - 1, y + 1) * N + x] - H[Math.max(0, y - 1) * N + x]) * N / 4;
-    data[k * 4] = clamp(Math.round(127.5 + 127.5 * gx), 0, 255);
-    data[k * 4 + 1] = clamp(Math.round(127.5 + 127.5 * gy), 0, 255);
-    data[k * 4 + 2] = clamp(Math.round(255 * B[k]), 0, 255);
-    data[k * 4 + 3] = 255;
-  }
-  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-let moonMap: THREE.DataTexture | null = null;
-/** The moon's map, made at the first asking (a tenth of a second) and kept. */
-function moonTexture(): THREE.DataTexture { return moonMap || (moonMap = drawMoon(1024)); }
-
 class Horizon implements Scene {
   name = 'Horizon';
   kind: Kind = 'peak';
   bloom = BLOOM;
   /** Its share of the page's colour split (update). */
   split = 1;
+  /** Its files (live/horizon/): the Moon as NASA has measured it, a photographed Milky Way. */
+  private stock = new Stock('horizon');
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   /** It tells its own story, and draws its own bang on the drop: the light that bursts out around the moon. */
@@ -1331,7 +1293,11 @@ class Horizon implements Scene {
     uTurn: { value: 0 },
     uLift: { value: 0 },
     uNoise: { value: noiseTexture() },
-    uMoonMap: { value: moonTexture() },
+    uMoonMap: { value: this.stock.picture('moon.webp', { colour: true }) },
+    uMoonN: { value: this.stock.picture('moon-n.webp') },
+    uNight: { value: this.stock.picture('night.webp') },
+    uNightStars: { value: this.stock.picture('night-stars.webp') },
+    uTurnSky: { value: 0 },
   };
   /** What is shown, and the picture the way to it began from. */
   private pose: Pose = Object.assign({}, NIGHT_ROAD);
@@ -1360,6 +1326,8 @@ class Horizon implements Scene {
     quad.frustumCulled = false;
     this.scene.add(quad);
   }
+
+  load(): Promise<void> { return this.stock.load(); }
 
   enter(): void {
     this.seed = Math.floor(Math.random() * 1000);
@@ -1434,6 +1402,8 @@ class Horizon implements Scene {
     this.u.uZ.value = -(j * SPEED + this.rushed);
 
     const u = this.u;
+    // the night sky turns, and back again before the Milky Way has left the frame
+    u.uTurnSky.value = 0.16 * Math.sin(t * 0.0075);
     // a small dip on every kick, as if the ground took the hit
     const kick = a ? a.kick * intensity : 0;
     u.uCam.value.set(

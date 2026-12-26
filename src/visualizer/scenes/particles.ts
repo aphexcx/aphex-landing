@@ -1439,6 +1439,8 @@ export class Particles extends Base {
   }
 
   load(): Promise<void> { return this.fire.load(); }
+  /** The passes it draws by itself, for the page's warm-up. */
+  passScenes(): THREE.Object3D[] { return this.fire.passes(); }
 
   enter(): void {
     this.clock = 0;
