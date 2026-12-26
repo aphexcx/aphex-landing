@@ -78,7 +78,7 @@ function cloudNoise(): THREE.Data3DTexture {
 const STORM = /* glsl */ `
 uniform highp sampler3D uPuffs;
 uniform vec4 uWall;                                       // the next wall of cloud across our way: how far off, how much of a wall it is; while we are in it: how much of a white-out that is, how light
-uniform vec2 uBank;                                       // THE BANK of cloud we fly into (bankFor): how far it has closed over what is ahead, how far it has opened again
+uniform vec3 uBank;                                       // THE BANK of cloud we fly into (bankFor): how far it has closed over what is ahead, how far it has opened again; and how far the towers' heads may stand before the word
 uniform float uDots;                                      // where the march's dots stand in this frame
 #define WORD_FAR 6.5                                      // how far off the word stands, and how deep it is to either side (a share of half its width)
 #define WORD_DEEP 0.075
@@ -184,7 +184,7 @@ void main() {
       }
     }
     vec2 lean = leanAt(w);
-    float lod = log2(max(t * 0.14, 1.0)), x = deepAt(w, p.xz, lean, lod, 2, crease) - 1.6 * exp(-t * t * 1.6) * uAloft.x * (1.0 - 0.7 * inWall) - mix(3.0, 0.75, uWall.y) * clear * smoothstep(at + 1.2, at - 0.4, t) * (1.0 - inWall);   // (what is right before us opens; but now and then we go through a wall. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
+    float lod = log2(max(t * 0.14, 1.0)), x = deepAt(w, p.xz, lean, lod, 2, crease) - 1.6 * exp(-t * t * 1.6) * uAloft.x * (1.0 - 0.7 * inWall) - mix(3.0, 0.75, uBank.z) * clear * smoothstep(at + 1.2, at - 0.4, t) * (1.0 - inWall);   // (what is right before us opens; but now and then we go through a wall. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
     if (x <= 0.0) {
       float go = clamp(-x * 0.60, 0.025 + 0.007 * t, 1.2);
       if (clear > 0.0 && t < at + deep) go = min(go, max(at - 0.98 * deep - t, 0.015 * wide));   // (never past the word unseen)
@@ -460,7 +460,7 @@ export class Sky implements Part {
   uCloudWord = { value: new THREE.Vector4(-0.10, 0.215, 0.24, 0) };
   uRags = { value: new THREE.Vector4() };
   uWall = { value: new THREE.Vector4() };
-  uBank = { value: new THREE.Vector2() };
+  uBank = { value: new THREE.Vector3() };
   uScud = { value: new THREE.Vector4(0, 0.52, 0, 0) };
   uDots = { value: 0 };
   private clouds = new THREE.WebGLRenderTarget(16, 16, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });

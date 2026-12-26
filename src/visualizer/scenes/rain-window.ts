@@ -211,7 +211,7 @@ export function penMost(s: Readonly<Story>): number {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, shut: 0.25, parts: 0.25, scud: 0.5,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, shut: 0, parts: 0, scud: 0,   // (the last three: RainWindow.covering)
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -624,7 +624,7 @@ export class RainWindow extends Base {
     const back = story.drops < this.toldDrops || (cued && by < 0) || (decks && this.byDecks && ((story.chapter === 'breakdown' && this.was === 'build') || (story.chapter === this.was && story.beatsIn < this.into - LOOP)));
     if (first || cued || story.drops !== this.toldDrops) this.from = undefined; else if (story.chapter !== this.was) this.from = this.reveal;
     const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story, this.from) : Math.max(this.reveal, revealFor(story, this.from)), few = fewBeats(story, this.from);
-    const L = this.look, want = lookFor(story, this.want, r, few), finale = story.drops >= FINALE && story.chapter !== 'intro';
+    const L = this.look, rose = L.aloft, want = lookFor(story, this.want, r, few), finale = story.drops >= FINALE && story.chapter !== 'intro';
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || back) this.best = 0;
     this.into = story.beatsIn; this.byDecks = decks; this.ahead = story.toDrop; this.left = story.beatsLeft;
     this.toldDrops = story.drops;
@@ -638,9 +638,12 @@ export class RainWindow extends Base {
     } else this.broke = finale ? Math.min(99, this.broke + dt) : 99;
     const stands = !finale || this.broke < 0, through_ = cued && finale && this.whole && !bang;   // (from the room up into the storm: we go there through the window, from before the glass)
     this.cracking(story, a, want.crack, cut || finale, dt);
+    const storm = !this.whole;                          // (up in it on the frame before)
     this.whole = !finale;
-    for (const k of LOOKS) if (k !== 'crack') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
-    if (cued && !through_) { L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; L.shut = want.shut; L.parts = want.parts; L.scud = want.scud; }   // (up there or down here is a place too)
+    for (const k of LOOKS) if (k !== 'crack' && k !== 'shut' && k !== 'parts' && k !== 'scud') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    if (cued && !through_) { if (!storm || !finale) L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; }   // (up there or down here is a place too; from one part of the storm to another the cloud we are in stays round us, and we go on out of it)
+    if (storm && finale && !cut) L.aloft = Math.max(rose - 0.25 * beats, Math.min(rose + 0.25 * beats, L.aloft));   // (a cue out of the climb: through its cloud in beats, too)
+    this.covering(story, want, first || (cut && finale !== storm) || (cued && finale !== storm), beats);
     if (first) this.wet = c01(L.rain * 3);              // it has rained since long before we looked
     const stab = this.answer(story, a, dt, beats);
     L.write = this.write(story, a, stab, cut, back, dt);
@@ -704,9 +707,6 @@ export class RainWindow extends Base {
     const inside = c01((this.at.z + 1) / 6);           // (seen from the room it stands clear of the window's wood)
     this.sky.uCloudWord.value.set(finale ? 0 : lerp(lerp(-0.10, -0.05, inside), 0, L.aloft), lerp(lerp(0.215, 0.165, inside), 0.045, L.aloft) + (finale ? 0.13 * Math.sin(Math.PI * L.aloft) : 0), L.wide,
       L.cloud * (lerp(0.12 + 0.20 * inside, 0.42, L.aloft) + lerp(finale ? 0.28 : 0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.10 * (1 - L.aloft) * strokeAt(a.beatPhase) * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (stands ? 1 - L.write * this.penInk : 1));   // (it goes from there to the glass)
-    this.sky.uBank.value.set(L.shut < 0.002 ? 0 : L.shut, L.parts);
-    if (want.scud > 0) this.sky.uScud.value.x = scudFor(story)[0];   // (called off it goes where it is)
-    this.sky.uScud.value.z = L.scud < 0.002 ? 0 : L.scud;
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
     const out = f.own && f.exit > 0 ? c01(f.exit) : 0, into = f.own && !(f.exit > 0) && story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
@@ -738,6 +738,25 @@ export class RainWindow extends Base {
     }
     for (const p of this.parts) if (p.update) p.update(now);
     this.draw(now);
+  }
+  /**
+   * What covers the word goes and comes over beats, also where a hot cue takes it out of its moment or into one. The banks: at most 0.3 of
+   * their way a beat (by themselves they go 0.18); one that is called off opens before us, as they all do, and only then is it behind us.
+   * The low cloud of the groove: called off, or wanted elsewhere, it drifts on faster and thins, and the next one gathers once it has gone.
+   * `at`: the whole picture is cut: they are where they are wanted. How far the towers' heads may stand before the word goes that way too.
+   */
+  private covering(story: Readonly<Story>, want: Look, at: boolean, beats: number): void {
+    const L = this.look, bank = this.sky.uBank.value, scud = this.sky.uScud.value, to = scudFor(story)[0], walls = this.sky.uWall.value.y, step = 0.3 * beats;
+    const go = function (x: number, y: number, by: number): number { return x + Math.max(-by, Math.min(by, y - x)); };
+    if (at) { L.shut = want.shut; L.parts = want.parts; L.scud = want.scud; scud.x = to; bank.z = walls; } else {
+      const off = want.shut === 0 && want.parts === 0 && L.shut > 0;   // (nobody wants it any more)
+      L.parts = go(L.parts, off ? 1 : want.shut === 0 && L.shut > 0 ? 1 : want.parts, step);
+      L.shut = go(L.shut, off && L.parts < 1 ? L.shut : want.shut, step);
+      const here = want.scud > 0 && (L.scud <= 0 || Math.abs(to - scud.x) < 0.2 + 2 * beats);
+      if (here) { scud.x = to; L.scud = go(L.scud, 1, 0.5 * beats); } else { scud.x += 0.22 * beats; L.scud = go(L.scud, 0, 0.35 * beats); }
+      bank.z = go(bank.z, walls, step);
+    }
+    bank.x = L.shut; bank.y = L.parts; scud.z = ease(L.scud);
   }
   private into = 0;          // the frame before: how far into its chapter it was, did the decks tell it, the show's variant
   private byDecks = false;
