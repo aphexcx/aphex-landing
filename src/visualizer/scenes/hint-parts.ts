@@ -25,6 +25,13 @@ export function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0;
 /** 0 to 1, quick at first and soft at the end. */
 export function landing(x: number): number { const y = 1 - clamp01(x); return 1 - y * y * y; }
 
+/**
+ * An Inset drawn with this LENS has a height of the picture for its unit where it is FAR before the eye: things that stand
+ * there (z -FAR) have their places on the screen, seen nearly flat on. onScreen(): such a place as the picture's (0..1).
+ */
+export const LENS = 0.1, FAR = 10;
+export const ON_SCREEN = 'vec2 onScreen(vec3 w) { return w.xy * vec2(uHintRes.y / uHintRes.x, 1.0) + 0.5; }\n';
+
 /** The colours of the show on the screen for things that glow, and the picture as polished metal shows it. */
 export const PARTS = /* glsl */ `
 /** A colour at full strength, its light held back, so that every palette glows alike. */
@@ -44,74 +51,66 @@ vec3 chrome(vec2 at, vec3 n, float lod) {
 }
 `;
 
-/** For the shaders of what stands in an Aside: its place on the screen (0..1), for the picture behind it. */
-export const ASIDE = /* glsl */ `
-uniform vec4 uAside;   // the aside's middle on the screen and half its size, in heights of the picture from the picture's middle
-vec2 onScreen(vec3 w) { return (uAside.xy + w.xy) * vec2(uHintRes.y / uHintRes.x, 1.0) + 0.5; }
-`;
-const ASIDE_VS = ASIDE + /* glsl */ `
-uniform float uOn;
+const LAY_VS = /* glsl */ `
+uniform vec4 uPart;   // its part of the screen: the lower left corner from the middle, how wide and how high, in heights of the picture
+uniform float uSeen;
 varying vec2 vAt;
 void main() {
   vAt = position.xy * 0.5 + 0.5;
-  gl_Position = uOn > 0.0 ? vec4((onScreen(vec3(position.xy * uAside.zw, 0.0)) - 0.5) * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+  vec2 at = uPart.xy + uPart.zw * vAt;
+  gl_Position = uSeen > 0.0 ? vec4(at.x * 2.0 * uHintRes.y / uHintRes.x, at.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
-const ASIDE_FS = /* glsl */ `
-uniform sampler2D uDrawn;
-uniform float uOn;
+const LAY_FS = /* glsl */ `
+uniform sampler2D uPicture;
+uniform float uSeen;
 varying vec2 vAt;
-void main() { gl_FragColor = texture2D(uDrawn, vAt) * uOn; }`;
+void main() { vec2 e = min(vAt, 1.0 - vAt); gl_FragColor = texture2D(uPicture, vAt) * uSeen * smoothstep(0.0, 0.004, min(e.x, e.y)); }`;
 
-/**
- * Solid things. A hint has no depth, so they are drawn into a picture of their own first, with depth and smooth edges, and
- * that is laid on a part of the screen: `sheet` goes into the hint's scene. In `scene` a unit is a height of the picture,
- * from the aside's middle, x right, y up, z towards us.
- */
-export class Aside {
+/** A solid thing of a hint. A hint has no depth: the thing is drawn into a picture of its own first, that of the part of the screen it stands in, and laid over the screen from there. */
+export class Inset {
   readonly scene = new THREE.Scene();
-  readonly sheet: THREE.Mesh;
-  /** Its middle on the screen and half its size (ASIDE). */
-  readonly at: THREE.Vector4;
-  /** How much of it there is, 0 to 1. */
-  readonly on = { value: 0 };
-  private uAside: THREE.IUniform;
-  private eye: THREE.OrthographicCamera;
-  private drawn: THREE.WebGLRenderTarget;
+  /** What lays it over the screen: the hint's own scene holds it. */
+  readonly lay: THREE.Mesh;
+  /** Where the eye stands. It looks along -z. */
+  readonly eye = new THREE.Camera();
+  private uPart = { value: new THREE.Vector4() };
+  private uSeen = { value: 0 };
+  /** What is drawn. (A thing that only another one of the hint looks at is not laid over the screen.) */
+  readonly picture: THREE.WebGLRenderTarget;
   private clear = new THREE.Color();
 
-  /** Half its width and height, in heights of the picture, and how many pixels a height of the picture has in it. */
-  constructor(wide: number, high: number, sharp: number) {
-    this.at = new THREE.Vector4(0, 0, wide, high);
-    this.uAside = { value: this.at };
-    this.eye = new THREE.OrthographicCamera(-wide, wide, high, -high, 0.1, 20);
-    this.eye.position.z = 10;
-    this.drawn = new THREE.WebGLRenderTarget(Math.round(2 * wide * sharp), Math.round(2 * high * sharp), { type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-    this.sheet = new THREE.Mesh(quads(1), hintMaterial(ASIDE_VS, ASIDE_FS, { uAside: this.uAside, uOn: this.on, uDrawn: { value: this.drawn.texture } }));
-    this.sheet.frustumCulled = false;
+  /** `wide`, `high`: its picture's size in pixels. */
+  constructor(wide: number, high: number) {
+    this.picture = new THREE.WebGLRenderTarget(wide, high, { type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    this.lay = new THREE.Mesh(quads(1), hintMaterial(LAY_VS, LAY_FS, { uPicture: { value: this.picture.texture }, uPart: this.uPart, uSeen: this.uSeen }));
+    this.lay.frustumCulled = false;
   }
 
-  /** What was drawn last: light times how much it covers, and that. */
-  get picture(): THREE.Texture { return this.drawn.texture; }
-
-  /** One more thing in it. `light`: it only adds light, and hides nothing. */
-  add(shape: THREE.BufferGeometry, vertex: string, fragment: string, own: { [name: string]: THREE.IUniform }, light = false): THREE.Mesh {
-    const m = hintMaterial(ASIDE + vertex, ASIDE + fragment, Object.assign({ uAside: this.uAside }, own));
-    m.depthTest = true;
-    if (!light) { m.depthWrite = true; m.transparent = false; m.blending = THREE.NoBlending; }
-    const mesh = new THREE.Mesh(shape, m);
+  /** A thing in it: `geometry` drawn by a hint's shaders, with depth. */
+  add(geometry: THREE.BufferGeometry, vertex: string, fragment: string, own: { [name: string]: THREE.IUniform } = {}): THREE.Mesh {
+    const m = hintMaterial(vertex, fragment, own);
+    m.depthTest = m.depthWrite = true; m.transparent = false; m.blending = THREE.NoBlending; m.side = THREE.FrontSide;
+    const mesh = new THREE.Mesh(geometry, m);
     mesh.frustumCulled = false;
     this.scene.add(mesh);
     return mesh;
   }
 
-  /** Draws it, as it is now (a hint's update() ends with this). */
-  draw(): void {
+  /**
+   * Draws it. x, y: the lower left corner of its part of the screen from the middle; w, h: its size, all in heights of the picture.
+   * lens: how much of the world, a unit before the eye, is as high as the picture. seen: how much of it there is, 0 to 1.
+   */
+  draw(x: number, y: number, w: number, h: number, lens: number, seen: number): void {
+    this.uPart.value.set(x, y, w, h);
+    this.uSeen.value = seen;
     const r = pageRenderer;
-    if (!r || this.on.value <= 0) return; // (a test has no page)
-    const back = r.getRenderTarget(), alpha = r.getClearAlpha(), auto = r.autoClear;
+    if (!r || seen <= 0) return; // (a test has no page, and no picture)
+    const n = 0.1, k = lens * n, p = this.eye.projectionMatrix.makePerspective(x * k, (x + w) * k, (y + h) * k, y * k, n, 400);
+    this.eye.projectionMatrixInverse.copy(p).invert();
+    const was = r.getRenderTarget(), alpha = r.getClearAlpha(), auto = r.autoClear;
     r.getClearColor(this.clear);
-    r.setRenderTarget(this.drawn); r.setClearColor(0x000000, 0); r.autoClear = true;
+    r.setRenderTarget(this.picture); r.setClearColor(0x000000, 0); r.autoClear = true;
     r.render(this.scene, this.eye);
-    r.setRenderTarget(back); r.setClearColor(this.clear, alpha); r.autoClear = auto;
+    r.setRenderTarget(was); r.setClearColor(this.clear, alpha); r.autoClear = auto;
   }
 }

@@ -5,16 +5,18 @@
 
 import * as THREE from 'three';
 import { Hint, HintFrame } from '../scene';
-import { Aside, clamp01, landing, PARTS, quads } from './hint-parts';
+import { clamp01, FAR, Inset, landing, LENS, ON_SCREEN, PARTS, quads } from './hint-parts';
 
 /** The sign's measures (GEOM, sign.ts), in metres. */
 interface Bar { BAR_X: number; BAR_Y: number; BAR_BACK: number; WIN_X: number; WIN_Y: number; PITCH: number; ROW_PITCH: number }
 /** A metre of the sign, and of a totem, in heights of the picture; how sharp they are drawn (pixels a height). */
 const SIGN = 0.60, TOTEM = 0.245, SHARP = 1300;
+/** Half the parts of the screen that the sign and the totems are drawn in. */
+const CORNER_W = 0.34, CORNER_H = 0.235, CROWD_W = 0.26, CROWD_H = 0.20;
 const LAMPS = 38;       // on a totem's string: up the pole, then round the thing
 
 /** What a solid thing is lit by: the picture behind it, a little light of its own from above, and the glow of what stands by it. */
-const LIT = PARTS + /* glsl */ `
+const LIT = PARTS + ON_SCREEN + /* glsl */ `
 vec3 lit(vec3 at, vec3 n, vec3 glow) {
   vec3 show = min(behind(onScreen(at), 5.0), 1.6), room = min(behind(vec2(0.5), 7.0), 1.2);
   float up = 0.5 + 0.5 * n.y, front = clamp(dot(n, vec3(0.37, 0.56, 0.74)), 0.0, 1.0);
@@ -137,8 +139,10 @@ function pumped(phase: number): number { const p = 1 - (1 - phase) * (1 - phase)
 export class SignHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private corner = new Aside(0.34, 0.235, SHARP);
-  private crowd = new Aside(0.26, 0.20, SHARP);
+  private corner = new Inset(2 * CORNER_W * SHARP, 2 * CORNER_H * SHARP);
+  private crowd = new Inset(2 * CROWD_W * SHARP, 2 * CROWD_H * SHARP);
+  private upper = new THREE.Group();
+  private lower = new THREE.Group();
   private sign = new THREE.Group();
   private totems: Array<{ all: THREE.Group; thing: THREE.Mesh }>;
   private uSwing = { value: new THREE.Vector4(0, 0, SHARP * SIGN, 0) };
@@ -157,22 +161,24 @@ export class SignHint implements Hint {
     const body = c.add(new THREE.BoxGeometry(2 * bar.BAR_X, 2 * bar.BAR_Y, -bar.BAR_BACK), PLAIN_VS, BODY_FS, {});
     body.position.z = bar.BAR_BACK / 2;
     const coat = c.add(fur, furVS(bar), FUR_FS, { uSwing: this.uSwing, uDots: this.uDots }), m = coat.material as THREE.ShaderMaterial;
-    m.alphaToCoverage = true;
+    m.alphaToCoverage = true; m.side = THREE.DoubleSide;
     this.sign.add(face, body, coat);
-    c.scene.add(this.sign);
+    this.upper.add(this.sign);
+    c.scene.add(this.upper);
+    this.crowd.scene.add(this.lower);
     const pole = new THREE.CylinderGeometry(0.014, 0.014, 1.2, 10, 1, true);
     this.totems = [duck, gnome].map((shape, i) => {
       const all = new THREE.Group(), thing = this.crowd.add(shape, PLAIN_VS, THING_FS, Object.assign({ uGlow: this.uGlow }, pictures));
       const stick = this.crowd.add(pole, PLAIN_VS, POLE_FS, {});
       stick.position.y = -0.6;
-      const lamps = this.crowd.add(quads(LAMPS), LAMP_VS, LAMP_FS, { uString: { value: new THREE.Vector3(i ? 0.80 : 0.62, i ? 0.20 : 0.30, i) } }, true);
-      lamps.renderOrder = 1;
+      const lamps = this.crowd.add(quads(LAMPS), LAMP_VS, LAMP_FS, { uString: { value: new THREE.Vector3(i ? 0.80 : 0.62, i ? 0.20 : 0.30, i) } }), l = lamps.material as THREE.ShaderMaterial;
+      l.blending = THREE.CustomBlending; l.transparent = true; l.depthWrite = false; lamps.renderOrder = 1;       // (they only add light)
       all.add(thing, stick, lamps);
-      this.crowd.scene.add(all);
+      this.lower.add(all);
       return { all, thing };
     });
-    this.size = (this.corner.sheet.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
-    this.scene.add(this.corner.sheet, this.crowd.sheet);
+    this.size = (this.corner.lay.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
+    this.scene.add(this.corner.lay, this.crowd.lay);
     this.enter();
   }
 
@@ -186,9 +192,8 @@ export class SignHint implements Hint {
     const bob = pumped(o.beatPhase), late = pumped((o.beatPhase + 0.86) % 1);      // (the fur's tips are a seventh of a beat behind)
 
     // the sign: in from beyond the right edge, held a little aslant
-    const come = landing(h.level * 1.05), lean = Math.sin(turn / 8), k = this.corner;
-    k.at.x = wide - 0.17 + 0.45 * (1 - come); k.at.y = 0.315 + 0.03 * (1 - come);
-    k.on.value = clamp01(h.level / 0.06);
+    const come = landing(h.level * 1.05), lean = Math.sin(turn / 8), seen = clamp01(h.level / 0.06);
+    const k = this.upper.position.set(wide - 0.17 + 0.45 * (1 - come), 0.315 + 0.03 * (1 - come), -FAR);
     this.sign.scale.setScalar(SIGN);
     this.sign.rotation.set(0.10, 0.34 + 0.03 * lean, -0.17 + 0.035 * lean, 'ZYX');
     this.sign.position.set(-0.10, 0.016 * hard * (bob - 0.5), 0).add(this.at.set(this.bar.BAR_X, 0, 0).applyEuler(this.sign.rotation).multiplyScalar(SIGN));
@@ -199,8 +204,7 @@ export class SignHint implements Hint {
     this.uMeter.value.set(clamp01(o.low), clamp01(o.mid), clamp01(o.high), this.kick);
 
     // the totems: up from below, the duck first
-    const q = this.crowd;
-    q.at.x = -wide + 0.24; q.at.y = -0.335; q.on.value = clamp01(h.level / 0.06);
+    const q = this.lower.position.set(-wide + 0.24, -0.335, -FAR);
     this.uGlow.value.set(C.a.r + C.b.r, C.a.g + C.b.g, C.a.b + C.b.b, 0).multiplyScalar(0.13 / Math.max(0.3, C.a.r + C.b.r, C.a.g + C.b.g, C.a.b + C.b.b));
     this.totems.forEach((t, i) => {
       const up = landing(clamp01(h.level * 1.5 - 0.42 * i)), b = pumped((o.beatPhase + (i ? 0.93 : 0)) % 1), sway = Math.sin(turn / 8 + 0.6 + i * 2.1);
@@ -209,7 +213,8 @@ export class SignHint implements Hint {
       t.all.scale.setScalar(TOTEM * (i ? 0.88 : 1));
       t.thing.rotation.y = (i ? 0.15 : 0.95) + 0.30 * Math.sin(turn / 16 + i);
     });
-    k.draw(); q.draw();
+    this.corner.draw(k.x - CORNER_W, k.y - CORNER_H, 2 * CORNER_W, 2 * CORNER_H, LENS, seen);
+    this.crowd.draw(q.x - CROWD_W, q.y - CROWD_H, 2 * CROWD_W, 2 * CROWD_H, LENS, seen);
   }
   private at = new THREE.Vector3();
 }

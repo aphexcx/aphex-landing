@@ -6,11 +6,13 @@
 import * as THREE from 'three';
 import { hintQuad } from '../../hints';
 import { Hint, HintFrame } from '../../scene';
-import { Aside, clamp01, PARTS } from '../hint-parts';
+import { clamp01, FAR, Inset, LENS, ON_SCREEN, PARTS } from '../hint-parts';
 import { BUMPED, WHALE_SWIM } from './deep';
 
 /** How long she is and how long her calf is, in heights of the picture. */
 const LONG = 0.60, CALF = 0.22;
+/** Half the part of the screen the two are drawn in. */
+const WIDE = 0.53, HIGH = 0.19;
 /** Beats for the whole way from beyond one edge to beyond the other; as it leaves she is this much quicker; beats until she comes back. */
 const WAY = 104, AWAY = 2.2, REST = 6;
 /** Beats a hoop takes past us. */
@@ -26,7 +28,7 @@ void main() {
   vW = w.xyz; vN = mat3(modelMatrix) * n; vPart = aPart; vUv = uv;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
-const WHALE_FS = PARTS + /* glsl */ `
+const WHALE_FS = PARTS + ON_SCREEN + /* glsl */ `
 uniform sampler2D uHide;  // the sculpt's bumps (r, g), and how deep in a fold a place lies (b; a half: on the open skin)
 uniform vec2 uSong;       // where in its bar its own track is (0..1); how loud it sings
 varying vec3 vN, vW; varying vec4 vPart; varying vec2 vUv;
@@ -94,7 +96,8 @@ void main() {
 export class LogoTunnelHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private pod = new Aside(0.53, 0.19, 1300);
+  private pod = new Inset(1380, 496);
+  private both = new THREE.Group();
   private uHoop = { value: new THREE.Vector2(1, 0) };
   private uSong = { value: new THREE.Vector2() };
   private swim: Array<{ mesh: THREE.Mesh; stroke: THREE.IUniform; turn: THREE.IUniform }>;
@@ -112,10 +115,12 @@ export class LogoTunnelHint implements Hint {
       const stroke = { value: 0 }, turn = { value: 0 };
       return { mesh: this.pod.add(shape, WHALE_VS, WHALE_FS, { uHide: { value: hide }, uSong: this.uSong, uSwim: stroke, uTurn: turn }), stroke, turn };
     });
+    this.both.add(...this.swim.map(function (w) { return w.mesh; }));
+    this.pod.scene.add(this.both);
     const water = hintQuad(WATER_FS, { uHoop: this.uHoop });
-    this.pod.sheet.renderOrder = 1;
+    this.pod.lay.renderOrder = 1;
     this.size = (water.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
-    this.scene.add(water, this.pod.sheet);
+    this.scene.add(water, this.pod.lay);
     this.enter();
   }
 
@@ -132,8 +137,7 @@ export class LogoTunnelHint implements Hint {
       if (this.rest > REST) { this.rest = 0; this.way = -this.way; this.x = -out * this.way; }
     }
     const on = clamp01(Math.abs(this.x) / wide), y = 0.36 + 0.045 * (1 - on * on) + 0.008 * Math.sin(h.t * 0.4);
-    this.pod.at.x = this.x - 0.10 * this.way; this.pod.at.y = y - 0.02;
-    this.pod.on.value = clamp01(h.level / 0.22);
+    const at = this.both.position.set(this.x - 0.10 * this.way, y - 0.02, -FAR);
     this.uSong.value.set((o.beatInBar + o.beatPhase) / 4, clamp01(o.mid));
     this.swim.forEach((w, i) => {
       const size = i ? CALF : LONG, stroke = o.beatPos * Math.PI / (i ? 2 : 4) + i * 1.9, lean = Math.sin(h.t * 0.23 + i);
@@ -150,6 +154,6 @@ export class LogoTunnelHint implements Hint {
     const u = (o.beatInBar + o.beatPhase) / PASS;
     if (u >= 1) this.hoop = false;
     this.uHoop.value.set(0.40 / (1 - 0.80 * clamp01(u)), this.hoop ? clamp01(u * 6) * clamp01((1 - u) * 5) * clamp01(h.level * 1.4) * 0.75 : 0);
-    this.pod.draw();
+    this.pod.draw(at.x - WIDE, at.y - HIGH, 2 * WIDE, 2 * HIGH, LENS, clamp01(h.level / 0.22));
   }
 }

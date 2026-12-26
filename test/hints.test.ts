@@ -10,6 +10,7 @@ import { Director } from '../src/visualizer/director';
 import { FADE, GLSL_HINT, GROW, Hints, OFF, REST } from '../src/visualizer/hints';
 import { Hint, HintFrame, OwnTrack, Scene } from '../src/visualizer/scene';
 import { beatAt, MIXED_SEC, RELEASE_SEC } from '../src/visualizer/story/decks';
+import { Inset } from '../src/visualizer/scenes/hint-parts';
 import { Chapter } from '../src/visualizer/story';
 import { readyText } from '../src/visualizer/warmup';
 import { at, Booth, MAP, TRACK, track } from './booth';
@@ -401,9 +402,18 @@ function own(beat: number, was: number): OwnTrack {
   const k = Math.floor(beat), on = k > Math.floor(was), hat = Math.exp(-((beat * 2) % 1) * 6);
   return { low: Math.exp(-(beat - k) * 4), mid: 0.5, high: hat, bpm: 140, beatPos: beat, beatPhase: beat - k, beatInBar: k % 4, bar: Math.floor(k / 4), onBeat: on, onBar: on && k % 4 === 0, onKick: on };
 }
-/** Everything a hint hands the GPU: its uniforms and its buffers, as far as they are drawn. */
+/** The pictures of its own that a hint draws its solid things into. */
+function insets(h: Hint): Inset[] { return Object.values(h).filter(function (v): v is Inset { return v instanceof Inset; }); }
+/** Everything a hint hands the GPU: its uniforms and its buffers, as far as they are drawn; and where its solid things stand. */
 function given(h: Hint): number[] {
   const out: number[] = [];
+  const say = function (m: THREE.ShaderMaterial): void {
+    Object.keys(m.uniforms).forEach(function (k) {
+      const v = m.uniforms[k].value;
+      if (typeof v === 'number') out.push(v); else if (v && typeof v.toArray === 'function' && !v.isTexture) out.push(...v.toArray());
+    });
+  };
+  for (const a of insets(h)) a.scene.traverse(function (o) { out.push(...o.position.toArray(), ...o.quaternion.toArray(), ...o.scale.toArray()); const m = (o as THREE.Mesh).material; if (m) say(m as THREE.ShaderMaterial); });
   h.scene.traverse(function (o) {
     out.push(o.visible ? 1 : 0, ...o.position.toArray(), ...o.scale.toArray());
     const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined;
@@ -412,10 +422,7 @@ function given(h: Hint): number[] {
     if (g.isInstancedBufferGeometry) { assert.ok(isFinite(n), 'a geometry of instances says how many: without a number the GPU draws none'); out.push(n); }
     Object.keys(g.attributes).forEach(function (k) { const a = g.attributes[k] as THREE.InstancedBufferAttribute; if (a.isInstancedBufferAttribute) { assert.ok(n <= a.count, k + ': ' + n + ' instances of ' + a.count); for (let i = 0; i < Math.min(a.count, n) * a.itemSize; i++) out.push(a.array[i]); } });
   });
-  for (const m of materials(h)) Object.keys(m.uniforms).forEach(function (k) {
-    const v = m.uniforms[k].value;
-    if (typeof v === 'number') out.push(v); else if (v && typeof v.toArray === 'function' && !v.isTexture) out.push(...v.toArray());
-  });
+  materials(h).forEach(say);
   return out;
 }
 /** Plays a hint through: it comes over `beats`, or it is there and goes. Its track begins at beat `from`; the one that leads is `apart` beats beside it. */
@@ -431,11 +438,12 @@ function play(h: Hint, side: HintFrame['side'], beats: number, each?: (o: OwnTra
 }
 
 for (const s of SCENES) if (s.hint) test('the hint of ' + s.name + ': a few small draws with the page\'s own picture, no logo, no number that is none, and the same again for a second time', function () {
-  const h = s.hint!, all = materials(h);
+  const h = s.hint!, all = materials(h), solid: THREE.ShaderMaterial[] = [];
+  insets(h).forEach(function (a) { a.scene.traverse(function (o) { const m = (o as THREE.Mesh).material; if (m) solid.push(m as THREE.ShaderMaterial); }); });
   assert.ok(all.length > 0 && all.length <= 8, all.length + ' draws: a hint is a few things');
-  for (const m of all) {
+  for (const m of all.concat(solid)) {
     assert.ok(m instanceof THREE.ShaderMaterial && m.fragmentShader.startsWith(GLSL_HINT) && m.vertexShader.startsWith(GLSL_HINT), 'made by hintMaterial or hintQuad');
-    assert.ok(!m.depthTest && !m.depthWrite && m.transparent, 'over the picture, without depth');
+    if (solid.indexOf(m) < 0) assert.ok(!m.depthTest && !m.depthWrite && m.transparent, 'over the picture, without depth');
     for (const glsl of [m.vertexShader, m.fragmentShader]) {
       const code = glsl.slice(GLSL_HINT.length).replace(/\/\/.*|\/\*[^]*?\*\//g, '');
       assert.ok(!/uLogo|uSdf|\blogo\w*\s*\(/.test(code), 'the word on the screen is the leading scene\'s');
@@ -507,6 +515,20 @@ test('the hints of Horizon, Nixie and Galaxy: a bead, a tube, a rolling numeral 
     lit = now;
   }, 0.4);
   assert.ok(beads >= 3 && steps >= 3, beads + ' beads, ' + steps + ' tubes');
+});
+test('the hints of Logo Tunnel and Cyber Fuji: a hoop comes on a bar line of their own track, and a stone thrown on a beat goes into the lake on one', function () {
+  const hoop = uniformOf('Logo Tunnel', 'uHoop'), fall = uniformOf('Cyber Fuji', 'uFall'), stone = uniformOf('Cyber Fuji', 'uStone');
+  strikes('Logo Tunnel', { hoop: function () { return hoop.value.y; } });
+  strikes('Cyber Fuji', { stone: function () { return stone.value.y > 1e-4 ? 1 : 0; }, splash: function () { return fall.value.w > 1e-4 ? 1 : 0; } });
+  for (const [name, seen] of [['Logo Tunnel', function () { return hoop.value.y; }], ['Cyber Fuji', function () { return fall.value.w; }]] as Array<[string, () => number]>) for (const from of [0, 0.4, 2.9]) {
+    let on = false, n = 0;
+    play(hintOf(name), 'coming', 96, function (o) {
+      const now = seen() > 1e-4;
+      if (now && !on) { n++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, name + ' on beat ' + o.beatInBar + ', ' + o.beatPhase.toFixed(2)); }
+      on = now;
+    }, from);
+    assert.ok(name === 'Cyber Fuji' ? n >= 4 && n <= 6 : n > 15, name + ': ' + n + ' in 96 beats');
+  }
 });
 test('the hint of Machine: its ring and its panels stand where its track is, whichever fraction of a beat it came in on', function () {
   const h = hintOf('Machine'), ring = materials(h).filter(function (m) { return m.uniforms.uRing; })[0].uniforms.uRing, got: number[][] = [];

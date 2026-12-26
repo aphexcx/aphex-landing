@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { Aside, clamp01, landing, numbers, PARTS, quads } from './hint-parts';
+import { clamp01, FAR, Inset, landing, LENS, numbers, ON_SCREEN, PARTS, quads } from './hint-parts';
 
 /** What it is made of: the scene's own things (cyber-fuji.ts), filled as its files come in. */
 export interface FujiParts {
@@ -21,6 +21,8 @@ const HIGH = 0.145, SHORE = -0.405, STANDS = 0.33, INTO_X = 0.43, INTO_Y = -0.05
 /** Beats of a stone's flight; from one to the next; and until all of its splash is gone. */
 const FLIGHT = 3, APART = 16, LIFE = FLIGHT + 4.5;
 const PETALS = 34, SPARKS = 130;
+/** Half the parts of the screen that the mountain, the bough and the stone are drawn in, and how sharp (pixels a height). */
+const PLACE_W = 0.325, PLACE_H = 0.095, BOUGH_W = 0.235, BOUGH_H = 0.165, STONE_R = 0.05, SHARP = 1500;
 const FIRE = /* glsl */ `
 /** The colour of heat: a dull glow, then orange, then nearly white. */
 vec3 hot(float t) { t = max(t, 0.0); return mix(hue(uHintA), vec3(0.75, 0.27, 0.05), 0.72) * 1.7 * min(t, 1.3) + vec3(0.95, 0.80, 0.55) * smoothstep(0.55, 1.5, t); }
@@ -28,8 +30,8 @@ vec3 hot(float t) { t = max(t, 0.0); return mix(hue(uHintA), vec3(0.75, 0.27, 0.
 
 const FUJI_VS = /* glsl */ `
 varying vec3 vP, vW; varying mat3 vTurn;
-void main() { vP = position; vTurn = mat3(modelMatrix[0] / length(modelMatrix[0].xyz), modelMatrix[1] / length(modelMatrix[1].xyz), modelMatrix[2] / length(modelMatrix[2].xyz)); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
-function fujiFS(f: FujiParts): string { return PARTS + FIRE + /* glsl */ `
+void main() { vP = position; vTurn = mat3(unit(modelMatrix[0].xyz), unit(modelMatrix[1].xyz), unit(modelMatrix[2].xyz)); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+function fujiFS(f: FujiParts): string { return PARTS + ON_SCREEN + FIRE + /* glsl */ `
 uniform sampler2D uSurf, uShade, uRibs;   // which way its ground leans (r, b), how hollow it is, its gullies; the moon's light on it; photographed rock
 uniform vec2 uCrater;                      // how it glows, and the beat
 varying vec3 vP, vW; varying mat3 vTurn;
@@ -94,7 +96,7 @@ void main() {
 const WOOD_VS = /* glsl */ `
 varying vec3 vN, vW; varying vec2 vUv;
 void main() { vUv = uv; vN = mat3(modelMatrix) * normal; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
-const BOUGH_LIGHT = PARTS + /* glsl */ `
+const BOUGH_LIGHT = PARTS + ON_SCREEN + /* glsl */ `
 vec3 falls(vec3 at, vec3 n) {
   vec3 room = min(behind(vec2(0.5), 7.0), 1.2), show = min(behind(onScreen(at), 5.0), 1.6), pale = mix(hue(uHintA), vec3(0.42), 0.55);
   float front = 0.5 + 0.5 * dot(n, vec3(-0.55, -0.10, 0.83)), edge = clamp(1.0 - abs(n.z), 0.0, 1.0);
@@ -167,7 +169,7 @@ const STONE_VS = /* glsl */ `
 attribute vec4 aRock;
 varying vec3 vN, vW; varying vec2 vR;
 void main() { vN = mat3(modelMatrix) * normal; vR = aRock.xy; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
-const STONE_FS = PARTS + FIRE + /* glsl */ `
+const STONE_FS = PARTS + ON_SCREEN + FIRE + /* glsl */ `
 uniform float uHeat;
 varying vec3 vN, vW; varying vec2 vR;
 void main() {
@@ -217,9 +219,10 @@ void main() {
 export class CyberFujiHint implements Hint {
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private place = new Aside(0.325, 0.095, 1500);
-  private branch = new Aside(0.235, 0.165, 1500);
-  private thrown = new Aside(0.05, 0.05, 1500);
+  private place = new Inset(2 * PLACE_W * SHARP, 2 * PLACE_H * SHARP);
+  private branch = new Inset(2 * BOUGH_W * SHARP, 2 * BOUGH_H * SHARP);
+  private thrown = new Inset(2 * STONE_R * SHARP, 2 * STONE_R * SHARP);
+  private uFujiAt = { value: new THREE.Vector4(0, 0, PLACE_W, PLACE_H) };
   private fuji: THREE.Mesh;
   private bough = new THREE.Group();
   private stone: THREE.Mesh;
@@ -242,14 +245,13 @@ export class CyberFujiHint implements Hint {
     const scale = HIGH / f.summit;
     this.fuji = this.place.add(f.mountain, FUJI_VS, fujiFS(f), { uSurf: { value: f.surf }, uShade: { value: f.shade }, uRibs: { value: f.ribs }, uCrater: this.uCrater });
     this.fuji.scale.setScalar(scale); this.fuji.rotation.x = 0.055;
-    this.fuji.position.y = -this.place.at.w + 0.022;
     // seven of the thirteen twigs, those that reach into the picture
     const twigs = new THREE.InstancedBufferGeometry(), at = f.twigs.getAttribute('aAt') as THREE.InstancedBufferAttribute, turn = f.twigs.getAttribute('aTurn') as THREE.InstancedBufferAttribute;
     twigs.setAttribute('aAt', at); twigs.setAttribute('aTurn', turn);
     twigs.instanceCount = 7;
-    const blossom = this.branch.add(twigs, TWIG_VS, TWIG_FS, { uWind: this.uWind });
-    (blossom.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
-    this.bough.add(this.branch.add(f.wood, WOOD_VS, WOOD_FS, { uBark: { value: f.bark } }), blossom);
+    const blossom = this.branch.add(twigs, TWIG_VS, TWIG_FS, { uWind: this.uWind }), wood = this.branch.add(f.wood, WOOD_VS, WOOD_FS, { uBark: { value: f.bark } });
+    for (const m of [blossom, wood]) (m.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
+    this.bough.add(wood, blossom);
     this.branch.scene.add(this.bough);
     this.share = function (): void {        // (the scan comes in with the scene's files, into the scene's own twigs)
       if (twigs.index || !f.twigs.index) return;
@@ -264,10 +266,10 @@ export class CyberFujiHint implements Hint {
       m.frustumCulled = false;
       return m;
     };
-    const lake = add(quads(1), LAKE_VS, LAKE_FS, { uLake: this.uLake, uFall: this.uFall, uFuji: { value: this.place.picture }, uFujiAt: { value: this.place.at } });
+    const lake = add(quads(1), LAKE_VS, LAKE_FS, { uLake: this.uLake, uFall: this.uFall, uFuji: { value: this.place.picture.texture }, uFujiAt: this.uFujiAt });
     const sparks = add(quads(SPARKS, { aOwn: [own(SPARKS), 4] }), SPARK_VS, SPARK_FS, { uStone: this.uStone, uFrom: this.uFrom, uTo: this.uTo });
     const petals = add(quads(PETALS, { aOwn: [own(PETALS), 4] }), PETAL_VS, PETAL_FS, { uAir: this.uAir });
-    [lake, this.place.sheet, sparks, this.thrown.sheet, this.branch.sheet, petals].forEach((m, i) => { m.renderOrder = i; this.scene.add(m); });
+    [lake, this.place.lay, sparks, this.thrown.lay, this.branch.lay, petals].forEach((m, i) => { m.renderOrder = i; this.scene.add(m); });
     this.size = (lake.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
     this.enter();
   }
@@ -284,7 +286,8 @@ export class CyberFujiHint implements Hint {
     // the lake rises, and the mountain out of it
     const rise = landing(h.level * 1.05), shore = SHORE - (HIGH + 0.10) * (1 - rise), x = -wide + STANDS;
     this.uLake.value.set(shore, clamp01(h.level / 0.08), x, wide);
-    this.place.at.x = x; this.place.at.y = shore - 0.022 + this.place.at.w; this.place.on.value = clamp01(h.level / 0.08);
+    this.uFujiAt.value.x = x; this.uFujiAt.value.y = shore - 0.022 + PLACE_H;
+    this.fuji.position.set(x, shore, -FAR);
 
     // a stone: thrown on the second beat of a bar, so that it goes into the lake as the next one begins
     this.calm -= beats;
@@ -294,8 +297,7 @@ export class CyberFujiHint implements Hint {
     s.y += ((flies ? 1 : 0) * clamp01(h.level * 2.5) - s.y) * (flies && age < 0.3 ? 1 : 1 - Math.exp(-h.dt * 6)); s.z = 60 / Math.max(60, o.bpm);
     const u = clamp01(s.x / FLIGHT), y0 = shore + HIGH, y1 = shore + INTO_Y, bulge = 0.155;
     this.uFrom.value.set(x, y0, bulge, 0); this.uTo.value.set(x + INTO_X, y1, 0, 0);
-    this.thrown.at.x = x + INTO_X * u; this.thrown.at.y = y0 + (y1 - y0) * u + bulge * 4 * u * (1 - u);
-    this.thrown.on.value = s.x < FLIGHT ? s.y * clamp01(s.x * 6) : 0;
+    const at = this.stone.position.set(x + INTO_X * u, y0 + (y1 - y0) * u + bulge * 4 * u * (1 - u), -FAR);
     this.stone.scale.setScalar(0.014 + 0.024 * u);
     this.stone.rotation.set(0.7 + 2.1 * s.x, 0.4 + 1.3 * s.x, 0.3 * s.x);
     this.uHeat.value = 1.15 - 0.45 * u;
@@ -307,12 +309,14 @@ export class CyberFujiHint implements Hint {
     if (o.onBar && o.bar % 4 === 0) this.gust = 1;
     this.gust *= Math.exp(-h.dt * 0.8);
     this.uWind.value += (this.gust - this.uWind.value) * (1 - Math.exp(-h.dt * 2.5));
-    const come = landing(clamp01(h.level * 1.15 - 0.10)), away = 1 - come, b = this.branch;
-    b.at.x = wide - 0.225; b.at.y = 0.355; b.on.value = clamp01(h.level / 0.10);
+    const come = landing(clamp01(h.level * 1.15 - 0.10)), away = 1 - come;
     this.bough.scale.setScalar(0.19);
-    this.bough.position.set(0.225 - 3.24 * 0.19 + 0.45 * away + 0.004 * Math.sin(h.t * 0.5), 0.145 - 1.82 * 0.19 + 0.30 * away + 0.003 * Math.sin(h.t * 0.37 + 1), 0);
+    this.bough.position.set(wide - 3.24 * 0.19 + 0.45 * away + 0.004 * Math.sin(h.t * 0.5), 0.5 - 1.82 * 0.19 + 0.30 * away + 0.003 * Math.sin(h.t * 0.37 + 1), -FAR);
     this.bough.rotation.z = 0.012 * Math.sin(h.t * 0.41) + 0.03 * this.uWind.value;
     this.uAir.value.set(this.uAir.value.x + h.dt * (0.030 + 0.075 * this.uWind.value), h.level, wide, 0);
-    this.place.draw(); this.branch.draw(); this.thrown.draw();
+    const seen = clamp01(h.level / 0.08);
+    this.place.draw(x - PLACE_W, this.uFujiAt.value.y - PLACE_H, 2 * PLACE_W, 2 * PLACE_H, LENS, seen);
+    this.branch.draw(wide - 0.225 - BOUGH_W, 0.355 - BOUGH_H, 2 * BOUGH_W, 2 * BOUGH_H, LENS, seen);
+    this.thrown.draw(at.x - STONE_R, at.y - STONE_R, 2 * STONE_R, 2 * STONE_R, LENS, s.x < FLIGHT ? s.y * clamp01(s.x * 6) : 0);
   }
 }
