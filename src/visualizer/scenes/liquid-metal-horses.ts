@@ -182,13 +182,14 @@ void moved(inout vec3 p, inout vec3 n, vec4 m, float stroke, float wild, float n
 /** Its skin at the place w of it, with the normal N and the place uv on `shape` (Herd.skin): which way the fine surface looks (xyz), and how much light reaches it (w). */
 export const HORSE_SKIN = /* glsl */ `
 vec4 horseSkin(sampler2D shape, vec3 w, vec3 N, vec2 uv) {
-  vec3 n = normalize(N + vec3(0.0, 0.0, 1e-5)), t = texture2D(shape, uv).xyz;
+  vec3 n = N / max(length(N), 1e-6), t = texture2D(shape, uv).xyz;
   vec2 m = t.xy * 2.0 - 1.0;
   vec3 dx = dFdx(w), dy = dFdy(w), px = cross(n, dx), py = cross(dy, n);
   vec2 ux = dFdx(uv), uy = dFdy(uv);
   vec3 a = py * ux.x + px * uy.x, b = py * ux.y + px * uy.y;
   float k = inversesqrt(max(max(dot(a, a), dot(b, b)), 1e-20));
-  return vec4(normalize(n * max(sqrt(max(0.0, 1.0 - dot(m, m))), 0.2) + (a * m.x - b * m.y) * k), t.z); // (v runs down the picture)
+  vec3 s = n * max(sqrt(max(0.0, 1.0 - dot(m, m))), 0.2) + (a * m.x - b * m.y) * k; // (v runs down the picture)
+  return vec4(s / max(length(s), 1e-6), t.z);
 }
 `;
 
