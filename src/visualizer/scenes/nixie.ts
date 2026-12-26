@@ -183,6 +183,7 @@ export const LOOK_KEYS = [
   'split',  // how much of the page's colour split it takes
   'swap',   // the night's two colours: 1 the other way round (after a second drop)
   'warm',   // the gas: 1 neon's own orange, 0 the colour of the night
+  'bare',   // where the ground has folded up: how far the tubes before the word go out for it (0: they stand before it)
   'near',   // how far we are down between two rows of tubes: the camera strays less, and those beside us burn steadily
   'lift', 'sink', 'down', 'px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll', // the camera: how far the word has risen with it, how far it has set behind the field, how far we look down on the figures, its place, what it looks at, its lens, its lean
 ] as const;
@@ -248,7 +249,7 @@ function awayBy(at: number[], into: number): number { return ramp(into, at[0], a
 /** How far a view has drifted, x of its time gone: held longer than that it goes on slower and slower, never past a quarter more. */
 function drift(x: number): number { return x <= 1 ? x : 1.25 - 0.25 * Math.exp((1 - x) * 4); }
 /** A long peak at beat b, in view n: on the way there from the one before, and then drifting on. */
-function travel(o: Look, list: View[], n: number, b: number): void {
+function travel(o: Look, list: View[], n: number, b: number, long: number | null): void {
   const next = list[n % list.length], last = n > 0 ? list[(n - 1) % list.length] : null, into = b - FIRST_LOOK - n * STAY, k = ramp(into, 0, TRAVEL);
   aim(o, last ? last.from : WORLD_SHOTS[0]);
   if (last) toward(o, last.to, drift(1 + into / STAY));
@@ -261,8 +262,9 @@ function travel(o: Look, list: View[], n: number, b: number): void {
   o.wide = lerp(last ? last.wide : o.wide, next.wide, k);
   o.fold += lerp(last ? last.fold : 0, next.fold, k);
   o.near = lerp(last ? last.near : 0, next.near, k);
-  if (next.away === 'down') { o.down = awayBy(DOWN, into); o.ty -= 112 * o.down; }
-  if (next.away === 'set') o.sink = awayBy(SET, into);
+  const lasts = long === null ? 1e9 : long - FIRST_LOOK - n * STAY; // the word goes only where the view lasts until it is back
+  if (next.away === 'down' && lasts > DOWN[3]) { o.down = awayBy(DOWN, into); o.ty -= 112 * o.down; }
+  if (next.away === 'set' && lasts > SET[3]) o.sink = awayBy(SET, into);
 }
 const SWITCH: Shot = [7.2, 1.5, 10.4, 4.9, 0.95, 1.4, 27, 0];   // the switch on the box, before it clicks
 const GLASS: Shot = [0, 2.95, 2.3, 0, 2.9, -4, 62, 0];          // against the middle tube's glass, going in
@@ -303,7 +305,7 @@ export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>, lateBar = 0
 export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, lateBar = 0, view = viewNo(s)): Look {
   const b = Math.max(0, s.beatsIn), onBeat = Math.max(0, b + late), again = s.drops > 0, shot = shotNo(s, variant, view);
   o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.4; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
-  o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1; o.near = 0; o.lift = 0; o.sink = 0; o.down = 0;
+  o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1; o.bare = 1; o.near = 0; o.lift = 0; o.sink = 0; o.down = 0;
   switch (s.chapter) {
     case 'intro': {
       // the switch clicks on beat 4; the tubes strike from there (tubeStrike); the room comes up with them
@@ -397,7 +399,9 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, l
       o.swap = s.drops > 1 ? 1 : 0;
       o.fly = 4.2;
       o.warm = 0;
-      if (view < 0) aim(o, shotOf(WORLD_SHOTS, shot)); else travel(o, s.drops > 1 ? VIEWS_AGAIN : VIEWS, view, b);
+      if (view < 0) aim(o, shotOf(WORLD_SHOTS, shot)); else travel(o, s.drops > 1 ? VIEWS_AGAIN : VIEWS, view, b, s.beatsLeft === null ? null : b + s.beatsLeft);
+      // the second time the tubes of the closing tunnel stand before the word for a while, then those before it go out
+      if (s.drops > 1) o.bare = 1 - ramp(b, 16, 20) * (1 - ramp(b, 52, 64));
       break;
     case 'outro':
       o.lab = 0.55; o.wall = 0; o.stars = 1;
@@ -584,6 +588,7 @@ export class NixieDriver {
     uNxLift: { value: 0 },                          // how far the word has risen
     uNxSink: { value: 0 },                          // how far it has set behind the field
     uNxSky: { value: [0, 1, 2, 3, 4].map(function () { return new THREE.Vector4(0, 0, 1, 1); }) }, // each of its letters: the number in its place, the one before, how far between, how much of the letter is there
+    uNxBare: { value: 1 },                          // how far the tubes before the word go out for it
     uNxNear: { value: 0 },                          // how far we are down between two rows
     uNxPat: { value: new THREE.Vector4() },         // the pattern, the one before, how far between, how hard
     uNxRing: { value: new THREE.Vector2(0, 0) },    // the drop's ring: how far it has run, how bright it is
@@ -781,7 +786,7 @@ export class NixieDriver {
     const rowsGone = Math.floor(this.scroll / FZ);
     u.uNxField.value.set(rowsGone, this.scroll - rowsGone * FZ, L.rows, (1 - 0.94 * this.hush) * (1 - 0.34 * L.down)); // (looked down on, the field is the whole picture: a new figure on it would flash)
     u.uNxFold.value = L.fold;
-    u.uNxLift.value = L.lift; u.uNxSink.value = L.sink; u.uNxNear.value = L.near;
+    u.uNxLift.value = L.lift; u.uNxSink.value = L.sink; u.uNxNear.value = L.near; u.uNxBare.value = L.bare * (1 - L.sink);
     u.uNxSet.value.set(L.lab, L.hero, L.world, L.inside);
     u.uNxFar.value.set(L.wall, L.stars, L.word, L.wide);
     u.uNxWarm.value = L.warm;
@@ -869,7 +874,7 @@ const TOP = [3.55, 0.01, 4.6];
 // ---- What every shader here knows ----
 
 const UNIFORMS = /* glsl */ `
-uniform float uNxLvl, uNxRoom, uNxTime, uNxWarm, uNxFlash, uNxClick, uNxPx, uNxFold, uNxLift, uNxSink, uNxNear, uNxBench, uNxSwap, uNxWork;
+uniform float uNxLvl, uNxRoom, uNxTime, uNxWarm, uNxFlash, uNxClick, uNxPx, uNxFold, uNxLift, uNxSink, uNxBare, uNxNear, uNxBench, uNxSwap, uNxWork;
 uniform vec4 uNxFace[5], uNxSky[5];
 uniform float uNxHit[5], uNxPow[5], uNxFill[5], uNxLC[5], uNxLX[10];
 uniform vec4 uNxBeat, uNxSet, uNxFar, uNxField, uNxPat, uNxAir, uNxIn;
@@ -920,6 +925,10 @@ float letterSd(vec2 q, int i) {
   vec2 qc = vec2(clamp(q.x, uNxLX[2 * i], uNxLX[2 * i + 1]), clamp(q.y, -0.235, 0.235));
   vec2 uv = vec2((uNxLC[i] + qc.x) * 0.5 + 0.5, qc.y * 2.0 + 0.5);
   return (textureLod(uSdf, uv, 0.0).r - 0.5) * 0.25 + length(q - qc);
+}
+float offWord(vec2 q) { // how far from the letters in the sky, in halves of the word; q: from its middle
+  vec2 qc = clamp(q, vec2(-0.998, -0.246), vec2(0.998, 0.246)); // inside the texture
+  return (textureLod(uSdf, vec2(qc.x * 0.5 + 0.5, qc.y * 2.0 + 0.5), 0.0).r - 0.5) * 0.25 + length(q - qc);
 }
 `;
 
@@ -1020,6 +1029,12 @@ void main() {
   vA = vec4(l.y, 1.0 - 0.9 * beside, 0.0, uMir < 0.0 ? 0.0 : 1.0 - smoothstep(22.0, 34.0, dist)); // in the floor its number is enough
   vGas = gasOf(0.45 + 0.4 * smoothstep(0.55, 1.05, l.y)); // the crest of a wave burns in the other colour
   vFade = vec2(smoothstep(0.0, 0.1, l.x) * smoothstep(2.0 + uNxNear, 5.0 + 2.0 * uNxNear, dist), exp(-dist * 0.0042));
+  // and where the ground has folded up, those before a letter are only just there
+  vec2 word = wordPlace(), see = cameraPosition.xy + (at.xy + N * 2.0 - cameraPosition.xy) * ((SKY - cameraPosition.z) / min(at.z - cameraPosition.z, -0.5));
+  vec2 q = vec2(see.x, see.y - word.y) / word.x;
+  float off = offWord(q);
+  if (uNxFold > 1.0) off = mix(off, min(off, offWord(q - vec2(0.0, 0.10))), smoothstep(1.0, 1.3, uNxFold)); // where they hang over us, those before its fire as well
+  vFade.x *= mix(1.0, mix(0.10, 1.0, smoothstep(0.015, 0.085, off)), smoothstep(0.02, 0.08, th) * uNxFar.z * uNxBare);
   // the floor mirrors those that stand on it; as the ground closes over us its middle rises too, and their image goes little by little
   if (uMir < 0.0) vFade.x *= mix(1.0 - step(0.02, th), 1.0 - smoothstep(0.075, 0.15, th), smoothstep(1.0, 1.08, uNxFold));
   // what cannot be seen goes out of the picture before it costs anything

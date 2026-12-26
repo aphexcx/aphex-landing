@@ -817,7 +817,7 @@ void main() {
     if (L.z < t) col = col * behindLogo(ro, rd, uLogoCor, uLogoCorRot, t) + uEdgeCol * L.y * L.y * 0.05 * (0.8 + 0.8 * uPulse) * exp(-L.z * 0.03);
   }
 
-  { vec4 st = steamAt(rd) * smoothstep(5.0, 13.0, t); col = col * (1.0 - st.a) + st.rgb; } // what is beside us stands before it
+  { vec4 st = steamAt(rd) * smoothstep(3.0, 17.0, t); col = col * (1.0 - st.a) + st.rgb; } // what is beside us stands before it
   gl_FragColor = vec4(lastSteps(col, q), 0.0); // (its alpha: how much of the hall's floor a pixel is)
   float vz = t * rdV.z;
   float nd = (uDepthAB.x * vz + uDepthAB.y) / max(-vz, 1e-4);
@@ -1181,7 +1181,7 @@ void main() {
   // the shaft of light falls on its upper edges
   col += uColCol * uCol.x * uInHall * max(nl.y, 0.0) * 0.9;
   col *= uLogoLight;
-  col += uFlame * uCandle * uInHall * (0.55 * max(-nl.y, 0.0) + 0.22 * front * smoothstep(0.12, -0.22, vL.y));
+  col += uFlame * uCandle * uInHall * mix(0.2, 1.0, min(uLogoLight * 1.5, 1.0)) * (0.55 * max(-nl.y, 0.0) + 0.22 * front * smoothstep(0.12, -0.22, vL.y));
   // a line of neon let into the face, following each letter's edge
   float d = (texture2D(uSdf, vec2(vL.x * 0.5 + 0.5, vL.y * 2.0 + 0.5)).r - 0.5) * 0.25;
   float w = max(fwidth(d), 1e-5);
@@ -1417,14 +1417,13 @@ float pIn(float crowd) { return smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, c
 float pHere() { return pIn(uCrowd); }
 vec3 pFoot() { // where they stand, and how high off the floor
   float ph = pBeat(), x = aRand.x * 2.0 - 1.0;
-  float z = -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0, px = x * 6.9 - uHallPos.x, lane = 1.25 * (1.0 - smoothstep(4.0, 10.0, -z)); // they make way for us: nobody walks into the lens
-  px = (px < 0.0 ? -1.0 : 1.0) * (lane + abs(px) * max(0.0, 1.0 - lane / 7.0));
-  return vec3(px + uHallPos.x + (x < 0.0 ? -7.0 : 7.0) * (1.0 - pIn(uStand)), uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w), z);
+  float z = -mod(aRand.y * 60.0 - uHScroll, 60.0) + 1.0, lane = 2.1 * (1.0 - smoothstep(4.0, 10.0, -z)); // they make way for us (we sway about the nave's middle): nobody walks into the lens
+  return vec3((x < 0.0 ? -1.0 : 1.0) * (lane + abs(x) * (6.9 - lane)) + (x < 0.0 ? -7.0 : 7.0) * (1.0 - pIn(uStand)), uHop * (1.0 - sq(2.0 * ph - 1.0)) * (0.08 + 0.26 * aRand.w), z);
 }
 /** Nothing for one who is not here yet, or is beside us and past. */
 float pSize(vec3 foot) {
   float ahead = -(modelViewMatrix * vec4(foot, 1.0)).z;
-  return (0.94 + 0.16 * aRand.w) * smoothstep(0.0, 0.1, pHere()) * (1.0 - smoothstep(47.0, 58.0, -foot.z)) * step(0.9, ahead);
+  return (0.94 + 0.16 * aRand.w) * smoothstep(0.0, 0.1, pHere()) * (1.0 - smoothstep(47.0, 58.0, -foot.z)) * step(0.5, ahead);
 }
 float pTurn() { return ${Math.PI.toFixed(6)} + (fract(aRand.z * 37.0) - 0.5) * 1.3; } // all of them look down the hall, more or less
 vec3 pTurned(vec3 v) { float a = pTurn(), c = cos(a), k = sin(a); return vec3(c * v.x + k * v.z, v.y, c * v.z - k * v.x); }
@@ -1618,13 +1617,13 @@ export function hallLook(c: Chapter, p: number, variant: number, t: number, into
   });
   // the breakdown, and what a passage out of the hall leaves behind. In a long one we turn to the windows and leave the word behind,
   // and later float up the side aisle, where one pillar after another passes before it
-  const away = during(WINDOW, into, long), aisle = during(AISLE, into, long);
+  const quiet = c === 'breakdown', away = quiet ? during(WINDOW, into, long) : 0, aisle = quiet ? during(AISLE, into, long) : 0;
   return Object.assign({}, HALL, {
     x: -5.2 * away + 5 * aisle, aisle, y: 4.5 + 19 * e + 0.8 * Math.sin(t * 0.17), pitch: 0.20 - 0.24 * e + 0.05 * Math.sin(t * 0.09),
-    yaw: 0.26 * Math.sin(t * 0.063 + 0.6) * (1 - away) * (1 - aisle) - 1.22 * away, roll: 0.04 * Math.sin(t * 0.08), speed: 1.5 + 0.7 * away,
+    yaw: 0.26 * Math.sin(t * 0.063 + 0.6) * (1 - away) * (1 - aisle) - 1.22 * away, roll: 0.04 * Math.sin(t * 0.08), speed: 1.5 + 0.7 * away + aisle, // (in the aisle a pillar passes in every bar)
     d: 26, el: 0.14 - 0.10 * e, az: 0.05 * Math.sin(t * 0.063 + 0.6), s: 4.2,
     glass: 0.95, dark: 0.95, left: 0.30, right: 1, air: 1, rose: 0.6, swell: 0.9,
-    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 1, bloom: 0.6, crowd: 0,
+    beams: 0, col: 0, candle: 0.10, rings: 0, dance: 0, pattern: 0, inlay: 0.25, light: 1 + 0.4 * aisle, bloom: 0.6, crowd: 0,
   });
 }
 const LOOK_KEYS = Object.keys(HALL) as Array<keyof HallLook>;
@@ -2002,7 +2001,10 @@ export class Chamber implements Scene {
     const want = inHall(c);
     if (fresh || c === 'drop') { this.here = want; this.pass = 0; }
     if (want !== this.here) {
-      if (this.pass === 0 && want) Object.assign(this.look, hallLook(c, p, variant, t, into, long)); // it stands ready as it comes into sight
+      if (this.pass === 0 && want) { // it stands ready as it comes into sight
+        Object.assign(this.look, hallLook(c, p, variant, t, into, long));
+        this.aisle = this.look.aisle > 0.5 ? 1 : 0; this.through = 0;
+      }
       this.pass += de / (c === 'breakdown' ? 8 : c === 'intro' ? 2 : 4);
     } else this.pass = Math.max(0, this.pass - de / 2); // called off
     if (this.pass >= 1) { this.here = want; this.pass = 0; }
@@ -2177,7 +2179,7 @@ export class Chamber implements Scene {
     if (snap) { this.aisle = over; this.through = 0; }
     const rate = (L.speed + (over !== this.aisle && this.through === 0 ? 2.5 : 0)) / (BAY / 2);
     if (n.fresh) this.hpos = 0;
-    this.hpos = ride(this.hpos, n.db * (1 + 5 * fk), rate, c === 'peak' && fk === 0 && rate > 0.8 ? n.run : null, 2);
+    this.hpos = ride(this.hpos, n.db * (1 + 5 * fk), rate, fk > 0 ? null : c === 'peak' && rate > 0.8 ? n.run : c === 'breakdown' && over === 1 && this.aisle === 1 && this.through === 0 ? n.run / 2 + 1.16 : null, 2); // (in the aisle: the pillar stands before the word on the bar)
     const kicked = c === 'peak' || c === 'drop' ? 1 : 0;
     this.push = snap ? kicked : this.push + (kicked - this.push) * ease(1, de);
     u.uHScroll.value = mod((this.hpos + shove(n.phase) * this.force * clamp(rate, 0, 1) * this.push) * BAY / 2, HALL_PERIOD);

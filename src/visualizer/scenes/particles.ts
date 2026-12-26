@@ -75,7 +75,7 @@ struct St {
   vec4 g;  // the wings: how open, how folded, the wing beat (bars); debris of the drop still in the air
   vec4 h;  // how far the wind has blown the ash, the whirl's angle, how far it has fallen in, the embers' glow
   vec4 i;  // how much of the letters the ash remembers, how far we have risen out of it, the phoenix's growth, the outro's cooling
-  vec4 j;  // the wings closed before the word; the word gone into the wheel of sparks
+  vec4 j;  // the wings closed before the word; the word gone into the wheel of sparks; the light that gathers behind the closed wings
 };
 uniform vec4 uS[${NVEC}];
 uniform vec4 uP[${NVEC}];        // the same a moment ago
@@ -431,12 +431,12 @@ void main() {
   ca = mix(ca, mix(uFireB, uFireA, T * T * (aB.x < 0.66 ? 1.0 : 0.25)), stormy);
   ca = mix(ca, mix(mix(uFireC * 1.4, uFireB, aB.x), uFireA, 0.55 * aB.y * aB.y), wheel * fire);   // (a wheel of fire, where the word was on fire)
   c = mix(ca, c, home);
-  lift = mix(3.3 * (1.0 - 0.68 * s.f.y) * (1.0 - 0.45 * wheel), lift, home);          // (the intro's dust is dim: a few of it shine)
+  lift = mix(3.3 * (1.0 - 0.68 * s.f.y) * (1.0 - 0.30 * wheel), lift, home);          // (the intro's dust is dim: a few of it shine)
   // its own move: a spark flares and goes out on the wind; out of the drop's point its light grows with it
   float mv = fadeOf(awayOf(s.e.x, aA.x, own())) * min(1.0, burstOf(s.e.y, own()));
   // the intro's logo is faint: its light comes up with the sparks that have found it
   float faint = 1.0 - 0.45 * s.f.y * home;
-  shade *= 1.0 - hiddenAt(s, aA.y * big) * home * smoothstep(0.0, 0.05, s.j.x);
+  shade *= 1.0 - hiddenAt(s, aA.y * big) * home * smoothstep(0.0, 0.05, s.j.x) * (1.0 - 0.40 * s.j.z);   // (before they open the word glows through them)
   vec3 col = c * 0.115 * lift * slab * shade * mv * max(q1.w, 0.0) * faint * crowdOf(s, fract(aB.y * 13.7), aB.x) * mix(0.82, 1.0, clamp(big - 1.0, 0.0, 1.0));
   float g = glintOf(aB.x, s.a.x, uGlintP) * shade * min(1.0, mv) * step(1e-6, col.r + col.g + col.b);
   emit(p1, p0, size, col + uHot * g * 1.6, g, 0.0, uMaxStreak * mix(1.0, 0.45, home), 1.0, mix(1.0, 0.2, home));
@@ -584,7 +584,7 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
     heat = (row < 0.5 ? mix(0.72, 0.50, vb) : row < 1.5 ? mix(0.95, 0.60, vb) : 1.25) * (w == 0.0 ? 1.7 : 1.0) * (0.75 + 0.5 * seed);
     heat *= smoothstep(0.0, 0.04, flow) * (1.0 - smoothstep(0.86, 1.0, flow));
   }
-  heat *= mix(mix(0.22, 1.0, smoothstep(0.02, 0.40, u)), 0.5, closes);        // at the shoulder all the feathers' roots meet: each gives less
+  heat *= mix(mix(0.22, 1.0, smoothstep(0.02, 0.40, u)), 0.5 + 0.9 * s.j.z * (1.0 - 0.75 * u), closes);        // at the shoulder all the feathers' roots meet: each gives less
   // the whole wing swings to the front as it comes down
   z += 5.6 * lifts;                                          // (closed, they hang before the letters)
   float reach = (p.x - 2.2) * 0.075;
@@ -611,6 +611,7 @@ vec4 birdOf(St s, out float u, out float row, out float heat) {
     // the breast: a flame between the shoulders, wide at the letters, drawn up to a point; the sparks stream up it
     float h = fract(aA.z + t * (0.16 + 0.16 * aB.x)), across = (aA.y * 2.0 - 1.0) * (0.35 + 0.65 * abs(aA.y * 2.0 - 1.0));
     float wide = 3.0 * (1.0 - h) * sqrt(1.0 - h) * (1.0 + 0.55 * h);
+    wide = mix(wide, 2.3 * sqrt(h) * (1.0 - h) * (1.3 - 0.5 * h), smoothstep(0.2, 0.9, s.j.y));   // (with the word gone into the wheel it is a flame, closed at its foot, where the wings meet)
     p = vec3(across * wide + 0.35 * h * sin(h * 7.0 - t * 2.6 + across), -1.0 + h * (6.6 + 0.5 * nod) * up, -2.0 + (1.0 - across * across) * wide * 0.4);
     heat = (0.35 + 0.75 * (1.0 - h)) * smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.75, 1.0, h));
   } else if (part < 0.52) {
@@ -632,7 +633,7 @@ vec4 birdOf(St s, out float u, out float row, out float heat) {
   }
   p.xy *= vec2(0.95 + 0.12 * s.i.z, part < 0.52 ? 0.95 + 0.12 * s.i.z : 1.0);
   heat *= smoothstep(0.15, 0.75, open);
-  if (part < 0.52) heat *= (1.0 - smoothstep(0.1, 0.7, s.j.x)) * (1.0 - smoothstep(0.2, 0.8, s.j.y));   // they stand behind the letters, not alone
+  if (part < 0.52) heat *= (1.0 - smoothstep(0.1, 0.7, s.j.x)) * (part < 0.34 ? 1.0 : 1.0 - smoothstep(0.2, 0.8, s.j.y));   // the crown stands behind the letters, not alone
   return vec4(p, 0.5);
 }
 
@@ -1365,6 +1366,7 @@ export class Particles extends Base {
   private gather = 0;                       // 1: the letters come together one spark here, one there (the intro's way)
   private debris = 0;
   private flock = 0;
+  private glow = 0;                         // the light that gathers behind the closed wings before they open
   private memory = 0;
   private sinceDrop = 99;                   // seconds since the drop's burst,
   private outOf = 99;                       // and beats
@@ -1665,6 +1667,7 @@ export class Particles extends Base {
     if (first || hitDrop) {
       Object.assign(s8, w);
       this.gather = ch === 'intro' ? 1 : 0;
+      this.glow = 0;
       this.debris = hitDrop ? 1 : 0;
       this.memory = 0;
       this.flap = bar;
@@ -1680,6 +1683,7 @@ export class Particles extends Base {
         s8[k] = glide(s8[k], w[k], db / PACE[k][0] * way, db / PACE[k][1] * way);
       }
       this.gather = glide(this.gather, ch === 'intro' ? 1 : 0, db / 3, db / 3);
+      this.glow = glide(this.glow, w.cloak > 0 && st.beatsIn % CLOAK[2] > CLOAK[1] - 5 ? 1 : 0, db / 5, db / 2);
       // the debris hangs in the air through the drop; then the wings and the swarm take it up
       this.debris = ch === 'drop' ? this.debris : glide(this.debris, 0, 0, db / 8);
       // In a long breakdown the ash remembers the letters: in every third phrase of the music, once the wind has them all
@@ -1779,7 +1783,7 @@ export class Particles extends Base {
     s[24] = s8.wings; s[25] = ease(s8.fold); s[26] = this.flap; s[27] = this.debris;
     s[28] = this.blown; s[29] = this.whirl; s[30] = this.fallen; s[31] = s8.coal;
     s[32] = this.memory; s[33] = this.u.uRise.value; s[34] = s8.rage; s[35] = s8.cool;
-    s[36] = s8.cloak; s[37] = s8.wheel;
+    s[36] = s8.cloak; s[37] = s8.wheel; s[38] = this.glow;
 
     // Camera: the chapter's path, in the groove and the peak a new one each phrase; it glides there over a few seconds
     this.camT += dt * (0.3 + 0.7 * drive);

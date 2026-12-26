@@ -9,8 +9,8 @@ import { Cdj, Rig } from './cdj';
 import { madeUp } from './made-up-tracks';
 import { buildMap } from '../src/visualizer/story/map';
 import { Frame } from '../src/visualizer/scene';
-import { Chapter } from '../src/visualizer/story';
-import { NixieDriver } from '../src/visualizer/scenes/nixie';
+import { Chapter, STORY_AT_REST } from '../src/visualizer/story';
+import { emptyLook, lookOf, NixieDriver } from '../src/visualizer/scenes/nixie';
 import { Particles } from '../src/visualizer/scenes/particles';
 import { Chamber } from '../src/visualizer/scenes/chamber';
 import { LETTER_CENTERS, LOGO_WIDTH } from '../src/visualizer/logo';
@@ -148,14 +148,15 @@ function asks(name: string, l: Look[], away: Array<[number, number]>, whole: Arr
   else l.forEach(function (x, i) { if (i && x.b > 1) x.letters.forEach(function (v, n) { assert.ok(Math.abs(v - l[i - 1].letters[n]) < 0.13, name + ': letter ' + n + ' goes from ' + l[i - 1].letters[n].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame at beat ' + x.b.toFixed(2)); }); });
 }
 /** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going), onto the first beat of each: the word goes and comes over frames there too. */
-function cues(make: () => Seen, most: number, also: Array<[Chapter, number, number]>): void {
+function cues(make: () => Seen, most: number, also: Array<[Chapter, number, number]>, word = false): void { // word: of the whole word (a pillar that whips by at the peak's pace covers a letter in two frames)
   const CH: Array<[Chapter, number]> = [['groove', 0], ['breakdown', 0], ['build', 0], ['drop', 0], ['peak', 0], ['breakdown', 1], ['peak', 1], ['outro', 0]];
   const from1 = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, line(c, n).long / 2]; }).concat(also);
   for (const [from, n, at] of from1) for (const [to, m] of CH) {
     if (to === 'drop' || (from === to && n === m)) continue;
     const booth = new Booth(make(), line(from, n).from + at - 4);
     let was: number[] = [], since = -1;
-    const look = function (f: Frame, l: number[]): void {
+    const look = function (f: Frame, letters: number[]): void {
+      const l = word ? [letters.reduce(function (s, x) { return s + x; }, 0) / letters.length] : letters;
       if (was.length && f.story.chapter !== 'drop') l.forEach(function (v, i) { assert.ok(Math.abs(v - was[i]) < most, booth.seen.name + ', cue from beat ' + at + ' of ' + from + ' ' + n + ' to ' + to + ' ' + m + ': letter ' + i + ' goes from ' + was[i].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame, ' + since + ' frames after it'); });
       was = l; if (since >= 0) since++;
     };
@@ -175,6 +176,15 @@ test('Nixie: in a long peak the camera leaves the word behind for a phrase, late
 test('Nixie: in the second peak its letters give their places to numbers, one after another, and come back', function () {
   asks('the second peak', through(nixieSeen, 'peak', 1), [[21.5, 26.5]], [[9, 15.5], [33, 190]]);
 });
+test('Nixie: whatever the length of a peak, the word is back before it ends, and goes only where there is time for that', function () {
+  let went = 0;
+  for (const drops of [1, 2]) for (let len = 16; len <= 400; len += 4) for (let b = 0; b <= len; b += 0.5) {
+    const l = lookOf(Object.assign({}, STORY_AT_REST, { chapter: 'peak' as Chapter, beatsIn: b, beatsLeft: len - b, p: b / len, drops }), 0, emptyLook());
+    if (l.sink > 0.99 || l.down > 0.99) went++;
+    if (b > len - 1) assert.ok(l.sink < 0.01 && l.down < 0.01, 'a peak of ' + len + ' beats ends with the word away: set ' + l.sink.toFixed(2) + ', left behind ' + l.down.toFixed(2));
+  }
+  assert.ok(went > 1000, 'it goes: ' + went);
+});
 test('Nixie: after a hot cue the word goes and comes over frames', function () { cues(nixieSeen, 0.2, [['peak', 0, 47], ['peak', 0, 54], ['peak', 0, 108], ['peak', 1, 24], ['peak', 1, 29]]); });
 
 test('Particles: in a groove the letters go into a small wheel of sparks for a phrase, and are back before the next', function () {
@@ -193,7 +203,7 @@ test('Chamber: in a groove steam comes before the word and tears open again; in 
   const aisle = b.filter(function (x) { return x.b > 108 && x.b < 132; }).map(function (x) { return x.whole; });
   let turns = 0, low = false;
   for (const w of aisle) { if (!low && w < 0.45) { low = true; turns++; } if (low && w > 0.8) low = false; }
-  assert.ok(turns >= 3, 'pillars before it: ' + turns + ', ' + Math.min(...aisle).toFixed(2) + ' to ' + Math.max(...aisle).toFixed(2));
+  assert.ok(turns >= 5, 'pillars before it: ' + turns + ', ' + Math.min(...aisle).toFixed(2) + ' to ' + Math.max(...aisle).toFixed(2));
 });
 test('Chamber: on the way into the side aisle and out of it, also after a cue, the camera never comes near a pillar', function () {
   const away = function (f: Frame): void { if (num('uInHall') > 0) assert.ok(toPillar() > 1.6, 'only ' + toPillar().toFixed(2) + ' from a pillar\'s middle at beat ' + f.story.beatsIn.toFixed(1) + ' of the ' + f.story.chapter); };
@@ -202,11 +212,15 @@ test('Chamber: on the way into the side aisle and out of it, also after a cue, t
   let most = 0;
   whole.play(at.long + 40, function (f) { away(f); most = Math.max(most, vec('uHallPos').x); });
   assert.ok(most > 10.5, 'it was in the aisle: ' + most.toFixed(1));
-  for (const from of [98, 101, 104, 120, 136, 141]) for (const to of ['build', 'peak', 'outro'] as Chapter[]) {
+  for (const from of [98, 101, 104, 120, 136, 141]) for (const to of ['build', 'peak', 'outro', 'groove'] as Chapter[]) {
     const b = new Booth(chamberSeen(), at.from + from - 14);
     b.play(14, away);
     b.deck.ms = msOf(line(to).from);
     b.play(16, away);
+    if (to === 'groove') { // and into the breakdown again: it begins in the nave
+      b.deck.ms = msOf(at.from);
+      b.play(16, function (f) { if (f.story.chapter === 'breakdown') assert.ok(Math.abs(vec('uHallPos').x) < 2, 'the next breakdown begins at ' + vec('uHallPos').x.toFixed(1)); });
+    }
     assert.ok(Math.abs(vec('uHallPos').x) < 2, 'cued out of the aisle to the ' + to + ' it is back in the nave: ' + vec('uHallPos').x.toFixed(1));
   }
 });
@@ -217,4 +231,4 @@ test('Chamber: in the outro the word goes out with the windows for a while, amon
   assert.ok(l.every(function (x) { return x[0] > 18 && x[0] < 62 || x[1] > 0.55; }), 'lit');
   l.forEach(function (x, i) { if (i) assert.ok(Math.abs(x[1] - l[i - 1][1]) < 0.03, 'in one frame from ' + l[i - 1][1].toFixed(2) + ' to ' + x[1].toFixed(2)); });
 });
-test('Chamber: after a hot cue the word goes and comes over frames', function () { cues(chamberSeen, 0.6, [['groove', 0, 50], ['breakdown', 0, 53], ['breakdown', 0, 120]]); });
+test('Chamber: after a hot cue the word goes and comes over frames', function () { cues(chamberSeen, 0.3, [['groove', 0, 50], ['breakdown', 0, 53], ['breakdown', 0, 120]], true); });
