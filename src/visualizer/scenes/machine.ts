@@ -733,7 +733,7 @@ void main() {
     w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));
     vN = normalize(T * vec3(et * ln.x + er * ln.y, ln.z));
     vW = w;
-    vEmit *= band > 5.5 ? mix(1.0 + 2.2 * go, 0.18, smoothstep(0.0, 0.45, uSwing.x)) : 1.0 + 2.2 * go;   // (so near to us their meters and running lights are a wall that twitches with the sound: they burn low)
+    vEmit *= band > 5.5 ? mix(1.0 + 2.2 * go, 0.09, smoothstep(0.0, 0.45, uSwing.x)) : 1.0 + 2.2 * go;   // (so near to us their meters and running lights are a wall that twitches with the sound: they burn low)
   }
 #endif
 #ifdef HULK
