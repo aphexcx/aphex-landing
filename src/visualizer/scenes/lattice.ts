@@ -320,7 +320,8 @@ void main() {
       // no city outshines the big logo: they go by its light; and through the crystal they come dimmer than beside it
       lamp *= clear * (0.5 + 0.55 * uHero.y) * (1.0 - 0.5 * uGird * (1.0 - smoothstep(28.0, 46.0, length(cross(uCam, rd)))));
       sky += mix(uRimCol, uHeroCol, 0.1 + 0.8 * smoothstep(0.04, 0.45, lamp)) * lamp;
-      sky += uFogCol * (0.012 + 0.014 * exp(-lim / 60.0)) + mix(uFogCol, vec3(dot(uFogCol, vec3(0.4, 0.5, 0.1))), 0.7) * 0.17 * land * clear;
+      sky += uFogCol * (0.012 + 0.014 * exp(-lim / 60.0));
+      sky += mix(uFogCol, uHeroCol * 0.3, 0.75) * 0.21 * land * clear;       // (snow is pale, in the show's own light)
       float water = 1.0 - smoothstep(0.0, 0.03, textureGrad(uLand, at, 5.0 * atX, 5.0 * atY).r);
       sky += mix(uRimCol, uHeroCol, 0.3) * water * pow(az, 7.0) * exp(-lim / 55.0) * 0.05 * uPlanet;   // the dawn on the sea
       sky += mix(uRimCol, uHeroCol, 0.3) * (exp(-lim / 3.0) * 0.5 + exp(-lim / 26.0) * 0.14) * dawn * uPlanet;
