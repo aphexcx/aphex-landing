@@ -691,7 +691,7 @@ test('Fractal Pyramid: over the wrap of its beat count nothing steps', function 
   // what the shaders make of it repeats every 12 beats (whose turn it is in the outro), every 4 (the rings that climb the
   // palace) and every 64 (the star behind the logo); the rest is drawn by lot anew each beat or half beat
   const src = materials(s).map(function (m) { return m.fragmentShader; }).join();
-  for (const [use, every] of [['mod(fg * 5.0 - floor(uClock), 12.0)', 12], ['fract(v * 2.5 - 0.25 * step1)', 4], ['(float(n) + 0.5 * step1) / 32.0 * TAU', 64]] as Array<[string, number]>) {
+  for (const [use, every] of [['mod(fg * 5.0 - floor(uClock), 12.0)', 12], ['fract(v * 2.5 - 0.25 * step1)', 4], ['(float(n) + 0.5 * step1 * (ring == 1u ? -1.0 : 1.0) + 0.5 * g) / 32.0 * TAU', 64]] as Array<[string, number]>) {
     assert.ok(src.indexOf(use) >= 0, 'the shader still has ' + use);
     assert.equal(960 % every, 0, use);
   }
@@ -778,6 +778,8 @@ test('Fractal Pyramid: the page\'s warm-up draws every pass of its own, also the
   s.update(live);
   assert.deepEqual(asked, [true, false]);
   assert.equal(s.passScenes().length, 3);
+  // and nothing in them waits hidden for its chapter: the GPU would make it ready in the middle of the show
+  s.passScenes().forEach(function (g) { g.traverse(function (o) { if (o !== (s as unknown as { logoTwin: THREE.Object3D }).logoTwin) assert.ok(o.visible, 'a hidden thing in a pass of its own: ' + o.type); }); });
 });
 
 test('Fractal Pyramid comes in on a drop with its bang: the flash and the opening gift, from the first frame', function () {
@@ -867,4 +869,120 @@ test('Fractal Pyramid, a jump ahead inside a chapter: crystals still on their wa
     for (let i = 0; i * per < 3; i++) s.update(frame(chapter, at + to + i * per, to + i * per, { length: 64 }, false));
     assert.deepEqual(s.chain.map(function (c) { return c.form; }), [form], chapter);
   }
+});
+
+// ---- The logo lives in the picture: covered, away, and back again ------------------------------------------------
+/** How far the logo is hidden: by the crystals let in before it (or closed over it), by the gift's black glass. */
+function hidden(s: FractalPyramid): { swarm: number; gift: number } { return { swarm: 1 - s.u.uKeep.value, gift: s.u.uShut.value * Math.min(1, Math.max(0, s.look.gift)) * (1 - Math.min(1, Math.max(0, s.look.open))) }; }
+/** The whole made-up track, or `beats` from a cue onto beat `cue` after `lead` beats from `from`, played by a deck through the page's own deck code. */
+function onDeck(from: number, lead: number, cue: number | null, beats: number, each: (s: FractalPyramid, story: Story, beat: number, cued: boolean) => void): void {
+  const r = new Rig({ 'A|nobody|167': 'horizon' }), c = new Cdj(1), s = fresh();
+  r.send({ t: 'track', deck: 1, analysis: named('A') });
+  c.ms = ms(from); c.playing = c.onAir = true; r.cdjs = [c];
+  let cued = false;
+  r.each = function () {
+    const story = r.director.cur.clock.story;
+    s.update(Object.assign({ audio: r.a, t: r.t, beats: r.a.beatPos, travel: r.a.beatPos, dt: 0.017, colors, variant: Math.floor(r.a.beatIndex / 16), story }, AT_REST) as Frame);
+    if (story.source === 'decks') each(s, story, c.ms / BEAT, cued);
+  };
+  r.run(lead * BEAT / 1000);
+  if (cue !== null) { c.ms = ms(cue); cued = true; }
+  r.run(beats * BEAT / 1000);
+}
+test('Fractal Pyramid, the logo is covered or away from time to time, by the chapter\'s own beats, and is back when the table says', function () {
+  // chapter, its beats from and to, and what stands before the logo there ('none': it is clear)
+  const table: Array<[Chapter, number, number, 'swarm' | 'gift' | 'none']> = [
+    ['intro', 0.5, 3, 'gift'], ['intro', 16, 31, 'none'],                              // a dark pyramid; then its light comes on
+    ['groove', 5.5, 42.4, 'none'], ['groove', 48.7, 58.4, 'swarm'],                           // the swarm closes over it, and opens on the phrase line
+    ['breakdown', 14.5, 31, 'swarm'],                                                  // in the flower, behind its petals
+    ['build', 7, 14, 'none'], ['build', 21, 31.5, 'gift'],                              // the gift shuts on it
+    ['drop', 1.2, 15, 'none'],                                                         // and the drop opens the gift
+    ['peak', 6.5, 26.4, 'none'], ['peak', 32.7, 42.4, 'swarm'],                               // the rosette
+    ['outro', 13, 31, 'swarm'],                                                        // the last crystals drift where they like
+  ];
+  const seen = table.map(function () { return 0; }), faults: string[] = [];
+  let last: { swarm: number; gift: number; rose: number; chapter: Chapter } | null = null, back = false;
+  onDeck(0, 383, null, 0, function (s, story) {
+    const h = hidden(s), b = story.beatsIn, rose = s.u.uRose.value;
+    table.forEach(function (row, i) {
+      if (story.chapter !== row[0] || b < row[1] || b > row[2]) return;
+      seen[i]++;
+      const ok = row[3] === 'none' ? h.swarm < 0.02 && h.gift < 0.02 : h[row[3]] > 0.98;
+      if (!ok && faults.length < 8) faults.push(row[0] + ' ' + b.toFixed(1) + ': wanted ' + row[3] + ', is ' + JSON.stringify(h));
+    });
+    if (story.chapter === 'groove' && b > 63.9) back = back || h.swarm < 0.05;
+    // it comes and goes over beats: only a drop may open the gift within one
+    if (last && !(story.chapter === 'drop' && b < 1.5)) for (const k of ['swarm', 'gift', 'rose'] as const) {
+      const now = k === 'rose' ? rose : h[k], step = Math.abs(now - last[k]);
+      if (step > 0.05 && faults.length < 8) faults.push(story.chapter + ' ' + b.toFixed(2) + ': ' + k + ' stepped by ' + step.toFixed(3));
+    }
+    last = { swarm: h.swarm, gift: h.gift, rose, chapter: story.chapter };
+  });
+  assert.deepEqual(faults, []);
+  seen.forEach(function (n, i) { assert.ok(n > 20, table[i].join(' ') + ' was played: ' + n + ' frames'); });
+  assert.ok(back, 'open again on the phrase line');
+});
+
+test('Fractal Pyramid, one hot cue onto any chapter\'s first beat while the logo is covered: nothing before it comes or goes in one frame', function () {
+  const at = function (chapter: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[0].fromBeat; };
+  // the beat the cue leaves, and what is before the logo there: the swarm, the shut gift, the rosette, the glass of the flower
+  // (28 beats before the cue: a scene brought in in the middle of a groove has 16 beats of its own intro first)
+  const covered: Array<[number, number]> = [[at('groove') + 53.4, 0], [at('build') + 26.4, 1], [at('peak') + 40.4, 2], [at('breakdown') + 20.4, 3]], faults: string[] = [];
+  let looked = 0;
+  for (const [from, what] of covered) for (const to of CHAPTERS) {
+    let last: number[] | null = null, there = 0;
+    onDeck(from - 28, 28, at(to), 9, function (s, story, beat, cued) {
+      const now = [1 - s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value, s.u.uThru.value];
+      if (!cued) there = now[what];
+      if (cued && last && !(story.chapter === 'drop' && story.beatsIn < 1.5)) {
+        looked++;
+        now.forEach(function (v, i) { if (Math.abs(v - last![i]) > 0.08 && faults.length < 8) faults.push('from beat ' + from + ' to the ' + to + ', at its beat ' + story.beatsIn.toFixed(2) + ': ' + ['the swarm', 'the gift', 'the rosette', 'the light in the glass'][i] + ' ' + last![i].toFixed(2) + ' to ' + v.toFixed(2)); });
+      }
+      last = now;
+    });
+    assert.ok(there > 0.95, 'the logo is covered before the cue from beat ' + from + ': ' + there.toFixed(2));
+  }
+  assert.ok(looked > 4000);
+  assert.deepEqual(faults, []);
+});
+
+test('Fractal Pyramid, after one hot cue back to a long chapter\'s own first beat, each moment comes again where the track\'s count says', function () {
+  const faults: string[] = [], per = 140 / 3600;
+  // [chapter, its length, the beat the cue leaves, beats after it on which the logo is covered, and on which it is clear]
+  const rows: Array<[Chapter, number, number, [number, number], [number, number]]> = [
+    ['groove', 160, 54, [49, 58], [20, 42]], ['groove', 160, 100, [49, 58], [20, 42]], ['groove', 160, 12, [49, 58], [20, 42]],
+    ['peak', 144, 40, [33, 42], [18, 26]], ['peak', 144, 100, [33, 42], [18, 26]], ['build', 48, 40, [32, 47], [18, 23]], ['build', 48, 20, [32, 47], [21, 23]],
+  ];
+  for (const [chapter, length, leaves, covered, clear] of rows) {
+    const s = fresh();
+    let at = play(s, chapter === 'peak' ? 'drop' : 'intro', 0, 16);
+    at = play(s, chapter, at, leaves, { length });
+    let last = [1 - s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value];
+    for (let b = 0; b < (chapter === 'build' ? 47 : 62); b += per) {   // (all of this is after the cue)
+      s.update(frame(chapter, at + b, b, { length }, false));
+      const now = [1 - s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value], most = Math.max(now[0], now[1]), name = 'the ' + chapter + ' left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: ';
+      now.forEach(function (v, i) { if (Math.abs(v - last[i]) > 0.08) faults.push(name + 'a step from ' + last[i].toFixed(2) + ' to ' + v.toFixed(2)); });
+      if (b > covered[0] && b < covered[1] && most < 0.9) faults.push(name + 'it should be covered: ' + most.toFixed(2));
+      if (b > clear[0] && b < clear[1] && most > 0.05) faults.push(name + 'it should be clear: ' + most.toFixed(2));
+      last = now;
+    }
+  }
+  assert.deepEqual(faults.slice(0, 8), []);
+});
+
+test('Fractal Pyramid, what covers the logo asks for no chapter\'s length: lengths not known, lost, told late, and a cue of eight beats back change nothing in one frame', function () {
+  const faults: string[] = [], per = 140 / 3600;
+  for (const chapter of ['groove', 'breakdown', 'peak', 'build'] as Chapter[]) for (const jump of [null, [24, 16], [46, 38]] as Array<[number, number] | null>) for (const left of [function (): number | null { return null; }, function (b: number): number | null { return Math.max(0, 44 - b); }, function (b: number): number | null { return b < 30 ? null : Math.max(0, 200 - b); }]) {
+    const s = fresh();
+    const at = play(s, chapter === 'peak' ? 'drop' : 'intro', 0, 16);
+    let last: number[] | null = null, back = false;
+    for (let b = 0, k = 0; b < 140; b += per, k++) {
+      if (jump && !back && b >= jump[0]) { b = jump[1]; back = true; }
+      s.update(frame(chapter, at + b, b, { length: 200, more: { beatsLeft: left(b), p: 0.67 * (1 - Math.exp(-b / 40)) } }, k === 0));
+      const now = [s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value, s.u.uThru.value];
+      if (last) now.forEach(function (v, i) { if (Math.abs(v - last![i]) > 0.08) faults.push('the ' + chapter + ', beat ' + b.toFixed(1) + ': ' + last![i].toFixed(2) + ' to ' + v.toFixed(2)); });
+      last = now;
+    }
+  }
+  assert.deepEqual(faults.slice(0, 8), []);
 });

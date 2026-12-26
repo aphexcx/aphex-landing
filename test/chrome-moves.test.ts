@@ -63,7 +63,8 @@ interface Move { exit?: number; arrive?: number; moment?: Moment; own?: boolean;
 function chapterAt(c: Chapter, b: number): Story {
   return Object.assign({}, STORY_AT_REST, { chapter: c, p: 0.5, beatsIn: b, drops: c === 'drop' || c === 'peak' || c === 'outro' ? 1 : 0 });
 }
-function frame(a: AudioFrame, k: number, mv: Move | null, story: Story = chapterAt('groove', a.beatPos)): Frame {
+/** (the groove here is held on its 42nd beat: from the next one on the story itself takes the logo down, which chrome-story.test.ts plays) */
+function frame(a: AudioFrame, k: number, mv: Move | null, story: Story = chapterAt('groove', Math.min(a.beatPos, 42))): Frame {
   const f = Object.assign({ audio: a, t: a.time, beats: a.beatPos - 0.37, travel: 3 + k * 0.03, dt: a.dt, colors: COLORS, variant: Math.floor(k / 200), story }, AT_REST) as Frame;
   if (mv) Object.assign(f, { exit: 0, arrive: 1, moment: 'break', own: true, moveBeats: 8 }, mv);
   return f;
@@ -156,7 +157,7 @@ test('while no own move plays, nothing differs from the show simply playing, wha
   });
 });
 
-test('in the groove the logo is always well above the mirror: the move\'s cut and the glints\' fade never touch the usual picture', function () {
+test('in the groove the logo is well above the mirror until the story takes it down: the move\'s cut and the glints\' fade never touch the usual picture', function () {
   let low = Infinity;
   // every shot and look (variants), with and without the kick, through a breakdown
   run(140, 3000, function (k) { return { dt: 1 / 60, bd: k % 1000 > 700, mv: null }; }, function (h) { low = Math.min(low, logoSpan(h)[0]); });
