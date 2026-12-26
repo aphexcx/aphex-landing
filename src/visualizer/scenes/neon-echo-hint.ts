@@ -47,7 +47,7 @@ float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(p
 vec4 tube(float d, float px, vec3 c, float on, vec3 room) {
   float glass = smoothstep(0.050 + px, 0.050 - px, d), core = smoothstep(0.030 + px, 0.012, d);
   vec3 col = glass * (room * 0.16 + 0.012 + room * 0.25 * smoothstep(0.02 + px, 0.0, abs(d - 0.026))) * (1.0 - on);
-  col += on * (mix(c, vec3(0.36), 0.62) * core * 2.9 + c * (glass * 1.5 + exp(-d * 9.0) * 0.42 + exp(-d * 3.2) * 0.05));
+  col += on * (mix(c, vec3(0.36), 0.62) * core * 1.9 + c * (glass * 1.0 + exp(-d * 9.0) * 0.26 + exp(-d * 3.2) * 0.025));
   return vec4(col, glass);
 }
 void main() {
@@ -86,7 +86,7 @@ void main() {
   // its holders, a unit and a half apart
   float hold_ = smoothstep(0.42, 0.46, abs(fract(t * 6.0) - 0.5)) * smoothstep(px, -px, d - 1.5 * r);
   vec3 col = (room * 0.05 + 0.006 + c * on * 0.16) * board * (1.0 - glass) + glass * (room * 0.18 + 0.012) * (1.0 - min(on, 1.0));
-  col += on * (mix(c, vec3(0.36), 0.62) * core * 2.7 + c * (glass * 1.4 + exp(-d / r * 0.60) * 0.38 + exp(-d * 30.0) * 0.045)) * (1.0 - 0.75 * hold_);
+  col += on * (mix(c, vec3(0.36), 0.62) * core * 1.8 + c * (glass * 1.0 + exp(-d / r * 0.60) * 0.24 + exp(-d * 30.0) * 0.025)) * (1.0 - 0.75 * hold_);
   vec2 e = min(vP - (min(uFrom.xy, uTo.xy) - 0.10), (max(uFrom.xy, uTo.xy) + 0.10) - vP); float window = smoothstep(0.0, 0.07, min(e.x, e.y));
   gl_FragColor = vec4(col * window, max(glass, board)) * smoothstep(0.0, 0.10, uHint);
 }`;
