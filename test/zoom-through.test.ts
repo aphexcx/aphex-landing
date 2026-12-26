@@ -32,6 +32,7 @@ class FakeCanvas {
 
 import { AT_REST, Frame, Moment, Scene, ShaderScene, U } from '../src/visualizer/scene';
 import { giantAt, giantHalf, Glide, infiniteZoom, LIT, OUT_FLARE, OUT_FROM, OUT_TO, Pose, poseOf, scaleAt } from '../src/visualizer/scenes/zoom-through';
+import { Webb, webbAt } from '../src/visualizer/scenes/zoom-through-webb';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
 
@@ -881,4 +882,52 @@ test('Zoom Through: into the groove from anywhere, at any moment of the beat and
     }
   }
   assert.ok(worst > -1e-9, 'it runs back by ' + (-worst).toExponential(2) + ' of a logo in a frame (' + at + ')');
+});
+
+// ---- The telescope beside the ladder (zoom-through-webb.ts) ----
+
+/** Where the telescope's middle stands on the screen now, in screen heights from its middle, and how large ten metres of it are. */
+function webbOnScreen(s: ShaderScene, u: Record<string, number[]>): { x: number; y: number; size: number } {
+  const w = (s as unknown as { webb: Webb }).webb, m = (w.scene.children[0] as THREE.Mesh).matrix.elements;
+  const d = [m[12] - u.uRo[0], m[13] - u.uRo[1], m[14] - u.uRo[2]], c = u.uCamM; // columns: right, up, ahead
+  const at = [0, 1, 2].map(function (k) { return c[3 * k] * d[0] + c[3 * k + 1] * d[1] + c[3 * k + 2] * d[2]; });
+  return { x: at[0] / at[2] * u.uFoc[0], y: at[1] / at[2] * u.uFoc[0], size: Math.hypot(m[0], m[1], m[2]) / at[2] * u.uFoc[0] };
+}
+test('Zoom Through: the telescope hangs beside the ladder in every breakdown, whole or nearly so for most of it, on the other side the next time', function () {
+  const sides: number[] = [];
+  for (const [drops, len] of [[0, 128], [1, 32], [2, 64]]) for (const variant of [0, 1, 2, 3]) {
+    const p = new Player(); p.drops = drops; p.variant = variant;
+    let seen = 0, n = 0, side = 0;
+    p.play('build', 8, 32).play('breakdown', len, len, function (u, inn) {
+      if (inn < 12) return;
+      const w = webbOnScreen(p.s, u); n++;
+      assert.equal(u.uWebbAt[1], 1);
+      if (Math.abs(w.x) > 0.2 && Math.abs(w.x) < 0.85 && Math.abs(w.y) < 0.5) seen++;
+      side = Math.sign(w.x);
+    });
+    sides.push(side);
+    assert.ok(seen / n > 0.6, 'after ' + drops + ' drops, look ' + variant + ': beside the ladder in ' + (100 * seen / n).toFixed(0) + '% of its frames');
+  }
+  assert.ok(sides[0] === -sides[4] && sides[4] === -sides[8], 'the sides: ' + sides);
+});
+test('Zoom Through: the telescope never jumps, also when a deck cues inside the breakdown, and is not there in any other chapter', function () {
+  for (const other of [false, true]) for (const [a, b] of [[0, 100], [100, 20], [60, 64], [104, 0]]) {
+    const p = new Player();
+    let was: { x: number; y: number; size: number } | null = null, most = 0;
+    const each = function (u: Record<string, number[]>): void { const w = webbOnScreen(p.s, u); if (was && u.uLad[0] > 0.01) most = Math.max(most, Math.hypot(w.x - was.x, w.y - was.y), Math.abs(w.size - was.size)); was = w; };
+    p.play('breakdown', 24, 128, each, a);
+    if (other) p.drops++; // (the cue goes into another breakdown: the same chapter's name, another place in the story)
+    p.play('breakdown', 24, other ? 32 : 128, each, b);
+    assert.ok(most < 0.042, 'from beat ' + a + ' to beat ' + b + (other ? ' of another breakdown' : '') + ' it jumps by ' + most.toFixed(3) + ' of the screen');
+  }
+  for (const c of CHAPTERS) if (c !== 'breakdown') {
+    const p = new Player(); p.play('breakdown', 24, 64); let last = 1;
+    p.play(c, 16, 64, function (u) { last = u.uWebbAt[1]; });
+    assert.equal(last, 0, 'still there 16 beats into the ' + c);
+  }
+  assert.ok([0, 0.5, 1].every(function (k) { return Object.values(webbAt(k, 9, 1, 0)).every(Number.isFinite); }));
+});
+test('Zoom Through: the page\'s warm-up compiles and checks the telescope too', function () {
+  const s = infiniteZoom() as unknown as { webb: Webb; passScenes(): THREE.Object3D[] };
+  assert.deepEqual(s.passScenes(), [s.webb.scene]);
 });

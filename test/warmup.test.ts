@@ -463,7 +463,7 @@ test('warm-up checks every graph a show draws: a kit show\'s passes with its own
     assert.equal(gs[0], s.scene, name + ': its own scene first');
     const own = s.passes.map(function (p) { return p.scene; });
     assert.deepEqual(gs.slice(1, 1 + own.length), own, name + ': then every pass, in order');
-    assert.equal(gs.length, 1 + own.length + (name === 'Nixie' ? 1 : 0), name + ': and nothing more (Nixie: its fire)');
+    assert.equal(gs.length, 1 + own.length + (name === 'Black Hole' ? 0 : 1), name + ': and nothing more (Nixie: its fire; Liquid Metal: its horses)');
     const mats = new Set<THREE.Material>();
     gs.forEach(function (g) { g.traverse(function (o) { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) mats.add(m); }); });
     s.passes.forEach(function (p) { assert.ok(mats.has(p.material), name + ': pass ' + p.id + '\'s program is compiled and checked'); });
