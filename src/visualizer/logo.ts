@@ -255,7 +255,7 @@ export function logoSdfTexture(): THREE.Texture {
  * polygon edge, less the parts inside another polygon (the X's two strokes
  * cross, and their edges inside the crossing are not the outline).
  */
-function outline(polys: Pt[][]): number[] {
+export function outline(polys: Pt[][]): number[] {
   const out: number[] = [];
   polys.forEach(function (p, pi) {
     for (let i = 0; i < p.length; i++) {
