@@ -248,7 +248,7 @@ let LOW = {} as Look, HIGH = {} as Look;
 /** How far each number of the look goes over all chapters: what a step is measured against. */
 const REACH = (function () {
   const lo = {} as Look, hi = {} as Look;
-  for (const c of CHAPTERS) for (let b = 0; b <= 160; b += 0.25) for (const len of [64, 160]) {
+  for (const c of CHAPTERS) for (let b = 0; b <= 160; b += 0.25) for (const len of [32, 64, 160]) {
     const l = lookOf(told(c, b, len), b % 4);
     for (const k of LOOK) { lo[k] = Math.min(l[k], lo[k] === undefined ? l[k] : lo[k]); hi[k] = Math.max(l[k], hi[k] === undefined ? l[k] : hi[k]); }
   }

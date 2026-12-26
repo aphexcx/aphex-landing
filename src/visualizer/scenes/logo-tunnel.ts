@@ -1155,9 +1155,10 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       const long = s.beatsLeft !== null && s.beatsLeft !== undefined && isFinite(s.beatsLeft) ? inn + s.beatsLeft : p > 0.02 ? inn / p : 0;
       if (long >= 48) {
         const back = Math.min(0.7, 0.52 + 28 / long), fb = inBar - Math.floor(inBar), q = inn > 1 ? p * mix(inn - fb - 1, inn - fb, smooth01(fb * 3)) / inn : p;
-        l.banks = 1 - clamp01((q - 0.36) / 0.16) * (1 - clamp01((q - back) / 0.14));
-        l.lamps += 0.45 * between(p, 0.22, 0.34, back + 0.16, back + 0.3);
-        l.murk = smooth01((0.24 - l.banks) / 0.2);
+        const on = function (x: number): number { return 1 - clamp01((x - 0.36) / 0.16) * (1 - clamp01((x - back) / 0.14)); };
+        l.banks = on(q);
+        l.lamps += 0.45 * between(p, 0.1, 0.34, back + 0.16, back + 0.3);
+        l.murk = smooth01((0.3 - on(p)) / 0.26);   // (the logo by itself, not by the beat)
         l.dist += 5 * l.murk; l.sun *= 1 - l.murk; l.portal *= 1 - l.murk; l.ground *= 1 - l.murk; l.wake *= 1 - l.murk;
       }
       return l;
