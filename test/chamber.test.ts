@@ -801,6 +801,20 @@ test('Chamber: its people: eight, fine and light, each with the same points in t
   }
 });
 
+test('Chamber: the crowd walks in as the floor fills, and goes where it stands: on its way out nobody moves to the side', function () {
+  const p = new Player(), all: number[][] = [];
+  const each = function (): void { all.push([n1(p.scene, 'uCrowd'), n1(p.scene, 'uStand')]); };
+  p.play('peak', 40, { length: 64, each });
+  const full = all[all.length - 1][0], came = all.length;
+  const off = all.filter(function (a) { return a[0] > 0.01 && Math.abs(a[0] - a[1]) > 0.02; });
+  assert.ok(full > 0.6 && !off.length, 'as they come their place is as far as there are of them: ' + full + ', ' + off.length + ' of ' + came + ' frames, ' + off[0]);
+  p.play('breakdown', 16, { length: 32, each });
+  const out = all.slice(came), going = out.filter(function (a) { return a[0] > 0.01 && a[0] < 0.9 * full; });
+  assert.ok(going.length > 3 && out[out.length - 1][0] <= 0.01, 'they go within the breakdown: ' + going.length + ' frames');
+  assert.ok(going.every(function (a) { return a[1] >= full; }), 'they stand where they stood');
+  assert.equal(out[out.length - 1][1], 0, 'and the next time they walk in again');
+});
+
 test('Chamber: everyone of the crowd is drawn once: with all their points near us, light far off; and nobody where there is no crowd', function () {
   const p = new Player(), crowd = (p.scene as unknown as { crowd: THREE.Mesh[] }).crowd;
   const drawn = function (m: THREE.Mesh): number { return m.visible ? (m.geometry as THREE.InstancedBufferGeometry).instanceCount : 0; };

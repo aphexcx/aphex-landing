@@ -29,6 +29,7 @@ import { Chapter } from '../story';
 import { LOGO_WIDTH, logoGeometry } from '../logo';
 import { pageRenderer } from './kit';
 import { Stock } from '../stock';
+import { GalaxyHint } from './galaxy-hint';
 
 const TAU = Math.PI * 2;
 /** Logo scale in the world at size 1 (the logo is then LOGO_WIDTH * this wide). */
@@ -1626,6 +1627,8 @@ export class Galaxy implements Scene {
   private logo: THREE.Mesh;
   private other: THREE.Mesh;
   private probe: THREE.Mesh;
+  /** What of it is seen over the scene before it, and after it. */
+  hint: GalaxyHint;
   /** How far Voyager is on its way past us, in beats; below 0: it is not there. */
   private passed = -1;
   /** How many beats it is behind the place the breakdown has it at: what a cue on has left out. */
@@ -1938,7 +1941,9 @@ export class Galaxy implements Scene {
     {
       const g = new THREE.BufferGeometry();
       this.stock.model('things.bin.gz', function (p) { p.into(g, 'voyager'); });
-      this.probe = part('probe', 22, g, PROBE_VS, PROBE_FS, { depthWrite: true, side: THREE.DoubleSide, own: { uProbeTex: { value: this.stock.picture('voyager.webp', { colour: true }) } } }) as THREE.Mesh;
+      const skin = this.stock.picture('voyager.webp', { colour: true });
+      this.probe = part('probe', 22, g, PROBE_VS, PROBE_FS, { depthWrite: true, side: THREE.DoubleSide, own: { uProbeTex: { value: skin } } }) as THREE.Mesh;
+      this.hint = new GalaxyHint(g, skin);
       this.probe.matrixAutoUpdate = false;
       part('spark', 23, screen, SPARK_VS, SPARK_FS, ADD);
     }

@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
 import { Chapter, Story } from '../story';
+import { HorizonHint } from './horizon-hint';
 
 /** World units travelled per beat. */
 const SPEED = 4;
@@ -1309,6 +1310,8 @@ class Horizon implements Scene {
   /** Its own rush through the build, on top of the page's travel (world units; a build is worth a few hundred). */
   private rushed = 0;
   private seed = 0;
+  /** What of it is seen over the scene before it, and after it. */
+  hint = new HorizonHint(this.u);
   private ringAge = [99, 99, 99, 99];
   private ringAmp = [0, 0, 0, 0];
   private ringNext = 0;
