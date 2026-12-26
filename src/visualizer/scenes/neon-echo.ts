@@ -1449,7 +1449,7 @@ varying vec2 vP;
 varying float vThere;
 void main() {
   vP = corner * vec2(2.3, 4.7);
-  vThere = aCar.w * uStreet.x * (1.0 - uWeather.z);
+  vThere = aCar.w * uStreet.x;
   float c = cos(aCar.z), s = sin(aCar.z);
   gl_Position = vThere < 0.002 ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(aCar.x + c * vP.x + s * vP.y, FLOOR_Y + 0.012, aCar.y - s * vP.x + c * vP.y, 1.0);
 }
@@ -2124,7 +2124,7 @@ export class WireEcho extends Base {
   };
 
   private cars = parked();
-  private drive = { q: 99, way: 0, on: 0 };   // the one that drives: where it is in its phrase, which way it goes, how much of it is there
+  private drive = { at: 0, way: -1, on: 0, out: false };   // the one that drives: how far it is on its way of 16 beats, which way it goes, how much of it is there, whether it goes with the music
   private fleets = { near: fleet(this.cars.length + 1), far: fleet(this.cars.length + 1), cover: fleet(this.cars.length) };
   private shades = fleet(this.cars.length + 1);
   private posts = { post: fleet(POLES.length), 'post-far': fleet(POLES.length), trafo: fleet(POLES.length), 'trafo-far': fleet(POLES.length) };
@@ -2604,12 +2604,19 @@ export class WireEcho extends Base {
     this.uSize.value = 90 * (U.uRes.value.y / 1080);
 
     // One car a phrase drives down the street as we fly along it, by the music's own place in the phrase: with us, and we
-    // overtake it, or towards us, always on the side of the road where the camera is not
+    // overtake it, or towards us, always on the side of the road where the camera is not. That place starts again at a
+    // chapter line and at a cue, wherever the phrase was: the car that is out drives on from where it is and is gone a beat
+    // later, and the next comes from its end of the road, never in the middle of a phrase
     const D = this.drive, q = mod(place, 16);
-    if (first || q < D.q) D.way = mod(f.variant, 4) < 2 ? -1 : 1;
-    D.q = q;
-    D.on = first || cut ? 0 : Math.max(0, Math.min(1, D.on + (story.chapter === 'peak' ? beats : -beats)));
-    this.w.uDrive.value.set(-3.9 * D.way, D.way < 0 ? -64 + 5.5 * q : -172 + 13.2 * q, D.way, D.on * L.rise * ease(q) * ease(16 - q));
+    if (first) { D.out = false; D.on = 0; D.way = -1; }
+    D.at = D.out || D.on > 0 ? D.at + beats : 0;
+    const astray = mod(q - D.at + 8, 16) - 8;   // how far the music's place is from its own
+    if (story.chapter !== 'peak' || Math.abs(astray) > 0.5) D.out = false;
+    if (D.out) D.at += Math.max(-beats / 2, Math.min(beats / 2, astray));
+    D.on = Math.max(0, Math.min(1, D.on + (D.out ? beats : -beats)));
+    if (D.at >= 16) { D.out = false; D.on = 0; }   // the end of its road: nobody sees it any more
+    if (!D.out && D.on === 0 && story.chapter === 'peak' && q < 2) { D.out = true; D.at = q; D.way = mod(f.variant, 4) < 2 ? -1 : 1; }
+    this.w.uDrive.value.set(-3.9 * D.way, D.way < 0 ? -64 + 5.5 * D.at : -172 + 13.2 * D.at, D.way, D.on * L.rise * ease(D.at) * ease(16 - D.at));
     this.park(cam.position);
 
     // ---- Lightning, on the music's beat
@@ -2711,16 +2718,17 @@ export class WireEcho extends Base {
       f.at.setXYZW(i, x, z, turn, there); f.look.setX(i, look);
       n.set(f, i + 1);
     };
+    const dry = 1 - ease(this.look.water / 0.7);   // a shadow is gone before its car is under
     if (this.look.rise > 0.002 && this.look.water < 0.95) for (const c of this.cars) {
       const z = this.beltZ(c.anchor);
       if (z > eye.z + 6 || z < NEAR + 10 - LEN) continue;
       const off = Math.hypot(Math.max(Math.abs(eye.x - c.x) - CAR[0], 0), Math.max(Math.abs(eye.z - z) - CAR[1], 0), Math.max(eye.y - FLOOR_Y - CAR[2], 0));
       const there = ease((off - 0.3) / 1.2);
       put(c.cover ? F.cover : z > eye.z - 44 ? F.near : F.far, c.x, z, c.turn, there, c.look);
-      put(S, c.x, z, c.turn, there, 0);
+      put(S, c.x, z, c.turn, there * dry, 0);
     }
     const d = this.w.uDrive.value;
-    if (d.w > 0.002) { put(d.y > eye.z - 44 ? F.near : F.far, d.x, d.y, d.z < 0 ? 0 : Math.PI, d.w, 10.3); put(S, d.x, d.y, 0, d.w, 0); }
+    if (d.w > 0.002) { put(d.y > eye.z - 44 ? F.near : F.far, d.x, d.y, d.z < 0 ? 0 : Math.PI, d.w, 10.3); put(S, d.x, d.y, 0, d.w * dry, 0); }
     if (this.look.poles > 0.002) for (const [x, anchor, trafo] of POLES) {
       const z = this.beltZ(anchor), near = z > eye.z - 60;
       if (z < eye.z + 4) put(trafo ? near ? P.trafo : P['trafo-far'] : near ? P.post : P['post-far'], x, z, x > 0 ? 0 : Math.PI, 1, 0);
