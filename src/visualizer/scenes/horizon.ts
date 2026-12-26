@@ -484,7 +484,8 @@ vec3 moonFace(vec2 uv, vec2 toSun, float px) {
   vec2 at = uv * 0.5 + 0.5;
   float ground = textureLod(uMoonMap, at, lod).r;
   vec3 m = textureLod(uMoonN, at, lod).rgb * 2.0 - 1.0;
-  vec2 g = m.xy * abs(m.xy) * 0.6 * TALL;
+  float open = smoothstep(0.02, 0.42, z);          // at its edge a pixel holds many mountains: they and their shadows ease off
+  vec2 g = m.xy * abs(m.xy) * 0.6 * TALL * open;
   vec3 ball = vec3(uv, z);
   vec3 n = normalize(ball - vec3(g, -dot(g, uv) / max(z, 0.25)));
   float ph = uMoon.w * 1.5707963;                  // new: the sun is behind it; full: behind us
@@ -493,7 +494,8 @@ vec3 moonFace(vec2 uv, vec2 toSun, float px) {
   float lam = max(dot(n, l), 0.0);
   // dust lights up flat, not round: a full moon is as bright at its edge as in its middle
   float dusty = lam / (lam + max(n.z, 0.0) * 0.8 + 0.05) * 1.9;
-  float light = mix(lam * 1.25, dusty, 0.7) * smoothstep(-0.10, 0.02, up);
+  // (the day ends softer where it ends near the edge; the last thread of it is gone before the sun is covered)
+  float light = mix(lam * 1.25, dusty, 0.7) * smoothstep(-0.10, mix(0.34, 0.02, smoothstep(0.15, 0.6, z)), up) * smoothstep(-0.97, -0.70, uMoon.w);
   if (light > 0.0 && up < 0.5) {
     // the mountains' shadows, long where the sun is low
     float lit = 1.0, s = 0.005, h0 = m.z * MOON_HIGH + 0.0005;
@@ -501,11 +503,11 @@ vec3 moonFace(vec2 uv, vec2 toSun, float px) {
       vec3 q = ball * (1.0 + h0) + l * s;
       float far = length(q);
       float over = far - 1.0 - (textureLod(uMoonN, q.xy / far * 0.5 + 0.5, lod + 0.8).b * 2.0 - 1.0) * MOON_HIGH;
-      lit = min(lit, 0.6 + over / (0.0010 + s * 0.018));
+      lit = min(lit, 0.6 + over / (0.0012 + s * 0.022));
       if (lit <= 0.0 || far > 1.0 + MOON_HIGH) break;
       s *= 1.36;
     }
-    light *= smoothstep(0.0, 1.0, lit);
+    light *= mix(1.0, smoothstep(0.0, 1.0, lit), open);
   }
   float alb = 1.62 * ground - 0.04;
   vec3 tint = mix(nW, mix(nA, nB, 0.35), 0.35);
@@ -586,7 +588,7 @@ vec3 sky(vec3 rd, float detail) {
     float star = shown * mag * exp(-dd * dd / (2.0 * ssz * ssz)) * (0.0036 / (ssz * ssz)) * tw * (0.6 + uHigh * 0.7);
     vec3 dust = vec3(0.0);
     if (starry > 0.01) {
-      vec3 mw = milky(az + turn, el);
+      vec3 mw = milky(az + turn, el) * vec3(1.0 - 0.55 * MOON_UP * clamp(uMoon.w, 0.0, 1.0), 1.0, 1.0 - 0.6 * max(DARK, MOON_UP * clamp(uMoon.w, 0.0, 1.0)));
       dust = mix(mix(nC, nB, 0.35), mix(nB, nA, 0.55), clamp(mw.y * 1.3 + mw.x * 0.5, 0.0, 1.0)) * mw.x * 0.27;
       star += mw.z * (0.5 + uHigh * 0.35) * starry;
       vec2 fg = vec2(az + turn, el) * 210.0;
@@ -594,12 +596,13 @@ vec3 sky(vec3 rd, float detail) {
       float fh = hash21(fi + uSeed + 5.0);
       float fsz = max(0.09, 210.0 / (uRes.y * uCam2.y));
       float fd = length(fract(fg) - 0.5 - (vec2(hash21(fi + 2.2), hash21(fi + 8.8)) - 0.5) * 0.6);
-      star += step(0.972, fh) * exp(-fd * fd / (2.0 * fsz * fsz)) * (0.0081 / (fsz * fsz)) * 0.3 * starry;
+      star += step(0.972 - 0.30 * min(mw.x, 0.6), fh) * exp(-fd * fd / (2.0 * fsz * fsz)) * (0.0081 / (fsz * fsz)) * 0.3 * starry;
     }
     col += (mix(nA, vec3(0.6), 0.6) * star + dust * starry) * smoothstep(0.02, 0.2, el) * (0.35 + 0.75 * starry) * (1.0 - 0.5 * uSky.y * (1.0 - DARK));
   }
   vec3 bead = vec3(0.0);                           // the last light of the sun: the breath before the drop leaves it
-  if (uShow.z > 0.01 && detail > 0.5 && el > 0.03) col += aurora(az, el) * uShow.z;
+  vec3 curtain = uShow.z > 0.01 && detail > 0.5 && el > 0.03 ? aurora(az, el) * uShow.z : vec3(0.0);
+  col += curtain;
 
   // Glow around the sun: swells on the kick, the bass, the first beats of a phrase and the drop; it is the
   // afterglow over the horizon while the sun sets, and goes with its last light (every light of the sun: SUN_UP)
@@ -716,9 +719,9 @@ vec3 sky(vec3 rd, float detail) {
       float hz = smoothstep(-0.01, 0.16, el);                  // low in the air it is dimmer and warmer
       col += mix(nB, nW, 0.5) * full * full * (0.085 * exp(-max(mr - 1.0, 0.0) * 5.0) + 0.05 * exp(-max(mr - 1.0, 0.0) * 1.3)) * (1.0 - body) * (0.4 + 0.6 * hz) * (1.0 + 0.8 * uCam2.z);
       if (body > 0.0) {
-        vec3 dusk = uSky.y * (1.0 - DARK) * (mix(nC, nB, 0.25) * 0.11 * exp(-h * 2.4));   // air in front of its dark side
+        vec3 dusk = max(uSky.y * mix(nC, nB, 0.25) * 0.11 * exp(-h * 2.4), air(h, az) * 0.9 + curtain * 0.8 * smoothstep(0.6, 1.0, NIGHT)) * (1.0 - DARK);   // the air in front of its dark side, and in the deep night what glows in that air
         vec3 mc = moonFace(mv / uMoon.z, toSun, mpx * (detail > 1.5 ? 0.667 : 2.0)) * mix(mix(nB, nA, 0.4) / 0.6, vec3(1.0), hz) * (0.55 + 0.45 * hz);
-        col = mix(col, dusk + mc * (1.0 - 0.9 * uEcl.x), body);
+        col = mix(col, dusk * (1.0 - min(max(mc.r, max(mc.g, mc.b)) * 1.5, 0.7)) + mc * (1.0 - 0.9 * uEcl.x), body);
       }
     }
     // the last bead of the sun on the moon's edge
