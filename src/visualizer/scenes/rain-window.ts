@@ -503,10 +503,11 @@ export class RainWindow extends Base {
   load(): Promise<void> {
     const r = pageRenderer;
     // (the tiles of fine drops are drawn once: lost with the GPU's context, they are drawn again. The photograph sees to itself)
-    if (r) r.domElement.addEventListener('webglcontextrestored', () => { this.glass.again(); });
+    if (r) r.domElement.addEventListener('webglcontextrestored', () => { this.glass.again(); this.shaded = false; });
     return this.stock.load().then(() => { this.whole_ = true; });
   }
   private whole_ = false;    // every file is in
+  private shaded = false;    // what the sun sees of the ground has been drawn
 
   /** The passes it draws by itself, for the page's warm-up. */
   passScenes(): THREE.Object3D[] { return this.parts.reduce(function (all: THREE.Object3D[], p) { return all.concat(p.passes || []); }, [this.shadePass, this.viewPass]); }
@@ -910,7 +911,8 @@ export class RainWindow extends Base {
     r.autoClear = false;
     r.setClearColor(0x000000, 0);
     this.bolt.renderOrder = n.look.aloft > 0.3 ? 9.5 : 1;   // up there it is before the cloud, not behind the land
-    if (groundSeen(n.look.aloft)) { r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye); }
+    // (once at least, though the intro begins in the clouds: the leaves up there read it too, and what was never drawn is no shadow map)
+    if (groundSeen(n.look.aloft) || !this.shaded) { this.shaded = true; r.setRenderTarget(this.shade); r.clear(); r.render(this.shadePass, this.sunEye); }
     for (const p of this.parts) if (p.draw && p !== this.glass) p.draw(r, n);
     r.setRenderTarget(this.view); r.clear(); r.render(this.viewPass, this.outside);
     this.glass.draw(r);
