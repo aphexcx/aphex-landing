@@ -379,8 +379,7 @@ test('hints: the opening page names a scene whose hint would not run, beside the
 // What every scene's hint has to keep to
 
 /** The scenes that have no hint yet. A scene that gets one leaves this list; nothing is ever added to it. */
-const OWED = ['Flythrough', 'Logo Tunnel', 'Zoom Through', 'Neon Echo', 'Iso City', 'Chillwave Planet',
-  'Solines', 'Cyber Fuji', 'Dancing Cubes', 'Liquid Metal', 'Sign'];
+const OWED = ['Logo Tunnel', 'Zoom Through', 'Iso City', 'Cyber Fuji', 'Liquid Metal', 'Sign'];
 
 test('hints: the scenes here are the ones the page builds, and each has a hint or is still owed one', function () {
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'main.ts'), 'utf8'), list = main.slice(main.indexOf('const builders'), main.indexOf('const scenes: Scene[]'));
@@ -507,6 +506,67 @@ test('the hints of Horizon, Nixie and Galaxy: a bead, a tube, a rolling numeral 
     lit = now;
   }, 0.4);
   assert.ok(beads >= 3 && steps >= 3, beads + ' beads, ' + steps + ' tubes');
+});
+/** Plays a hint in and out from several fractions of a beat; `each` sees every frame, and whether it is the first one (it may be there already then). */
+function throughBoth(name: string, each: (o: OwnTrack, first: boolean, side: HintFrame['side']) => void): void {
+  for (const side of ['coming', 'leaving'] as const) for (const from of [0, 0.3, 5.55]) { let first = true; play(hintOf(name), side, 64, function (o) { each(o, first, side); first = false; }, from); }
+}
+test('the hint of Flythrough: a pair of lamps comes on or goes out on a bar line of its own track, one at a time, and its gate leaves the picture on one', function () {
+  const lit = uniformOf('Flythrough', 'uLit'), gate = uniformOf('Flythrough', 'uGate');
+  let was: number[] = [], steps = 0, passed = 0, far = 0;
+  throughBoth('Flythrough', function (o, first) {
+    const v: number[] = lit.value, up = v.map(function (x, i) { return first ? 0 : x > was[i] + 0.02 ? 1 : x < was[i] - 0.02 ? -1 : 0; }), moves = up.filter(Boolean).length;
+    assert.ok(moves <= 1, moves + ' pairs at once');
+    if (moves) { steps++; assert.ok(o.beatInBar < 1, 'a pair changes on beat ' + o.beatInBar + ' of the bar'); }
+    if (o.onBar && !first) { passed++; assert.ok(Math.abs(gate.value.x - 28.5) < 1.2, 'on the bar line the gate is at the edge of the picture: ' + gate.value.x); }
+    if (!first && gate.value.x > far + 1e-6) assert.equal(o.beatInBar, 2, 'the next gate takes its place far ahead of us, in the middle of a bar');
+    far = gate.value.x; was = v.slice();
+  });
+  assert.ok(steps >= 20 && passed >= 60, steps + ' steps, ' + passed + ' gates');
+});
+test('the hints of Solines and Neon Echo: a line, a tube and a kick\'s light begin on a beat of their own track, whenever they came in', function () {
+  const line = uniformOf('Solines', 'uLine'), run = uniformOf('Solines', 'uRun'), tubes = uniformOf('Neon Echo', 'uTubes');
+  let was = 0, seen = 0;
+  throughBoth('Solines', function (o, first, side) {
+    const n = line.value.filter(function (l: THREE.Vector4) { return l.x > 1e-3; }).length;
+    if (!first && side === 'coming' && n > was) { seen++; assert.ok(o.beatPhase < 0.08, 'a line at ' + o.beatPhase.toFixed(2)); }
+    assert.ok(Math.abs(run.value.x - 1.02 * o.beatPhase) < 1e-6, 'a kick\'s light is at the Sun on the next beat');
+    was = n;
+  });
+  assert.ok(seen >= 18, seen + ' lines');
+  was = seen = 0;
+  throughBoth('Neon Echo', function (o, first, side) {
+    const n = tubes.value.filter(function (x: number) { return x > 0; }).length;
+    if (!first && side === 'coming' && n > was) { seen++; assert.ok(o.beatPhase < 0.08, 'a tube at ' + o.beatPhase.toFixed(2)); }
+    if (!first && side === 'coming') assert.ok(n >= was && n - was <= 1, 'one after another');
+    was = n;
+  });
+  assert.ok(seen >= 12, seen + ' tubes');
+});
+test('the hint of Dancing Cubes: the mammoth is in the block before the scene, the Triceratops after it; every small cube turns without a jump, and rests as a beat begins', function () {
+  const h = hintOf('Dancing Cubes') as unknown as { bodies: THREE.Mesh[]; small: { uTurn: { value: THREE.Vector4 } }[] };
+  let was: THREE.Vector4[] = [], turned = 0;
+  throughBoth('Dancing Cubes', function (o, first, side) {
+    assert.deepEqual(h.bodies.map(function (b) { return b.visible; }), side === 'coming' ? [true, false] : [false, true], side);
+    h.small.forEach(function (c, i) {
+      const q = c.uTurn.value, step = first ? 0 : 2 * Math.acos(Math.min(1, Math.abs(q.dot(was[i])))); // (how far it has turned since the last frame)
+      assert.ok(step < 0.16, 'cube ' + i + ' turns by ' + step.toFixed(2) + ' in one frame');
+      if (step > 0.02) { turned++; assert.ok(o.beatPhase < 0.72, 'it turns on the beat: ' + o.beatPhase.toFixed(2)); }
+    });
+    was = h.small.map(function (c) { return c.uTurn.value.clone(); });
+  });
+  assert.ok(turned > 500, turned + ' frames of turning');
+});
+test('the hint of Chillwave Planet: its rocks lie on the ground as a beat of its own track begins, and are up between two', function () {
+  const h = hintOf('Chillwave Planet') as unknown as { rocks: { o: THREE.Mesh; size: number }[]; ground: THREE.Mesh };
+  let down = 0, up = 0;
+  throughBoth('Chillwave Planet', function (o, first) {
+    if (first) return;
+    const high = h.rocks.map(function (k) { return k.o.position.distanceTo(h.ground.position) - 0.62 - 0.42 * k.size; });
+    if (o.beatPhase < 0.01) { down++; high.forEach(function (x) { assert.ok(x < 0.004, 'on the beat it is ' + x.toFixed(4) + ' up'); }); }
+    if (o.beatPhase > 0.3 && o.beatPhase < 0.4 && Math.min(...high) > 0.0005) up++;
+  });
+  assert.ok(down > 40 && up > 100, down + ' down, ' + up + ' up');
 });
 test('the hint of Machine: its ring and its panels stand where its track is, whichever fraction of a beat it came in on', function () {
   const h = hintOf('Machine'), ring = materials(h).filter(function (m) { return m.uniforms.uRing; })[0].uniforms.uRing, got: number[][] = [];
