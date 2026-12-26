@@ -124,6 +124,34 @@ test('a roll shorter than a beat leaves the page\'s beat at its own pace', funct
   }
 });
 
+test('a kick is never closer to the last than a quarter of a second: in a roll of any length, and where the two decks\' beats meet at a hand-over', function () {
+  const gaps = function (r: Rig, sec: number): { n: number; least: number } {
+    const at: number[] = [];
+    r.each = function () { if (r.a.onKick) at.push(r.t); };
+    r.run(sec);
+    return { n: at.length, least: at.slice(1).reduce(function (m, x, i) { return Math.min(m, x - at[i]); }, Infinity) };
+  };
+  const beat = BEAT / 1000, from = first('groove') + 8;
+  for (const len of [0.125, 0.25, 0.5, 1]) {
+    const { r, decks: [c] } = rig(from - 4);
+    r.run(4 * beat - 0.05);
+    c.loop = [ms(from), ms(from) + len * BEAT];
+    const g = gaps(r, 16 * beat);
+    assert.ok(g.least > 0.25 && g.n >= 8, 'a loop of ' + len + ': ' + g.n + ' kicks on 16 beats, ' + g.least + ' s apart at the least');
+  }
+  for (const behind of [15, 30]) for (let moment = 0; moment < 26; moment++) { // the leading deck goes off at any moment of its beat
+    const { r, decks: [a, b] } = rig(first('groove'), 0);
+    b.playing = b.onAir = false;
+    r.run(8 * beat);
+    b.ms = ms(12) + ((a.ms - BASE.beats[0].ms) % BEAT) - behind; b.playing = b.onAir = true;
+    r.run(2 * beat + moment * 0.017);
+    a.onAir = false;
+    const g = gaps(r, 12 * beat);
+    assert.equal(r.lead!.analysis.title, 'B');
+    assert.ok(g.least > 0.25 && g.n >= 11, 'the next track ' + behind + ' ms behind: ' + g.n + ' kicks on 12 beats, ' + g.least + ' s apart at the least');
+  }
+});
+
 test('a track mixed in on a loop brings its scene, also when the loop holds none of its four-bar lines', function () {
   for (const [from, len] of [[0, 8], [4, 4], [8, 4], [8, 8], [5, 1]]) {
     const { r, decks: [, b] } = rig(first('outro'), from);
@@ -482,6 +510,46 @@ test('a cue back to the drop out of any chapter\'s first beats: it drops, on tim
     assert.equal(n.at.length, 1, into + ' beats into the ' + where + ', cued to ' + to);
     assert.ok((r.t - n.at[0]) * 1000 / BEAT > 0.65, 'on time: ' + (1 - (r.t - n.at[0]) * 1000 / BEAT) + ' beats after its beat');
   }
+});
+
+test('one cue out of a drop: another drop he comes to strikes, for the page and for every show; the same one within its first bar does not', function () {
+  const [one, two] = MAP.chapters.filter(function (c) { return c.chapter === 'drop'; }).map(function (c) { return c.fromBeat; });
+  // from: where in which drop he is; to: where the cue is; at: the drop it comes to
+  const rows: { what: string; from: number; into: number; to: number; at: number; strikes: number }[] = [
+    { what: 'from the second drop to two beats before the first', from: two, into: 0.5, to: one - 2, at: one, strikes: 1 },
+    { what: 'and a beat before it', from: two, into: 1.5, to: one - 1, at: one, strikes: 1 },
+    { what: 'from the second drop\'s first bar onto the first one\'s first beat', from: two, into: 2.5, to: one, at: one, strikes: 1 },
+    { what: 'from the middle of the second drop onto the first one\'s first beat', from: two, into: 9, to: one, at: one, strikes: 1 },
+    { what: 'from the first drop\'s first bar onto the second one\'s first beat', from: one, into: 2.5, to: two, at: two, strikes: 1 },
+    { what: 'from the middle of the first drop onto the second one\'s first beat', from: one, into: 9, to: two, at: two, strikes: 1 },
+    { what: 'from the first drop to two beats before the second', from: one, into: 1, to: two - 2, at: two, strikes: 1 },
+    { what: 'onto the other drop within 0.9 s of the last strike: without its flash, never late', from: two, into: 0.5, to: one, at: one, strikes: 0 },
+    { what: 'into the middle of the other drop', from: two, into: 9, to: one + 5, at: one, strikes: 0 },
+    { what: 'the same drop again from its first bar', from: two, into: 2, to: two - 1, at: two, strikes: 0 },
+    { what: 'the same drop again from later', from: two, into: 6, to: two - 2, at: two, strikes: 1 },
+    { what: 'onto the same drop\'s first beat while it plays', from: two, into: 9, to: two, at: two, strikes: 0 },
+  ];
+  const wrong: string[] = [];
+  for (const row of rows) for (const phase of PHASES) {
+    const { r, decks: [c] } = rig(row.from - 6);
+    c.precisePhase = phase;
+    r.run((6 + row.into) * BEAT / 1000);
+    c.ms = time(row.to);
+    const n = listen(r), page = r.each!;
+    let entered = 0, was = r.director.cur.clock.story.chapter, begun = 0;
+    r.each = function () { // a show goes by the chapter's name, or by the story's own word that it has begun
+      page();
+      const s = r.director.cur.clock.story;
+      if (s.chapter === 'drop' && s.entered && s.beatsIn < 1) entered++;
+      if (s.chapter === 'drop' && was !== 'drop') begun++;
+      was = s.chapter;
+    };
+    r.run((Math.max(0, row.at - row.to) + 3) * BEAT / 1000);
+    const told = r.director.cur.clock.story, deck = (c.ms - ms(row.at)) / BEAT, got = [n.drop.length, n.flash.length, n.colours.length, entered, begun];
+    if (String(got) !== String([0, 0, 0, 0, 0].map(function () { return row.strikes; })) || n.late.some(function (x) { return x > 0.17; }) || told.chapter !== 'drop' || (row.strikes && Math.abs(told.beatsIn - deck) > 0.2))
+      wrong.push(row.what + ', phase ' + phase + ': onDrop, flash, colours, entered, begun ' + got + ' for ' + row.strikes + ', late ' + n.late.map(function (x) { return x.toFixed(2); }) + ', then ' + told.chapter + ' at ' + told.beatsIn.toFixed(2) + ', the deck at ' + deck.toFixed(2));
+  }
+  assert.deepEqual(wrong, []);
 });
 
 test('a jump away in a chapter\'s first beats, a backspin, a build of one bar: the story is with the deck a bar later at the most', function () {

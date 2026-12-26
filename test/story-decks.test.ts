@@ -147,6 +147,112 @@ test('the kick follows the track, not the mixer: it goes on with the bass turned
   assert.deepEqual([down.on, down.beside], [0, 0]);
 });
 
+/** Every kick from now on, `fps` frames a second: the beat of deck n's own track it is on, and how far behind that beat the deck is (ms). */
+function kicks(b: Booth, n: number, fps: number, sec: number): { beats: number[]; late: number[]; level: number } {
+  const r = { beats: [] as number[], late: [] as number[], level: 0 };
+  for (const end = b.t + sec - 1e-9; b.t < end;) {
+    b.frame(1 / fps);
+    r.level = Math.max(r.level, b.a.kick);
+    if (!b.a.onKick) continue;
+    const beat = Math.floor(beatAt(TRACK.beats, b.on[n].ms + 8)); // (the page knows where the deck is to a few milliseconds)
+    r.beats.push(beat);
+    r.late.push(Math.round(b.on[n].ms - at(beat)));
+  }
+  return r;
+}
+/** The same track with a loud bass in a bar at the beginning of its first breakdown. */
+function bassy(name: string): typeof TRACK {
+  const w = TRACK.wave!, low = Uint8Array.from(w.low), rest = first('breakdown');
+  low.fill(255, Math.floor(at(rest) * w.perSecond / 1000), Math.floor(at(rest + 6) * w.perSecond / 1000));
+  return Object.assign(track(name), { wave: Object.assign({}, w, { low }) });
+}
+const FPS = [60, 30, 20], SEC = 60 / TRACK.bpm;
+/** The kick is the deck's that is heard: on the beats of its own grid, by its own chapters, while it plays. What is told of it, and what is wrong: nothing. */
+const KICKS: { what: string; run(fps: number): { got: ReturnType<typeof kicks>; want: number[]; most?: number; may?: number } }[] = [
+  { what: 'a fast track, 178 BPM: on every beat', run: function (fps) {
+    const b = new Booth(), from = first('groove') + 8;
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(from) - 100, pitch: 1.29 });
+    const got = kicks(b, 1, fps, 24.5 * SEC / 1.29 + 0.1);
+    return { got, want: Array.from({ length: 24 }, function (_, n) { return from + n; }), may: from + 24 };
+  } },
+  { what: 'a drop: from its very first beat', run: function (fps) {
+    const b = new Booth(), drop = first('drop');
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(drop - 6) - 100 });
+    return { got: kicks(b, 1, fps, 10 * SEC), want: [0, 1, 2, 3].map(function (n) { return drop + n; }) };
+  } },
+  { what: 'a breakdown: none from its first beat on, though it has a bass', run: function (fps) {
+    const b = new Booth(), rest = first('breakdown');
+    b.load(1, bassy('A'), { playing: true, onAir: true, ms: at(rest - 6) - 100 });
+    b.run(1);
+    return { got: kicks(b, 1, fps, 8 * SEC), want: [rest - 3, rest - 2, rest - 1] };
+  } },
+  { what: 'the deck is stopped on a bass hit: none after it', run: function (fps) {
+    const b = new Booth(), hit = first('groove') + 12;
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(hit - 3) - 100 });
+    while (b.on[1].ms < at(hit) + 8) b.frame(1 / fps);
+    b.set(1, { playing: false });
+    return { got: kicks(b, 1, fps, 2), want: [] };
+  } },
+  { what: 'CUE: the deck stops, and stands on the beat of its cue point: none', run: function (fps) {
+    const b = new Booth(), from = first('groove') + 40;
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(from) - 100 });
+    b.run(1.7 * SEC + 0.1);
+    b.set(1, { playing: false, ms: at(from - 24) });
+    return { got: kicks(b, 1, fps, 2), want: [] };
+  } },
+  { what: 'the leading deck is stopped in its groove, the other is heard in its breakdown: none', run: function (fps) {
+    const b = new Booth();
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('groove') + 9) });
+    b.run(4);
+    b.load(2, bassy('B'), { playing: true, onAir: true, ms: at(first('breakdown') + 1) });
+    b.run(0.3);
+    b.set(1, { playing: false });
+    return { got: kicks(b, 2, fps, 1.9), want: [] };
+  } },
+  { what: 'the leading deck is stopped in its breakdown, the other is heard in its groove: the other\'s', run: function (fps) {
+    const b = new Booth(), from = first('groove') + 1;
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('breakdown') + 9) });
+    b.run(4);
+    b.load(2, track('B'), { playing: true, onAir: true, ms: at(from) + 60 });
+    b.set(1, { playing: false });
+    return { got: kicks(b, 2, fps, 4 * SEC), want: [1, 2, 3, 4].map(function (n) { return from + n; }) };
+  } },
+  { what: 'the waveform comes four seconds late, in a breakdown: no old kick comes back', run: function (fps) {
+    const b = new Booth(), late = track('B');
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('groove') + 9) - 100 });
+    b.load(2, Object.assign({}, late, { wave: null }), { playing: true, onAir: true, ms: at(first('breakdown') + 1) });
+    while (b.a.kick < 0.8) b.frame(1 / fps);
+    b.set(1, { playing: false });
+    b.run(4);
+    b.data(2, late);
+    return { got: kicks(b, 2, fps, 2), want: [], most: 0 };
+  } },
+  { what: 'a cue onto a beat, from the middle of one: that beat or the next, none beside them', run: function (fps) {
+    const b = new Booth(), to = first('groove') + 16;
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('groove') + 41) - 100 });
+    b.run(1.7 * SEC + 0.1);
+    b.cue(1, to);
+    return { got: kicks(b, 1, fps, 4.5 * SEC), want: [1, 2, 3, 4].map(function (n) { return to + n; }), may: to };
+  } },
+  { what: 'a cue to between two beats, ahead of the deck: the next beat, none where it lands', run: function (fps) {
+    const b = new Booth(), to = first('groove') + 40;
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('groove') + 9) - 100 });
+    b.run(1.7 * SEC + 0.1);
+    b.set(1, { ms: at(to) + 0.5 * SEC * 1000 });
+    return { got: kicks(b, 1, fps, 4 * SEC), want: [1, 2, 3, 4].map(function (n) { return to + n; }) };
+  } },
+];
+test('the kick is the heard deck\'s own: at each beat of its grid that it plays over, by its own chapter there, and nothing else', function () {
+  const wrong: string[] = [];
+  for (const row of KICKS) for (const fps of FPS) {
+    const { got, want, most = 1, may } = row.run(fps), frame = 1000 / fps;
+    const late = got.late.filter(function (x) { return x < -8 || x > 1.3 * frame + 8; });
+    if (String(got.beats.filter(function (x) { return x !== may; })) !== String(want) || late.length || got.level > most)
+      wrong.push(row.what + ', ' + fps + ' frames a second: on ' + got.beats + ' for ' + want + ', behind the beat by ' + got.late + ' ms, highest ' + got.level.toFixed(2));
+  }
+  assert.deepEqual(wrong, []);
+});
+
 // ---- The plan's review focus ------------------------------------------------------------------------------------
 
 test('focus 1: a cue, a loop and a needle search land in the right chapter at once; the page\'s beats never run back', function () {
