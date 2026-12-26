@@ -1219,13 +1219,18 @@ const ESCORT: Leap[] = [
  * us, over the glass, and go on ahead; in the build they are beside us, as many as fit on each side, until we outrun them.
  */
 const FLIGHT = [
-  { x: 0, y: 0, z: 0, size: 5.6 }, { x: -4.6, y: 0.7, z: -3.4, size: 4.8 }, { x: 4.8, y: 0.5, z: -3.8, size: 4.9 },
-  { x: -8.6, y: 1.6, z: -7.4, size: 4.4 }, { x: 9.2, y: 1.3, z: -7.8, size: 4.6 },
+  { x: 0, y: 0, z: 0, size: 7.4 }, { x: -5.2, y: 0.8, z: -2.6, size: 6.2 }, { x: 5.4, y: 0.6, z: -3.0, size: 6.4 },
+  { x: -9.4, y: 1.9, z: -5.2, size: 5.6 }, { x: 9.8, y: 1.6, z: -5.6, size: 5.8 },
 ];
-/** Their flight over us: from this beat of the breakdown, so many beats long, from so far behind to so far ahead. */
-const OVER = { start: 18, take: 44, from: -16, to: 66 };
+/** Their flight over us: from this beat of the breakdown, so many beats long. */
+const OVER = { start: 20, take: 54 };
+/** How far ahead of us they are, `q` of the way through it: up from behind, a long glide just ahead of us, and away. */
+function flown(q: number): number {
+  const come = 1 - clamp01(q / 0.3), go = clamp01((q - 0.74) / 0.26);
+  return -14 + 22 * (1 - come * come) + 19 * q + 46 * go * go;
+}
 /** Where they fly beside us in the build. */
-const BESIDE = [{ x: -7.4, y: 1.8, z: 17 }, { x: 7.8, y: -0.6, z: 15 }, { x: -9.6, y: -3.4, z: 23 }, { x: 10.4, y: 3.6, z: 24 }, { x: 8.2, y: 6.2, z: 32 }];
+const BESIDE = [{ x: -6.8, y: 1.6, z: 15 }, { x: 7.2, y: -0.8, z: 13 }, { x: -8.6, y: -3.2, z: 20 }, { x: 9.4, y: 3.4, z: 21 }, { x: -9.8, y: 5.6, z: 26 }];
 /** The ship is abreast of us this far through a breakdown; where nobody knows how long it is, at this beat of it. */
 const ABREAST = 0.88, ABREAST_BEAT = 66;
 /** The ones that cross far ahead, side-on: which way, height, how far off, how big, what share of a crossing they start with. */
@@ -1927,8 +1932,8 @@ export class LogoTunnel implements Scene {
       const f = FLIGHT[i], b = BESIDE[i], drift = Math.sin(t * 0.23 + i * 1.7);
       let x: number, y: number, z: number, there: number, yaw = 0.05 * drift;
       if (over) {
-        x = mix(-4, 7, smooth01(q)) + f.x + 0.5 * drift; y = 6.3 + 5 * q + f.y + 0.4 * Math.sin(t * 0.31 + i); z = mix(OVER.from, OVER.to, q) + f.z;
-        yaw += 0.35 * q * (1 - q); there = L.pod * this.aloft * clamp01(q * 8) * clamp01((1 - q) * 5);
+        x = mix(-2.5, 3, smooth01(q)) + f.x + 0.5 * drift; y = 5.9 + 1.4 * q + 7 * smooth01((q - 0.7) / 0.3) + f.y + 0.4 * Math.sin(t * 0.31 + i); z = flown(q) + f.z;
+        yaw += 0.35 * q * (1 - q); there = L.pod * this.aloft * clamp01(q * 8) * clamp01((1 - q) * 7);
       } else {
         x = b.x + 0.7 * drift; y = b.y + 0.6 * Math.sin(t * 0.37 + i * 2.1); z = mix(-10, b.z, smooth01(this.beside / 10 - i * 0.12)) - this.behind;
         there = L.rays * clamp01(this.beside / 2);

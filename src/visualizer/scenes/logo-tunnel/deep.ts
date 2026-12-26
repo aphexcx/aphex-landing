@@ -112,7 +112,7 @@ void main() {
   float sun = clamp(dot(n, SUNWARD) * 0.62 + 0.38, 0.0, 1.0);
   float lit = sun * sun * (0.75 + 1.6 * web(vW.xz + vec2(0.0, uDist), 0.0) * clamp(n.y, 0.0, 1.0));
   // dark above, pale below, and the edge between them is ragged
-  float edge = 0.27 + 0.05 * sin(s * 11.0 + 0.6) + 0.12 * (mottle - 0.5);
+  float line = 0.27 + 0.05 * sin(s * 11.0 + 0.6), edge = line + 0.12 * (mottle - 0.5);
   float under = max(ss(edge, edge + 0.07, side) * ss(1.0, 0.72, s), 0.85 * ss(0.05, 0.5, fin));
   vec3 back = uCSea * 0.5 + uCRay * (0.05 + 0.42 * lit);
   vec3 belly = pale * (0.17 + 0.36 * sun) * (0.85 + 0.3 * mottle);
@@ -122,11 +122,11 @@ void main() {
   // the folds of its throat glow as the light goes by
   float throat = ss(0.52, 0.40, s) * ss(0.16, 0.24, side);
   col += ink * fold * throat * (0.10 + 0.95 * pulse) * uLife.w;
-  // lights on its back, like stars, and one line of them down its side
-  vec2 g = vec2(s * 30.0, side * 26.0), cell = floor(g), c = fract(g) - 0.5;
+  // lights on its back, like stars, and one line of round ones down its side, from behind the long fin to the tail
+  vec2 g = vec2(s * 30.0, side * 18.0), cell = floor(g), c = fract(g) - 0.5;
   float h = hash12(cell + uLife.z * 7.0);
   float star = step(0.74, h) * ss(0.30, 0.05, length(c - (vec2(fract(h * 17.0), fract(h * 31.0)) - 0.5) * 0.4)) * (1.0 - under);
-  float row = ss(0.012, 0.003, abs(side - edge + 0.035)) * ss(0.42, 0.18, abs(fract(s * 34.0) - 0.5)) * ss(0.2, 0.28, s) * ss(0.98, 0.9, s) * (1.0 - ss(0.0, 0.1, fin));
+  float row = ss(0.20 + 0.13 * hash12(vec2(floor(s * 36.0), uLife.z)), 0.10, length(vec2(fract(s * 36.0) - 0.5, (side - line + 0.04) * 20.0))) * ss(0.40, 0.46, s) * ss(0.98, 0.9, s) * (1.0 - ss(0.0, 0.1, fin));
   col += (ink * star * (0.35 + 1.5 * pulse) + pale * row * (0.5 + 2.2 * pulse)) * uLife.w * (1.0 - 0.75 * small);
   // its edge against the water, brighter where the light runs
   col += mix(ink, uCSun, 0.3) * rim * (0.55 + 1.1 * pulse) * uLife.w * (1.0 - 0.4 * small);
@@ -187,7 +187,7 @@ void main() {
   float shoulder = ss(0.10, 0.02, abs(s - 0.30 - 0.10 * o)) * ss(0.02, 0.2, o) * ss(0.75, 0.4, o);
   vec3 above = uCSea * 0.5 + uCRay * (0.05 + 0.40 * lit) + pale * shoulder * (0.05 + 0.3 * lit);
   // (the light shines through the wings, thin as they are)
-  vec3 below = pale * (0.16 + 0.20 * sun + 0.16 * o) * (1.0 - 0.75 * ss(0.62, 0.72, mottle) * ss(0.5, 0.1, o));
+  vec3 below = pale * (0.22 + 0.24 * sun + 0.22 * o) * (1.0 - 0.75 * ss(0.62, 0.72, mottle) * ss(0.5, 0.1, o));
   vec3 col = (mix(below, above, up) + mix(uCRay, uCLogo, 0.55) * lampOn(n, vW) * mix(0.6, 0.25, up)) * (1.0 - 0.7 * fold);
   // once a bar a light runs out along the wings to their tips
   float wave = exp(-abs(o - fract(uBar + uLife.z * 0.11) * 1.3) * 7.0);
