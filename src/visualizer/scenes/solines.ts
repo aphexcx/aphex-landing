@@ -481,8 +481,8 @@ void main() {
   float up = uSun2.x * above * smoothstep(-0.02, 0.10, uSun.x + size);
   vec3 sunny = mix(uMidC * 1.2, uHot, 0.30);
   vec3 col = uDeep * 0.012 + duskAt(R, q) * F * 0.9 * (1.0 - 0.85 * min(road * up, 1.0));       // (where the sun stands the haze behind it is not seen)
-  col += (sunny * (shape * shape * 0.45 + road * road * mix(0.60, 0.22, near)) + mix(uMidC, uHot, 0.72) * core * core * near * 0.95) * (0.16 + 0.42 * F) * up;
-  col += mix(uOut, uMidC, 0.35) * 0.030 * clamp(0.4 + 6.0 * rip.y, 0.0, 1.6) * uSun2.w * above * melt;   // and the open sky on their faces
+  col += (sunny * (shape * shape * 0.45 + road * road * mix(0.60, 0.22, near)) + mix(uMidC, uHot, 0.72) * core * core * near * 0.95 * (1.0 - 0.75 * uSun.z)) * (0.16 + 0.42 * F) * up;
+  col += mix(uOut, uMidC, 0.35) * 0.030 * clamp(0.4 + 6.0 * rip.y, 0.0, 1.6) * uSun2.w * above * (1.0 + uRide.z);   // and the open sky on their faces
   // light through the tall waves: thin water near a crest, seen against the sun
   float gi = giantAt(p);
   float back = max(dot(-V, normalize(vec3(0.0, uSun.x, -1.0))), 0.0);
