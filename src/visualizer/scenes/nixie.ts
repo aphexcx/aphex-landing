@@ -544,6 +544,7 @@ export class NixieDriver {
   private chapter: Story['chapter'] | '' = '';
   private shot = 0;
   private view = -1;             // the view a long peak is in
+  private lightsLast = false;    // the picture went to one of those views: settled as it set off, a view that begins on the way changes nothing
   private length: number | null = null; // the chapter's, as it was last told
   private tp: TubePower = { pow: 1, fill: 1, roll: false, hit: 0, on: true };
   private face: Face = { now: 0, was: 0, mix: 1, blur: 0, hit: 0 };
@@ -681,6 +682,7 @@ export class NixieDriver {
     this.lateBar += Math.max(-most, Math.min(most, Math.round(bar / 4) * 4 - bar - this.lateBar));
     // A view begins on its own line, or where the picture jumps to it; between the two nothing changes it
     const view = viewNo(s);
+    if (turn) this.lightsLast = view >= 0;
     if (turn || (view > this.view && s.beatsIn - FIRST_LOOK - view * STAY <= AHEAD)) this.view = view;
     lookOf(s, variant, this.want, this.late, this.lateBar, this.view);
     const shot = shotNo(s, variant, this.view), first = this.chapter === '', onHit = s.chapter === 'drop' && live.beatsIn < HIT;
@@ -708,7 +710,7 @@ export class NixieDriver {
       // what burns in the sky and on the field goes out first; then the picture goes on
       const n = LOOK_KEYS[i], out = (n === 'word' || n === 'rows') && this.want[n] < this.was[n];
       // and on a cue into one of a long peak's views the word lights up last, when the camera is nearly there
-      const last = n === 'word' && !out && this.view >= 0;
+      const last = n === 'word' && !out && this.lightsLast;
       const x = i >= LOOK_KEYS.length - CAMERA_KEYS.length ? pan : out ? smooth(this.way * 1.8) : last ? smooth(this.way * 3 - 2) : way;
       L[n] = x >= 1 ? this.want[n] : lerp(this.was[n], this.want[n], x);
     }

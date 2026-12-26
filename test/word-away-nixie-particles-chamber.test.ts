@@ -147,21 +147,35 @@ function asks(name: string, l: Look[], away: Array<[number, number]>, whole: Arr
   if (word) l.forEach(function (x, i) { if (i && x.b > 1) assert.ok(Math.abs(x.whole - l[i - 1].whole) < 0.2, name + ': the word goes from ' + l[i - 1].whole.toFixed(2) + ' to ' + x.whole.toFixed(2) + ' in one frame at beat ' + x.b.toFixed(2)); });
   else l.forEach(function (x, i) { if (i && x.b > 1) x.letters.forEach(function (v, n) { assert.ok(Math.abs(v - l[i - 1].letters[n]) < 0.13, name + ': letter ' + n + ' goes from ' + l[i - 1].letters[n].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame at beat ' + x.b.toFixed(2)); }); });
 }
-/** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going), onto the first beat of each: the word goes and comes over frames there too. */
+/** One hot cue from beat `at` inside a chapter back to that chapter's own first beat, and then the chapter as it plays on: what is seen after the cue, by the track's own count. */
+function backToItsStart(make: () => Seen, c: Chapter, nth: number, at: number, beats: number): Look[] {
+  const from = line(c, nth).from, out: Look[] = [], booth = new Booth(make(), from + at - 6);
+  let cued = false;
+  const look = function (f: Frame, l: number[]): void { // (the decks tell of the cue a few frames late: until then the count is the old one's)
+    if (cued && f.story.chapter === c && (out.length || f.story.beatsIn < at / 2)) out.push({ b: f.story.beatsIn, whole: l.reduce(function (s, x) { return s + x; }, 0) / l.length, letters: l });
+  };
+  booth.play(6, look);
+  booth.deck.ms = msOf(from); cued = true;
+  booth.play(beats, look);
+  assert.ok(out.length > beats * 20 && out[0].b < 1 && Math.abs(out[out.length - 1].b - beats) < 1, c + ' again from its first beat: ' + out.length + ' frames, beat ' + out[0].b.toFixed(1) + ' to ' + out[out.length - 1].b.toFixed(1));
+  return out;
+}
+/** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going), onto the first beat of each and into each of those places: the word goes and comes over frames there too. */
 function cues(make: () => Seen, most: number, also: Array<[Chapter, number, number]>, word = false): void { // word: of the whole word (a pillar that whips by at the peak's pace covers a letter in two frames)
   const CH: Array<[Chapter, number]> = [['groove', 0], ['breakdown', 0], ['build', 0], ['drop', 0], ['peak', 0], ['breakdown', 1], ['peak', 1], ['outro', 0]];
   const from1 = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, line(c, n).long / 2]; }).concat(also);
-  for (const [from, n, at] of from1) for (const [to, m] of CH) {
-    if (to === 'drop' || (from === to && n === m)) continue;
+  const onto = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, 0]; }).concat(also);
+  for (const [from, n, at] of from1) for (const [to, m, into] of onto) {
+    if (to === 'drop' || (from === to && n === m && at === into)) continue;
     const booth = new Booth(make(), line(from, n).from + at - 4);
     let was: number[] = [], since = -1;
     const look = function (f: Frame, letters: number[]): void {
       const l = word ? [letters.reduce(function (s, x) { return s + x; }, 0) / letters.length] : letters;
-      if (was.length && f.story.chapter !== 'drop') l.forEach(function (v, i) { assert.ok(Math.abs(v - was[i]) < most, booth.seen.name + ', cue from beat ' + at + ' of ' + from + ' ' + n + ' to ' + to + ' ' + m + ': letter ' + i + ' goes from ' + was[i].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame, ' + since + ' frames after it'); });
+      if (was.length && f.story.chapter !== 'drop') l.forEach(function (v, i) { assert.ok(Math.abs(v - was[i]) < most, booth.seen.name + ', cue from beat ' + at + ' of ' + from + ' ' + n + ' to beat ' + into + ' of ' + to + ' ' + m + ': letter ' + i + ' goes from ' + was[i].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame, ' + since + ' frames after it'); });
       was = l; if (since >= 0) since++;
     };
     booth.play(4, look);
-    booth.deck.ms = msOf(line(to, m).from); since = 0;
+    booth.deck.ms = msOf(line(to, m).from + into); since = 0;
     booth.play(9, look);
   }
 }
@@ -232,3 +246,13 @@ test('Chamber: in the outro the word goes out with the windows for a while, amon
   l.forEach(function (x, i) { if (i) assert.ok(Math.abs(x[1] - l[i - 1][1]) < 0.03, 'in one frame from ' + l[i - 1][1].toFixed(2) + ' to ' + x[1].toFixed(2)); });
 });
 test('Chamber: after a hot cue the word goes and comes over frames', function () { cues(chamberSeen, 0.3, [['groove', 0, 50], ['breakdown', 0, 53], ['breakdown', 0, 120]], true); });
+
+// A moment that comes round in a long chapter begins where the track's own count says, whatever cue came before
+test('after a cue from inside a long chapter back to its own first beat the word goes and comes on the same beats of the track as ever', function () {
+  for (const at of [84, 108, 190]) asks('Nixie, first peak again from beat ' + at, backToItsStart(nixieSeen, 'peak', 0, at, 130), [[52, 57], [106, 111]], [[12, 41], [68, 90], [126, 129]]);
+  for (const at of [24, 100]) asks('Nixie, second peak again from beat ' + at, backToItsStart(nixieSeen, 'peak', 1, at, 50), [[21.5, 26.5]], [[12, 15.5], [33, 49]]);
+  for (const at of [45, 110]) asks('Particles, the groove again from beat ' + at, backToItsStart(particlesSeen, 'groove', 0, at, 120), [[42.5, 48], [106.5, 112]], [[12, 34], [54, 98]]);
+  for (const at of [62, 84, 190]) asks('Particles, the peak again from beat ' + at, backToItsStart(particlesSeen, 'peak', 0, at, 200), [[58.5, 64], [103.5, 112], [186.5, 192]], [[12, 52], [68, 96], [118, 180]]);
+  for (const at of [50, 90]) asks('Chamber, the groove again from beat ' + at, backToItsStart(chamberSeen, 'groove', 0, at, 126), [[45, 53.5], [109, 117.5]], [[12, 36], [60, 100]]);
+  for (const at of [55, 120, 150]) asks('Chamber, the breakdown again from beat ' + at, backToItsStart(chamberSeen, 'breakdown', 0, at, 92), [[47, 60]], [[12, 34], [76, 91]], true);
+});
