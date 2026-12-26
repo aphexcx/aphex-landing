@@ -1583,7 +1583,7 @@ void main() {
   vec3 c = traceWorld(vW, R, 0.05) * mix(vec3(0.9), uR0, 0.12) * (0.55 + 0.45 * vH) + tileLight(vW, R, vH);
   c *= 1.0 - 0.55 * smoothstep(0.80, 0.98, max(abs(vQ.x), abs(vQ.y)));
   // the letters in front of it stay the brighter ones (taken in, they are not before it any more)
-  c *= 1.0 - 0.85 * logoAura(cameraPosition, -V) * (1.0 - uInBall);
+  c *= (1.0 - 0.85 * logoAura(cameraPosition, -V) * (1.0 - uInBall)) * (1.0 - 0.3 * uInBall);   // (so near to us it glitters less)
   gl_FragColor = vec4(min(c, vec3(12.0)), 1.0);
 }`;
 
@@ -2387,7 +2387,7 @@ export class Hero extends Base {
     this.splits += ((!this.onBall && !ballT ? 1 : 0) - this.splits) * (1 - Math.exp(-db * 7));
     if (this.onBall !== ballT && (this.onBall ? this.balls : this.splits) < 0.03) this.onBall = ballT;
     S.uRayBall.value = this.onBall ? 1 : 0;
-    S.uRay.value.set((P.split + (1 - P.split) * breath) * this.splits, P.rays * this.balls * (0.45 + 0.55 * a.beat * inten) * (1 - dEase), 1 - Math.pow(1 - Math.min(1, since / 0.7), 3), 1 - ease(P.ball / 0.9));
+    S.uRay.value.set((P.split + (1 - P.split) * breath) * this.splits, P.rays * this.balls * (0.45 + 0.55 * a.beat * inten * (1 - 0.5 * P.inball)) * (1 - 0.25 * P.inball) * (1 - dEase), 1 - Math.pow(1 - Math.min(1, since / 0.7), 3), 1 - ease(P.ball / 0.9));
     // the wheel steps round on every beat and leans in or out on every bar line, all of it together
     const inBar = ease((a.beatInBar + a.beatPhase) / 0.7), lean = POSES[m8(barAt - 1)] + (POSES[m8(barAt)] - POSES[m8(barAt - 1)]) * inBar;
     S.uWheel.value.set(((((bi - 1) % 32) + 32) % 32 + snap) * TAU / 32, -0.2 + 0.95 * lean);

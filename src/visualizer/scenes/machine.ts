@@ -341,6 +341,7 @@ const M = {
   uClimb: { value: 0 },                                      // the heat's front, 0 at the core to 1 at our end
   uFrost: { value: 0 },
   uEclipse: { value: 0 },
+  uGyro: { value: 0 },
   uGrip: { value: 0 },                                       // the held breath before a drop: dark but for the core's rim
   uHubZ: { value: 0 },
   uStar: { value: new THREE.Vector2(1, 0) },                 // the core as a star: its size (1: the ball), how far it is one
@@ -730,7 +731,7 @@ void main() {
     w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));
     vN = normalize(T * vec3(et * ln.x + er * ln.y, ln.z));
     vW = w;
-    vEmit *= 1.0 + 2.2 * go * (band > 5.5 ? 1.0 - 0.9 * uSwing.x : 1.0);   // (so near to us they need no more light than in the shaft)
+    vEmit *= band > 5.5 ? mix(1.0 + 2.2 * go, 0.45, uSwing.x) : 1.0 + 2.2 * go;   // (so near to us, a wall of them that blinks on the beat: they keep their light low)
   }
 #endif
 #ifdef HULK
@@ -1303,6 +1304,7 @@ void main() {
 const GIMBAL_FS = GLSL_MACHINE + /* glsl */ `
 varying vec3 vW, vN;
 varying vec3 vTag;
+uniform float uGyro;      // how far they have come forward, round the small logo: there their strips burn low
 void main() {
   vec3 N = normalize(vN);
   vec3 V = cameraPosition - vW;
@@ -1317,7 +1319,7 @@ void main() {
     // cells of light, brightest where the chase is
     float ce = abs(fract(vTag.z / TAU * 180.0) - 0.5), cw = fwidth(vTag.z / TAU * 180.0) + 1e-3;   // (0 on the end of a run, where the angle is one)
     float cell = mix(1.0 - smoothstep(0.3 - cw, 0.3 + cw, ce), 0.6, clamp(cw * 2.0 - 0.4, 0.0, 1.0));
-    col = normCol(mix(uP1, uP2, 0.35 * run)) * cell * (0.16 + 1.5 * run * run * run * (0.5 + uPulse)) * (gr * 0.95 + 0.05) * (1.0 - 0.9 * uGrid.z);
+    col = normCol(mix(uP1, uP2, 0.35 * run)) * cell * (0.16 + 1.5 * run * run * run * (0.5 + uPulse)) * (gr * 0.95 + 0.05) * (1.0 - 0.9 * uGrid.z) * (1.0 - 0.6 * uGyro);
   } else {
     float seam = smoothstep(0.4, 0.5, abs(fract(vTag.z / TAU * 60.0) - 0.5));
     col = shadeMetal(vW, N, V, vec3(0.055) * (1.0 - 0.6 * seam), 0.22, 1.2);
@@ -2146,6 +2148,7 @@ export class Machine implements Scene {
     M.uLamp.value.set(this.lamps, s.lamp * (1 - 0.8 * hush), s.windows * (1 - 0.8 * hush));
     M.uGrip.value = hush;
     M.uEclipse.value = hush * s.into;
+    M.uGyro.value = s.gyro;
     M.uClimb.value = s.climb;
     M.uFrost.value = s.frost;
     M.uBurst.value = b < 8 ? hit : 0;
