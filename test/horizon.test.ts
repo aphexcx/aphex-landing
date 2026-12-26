@@ -93,7 +93,7 @@ test('horizon: the same live beat moves the same, whatever the scene\'s own beat
     one.update(Object.assign({ beats: pos - 10 }, base));          // this visit began on a beat
     two.update(Object.assign({ beats: pos - 10 + 0.4 }, base));    // this one 0.4 of a beat earlier
     Object.keys(u1).forEach(function (k) {
-      if (k === 'uSeed' || k === 'uNoise' || k === 'uMoonMap') return;
+      if (k === 'uSeed' || u1[k].value instanceof THREE.Texture) return;
       assert.deepEqual(u2[k].value, u1[k].value, k + ' differs at frame ' + i);
     });
   }
@@ -128,8 +128,8 @@ function frame(i: number, story: Story, change: Change = AT_REST, variant = 0): 
 function snap(s: Scene): Record<string, unknown> {
   const u = uniforms(s), o: Record<string, unknown> = {};
   Object.keys(u).forEach(function (k) {
-    if (k === 'uNoise' || k === 'uMoonMap') return;
     const v = u[k].value;
+    if (v instanceof THREE.Texture) return;
     o[k] = v instanceof THREE.Vector4 ? [v.x, v.y, v.z, v.w] : v;
   });
   return o;
@@ -761,4 +761,27 @@ test('horizon: every pattern over the beats fits the 4096 beats uBP runs through
     const turns = u.indexOf('/') < 0 ? 4096 * n : 4096 / n;
     assert.equal(turns % 1, 0, u + ' makes ' + turns + ' turns');
   }
+});
+
+// ------------------------------------------------------------------ the real Moon and the real Milky Way
+test('Horizon reads its photographs at a level it has worked out itself: they stand inside branches, where a pixel\'s neighbours tell nothing', function () {
+  for (const map of ['uMoonMap', 'uMoonN', 'uNight', 'uNightStars']) {
+    const reads = SHADER.match(new RegExp('(\\w+)\\(' + map + '\\b', 'g')) || [];
+    assert.ok(reads.length > 0, map + ' is read');
+    reads.forEach(function (r) { assert.equal(r, 'textureLod(' + map); });
+  }
+});
+
+test('Horizon\'s night sky turns without a jump, and however long it is held the Milky Way stays in the frame', function () {
+  const s = fresh(), turn = function (t: number): number {
+    s.update(Object.assign(frame(0, tell('intro', 4, 64, 0)), { t }));
+    return uniforms(s).uTurnSky.value as number;
+  };
+  let most = 0;
+  for (let t = 0; t < 4 * 3600; t += 7.3) {
+    const a = turn(t), b = turn(t + 1 / 60);
+    assert.ok(Math.abs(b - a) < 0.0015 / 60, 'it turns ' + (b - a) + ' in a frame at ' + t + ' s');
+    most = Math.max(most, Math.abs(a));
+  }
+  assert.ok(most > 0.1 && most < 0.2, 'as far as it goes: ' + most); // the core stands 0.23 left of the letters, the frame's edge is 0.6 away
 });
