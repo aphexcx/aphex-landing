@@ -693,7 +693,7 @@ for (const name of Object.keys(BODIES)) {
       softly(m.stills, 'taken back at ' + bpm + ' BPM');
     }
   });
-  test('the hint of ' + name + ': a hot cue on its own track, on and back, moves nothing of it further than a frame of plain play does', async function () {
+  test('the hint of ' + name + ': a hot cue on its own track, on and back, moves nothing of it further than a frame of plain play does, and nothing of it is gone, there or cut off in one frame', async function () {
     await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
     U.uRes.value.set(W, H);
     // (a gate stands where its track's bar is: a cue into another beat of a bar moves it, and is meant to)
@@ -702,7 +702,8 @@ for (const name of Object.keys(BODIES)) {
       m.p.run(beatsOf(GROW + 6, 120)); m.p.run(beatsOf(16.4, 120), m.each);   // (some of them come once in 16 beats)
       const plain: { [name: string]: number } = {}, n = m.stills.length;
       for (let i = 1; i < n; i++) m.stills[i].forEach(function (b) { plain[b.name] = Math.max(plain[b.name] || 0, moved(m.stills[i - 1].get(b.name), b)); });
-      const from = m.p.hints.now!.frame.own.beatPos;
+      const from = m.p.hints.now!.frame.own.beatPos, most = new Map<string, number>();
+      for (const s of m.stills) s.forEach(function (b) { most.set(b.name, Math.max(b.px, most.get(b.name) || 0)); });
       m.p.set(2, { ms: m.p.on[2].ms + by * 60000 / TRACK.bpm });
       m.p.run(0.4, m.each);
       assert.ok(Math.abs(m.p.hints.now!.frame.own.beatPos - from - by - 0.8) < 0.2, 'the cue is heard of: ' + (m.p.hints.now!.frame.own.beatPos - from));
@@ -710,6 +711,7 @@ for (const name of Object.keys(BODIES)) {
         const step = moved(m.stills[i - 1].get(b.name), b);
         assert.ok(step <= 1.25 * plain[b.name] + 1.5, 'a cue by ' + by + ' beats: ' + b.name + ' leaps ' + step.toFixed(0) + ' pixels, in plain play ' + plain[b.name].toFixed(1) + ' at the most');
       });
+      softly(m.stills.slice(n - 3), 'a cue by ' + by + ' beats', most);
     }
   });
 }

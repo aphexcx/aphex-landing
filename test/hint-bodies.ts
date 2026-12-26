@@ -113,7 +113,8 @@ export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
     const a = h.probe.geometry.getAttribute('position'), step = Math.max(1, Math.floor(a.count / 600)), all: P[] = [];
     for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(h.probe.matrix); all.push(px(WIDE + v.x, 0.5 + v.y)); }
     const [x0, y0] = px(WIDE + h.eye.left, 0.5 + h.eye.bottom), whole = area(all, x0, y0, W, H);
-    return [{ name: 'Voyager', whole, px: whole * smooth(0, 0.10, level), at: [0, 0.31, 0.62, 0.93].map(function (k) { return all[Math.floor(k * all.length)]; }), light: false }];
+    const cut = all.filter(function (p) { return p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H && (p[0] < x0 || p[1] < y0); }).length / all.length;
+    return [{ name: 'Voyager', whole, px: whole * smooth(0, 0.10, level), at: [0, 0.31, 0.62, 0.93].map(function (k) { return all[Math.floor(k * all.length)]; }), light: false, cut }];
   },
   'Horizon': function (h, level) {
     const e = h.uEclipse.value, k = placed(h.scene.children[0]), x = k[0] - WIDE, y = k[1] - 0.05 * e.w, on = smooth(0, 0.14, level);
