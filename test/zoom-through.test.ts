@@ -927,6 +927,12 @@ test('Zoom Through: the telescope never jumps, also when a deck cues inside the 
   }
   assert.ok([0, 0.5, 1].every(function (k) { return Object.values(webbAt(k, 9, 1, 0)).every(Number.isFinite); }));
 });
+test('Zoom Through: whatever stands in the picture says how far off it is where it covers it: the dust before it is drawn over it, the dust behind it is not', function () {
+  const src = infiniteZoom().material.fragmentShader, main = src.slice(src.indexOf('float tSum = 0.0;'), src.indexOf('float tEnd = tSum'));
+  const covers = main.split('T *= 1.0 - ').slice(0, -1).map(function (before) { return before.slice(before.lastIndexOf('col += T *')); });
+  assert.ok(covers.length >= 4, 'the rungs, the nest, the telescope before a rung and behind them all: ' + covers.length);
+  for (const c of covers) assert.ok(/tSum \+= T \*/.test(c), 'it covers the picture and has no distance: ' + c.trim());
+});
 test('Zoom Through: the page\'s warm-up compiles and checks the telescope too', function () {
   const s = infiniteZoom() as unknown as { webb: Webb; passScenes(): THREE.Object3D[] };
   assert.deepEqual(s.passScenes(), [s.webb.scene]);
