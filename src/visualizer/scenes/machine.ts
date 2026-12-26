@@ -219,6 +219,8 @@ export function wholeOf(was: number | null, s: Readonly<Story>): number | null {
   return was !== null && Math.abs(now - was) < 0.01 ? was : now;   // (one number all through, whatever the sum rounds to)
 }
 
+/** How far the core has drawn the word in, a build's progress p from its beginning. */
+function intoAt(p: number): number { return smooth01((p - 0.33) / 0.3); }
 /** The gimbals round the logo: for the second half of every 64 beats of a groove, forward by the phrase line and home by the next. */
 function gyroAt(beatsIn: number): number { const t = mod(beatsIn, 64); return smooth01((t - 27) / 5) * (1 - smooth01((t - 59) / 5)); }
 
@@ -250,7 +252,7 @@ export function stateOf(s: Readonly<Story>, whole: number | null = wholeOf(null,
       speed: 0.3 + 2.4 * q, close: 6 * q, floor: 0.15 + 0.6 * p, hub: -4 * (1 - smooth01(p)), grid: p, panel: 0.7 + 0.5 * p, lamp: 0.5, windows: 0.8 - 0.5 * p, heat: 0.22 + 0.88 * p,
       core: 0.5 + 0.6 * q, wave: 0.15 + 0.9 * p, steam: 0.4 + 0.2 * p, jets: 0.3 + 0.7 * p, sparks: 0.15 + 0.85 * q, arcs: smooth01((p - 0.35) / 0.5),
       torch: 1.6 * (1 - smooth01(p * 2.5)), afloat: 0.7 * (1 - smooth01(p * 1.4)), gear: 0.5 + 0.5 * p, counter: 0.05 + (0.75 + 0.2 * again) * q,
-      gimbal: 0.3 + 4.2 * q, haze: 0.75 - 0.35 * q, face: 0.38 + 0.2 * p, metal: 0.2 * again * (1 - p), shake: q, into: smooth01((p - 0.33) / 0.3),
+      gimbal: 0.3 + 4.2 * q, haze: 0.75 - 0.35 * q, face: 0.38 + 0.2 * p, metal: 0.2 * again * (1 - p), shake: q, into: intoAt(p),
     });
   } else if (s.chapter === 'drop' || s.chapter === 'peak') {
     const hit = s.chapter === 'drop' ? 1 : 0;
@@ -1909,7 +1911,7 @@ export class Machine implements Scene {
   private surge = 99; private voice = 0; private hush = 0; private lens = 0; private flare = 0;
   private sinceHit = 99; private held = 0; private ringO = 0;   // beats since the drop's hit; the gimbals' openness then and now
   private barShocks = false; private lastBar = 0;               // the small shock on every bar, once the drop's is over
-  private calmFor = 0; private drift = 2;                       // beats in this breakdown; the block adrift, -1..1 on its way, 2: none
+  private calmFor = 0; private drift = 2; private hurry = false; // beats in this breakdown; the block adrift, -1..1 on its way, 2: none
   private tmp = new THREE.Color();
   private tmp2 = new THREE.Color();
   private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion(); private q2 = new THREE.Quaternion(); private eu = new THREE.Euler();
@@ -2031,6 +2033,7 @@ export class Machine implements Scene {
     this.far = snap || st.entered || p0 < this.far - 0.5 ? p0 : Math.max(this.far, p0);
     this.whole = wholeOf(snap || st.entered ? null : this.whole, st);
     const T = stateOf(Object.assign({}, st, { p: this.far }), this.whole), s = this.s;
+    if (ch === 'build') T.into = intoAt(p0);   // (the word goes by the track's own count, whatever cue came before)
     const k = ease(PACE[ch]);
     const wasApart = s.apart;
     (Object.keys(s) as Array<keyof State>).forEach((n) => { s[n] += (T[n] - s[n]) * k; });
@@ -2294,13 +2297,15 @@ export class Machine implements Scene {
     } else M.uSwing.value.x = 0;
 
     // ---- the block adrift: across the line from us to the core, near enough to cover it, turning slowly ----
-    // on a count of its own (a loop does not throw it back), and whatever comes next it leaves the frame before it goes
+    // under way on a count of its own (a loop does not throw it back), and whatever comes next it leaves the frame before it goes
+    // (it sets out on its beat of the track's own count, and after a cue back it makes way for the next)
     const was = this.calmFor;
-    this.calmFor = snap || ch !== 'breakdown' ? 0 : was + db;
+    this.calmFor = snap || ch !== 'breakdown' ? 0 : st.beatsIn;
+    if (this.calmFor < was - 17) this.hurry = true;
     const due = (x: number): number => Math.floor((x - ADRIFT.FIRST) / ADRIFT.EVERY);
     if (snap) this.drift = 2;
-    else if (this.drift > 1) { if (this.calmFor >= ADRIFT.FIRST && due(this.calmFor) > due(was) && this.dive < 0.7) this.drift = -1; }
-    else this.drift += db * 2 / ADRIFT.BEATS * (ch === 'breakdown' ? 1 : ch === 'build' ? 3 : 24);
+    else if (this.drift > 1) { this.hurry = false; if (this.calmFor >= ADRIFT.FIRST && due(this.calmFor) > due(was) && this.calmFor - was < 2 && this.dive < 0.7) this.drift = -1; }
+    else this.drift += db * 2 / ADRIFT.BEATS * (ch === 'breakdown' ? (this.hurry ? 3 : 1) : ch === 'build' ? 3 : 24);
     const hq = this.drift;
     this.hulk.visible = hq <= 1;
     M.uHulkOn.value = hq <= 1 ? 1 : 0;

@@ -72,6 +72,11 @@ const HERO_RATE = 2.6;    // how often a giant bead comes round, times the beads
 /** The great bead of a breakdown: it sets out on this beat, and again every so many, and is so many on its way (it is before the logo in the last bars of a phrase, and past it on
  *  the line). It wants ROOM beats of the breakdown: in the build the word begins to spin, and it is not to come out from behind it edge on. */
 export const GREAT = { FIRST: 8, EVERY: 64, BEATS: 32, ROOM: 23 };
+/** Where it is on its way on this beat of a breakdown, by the track's own count (0..1); null: there is none now. */
+function greatAt(beatsIn: number, beatsLeft: number | null): number | null {
+  const b = beatsIn - GREAT.FIRST, into = b - Math.floor(b / GREAT.EVERY) * GREAT.EVERY;
+  return b < 0 || into >= GREAT.BEATS || (beatsLeft !== null && into + beatsLeft <= GREAT.ROOM) ? null : into / GREAT.BEATS;
+}
 /** The logo's reach above and below its centre (at scale 1: half a letter, its bevel, the sway and the tilt). */
 const REACH = 1.3;
 /** The mirror ball's radius, and how far behind the letters and over them its middle is, for a logo of scale 1. */
@@ -1475,6 +1480,7 @@ attribute float aKind;               // 0 a floating bead, 1 a drop of the crown
 uniform vec4 uBeads;                 // how many; how far they have floated; how far round they have gone; how close they are drawn in
 uniform vec2 uCrown;                 // the drop: seconds since it hit; the logo's scale
 varying float vClear;                // 1: the great one, in which the word behind it is seen
+uniform float uGreatS;               // and how much of its size it has
 uniform float uGreat;                // how far the great bead is on its way up (1 and more: there is none)
 uniform float uLogoH;                // the logo's height over the surface
 varying vec3 vW, vN;
@@ -1500,7 +1506,7 @@ void main() {
       // the great one, as wide as the word: it comes up between us and the logo, and the word goes behind it
       y = giantY(uGreat, from);
       c = vec3(cameraPosition.x, 0.0, cameraPosition.z) * (4.6 / max(length(cameraPosition.xz), 1.0)) + vec3(0.35 * sin(uTime * 0.31), FLOOR_Y + y, 0.0);
-      r = 1.8 * giantSize(uGreat) * smoothstep(0.0, 0.3, uBeads.x) * (1.0 - smoothstep(0.05, 0.6, uBeads.w));
+      r = 1.8 * uGreatS * giantSize(uGreat) * smoothstep(0.0, 0.3, uBeads.x) * (1.0 - smoothstep(0.05, 0.6, uBeads.w));
     }
     // a wobble as it rises, flatter as it meets the surface
     float wob = 0.13 * sin(uTime * (3.0 + aRand.x * 3.0) + aRand.y * 40.0);
@@ -1745,6 +1751,7 @@ export class Hero extends Base {
     uMoons: { value: 0 },
     uInBall: { value: 0 },
     uGreat: { value: 2 },
+    uGreatS: { value: 1 },
     uDrowned: { value: 0 },
     uLampP: { value: LAMPS.map(function (l) { return new THREE.Vector3(l[0], l[1], l[2]); }) },
     uLightP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
@@ -1793,8 +1800,7 @@ export class Hero extends Base {
   private nearest = 99; private breathAt = 2; private toward = 0;     // the nearest the music has come to the drop ahead; how near it has to come for the breath; which drop that is
   private ringAge = 99;     // seconds since the last kick's ring
   private sunk = 0;         // how far the logo was under the mirror a frame ago
-  private great = 2;        // the great bead's way (1 and more: none), and the breakdown's beat a frame ago (-1: it was in none)
-  private calmAt = -1;
+  private great = 2; private greatS = 1;   // the great bead's way (1 and more: none), and how much of its size it has
   private sweepSlow = 0;
   private seek = 0; private lost = 1; private found = 0;   // the hunting laser: its clock, how far off it is, how much it has found
   private splits = 1; private balls = 0;     // how much is there of the lasers' split beams, and of the ball's in their place
@@ -2016,7 +2022,7 @@ export class Hero extends Base {
   /** A story begins: nothing is left of the one before it, whether the page entered the scene again or not. */
   private anew(): void {
     this.lastVariant = -1;
-    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = this.breathOut = 0; this.nearest = 99; this.breathAt = 2; this.ringAge = 99; this.sunk = 0; this.great = 2; this.calmAt = -1;
+    this.dropAge = 99; this.splits = 1; this.balls = 0; this.onBall = false; this.breath = this.breathFor = this.breathOut = 0; this.nearest = 99; this.breathAt = 2; this.ringAge = 99; this.sunk = 0; this.great = 2; this.greatS = 1;
     this.seek = 0; this.lost = 1; this.found = 0;
     this.routed = false;
     this.was = ''; this.chapter = null;
@@ -2447,15 +2453,18 @@ export class Hero extends Base {
       const was = bd.y * HERO_RATE + i * 0.5 + melt, then = floated * HERO_RATE + i * 0.5 + melt;
       if (Math.floor(then) > Math.floor(was)) this.ring((i - 0.5) * 10.4, 4.2, 1.6);
     }
-    // the great one: on a count of its own from the beat it set out on, so whatever a DJ does it only ever rises
-    const due = function (b: number): number { return Math.floor((b - GREAT.FIRST) / GREAT.EVERY); }, calmAt = s.chapter === 'breakdown' ? s.beatsIn : -1;
-    if (this.great >= 1 && calmAt >= GREAT.FIRST && due(calmAt) > due(this.calmAt) && (s.beatsLeft === null || s.beatsLeft > GREAT.ROOM)) this.great = 0;
+    // the great one: where the track's own count has it. Through a DJ's loop it rises on; after a cue it goes, small and
+    // smaller, wherever it is, and stands where the count says, or sets out on its beat
+    const due = s.chapter === 'breakdown' ? greatAt(s.beatsIn, s.beatsLeft) : null;
+    const astray = due !== null && (this.great >= 1 || Math.abs(due - this.great) > 9 / GREAT.BEATS);
+    if (astray && (this.great >= 1 || this.greatS < 0.03)) { this.great = due!; this.greatS = due! < 0.05 ? 1 : 0; }
     else if (this.great < 1) {
       const wasAt = this.great, melt = 1 - 1.6 / (Math.max(8.5, S.uLogoH.value + 6) + 2.6);
       this.great += db / GREAT.BEATS * (1 + 2 * P.vortex);
-      if (wasAt < melt && this.great >= melt && P.beads > 0.3) this.ring(this.camera.position.x * 4.6 / P.dist, this.camera.position.z * 4.6 / P.dist, 2.2);
+      if (wasAt < melt && this.great >= melt && P.beads * this.greatS > 0.3) this.ring(this.camera.position.x * 4.6 / P.dist, this.camera.position.z * 4.6 / P.dist, 2.2);
     }
-    this.calmAt = calmAt;
+    this.greatS += ((astray ? 0 : 1) - this.greatS) * (1 - Math.exp(-db * 2.2));
+    S.uGreatS.value = this.greatS;
     S.uGreat.value = this.great;
     bd.set(P.beads * (1 - 0.85 * breath), floated, bd.z + db * (0.05 + 0.55 * P.vortex * P.vortex), P.vortex);
 

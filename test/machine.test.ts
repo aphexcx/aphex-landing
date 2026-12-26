@@ -1285,3 +1285,43 @@ test('in a long peak two bands swing over, stand before the letters for four bar
     assert.ok(whole < 176 ? most === 0 : most > 0.99, 'a peak of ' + whole + ' beats: ' + most);
   }
 });
+
+test('after one hot cue back to a long chapter\'s own first beat, each moment comes again where the track\'s count says', function () {
+  const faults: string[] = [];
+  const cue = function (chapter: Chapter, len: number, leaves: number, before: Chapter, on: number, see: (m: Machine, b: number, first: boolean) => void): void {
+    const a = stretch(chapter, len, 0, leaves, 145, before, 1), z = stretch(chapter, len, 0, on, 145, chapter, 1);
+    drive(a.concat(z), 145, function (m, k) { if (k >= a.length) see(m, z[k - a.length].s.beatsIn!, k === a.length); });
+  };
+  [40, 100].forEach(function (leaves) {
+    cue('groove', 136, leaves, 'intro', 60, function (m, b) {
+      const g = hides(m).gimbals, want = b > 34 && b < 58 ? 1 : b > 4 && b < 26 ? 0 : -1;
+      if (want >= 0 && Math.abs(g - want) > 0.05) faults.push('the groove left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: the gimbals ' + g.toFixed(2));
+    });
+  });
+  [0.2, 0.45, 0.6, 0.9].forEach(function (p) {
+    cue('build', 32, 32 * p, 'breakdown', 30, function (m, b) {
+      const w = logoOnScreen(m).width;
+      if (b > 5 && b < 9 && w < 0.11) faults.push('the build left on ' + 32 * p + ', beat ' + b.toFixed(1) + ' after: the word should be on its plate, it is ' + w.toFixed(3) + ' wide');
+      if (b > 23 && w > 0.02) faults.push('the build left on ' + 32 * p + ', beat ' + b.toFixed(1) + ' after: the word should be in the core');
+    });
+  });
+  [150, 100].forEach(function (leaves) {
+    cue('peak', 208, leaves, 'drop', 158, function (m, b) {
+      const x = hides(m).bands;
+      if (b > 139 && b < 151 && x < 0.9) faults.push('the peak left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: the bands ' + x.toFixed(2));
+      if (b > 6 && b < 126 && x > 0.05) faults.push('the peak left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: the bands ' + x.toFixed(2) + ' too soon');
+    });
+  });
+  // the block adrift sets out on beat 28 of the track's count: out of the frame before, and in the middle of its way 22 beats on
+  [30, 44, 60, 100, 118].forEach(function (leaves) {
+    let last: THREE.Vector3 | null = null;
+    cue('breakdown', 240, leaves, 'peak', 52, function (m, b) {
+      const drift = (m as unknown as { drift: number }).drift, at = new THREE.Vector3().setFromMatrixPosition(u(m, 'uHulkM'));
+      if (b > 26 && b < 27.8 && drift <= 1) faults.push('the breakdown left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: the block is still there');
+      if (b > 49 && b < 51 && !(Math.abs(drift) < 0.1)) faults.push('the breakdown left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: the block should be before the word, it is at ' + drift.toFixed(2));
+      if (drift <= 1 && last && at.distanceTo(last) > 0.9) faults.push('the breakdown left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: the block jumps');
+      last = drift <= 1 ? at : null;
+    });
+  });
+  assert.deepEqual(faults.filter(function (f, i) { return i === 0 || f.slice(0, 26) !== faults[i - 1].slice(0, 26); }).slice(0, 12), []);
+});

@@ -941,3 +941,27 @@ test('Fractal Pyramid, one hot cue onto any chapter\'s first beat while the logo
   assert.ok(looked > 4000);
   assert.deepEqual(faults, []);
 });
+
+test('Fractal Pyramid, after one hot cue back to a long chapter\'s own first beat, each moment comes again where the track\'s count says', function () {
+  const faults: string[] = [], per = 140 / 3600;
+  // [chapter, its length, the beat the cue leaves, beats after it on which the logo is covered, and on which it is clear]
+  const rows: Array<[Chapter, number, number, [number, number], [number, number]]> = [
+    ['groove', 160, 54, [49, 58], [20, 42]], ['groove', 160, 100, [49, 58], [20, 42]], ['groove', 160, 12, [49, 58], [20, 42]],
+    ['peak', 144, 40, [33, 42], [18, 26]], ['peak', 144, 100, [33, 42], [18, 26]], ['build', 48, 40, [32, 47], [18, 23]], ['build', 48, 20, [32, 47], [21, 23]],
+  ];
+  for (const [chapter, length, leaves, covered, clear] of rows) {
+    const s = fresh();
+    let at = play(s, chapter === 'peak' ? 'drop' : 'intro', 0, 16);
+    at = play(s, chapter, at, leaves, { length });
+    let last = [1 - s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value];
+    for (let b = 0; b < (chapter === 'build' ? 47 : 62); b += per) {   // (all of this is after the cue)
+      s.update(frame(chapter, at + b, b, { length }, false));
+      const now = [1 - s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value], most = Math.max(now[0], now[1]), name = 'the ' + chapter + ' left on ' + leaves + ', beat ' + b.toFixed(1) + ' after: ';
+      now.forEach(function (v, i) { if (Math.abs(v - last[i]) > 0.08) faults.push(name + 'a step from ' + last[i].toFixed(2) + ' to ' + v.toFixed(2)); });
+      if (b > covered[0] && b < covered[1] && most < 0.9) faults.push(name + 'it should be covered: ' + most.toFixed(2));
+      if (b > clear[0] && b < clear[1] && most > 0.05) faults.push(name + 'it should be clear: ' + most.toFixed(2));
+      last = now;
+    }
+  }
+  assert.deepEqual(faults.slice(0, 8), []);
+});

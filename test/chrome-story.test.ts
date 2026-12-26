@@ -829,3 +829,35 @@ test('one hot cue onto any chapter\'s first beat while the logo is away: it come
   assert.ok(looked > 5000);
   assert.deepEqual(faults, []);
 });
+
+test('after one hot cue back to a long chapter\'s own first beat, each moment comes again where the track\'s count says', function () {
+  const faults: string[] = [];
+  // [chapter, its length, the beat the cue leaves, what it is, the beats it hides the logo, the beats it is clear before that]
+  const rows: Array<[Chapter, number, number, 'floor' | 'ball' | 'bead', number, number]> = [
+    ['groove', 224, 53, 'floor', 53, 41], ['groove', 224, 100, 'floor', 53, 41], ['peak', 144, 37, 'ball', 37, 25], ['peak', 144, 84, 'ball', 37, 25],
+    ['breakdown', 160, 10, 'bead', 25, 17], ['breakdown', 160, 26, 'bead', 25, 17], ['breakdown', 160, 36, 'bead', 25, 17], ['breakdown', 160, 74, 'bead', 25, 17], ['breakdown', 160, 110, 'bead', 25, 17],
+  ];
+  for (const [chapter, len, leaves, what, hides, clear] of rows) {
+    const h = make(), p = new Player(h), per = 138 / 3600, name = 'the ' + chapter + ', left on beat ' + leaves;
+    p.play(chapter === 'peak' ? 'drop' : 'intro', 16);
+    let last = glides(h), after = 0;
+    const step = function (inn: number): void {
+      h.update(p.frame(chapter, inn, inn / len, 1 / 60, { beatsLeft: len - inn }));
+      const g = glides(h);
+      if (after++ > 0) for (const k of Object.keys(g)) if (Math.abs(g[k] - last[k]) > 0.08) faults.push(name + ', beat ' + inn.toFixed(1) + ': ' + k + ' leapt');
+      last = g;
+    };
+    for (let b = 0; b < leaves; b += per) step(b);
+    let seen = 0, was = hiddenBy(h).bead;
+    for (let b = 0; b < 60; b += per) {   // (all of this is after the cue)
+      step(b);
+      const now = hiddenBy(h);
+      if (Math.abs(now.bead - was) > 0.12) faults.push(name + ', beat ' + b.toFixed(1) + ' after the cue: the great bead comes or goes in a frame');
+      was = now.bead;
+      if (Math.abs(b - hides) < 0.5) { seen++; if (!(now[what] > 0.6)) faults.push(name + ': on beat ' + b.toFixed(1) + ' after it the word should be hidden: ' + JSON.stringify(now)); }
+      if (Math.abs(b - clear) < 0.5 && now.floor + now.ball + now.bead > 0) faults.push(name + ': on beat ' + b.toFixed(1) + ' after it the word should be clear: ' + JSON.stringify(now));
+    }
+    assert.ok(seen > 10);
+  }
+  assert.deepEqual(faults.slice(0, 8), []);
+});
