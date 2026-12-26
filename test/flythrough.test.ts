@@ -537,6 +537,12 @@ test('Flythrough: the cars stand on the road with their noses the way they go, i
         if (p[1] < road - 0.12 || p[1] > road + (s.look.leap > 0 ? 6 : 0.12)) bad.push(tag + ': car ' + i + ' ' + (p[1] - road).toFixed(2) + ' over the road');
         if (Math.abs(p[0] - m(0)) > 11.1) bad.push(tag + ': car ' + i + ' is off the road');
         if (Math.abs(t[0]) > 1.2) bad.push(tag + ': car ' + i + ' stands across the road, ' + t[0].toFixed(2));
+        // its nose, 9.6 units on (yaw and pitch as the shader turns it): in the same lane of the same road, at its height
+        const nz = p[2] - 9.6 * Math.cos(t[0]) * Math.cos(t[1]), nx = p[0] - 9.6 * Math.sin(t[0]) * Math.cos(t[1]), ny = p[1] + 9.6 * Math.sin(t[1]);
+        const g = (40 - nz) / 4, j = Math.floor(g), n = function (o: number): number { return I.path[j * 4 + o] + (I.path[j * 4 + 4 + o] - I.path[j * 4 + o]) * (g - j); };
+        const strays = nx - n(0) - (p[0] - m(0)), over = ny - n(1) - (nx - n(0)) * n(3);
+        if (Math.abs(strays) > 2.2) bad.push(tag + ': the nose of car ' + i + ' leaves its lane by ' + strays.toFixed(1));
+        if (Math.abs(over) > (s.look.leap > 0 ? 9 : 0.4)) bad.push(tag + ': the nose of car ' + i + ' is ' + over.toFixed(1) + ' over the road');
       }
       const w = was[i];
       if (w && !(x.ch === 'drop' && x.inside < 0.1)) {
