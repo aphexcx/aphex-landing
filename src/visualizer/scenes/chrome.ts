@@ -30,6 +30,7 @@ import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, U } from '../scene';
 import { Chapter, Story } from '../story';
 import { logoGeometry } from '../logo';
+import { ChromeHint } from './chrome-hint';
 import { Base, ease, journey, pageRenderer, persp } from './kit';
 
 export const NB = 24;     // laser beams
@@ -1655,6 +1656,8 @@ export class Hero extends Base {
   camera = persp(38);
   /** It tells its own story, and draws the drop's bang itself. */
   story: OwnStory = { drop: 'own' };
+  /** What it teases itself with over another scene. */
+  hint = new ChromeHint();
   /**
    * Its own exit and entrance (transitions-interface.md): it leaves through the mirror (the chrome sinks into the
    * black floor to meet its reflection, a seam of light where it cuts the surface, ripples running out) at a
