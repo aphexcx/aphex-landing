@@ -150,6 +150,7 @@ float outline(vec3 p) {
  * And with all that is in it. It is no fog: masses of cloud, small ones on big ones, with air between them that is only a little
  * gray; seen from outside they stand together as one heap. m: the place in its own world, out_: its outline there, t: how far off.
  */
+float gap;                                                // (how much of a hollow is here, for the word)
 float apart;                                              // (how far we are in it ourselves: there its masses stand apart)
 float skin, swell, full, lets;                            // (the same outline, uneven: under 0 we are outside; by how much; how close its masses stand together; how much light the clouds over it let through)
 float massAt(vec3 m, float out_, float t, float lod, out float crease) {
@@ -157,7 +158,8 @@ float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   swell = out_ < 1.8 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 2.6 : 0.0; skin = 0.7 * out_ + swell;
   vec2 wide = textureLod(uTowers, m.xz * 0.055 + 0.3, 0.0).rg;
   full = 0.06 - 0.16 * uDeck.w * apart + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
-  float x = min(skin, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + full);
+  float n = textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62, x = min(skin, n * 2.4 + full);
+  if (gap > 0.0) x = min(x, 1.0 + 3.8 * n - 3.6 * gap);
   crease = 0.5;
   if (x < -0.40) return x;
   float b = textureLod(uPuffs, m * 0.83 + 0.31, max(lod - 0.3, 0.0)).r;
@@ -205,7 +207,7 @@ void main() {
     }
     float lod = log2(max(t * 0.14, 1.0)), out_ = outline(p), x = -9.0, thick = 0.0; bool mass = false;
     vec3 m = w + uMoved.xyz;
-    if (out_ > -1.4) { x = massAt(m, out_, t, lod, crease) - 3.0 * uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 1.2, at - 0.4, t); mass = true; thick = smoothstep(-0.05, 0.45, skin) * max(uBody.z, uDeck.w); }
+    if (out_ > -1.4) { gap = uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 3.0, at + 1.0, t); x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.45, skin) * max(uBody.z, uDeck.w); }
     vec2 lean = vec2(0.0);
     if (out_ < 0.3 && p.y > uDeck.y - 0.4) {               // (the towers stand on the deck; and none stands in the cloud we go through)
       float c2; lean = leanAt(w);
@@ -225,8 +227,8 @@ void main() {
       float low = uDeck.w * exp(-1.1 * max(p.y - uDeck.x, 0.0)), od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.28 * shadeOf(m + wk * 0.32, p + key * 0.32) + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
       float lit_ = (0.85 * exp(-od * 5.0) + 0.15 * exp(-od * 0.8)) * lets * well;
       float heads = 0.10 + 1.55 * crease * crease;
-      c = (sun * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + (low > 0.01 ? uHaze * low * (0.10 + 0.75 * (1.0 - shadeOf(m - vec3(0.0, 0.24, 0.06), p - vec3(0.0, 0.24, 0.06)))) * heads : vec3(0.0));   // (what lights the deck's underside comes from the open horizon)
-      c = mix(air, c, smoothstep(0.10, 1.1, t));         // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
+      c = (sun * 0.74 * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + (low > 0.01 ? uHaze * low * (0.10 + 0.75 * (1.0 - shadeOf(m - vec3(0.0, 0.24, 0.06), p - vec3(0.0, 0.24, 0.06)))) * heads : vec3(0.0));   // (what lights the deck's underside comes from the open horizon)
+      c = mix(air, c, 0.30 + 0.70 * smoothstep(0.10, 1.1, t));         // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
     } else {
       go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
       // the light that gets here: through the heads right before it, and past the towers further off
@@ -430,7 +432,7 @@ vec3 airAt(vec2 q, vec4 c) {
   vec2 u = (q - uCloudWord.xy) / uCloudWord.z;
   col = mix(col, gray * 1.3, clamp(curtainAt(q) * uAir.x * 0.85, 0.0, 0.5) * out_ * (1.0 - near_));   // (between us and what is near there is no room for them)
   // (a storm at night's edge: what is dull in it goes under, what is lit stands out)
-  col *= mix(1.0, mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w))), out_ * (1.0 - 0.6 * near_));   // (a strike lights it, it does not lift all of it out of the dark at once)
+  col *= mix(1.0, mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w))), out_ * (1.0 - 0.4 * near_));   // (a strike lights it, it does not lift all of it out of the dark at once)
   // the word burns in there: its light hangs in the rain and the haze round it
   vec2 w = max(abs(u) - vec2(1.0, 0.25), 0.0); float e = (textureLod(uSdf, clamp(vec2(u.x * 0.5 + 0.5, u.y * 2.0 + 0.5), 0.004, 0.996), 0.0).r - 0.5) * 0.25 + length(w);
   // (what stands before the word stands before its glow: a little of it comes round the edges)
@@ -530,7 +532,7 @@ export class Sky implements Part {
       B.z = Math.min(1, B.z + 0.3 * beats);
     } else B.z = at ? 0 : Math.max(0, B.z - 0.3 * beats);
     M.w = this.top - high;
-    this.uHollow.value = ease((B.x / pace - 1.2) / 2.2);   // (it closes over the word in the last beats before we are in it)
+    this.uHollow.value = ease((B.x / pace - 0.8) / 2.8);   // (it closes over the word in the last beats before we are in it)
     this.uDots.value = (this.uDots.value + 0.618034) % 1;
   }
   private top = 0;           // how high the top of that cloud is in the storm's world
