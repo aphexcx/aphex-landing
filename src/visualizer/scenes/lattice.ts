@@ -1243,8 +1243,8 @@ export class Lattice implements Scene {
     // ---- its own exit or entrance: how much is gone (0 while none plays: then nothing below moves) ----
     const gone = !f.own ? 0 : clamp01(f.exit > 0 ? finite(f.exit, 0) : 1 - finite(f.arrive, 1));
     const slam = f.own === true && f.moment === 'drop';
-    // far enough for the whole of any formation: the belt round the crystal, the last of the rows
-    const reach = Math.max(90, v[K.R] + 62 + 44 * v[K.OUT] + 26 * v[K.LK] + 150 * v[K.LO]);
+    // far enough for the whole of any formation: the belt round the crystal, the far end of the flock's spiral, the last of the rows
+    const reach = Math.max(90, v[K.R] + 62 + 44 * v[K.OUT] + 42 * v[K.LK] + 150 * v[K.LO]);
     const ge = slam ? gone * DROP_FROM : (Math.exp(FRONT_K * gone) - 1) / (Math.exp(FRONT_K) - 1);
     const front = FRONT_REST + (reach - FRONT_REST) * ge;
     const hurl = slam ? gone * gone : 0;

@@ -259,9 +259,10 @@ test('Lattice: a long chapter travels: its end is a place its beginning was not'
     for (const g of batches(s)) for (let i = 0; i < g.n; i++) sum += g.data[i * 16 + 8] + 2 * g.data[i * 16 + 9];
     return [(u.uHero.value as THREE.Vector4).x / (c.position.length() * Math.tan(c.fov * Math.PI / 360)), (u.uSun.value as THREE.Vector3).y, sum];
   };
-  const MOVES: Array<[Chapter, number, number]> = [['groove', 0, 1.3], ['breakdown', 0, 1.3], ['breakdown', 2, 1.5], ['peak', 0, 1.15], ['peak', 2, 1.15]];
+  const MOVES: Array<[Chapter, number, number]> = [['groove', 0, 1.3], ['breakdown', 0, 1.3], ['breakdown', 2, 1.5], ['peak', 0, 1.15], ['peak', 2, 1.1]];
   for (const [chapter, what, much] of MOVES) {
-    const track: Track = [[chapter, 336]], at3 = [40, 168, 300].map(function (b) {
+    const track: Track = [[chapter, 336]], at3 = [40, 184, 328].map(function (b) {   // (the flock in one and the same of its three figures)
+     
       const s = fresh();
       let v = 0;
       for (let k = 0; k < 24; k++) { s.update(at(track, b + k * 0.25, {}, 0.25 * 60 / BPM)); v += look(s)[what] / 24; }   // (over six beats: the pulse and the sway go out of it)
