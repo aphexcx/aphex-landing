@@ -32,6 +32,7 @@
 import * as THREE from 'three';
 import { Colors, Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
+import { Moment } from './logo-away';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Deep } from './logo-tunnel/deep';
 import { LogoTunnelHint } from './logo-tunnel/hint';
@@ -1127,8 +1128,16 @@ function blend(a: Look, b: Look, x: number): Look {
   return out;
 }
 
-/** The look of this moment of the story. `inBar`: beats since the bar's first (the music's clock). A pure function. */
-export function lookOf(s: Readonly<Story>, inBar: number): Look {
+/** How long a breakdown is, for the power that goes in it: as it is known, or by ear (nobody knows) as one of 96 beats. */
+function lengthOf(s: Readonly<Story>): number { return s.beatsLeft !== null && s.beatsLeft !== undefined && isFinite(s.beatsLeft) ? Math.max(0, num(s.beatsIn, 0)) + s.beatsLeft : 96; }
+/** In a shorter one it stays on; in a longer one this begins at such a share of it (the lamps come up a little first). */
+const POWER_LONG = 48, POWER_AT = 0.1;
+
+/**
+ * The look of this moment of the story. `inBar`: beats since the bar's first (the music's clock). `long`: the length of a
+ * breakdown in which the power goes, 0 where it stays on (tell() decides that once). A pure function.
+ */
+export function lookOf(s: Readonly<Story>, inBar: number, long = lengthOf(s) >= POWER_LONG ? lengthOf(s) : 0): Look {
   const p = clamp01(s.p), inn = Math.max(0, num(s.beatsIn, 0));
   switch (s.chapter) {
     case 'intro': {
@@ -1152,13 +1161,12 @@ export function lookOf(s: Readonly<Story>, inBar: number): Look {
       l.sun = mix(mix(0.45, 0.33, down), 0.95, light); l.sunSize = mix(0.8, 1.35, light);
       // down in the dark the power goes: a bank of lamps a beat goes out, the nearest first (their front runs away from us),
       // and as it reaches the logo that goes out too, in a long one for 28 beats; then the logo comes on, and the lamps from there to us
-      const long = s.beatsLeft !== null && s.beatsLeft !== undefined && isFinite(s.beatsLeft) ? inn + s.beatsLeft : p > 0.02 ? inn / p : 0;
-      if (long >= 48) {
-        const back = Math.min(0.7, 0.52 + 28 / long), fb = inBar - Math.floor(inBar), q = inn > 1 ? p * mix(inn - fb - 1, inn - fb, smooth01(fb * 3)) / inn : p;
+      if (long > 0) {
+        const back = Math.min(0.7, 0.52 + 28 / long), fb = inBar - Math.floor(inBar), at = inn / long, beat = Math.max(0, mix(inn - fb - 1, inn - fb, smooth01(fb * 3))) / long;
         const on = function (x: number): number { return 1 - clamp01((x - 0.36) / 0.16) * (1 - clamp01((x - back) / 0.14)); };
-        l.banks = on(q);
-        l.lamps += 0.45 * between(p, 0.1, 0.34, back + 0.16, back + 0.3);
-        l.murk = smooth01((0.3 - on(p)) / 0.26);   // (the logo by itself, not by the beat)
+        l.banks = on(beat);
+        l.lamps += 0.45 * between(at, POWER_AT, 0.34, back + 0.16, back + 0.3);
+        l.murk = smooth01((0.3 - on(at)) / 0.26);   // (the logo by itself, not by the beat)
         l.dist += 5 * l.murk; l.sun *= 1 - l.murk; l.portal *= 1 - l.murk; l.ground *= 1 - l.murk; l.wake *= 1 - l.murk;
       }
       return l;
@@ -1524,6 +1532,7 @@ export class LogoTunnel implements Scene {
   private roll = 0;
   private rollDir = 1;
   private low = 0;
+  private power = new Moment(); // whether the power goes in this breakdown
   private curveTo = 1;      // which way the bend goes that the logo runs off round
   private passing = 1e3;    // beats since the whale set out that crosses between us and the logo, and which way it goes
   private passTo = 1;
@@ -1617,7 +1626,8 @@ export class LogoTunnel implements Scene {
     }
     // The whales are where this beat of the story has them, however we came to it (unless they are on screen already): the
     // pod counts from the breakdown's first beat, the leaps from the drop's, on its bar lines
-    if (this.fresh || other || this.age === 0) {
+    const placed = this.fresh || other || this.age === 0;
+    if (placed) {
       if (this.fresh || now.pod <= 0.01) this.swimBy = (s.chapter === 'breakdown' ? inn : 0) - dBeat;
       if (this.fresh || now.escort <= 0.01) {
         const since = s.chapter === 'drop' ? inn : s.chapter === 'peak' ? inn + 16 : 0;
@@ -1629,7 +1639,10 @@ export class LogoTunnel implements Scene {
     this.chapter = s.chapter;
     this.age = Math.min(1, this.age + dBeat / this.beats);
     // (while he loops nobody knows when the drop comes: no held breath before it, or the lights would blink with the loop)
-    const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar);
+    // (the length as the story gives it now: its own beat and what is left, never a held beat and what is left of the live one)
+    const long = lengthOf(s);
+    this.power.decide(0, this.inn, s.chapter === 'breakdown' ? POWER_AT * long : Infinity, long, long >= POWER_LONG, dBeat, placed);
+    const target = lookOf(this.loops ? Object.assign({}, s, { beatsIn: this.inn, p: this.p, toDrop: null }) : s, inBar, this.power.comes ? this.power.length : 0);
     const x = smooth01(this.age), near = now.dist;
     for (const k of KEYS) now[k] = x < 1 ? mix(this.before[k], target[k], x) : target[k];
     if (s.chapter === 'build' && !this.fresh && (looped || x === 1)) now.dist = Math.min(now.dist, near); // in a loop his bars go on: the logo does not fall back

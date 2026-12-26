@@ -76,6 +76,7 @@ import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story } from '../story';
 import { Stock } from '../stock';
 import { Base } from './kit';
+import { Moment } from './logo-away';
 import { SignHint } from './sign-hint';
 import { BEARERS, Fineness, NIGHT, PEOPLE, Rows, TOTEM_POLE, Totems, Wheel, askPeople, realPeopleVS } from './sign-real';
 
@@ -2283,10 +2284,14 @@ function wayThrough(p: number, beat: number): number { return clamp(Math.min(p, 
  * outro that is long enough, over six beats, gone for eight, and up again over eight, to be there as a phrase begins.
  */
 export function letDown(chapter: Chapter, beat: number, length: number): number {
-  if (chapter !== 'breakdown' && chapter !== 'outro') return 0;
-  const from = 16 * Math.max(2, Math.round(length / 32)) - 6;
-  return from + 30 > length ? 0 : smooth(from, from + 6, beat) * (1 - smooth(from + 14, from + 22, beat));
+  const from = downFrom(chapter, length);
+  return from + DOWN_NEEDS > length ? 0 : smooth(from, from + 6, beat) * (1 - smooth(from + 14, from + 22, beat));
 }
+/** The first beat of that (Infinity: it stays up), and how much of the chapter must be left then. */
+function downFrom(chapter: Chapter, length: number): number { return chapter === 'breakdown' || chapter === 'outro' ? 16 * Math.max(2, Math.round(length / 32)) - 6 : Infinity; }
+const DOWN_NEEDS = 30;
+/** By ear nobody knows how long a chapter is: it is let down as in one of so many beats. */
+const BY_EAR = 64;
 /** The beach ball that is thrown across before the sign: at this beat of every two phrases of a groove, so long in the air. */
 const TOSS_AT = 20, TOSS_BEATS = 4;
 
@@ -2969,7 +2974,9 @@ export class Sign extends Base {
 
     // ---- the totem in the hand, and the fur's springs answering its motion: both functions of the frame ----
     this.lift = chapter === 'intro' ? 1 - smooth(0.4, 0.92, p) : 0;
-    this.down = letDown(chapter, this.here, s.beatsLeft !== null ? at.beat + fin(s.beatsLeft) : p > 0.02 ? this.farIn / p : 0);
+    const length = s.beatsLeft !== null ? at.beat + fin(s.beatsLeft) : BY_EAR, from = downFrom(chapter, length);
+    this.goes.decide(0, this.here, from, length, from + DOWN_NEEDS <= length, step, turned || jumped);
+    this.down = this.goes.comes ? letDown(chapter, this.here, this.goes.length) : 0;
     this.poseCalm = calm;
     this.poseInten = inten;
     this.poseUp = Math.max(big, 0.7 * calm);
@@ -3039,6 +3046,7 @@ export class Sign extends Base {
   private poseLow = 0;
   private here = 0;          // the beat of the chapter by the track's own count (held in a loop), and that of the frame before
   private hereWas = 0;
+  private goes = new Moment(); // whether the story lets it down in this chapter
   private down = 0;          // how far the story has the sign let down
   private tossAt = -1e9;     // the beat the ball was thrown at that flies across before the sign, and which way it goes
   private tossTo = 1;

@@ -30,6 +30,7 @@ import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Stock } from '../stock';
 import { DancingCubesHint } from './dancing-cubes-hint';
 import { ease, pageRenderer } from './kit';
+import { Moment } from './logo-away';
 
 const TAU = Math.PI * 2;
 function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; } // (a NaN is 0)
@@ -313,33 +314,34 @@ export function introFill(s: Story): number {
 export function laid(p: number): number { return Math.pow(clamp01(p / 0.93), 1.25); }
 
 /**
- * When the logo goes away, by the beats of the chapter: `lost` in the flight, `under` in the peak and the outro. It goes and
- * comes back over beats; it is back as a phrase begins; and never in the first two phrases of a chapter.
+ * The rounds in which the logo goes away: once in every 64 beats of the flight (an intro flies once its lattice is whole)
+ * and of the peak, once in a long outro. The round at beat b of the chapter, its first beat, and the beat the chapter must
+ * last to, so that it is back as a phrase begins; null: it stays.
  */
-export function awayAt(chapter: Chapter, b: number, n: number): { lost: number; under: number } {
-  const span = function (from: number, gone: number, back: number, to: number): number { return ease((b - from) / (gone - from)) * (1 - ease((b - back) / (to - back))); };
-  let lost = 0, under = 0;
-  if (chapter === 'intro' || chapter === 'groove') {
-    // once in every 64 beats of the flight; an intro flies once its lattice is whole
-    const from = chapter === 'intro' ? FILLED : 0, k = Math.floor((b - from) / 64), x = from + 64 * k;
-    if (k >= 0 && x + 56 <= n) lost = span(x + 34, x + 41, x + 47, x + 56);
-  } else if (chapter === 'peak') {
-    const x = 64 * Math.floor(b / 64);
-    if (x + 66 <= n) under = span(x + 45, x + 50.5, x + 61.5, x + 64.5);
-  } else if (chapter === 'outro' && n >= 96) under = span(44, 51, 60, 65);
-  return { lost, under };
+export function awayRound(chapter: Chapter, b: number): { round: number; first: number; end: number } | null {
+  if (chapter === 'outro') return { round: 0, first: 44, end: 96 };
+  if (chapter !== 'intro' && chapter !== 'groove' && chapter !== 'peak') return null;
+  const from = chapter === 'intro' ? FILLED : 0, round = Math.floor((b - from) / 64), x = from + 64 * round;
+  return round < 0 ? null : chapter === 'peak' ? { round, first: x + 45, end: x + 66 } : { round, first: x + 34, end: x + 56 };
 }
+/** How far away it is then: `lost` in the flight, `under` in the peak and the outro. It goes and comes back over beats. */
+export function awayAt(chapter: Chapter, b: number): { lost: number; under: number } {
+  const r = awayRound(chapter, b), x = r ? b - r.first : 0;
+  const span = function (gone: number, back: number, to: number): number { return x > 0 ? ease(x / gone) * (1 - ease((x - back) / (to - back))) : 0; };
+  return chapter === 'peak' ? { lost: 0, under: span(5.5, 16.5, 19.5) } : chapter === 'outro' ? { lost: 0, under: span(7, 16, 21) } : { lost: span(7, 13, 22), under: 0 };
+}
+/** Whether the chapter is long enough for it, as far as anybody knows: by ear nobody does, and it goes. */
+function awayFits(s: Story): boolean { const r = awayRound(s.chapter, s.beatsIn); return !!r && (s.beatsLeft === null || r.end <= lengthOf(s, 64) + 1e-6); }
 
-/** The picture a chapter asks for: a plain function of the story, the look (it changes every phrase) and the clocks; `block`: where on its way the great block is. */
-export function poseOf(s: Story, look: number, beat: number, aspect: number, out: Pose, block = gone(s)): Pose {
+/** The picture a chapter asks for: a plain function of the story, the look (it changes every phrase) and the clocks; `block`: where on its way the great block is; `away`: the logo goes away in this round (update() decides that once). */
+export function poseOf(s: Story, look: number, beat: number, aspect: number, out: Pose, block = gone(s), away = awayFits(s)): Pose {
   Object.assign(out, REST);
   const b = Math.max(0, num(s.beatsIn, 0)), p = clamp01(s.p), v = ((look % 4) + 4) % 4, more = s.drops > 1 ? 1 : 0;
   const w = function (n: number, at = 0): number { return Math.sin((beat / n + at) * TAU); };
   /** The logo's width when it is `share` of the picture's. */
   const wide = function (share: number): number { return share * Math.min(aspect, 2.2) * out.ld * 2 * Math.tan(out.fov * Math.PI / 360); };
   out.lyaw = 0.2 * w(32); out.ltilt = 0.1 * w(48, 0.3);
-  const off = awayAt(s.chapter, b, lengthOf(s, 64));
-  out.lost = off.lost; out.under = off.under;
+  if (away) Object.assign(out, awayAt(s.chapter, b));
   switch (s.chapter) {
     case 'intro': {
       const t = introSteps(s), q = clamp01(b / (t.out * 1.12)), fill = introFill(s);
@@ -1064,6 +1066,7 @@ export class DancingCubes implements Scene {
   private left: Pose = Object.assign({}, REST);       // the pose when the chapter changed: it blends from that one
   private poseAt = -1e9; private poseFor = 1;
 
+  private leave = new Moment();                       // whether the logo goes away in this round
   private fresh = true;
   private lastT = 0;
   private chapter: Chapter | null = null;
@@ -1309,7 +1312,9 @@ export class DancingCubes implements Scene {
     this.route = first || ahead <= step / 4 ? wantHue : (this.route + step / 4) % 3;
 
     // ---- The camera, the logo's place, the light ----
-    poseOf(s, look, this.clock, this.aspect, this.want, first || changed ? gone(s) : this.gone);
+    const round = awayRound(ch, bIn);
+    this.leave.decide(round ? round.round : -1, bIn, round ? round.first : Infinity, lengthOf(s, 64), awayFits(s), step, first || changed);
+    poseOf(s, look, this.clock, this.aspect, this.want, first || changed ? gone(s) : this.gone, this.leave.comes);
     const P = this.pose, W = this.want, Lf = this.left;
     if (first) { for (const k of KEYS_OF) P[k] = Lf[k] = W[k]; this.poseAt = -1e9; }
     else {
