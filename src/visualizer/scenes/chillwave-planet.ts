@@ -19,7 +19,7 @@
 //              back on his feet there, looking up at it, and we go by
 //
 // The word is a body among the others, not a sign in front of them (sinks, tucks): once in a long groove it goes down into the
-// river and comes up again; in the breakdown the first rock passes right before it, and then the man; stones and boulders fly
+// river, where the plain ends, and comes up again; in the breakdown the first rock passes right before it, and then the man; stones and boulders fly
 // before it as they come; and on the ring, once in 64 beats, it sets behind the planet and rises from behind it again.
 //
 // How it is built. Every chapter is a pure function of the story (lookOf): a list of numbers that says where the camera,
@@ -1733,7 +1733,8 @@ export class ChillwavePlanet implements Scene {
     // ---- The logo: placed on the screen, turned a little in space ----
     // (two logos at once read as none: it comes as its own entrance begins to move, and goes as its own exit ends)
     const here = !f.own || f.moment === 'drop' ? 1 : f.exit > 0 ? 1 - smooth(0.6, 1, f.exit) : f.arrive >= 0 ? smooth(0, 0.3, f.arrive) : 1;
-    const D = 40, half = Math.max(1e-3, here) * L.lw * (1 - 0.14 * L.tuck) * tan * this.aspect * D; // (behind the planet it is further off)
+    // (it goes down where the plain ends: before it does it moves off that far; behind the planet it is further off, and smaller)
+    const D = mix(40, 230, smooth(0, 0.18, L.sink)), lw = L.lw * (1 - 0.28 * L.tuck), half = Math.max(1e-3, here) * lw * tan * this.aspect * D;
     this.sign.visible = this.halo.visible = here > 0.002;
     u.uSignShade.value = here * mix(0.5, 0.3, smooth(0.4, 0.75, L.lw));
     const at = u.uSignAt.value as THREE.Vector3;
@@ -1748,7 +1749,7 @@ export class ChillwavePlanet implements Scene {
     const px = at.dot(R) / tan / this.aspect, py = at.dot(Up) / tan; // (where that is on the picture, in half widths and half heights)
     u.uTuck.value.set(P.x, P.y, P.z, PLANET_R * smooth(0, 0.12, L.tuck)); // (it has set out before it is behind anything; and where a cue leaves it before the planet, the planet lets go of it bit by bit)
     at.multiplyScalar(D);
-    at.y += Math.sin(f.t * 0.6) * 0.25 * L.float;
+    at.y += Math.sin(f.t * 0.6) * 0.25 * L.float * D / 40;
     const m = this.sign, k = half / (LOGO_WIDTH / 2) * (1 + 0.02 * pulse * L.pulse);
     m.position.copy(at);
     m.quaternion.copy(cam.quaternion);
@@ -1759,7 +1760,7 @@ export class ChillwavePlanet implements Scene {
     m.updateMatrixWorld();
     const SX = u.uSignX.value as THREE.Vector3, SY = u.uSignY.value as THREE.Vector3, SZ = u.uSignZ.value as THREE.Vector3;
     SX.set(1, 0, 0).applyQuaternion(m.quaternion).multiplyScalar(half); SY.set(0, 1, 0).applyQuaternion(m.quaternion).multiplyScalar(half); SZ.set(0, 0, 1).applyQuaternion(m.quaternion);
-    (u.uSignBox.value as THREE.Vector4).set(px, py, L.lw, L.lw * this.aspect * 0.25);
+    (u.uSignBox.value as THREE.Vector4).set(px, py, lw, lw * this.aspect * 0.25);
     // the page's own bloom swells with the drop: held back while the water is before us, so the letters keep their edges
     this.bloom = 0.8 - 0.32 * Math.exp(-this.hit * 0.5);
     this.split = 0.3 + 0.4 * Math.exp(-this.hit * 1.5);

@@ -190,7 +190,7 @@ export function rockA(p: number): Spot { return spot(ROCK_A, p); }
 export function rockB(p: number): Spot { return spot(ROCK_B, p); }
 /** The man floats in from the right until he is before the logo's last letters, and back. p of the breakdown, then across, up, half his height, how far he has turned (0: his face to us, a half turn: his back). */
 const MAN_CALM: Way = [
-  [0.22, 1.50, 0.62, 0.42, 3.50], [0.42, 0.72, 0.22, 0.50, 1.20], [0.56, 0.22, -0.04, 0.62, -0.60], [0.66, 0.13, -0.06, 0.64, -1.05], [0.84, 0.50, 0.12, 0.54, -1.60], [1.00, 0.60, 0.28, 0.42, -2.05]];
+  [0.22, 1.50, 0.62, 0.42, 3.50], [0.40, 0.80, 0.26, 0.50, 1.20], [0.50, 0.24, -0.02, 0.62, -0.40], [0.56, 0.14, -0.04, 0.64, -0.85], [0.66, 0.50, 0.10, 0.60, -1.25], [0.82, 0.62, 0.18, 0.54, -1.60], [1.00, 0.60, 0.28, 0.42, -2.05]];
 /** And in the build he goes up toward the planet, ahead of everything that has let go. */
 const MAN_UP: Way = [[0.00, 0.60, 0.28, 0.42, -2.05], [0.50, 0.52, 0.46, 0.27, -2.55], [1.00, 0.34, 0.62, 0.13, -2.95]];
 export function man(p: number, build: boolean): Spot & { turn: number } {

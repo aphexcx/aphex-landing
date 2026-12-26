@@ -58,8 +58,8 @@ function chillWord(): Word {
     const px = box.x + x * box.z, py = box.y + y * box.w, dir = V.set(px * tan * ASPECT, py * tan, -1).applyQuaternion(q);
     let over = -1;
     for (const o of near) over = Math.max(over, o.r - Math.hypot(px * ASPECT - o.x, py - o.y));
-    // the plain at the word's own distance (40 units); and the planet, where the word goes behind it
-    if (s.look.surf < 0.5) over = Math.max(over, -(dir.y * 40) - roll.z - 0.45);
+    // the plain's end, where the word goes down behind it (the moon's radius is 1800); and the planet, where it goes behind that
+    if (s.look.surf < 0.5 && s.look.sink > 0) over = Math.max(over, -dir.y / Math.hypot(dir.x, dir.z) - Math.sqrt(2 * roll.z / 1800));
     if (planet && planet.w > 0) { const c = new THREE.Vector3(planet.x, planet.y, planet.z), far = c.length(); over = Math.max(over, Math.asin(planet.w / far) - c.angleTo(dir)); }
     return over;
   }, 0.03);
@@ -86,13 +86,13 @@ const CASES: Case[] = [
   {
     name: 'Chillwave Planet', scene: chill, word: chillWord, cuts: false, most: 0.16,
     sections: [['drums', 16], ['full', 32], ['pads', 32], ['rise', 16], ['full', 62], ['drums', 10]],
-    moments: [{ chapter: 'groove 0', from: 82, to: 85, least: 0.99, back: 96 }, { chapter: 'breakdown 0', from: 36, to: 38, least: 0.8, back: 58 }, { chapter: 'breakdown 0', from: 78, to: 84, least: 0.2, back: 112 },
+    moments: [{ chapter: 'groove 0', from: 82, to: 85, least: 0.99, back: 96 }, { chapter: 'breakdown 0', from: 36, to: 38, least: 0.8, back: 58 }, { chapter: 'breakdown 0', from: 66, to: 72, least: 0.2, back: 88 },
       { chapter: 'peak 1', from: 50, to: 53, least: 0.96, back: 64 }, { chapter: 'peak 1', from: 114, to: 117, least: 0.96, back: 128 }, { chapter: 'peak 1', from: 178, to: 181, least: 0.96, back: 192 }],
   },
   {
     name: 'Solines', scene: sol, word: solWord, cuts: false, most: 0.32,
     sections: [['drums', 16], ['full', 32], ['pads', 40], ['rise', 16], ['full', 32], ['pads', 8], ['rise', 8], ['full', 40], ['drums', 20]],
-    moments: [{ chapter: 'groove 0', from: 82, to: 89, least: 0.9, back: 97 }, { chapter: 'breakdown 0', from: 14, to: 30, least: 0.99, back: 62 }, { chapter: 'peak 1', from: 32, to: 36, least: 0.98, back: 48 }, { chapter: 'peak 2', from: 96, to: 100, least: 0.98, back: 112 }],
+    moments: [{ chapter: 'groove 0', from: 82, to: 89, least: 0.9, back: 97 }, { chapter: 'breakdown 0', from: 12, to: 20, least: 0.99, back: 44 }, { chapter: 'peak 1', from: 32, to: 36, least: 0.98, back: 48 }, { chapter: 'peak 2', from: 96, to: 100, least: 0.98, back: 112 }],
   },
 ];
 

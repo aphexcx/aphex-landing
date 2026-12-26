@@ -103,7 +103,7 @@ varying vec2 vUv;
 uniform sampler2D uSdf, uTowers;
 uniform vec4 uCloudWord;                                  // the word in the storm: where, how wide, its light
 uniform vec4 uRags;                                       // the rags of cloud right before us: how far we have come through them, and how far up; how fast that goes, ahead and up
-layout(location = 1) out highp vec4 gFar;                 // how far off what is seen here is: how much of a blur our speed makes of it (AIR_FS)
+layout(location = 1) out highp vec4 gFar;                 // how far off what is seen here is: how much of a blur our speed makes of it (AIR_FS); and how much of the word's own distance is seen here: so much of its glow too
 const vec3 KEY = vec3(-0.42, 0.74, -0.52);                // where the light comes from: high up on the left and behind them: it takes their edges
 /** How high the cloud stands at x (in the storm), c: the same place from us. There is a lane before us, the way we shall fly: it bends as we do, wanders a little, and here and there a wall stands across it. */
 float topAt(vec2 x, vec2 c) {
@@ -168,9 +168,10 @@ void main() {
   float j = fract(dither(gl_FragCoord.xy) + uDots), inWall = smoothstep(1.5, 0.4, uWall.x) * smoothstep(-0.7, -0.1, uWall.x) * uWall.y, t = 0.10 + 0.25 * j, T = 1.0, crease;
   // round the word the clouds stand back, those before it so that it is seen, those behind it in their own shade
   vec2 u = (d.xy / max(-d.z, 0.1) - uCloudWord.xy) / uCloudWord.z; float at = WORD_FAR / max(-d.z, 0.1), wide = uCloudWord.z * WORD_FAR, deep = WORD_DEEP * wide / max(-d.z, 0.1), clear = smoothstep(1.0, 0.0, length(max(abs(u) - vec2(0.80, 0.12), 0.0) / vec2(0.75, 0.80))) * smoothstep(0.0, 0.12, uCloudWord.w);
-  vec3 col = vec3(0.0); float far = 0.0, open0 = smoothstep(0.42, 0.44, uAloft.x);
+  vec3 col = vec3(0.0); float far = 0.0, there = -1.0, open0 = smoothstep(0.42, 0.44, uAloft.x);
   if (open0 > 0.0) for (int i = 0; i < 110; i++) {   // (below that the cloud has closed over us, and nothing is seen of what is in it)
     if (t > 17.0 || T < 0.02) break;
+    if (there < 0.0 && t > at - deep) there = T;
     vec3 p = d * t, w = wo + wd * t;
     if (w.y > 7.2 && wd.y > 0.0) break;                    // (over all of them)
     if (abs(t - at) < deep && uCloudWord.w > 0.002) {
@@ -183,7 +184,7 @@ void main() {
       }
     }
     vec2 lean = leanAt(w);
-    float lod = log2(max(t * 0.14, 1.0)), x = deepAt(w, p.xz, lean, lod, 2, crease) - 1.6 * exp(-t * t * 1.6) * uAloft.x * (1.0 - 0.7 * inWall) - mix(3.0, 0.45, uWall.y) * clear * smoothstep(at + 1.2, at - 0.4, t) * (1.0 - inWall);   // (what is right before us opens; but now and then we go through a wall. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
+    float lod = log2(max(t * 0.14, 1.0)), x = deepAt(w, p.xz, lean, lod, 2, crease) - 1.6 * exp(-t * t * 1.6) * uAloft.x * (1.0 - 0.7 * inWall) - mix(3.0, 0.75, uWall.y) * clear * smoothstep(at + 1.2, at - 0.4, t) * (1.0 - inWall);   // (what is right before us opens; but now and then we go through a wall. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
     if (x <= 0.0) {
       float go = clamp(-x * 0.60, 0.025 + 0.007 * t, 1.2);
       if (clear > 0.0 && t < at + deep) go = min(go, max(at - 0.98 * deep - t, 0.015 * wide));   // (never past the word unseen)
@@ -207,7 +208,7 @@ void main() {
     far += T * a * t; T *= 1.0 - a;
     t += ds;
   }
-  gFar = vec4(far + T * 17.0);
+  gFar = vec4(far + T * 17.0); if (there < 0.0) there = T;
   // on the way up we go through the cloud: here and there first, then all over, it closes over the land; and it opens
   float n = textureLod(uPuffs, vec3(q * vec2(0.35, 0.60) + vec2(0.0, 0.1 * uRags.y), 0.3 + 0.03125 * uRags.x), 0.0).b;
   float shut = smoothstep(0.16 + 0.17 * n, 0.27 + 0.17 * n, uAloft.x) * (1.0 - risen_(n));
@@ -217,10 +218,11 @@ void main() {
   col = mix(col, fog, shut); T *= 1.0 - shut;
   // the bank: heaps in their own shade, what strikes in there is a light in it, and so is the word: where it stands the cloud is a little lighter
   if (bank > 0.0) {
-    vec3 in1 = (vec3(0.050, 0.058, 0.071) + uHaze * 0.11) * (0.10 + 3.3 * heap * heap * smoothstep(0.28, 0.62, heap)) * (0.75 + 0.50 * smoothstep(-0.5, 0.5, q.y)) + boltC(0.5) * (uBolt.w * (0.02 + 0.34 * sqrt(near)) + 0.22 * uFlick.z * exp(-0.5 * dot(o_, o_))) * (0.3 + 1.2 * heap)
-      + glow * uCloudWord.w * 0.050 * exp(-dot(u * vec2(0.9, 2.2), u * vec2(0.9, 2.2))) * (0.4 + heap);
+    vec3 in1 = (vec3(0.050, 0.058, 0.071) + uHaze * 0.11) * (0.06 + 4.2 * heap * heap * smoothstep(0.38, 0.66, heap)) * (0.75 + 0.50 * smoothstep(-0.5, 0.5, q.y)) + boltC(0.5) * (uBolt.w * (0.02 + 0.34 * sqrt(near)) + 0.22 * uFlick.z * exp(-0.5 * dot(o_, o_))) * (0.3 + 1.2 * heap)
+      + glow * uCloudWord.w * 0.30 * exp(-dot(u * vec2(0.75, 1.5), u * vec2(0.75, 1.5))) * heap * heap * smoothstep(0.30, 0.70, heap);
     col = mix(col, in1, bank); T *= 1.0 - bank;
   }
+  gFar.g = there * (1.0 - bank) * (1.0 - shut);
   float word = smoothstep(1.4, 0.8, abs(u.x)) * smoothstep(0.7, 0.2, abs(u.y)) * (1.0 - bank), inCloud = shut * smoothstep(0.1, 0.3, uAloft.x);
   // (in a wall there is nothing round us but it, for a moment. It is about as light as the storm is: so fast in and out, anything else is a flash)
   float in_ = uWall.z * open0;
@@ -318,7 +320,10 @@ vec3 skyAt(vec2 q) {
   float hang = fbm(vec2(q.x * 7.0 + q.y * 2.2 + uAir.w * 6.0, q.y * 0.8)) * smoothstep(0.32, 0.02, q.y);   // far rain hangs from the clouds
   col = mix(col, vec3(0.085, 0.10, 0.12) * (1.0 - uSky.w) + uBolt.z * 0.03 + struck * 0.55, clamp(hang * uAir.x * 1.6 - 0.45, 0.0, 0.7));
   float body, low = scudAt(q, body);
-  if (low > 0.0) col = mix(col, (mix(vec3(0.030, 0.036, 0.046), vec3(0.20, 0.225, 0.26), smoothstep(0.30, 0.72, body)) + uHaze * 0.06) * (1.0 - uSky.w) + struck * (0.25 + 0.9 * body), 0.94 * low);
+  if (low > 0.0) {                                       // (torn and lit at its edges, where it is thin, and heavy in its middle)
+    float rim = low * (1.0 - low) * 4.0;
+    col = mix(col, (mix(vec3(0.022, 0.027, 0.035), vec3(0.24, 0.27, 0.31), smoothstep(0.32, 0.70, body)) + vec3(0.15, 0.17, 0.20) * rim * smoothstep(0.35, 0.65, body) + uHaze * 0.06) * (1.0 - uSky.w) + struck * (0.25 + 0.9 * body), 0.96 * low);
+  }
   return col + cloudWord(q) * WORD_BEHIND * (1.0 - low);
 }
 /** How much air of the kind that lies deep metres thick over the lake is on the way to a place far metres off and high metres up (as metres of it at its thickest). */
@@ -404,7 +409,9 @@ vec3 airAt(vec2 q, vec4 c) {
   col *= mix(1.0, mix(0.36, 1.0, smoothstep(0.02, 0.30, lum(col) / (1.0 + 1.3 * uBolt.w))), out_);   // (a strike lights it, it does not lift all of it out of the dark at once)
   // the word burns in there: its light hangs in the rain and the haze round it
   vec2 w = max(abs(u) - vec2(1.0, 0.25), 0.0); float e = (textureLod(uSdf, clamp(vec2(u.x * 0.5 + 0.5, u.y * 2.0 + 0.5), 0.004, 0.996), 0.0).r - 0.5) * 0.25 + length(w);
-  float heap; out_ *= 1.0 - 0.94 * bankAt(q, uCloudWord.xy, heap);
+  // (what stands before the word stands before its glow: a little of it comes round the edges)
+  vec2 e1 = 7.0 / vec2(textureSize(uCloudsFar, 0));
+  out_ *= mix(0.10, 1.0, 0.2 * (textureLod(uCloudsFar, vUv, 0.0).g + textureLod(uCloudsFar, vUv + e1, 0.0).g + textureLod(uCloudsFar, vUv - e1, 0.0).g + textureLod(uCloudsFar, vUv + vec2(e1.x, -e1.y), 0.0).g + textureLod(uCloudsFar, vUv + vec2(-e1.x, e1.y), 0.0).g));
   return col + uGlow * uCloudWord.w * out_ * (1.0 - 0.80 * uWall.z) * (0.15 * exp(-max(e, 0.0) * 14.0) + 0.13 * exp(-max(e, 0.0) * 3.2));
 }
 void main() {

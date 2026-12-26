@@ -483,6 +483,11 @@ void main() {
     shape = mix(shape, (1.0 - uGlass.w) * 0.9, lg);
     core *= 1.0 - lg * uGlass.w;
   }
+  float lamp = 0.0;                                                             // the glass that shines by itself, in still water: drawn out toward us, broken by the ripples
+  if (uGlass.z * (1.0 - uGlass.w) * uAir.w > 0.01) {
+    vec2 m = glassP(normalize(vec3(R0.x + rip.x * 0.25, abs(R0.y) + 0.002 + rip.y * 0.10, R0.z)));
+    lamp = logoGlow(m * vec2(1.0, 0.80), clamp(3.0 + 14.0 * fine, 3.0, 6.0)) * uGlass.z * (1.0 - uGlass.w) * uAir.w;
+  }
   float above = 1.0 - uMove2.y;
   float near = 1.0 / (1.0 + 60.0 * fine * fine);                                // a wave seen whole is brighter than the road they make far off
   float up = uSun2.x * above * smoothstep(-0.02, 0.10, uSun.x + size);
@@ -490,6 +495,7 @@ void main() {
   vec3 col = uDeep * 0.012 + duskAt(R, q) * F * 0.9 * (1.0 - 0.85 * min(road * up, 1.0));       // (where the sun stands the haze behind it is not seen)
   col += (sunny * (shape * shape * 0.45 + road * road * mix(0.60, 0.22, near)) + mix(uMidC, uHot, 0.72) * core * core * near * 0.95 * (1.0 - 0.75 * uSun.z)) * (0.16 + 0.42 * F) * up;
   col += mix(uOut, uMidC, 0.35) * 0.030 * clamp(0.4 + 6.0 * rip.y, 0.0, 1.6) * uSun2.w * above * (1.0 + uRide.z);   // and the open sky on their faces
+  col += mix(uMidC, uHot, 0.6) * lamp * 0.36 * above;
   // light through the tall waves: thin water near a crest, seen against the sun
   float gi = giantAt(p);
   float back = max(dot(-V, normalize(vec3(0.0, uSun.x, -1.0))), 0.0);
@@ -1039,14 +1045,14 @@ export function chapterLook(chapter: Chapter, at: At): Look {
   if (chapter === 'groove') {
     const [giant, crest] = swellOf(at), low = clamp01(giant / 5);
     return Object.assign(L, v, { sunY: lerp(0.09, 0.20, p), sunR: lerp(0.235, 0.28, p), glassY: lerp(0.12, 0.21, p), a: lerp(0.46, 0.84, p), dusk: lerp(0.85, 1.1, p), clouds: lerp(1, 0.6, p),
-      giant, crest, eye: lerp(v.eye as number, 1.6, low), lip: 0.7 - 0.6 * low });
+      giant, crest, eye: lerp(v.eye as number, 1.6, low), lip: lerp(0.7, 0.08 + 1.3 * smooth((crest - 6) / 9), low) });   // (the sun shines through it until we are on its top)
   }
   if (chapter === 'breakdown') {
     // its way hangs on p, so a long one arrives somewhere: low before one far curtain; the lights come over us; and at the
     // end we have tipped up into their crown, and the logo has risen into the middle of it
     const drift = Math.sin(pos * TAU / 64), after = at.drops > 0, way = smooth(p), up = smooth((p - 0.18) / 0.74);
     const far = 1 - smooth(p / 0.5), high = lerp(0.115, 0.60, smooth((p - 0.40) / 0.50));
-    const rises = smooth((p - 0.12) / 0.22);                                // (the glass goes under with the sun, and comes up alone)
+    const rises = smooth((p - 0.05) / 0.21);                                // (the glass goes under with the sun, and comes up alone)
     return Object.assign(L, {
       speed: 0.22, a: 0, b: 0, c: 0.02, eye: 1.5 + 1.6 * up + 0.3 * Math.sin(pos * TAU / 32),
       pitch: lerp(0.035, 0.23, way) + 0.27 * up + 0.03 * Math.sin(pos * TAU / 64 + 1.1), yaw: 0.10 * drift, roll: 0.035 * Math.sin(pos * TAU / 32 + 0.6), fov: lerp(52, 68, way) + 8 * up,
