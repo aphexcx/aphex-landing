@@ -642,16 +642,18 @@ function pace(a: Body | undefined, b: Body | undefined): number { return a && b 
 /**
  * Comes and goes. Where a solid thing stands in the picture its opacity hardly changes from one frame to the next: it comes and goes
  * over the edge, or it grows; a light comes up within a few frames. No more of it comes or goes in one than its pace takes over the
- * edge, and nothing leaps.
+ * edge, and nothing leaps. And nothing that is solid is cut off by the edge of its own part of the screen.
+ * `most_`: how much of each there is at its most, where the stills are only a moment of it.
  */
-function softly(stills: Still[], what: string): void {
+function softly(stills: Still[], what: string, most_ = new Map<string, number>()): void {
   const names = new Set(stills.flatMap(function (s) { return [...s.keys()]; }));
   for (const name of names) {
-    const of = stills.map(function (s) { const b = s.get(name); return b ? b.px : 0; }), most = Math.max(...of);
+    const of = stills.map(function (s) { const b = s.get(name); return b ? b.px : 0; }), most = Math.max(most_.get(name) || 0, ...of);
     if (most < 1) continue;
     for (let i = 1; i < of.length; i++) {
       const light = (stills[i].get(name) || stills[i - 1].get(name) || { light: false }).light, all = Math.abs(of[i] - of[i - 1]) / most;
       const a = stills[i - 1].get(name), b = stills[i].get(name), stood = Math.min(a ? a.whole : Infinity, b ? b.whole : Infinity), open = function (x: Body | undefined): number { return x && x.whole > 0 ? x.px / x.whole : 0; };
+      assert.ok(!b || !((b.cut || 0) > 0.03), what + ': ' + (b ? b.cut! * 100 : 0).toFixed(0) + ' percent of ' + name + ' is cut off by the edge of its part of the screen');
       if (isFinite(stood)) assert.ok(stood * Math.abs(open(b) - open(a)) <= (light ? 0.2 : 0.1) * most, what + ': ' + name + ', ' + stood.toFixed(0) + ' pixels of it in the picture, goes from ' + open(a).toFixed(2) + ' to ' + open(b).toFixed(2) + ' of its opacity in one frame');
       const over = 1.5 * Math.max(pace(stills[Math.max(0, i - 2)].get(name), stills[i - 1].get(name)), pace(stills[i].get(name), stills[Math.min(of.length - 1, i + 1)].get(name))) / Math.sqrt(most);
       assert.ok(all <= 0.2 + over, what + ': ' + name + ' goes from ' + of[i - 1].toFixed(0) + ' to ' + of[i].toFixed(0) + ' pixels in one frame (at its most it has ' + most.toFixed(0) + ')');
@@ -662,6 +664,8 @@ function softly(stills: Still[], what: string): void {
     }
   }
 }
+/** Hints of which nothing hangs on the beat of the bar: a cue into another one moves nothing either. */
+const ANYWHERE = ['Logo Tunnel', 'Sign', 'Cyber Fuji'];
 for (const name of Object.keys(BODIES)) {
   test('the hint of ' + name + ': mixed in and mixed out over 32 beats nothing of it is there or gone in one frame, and nothing leaps', async function () {
     await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
@@ -693,7 +697,7 @@ for (const name of Object.keys(BODIES)) {
     await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
     U.uRes.value.set(W, H);
     // (a gate stands where its track's bar is: a cue into another beat of a bar moves it, and is meant to)
-    for (const by of [16, -16, 8, -4]) {
+    for (const by of [16, -16, 8, -4].concat(ANYWHERE.includes(name) ? [5, -7, 2, -1] : [])) {
       const m = mixing(name, 'coming', 120);
       m.p.run(beatsOf(GROW + 6, 120)); m.p.run(beatsOf(16.4, 120), m.each);   // (some of them come once in 16 beats)
       const plain: { [name: string]: number } = {}, n = m.stills.length;
@@ -849,7 +853,7 @@ test('the hint of Liquid Metal, a mix that is taken back: the horse is gone whil
   assert.ok(most > 20000, 'it was out: ' + most.toFixed(0));
 });
 // What comes in its turn is out only now and then: the mix taken back, and a cue, at every beat or two of a round of sixteen
-for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown', 'the column']], ['Iso City', ['car 0', 'car 4', 'the plane']]] as [string, string[]][]) {
+for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown', 'the column']], ['Iso City', ['car 0', 'car 4', 'the plane']], ['Cyber Fuji', ['the stone']], ['Logo Tunnel', ['the whale', 'a hoop']]] as [string, string[]][]) {
   const all = async function (then: (m: ReturnType<typeof mixing>, later: number) => void): Promise<void> {
     await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
     U.uRes.value.set(W, H);
@@ -869,10 +873,15 @@ for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown
     });
   });
   test('the hint of ' + name + ': what comes in its turn, a hot cue at any beat of its round: it goes on where it is', async function () {
-    for (const by of [16, -7]) await all(function (m, later) {
-      const n = m.stills.length; m.p.set(2, { ms: m.p.on[2].ms + by * 60000 / TRACK.bpm }); m.p.run(0.4, m.each);
-      const now = m.stills.slice(n - 3), large = out.filter(function (k) { return now.some(function (s) { return s.has(k) && s.get(k)!.px > 300; }); });   // (a drop that only begins to swell is no body yet)
-      softly(now.map(function (s) { return new Map([...s].filter(function (b) { return large.includes(b[0]); })); }), 'a cue by ' + by + ' beats, ' + later.toFixed(1) + ' beats on');
-    });
+    for (const by of [16, -7]) {
+      const moments: [Still[], string][] = [], most = new Map<string, number>();
+      await all(function (m, later) {
+        const n = m.stills.length; m.p.set(2, { ms: m.p.on[2].ms + by * 60000 / TRACK.bpm }); m.p.run(0.4, m.each);
+        for (const s of m.stills) s.forEach(function (b) { most.set(b.name, Math.max(b.px, most.get(b.name) || 0)); });
+        const now = m.stills.slice(n - 3), large = out.filter(function (k) { return now.some(function (s) { return s.has(k) && s.get(k)!.px > 300; }); });   // (a drop that only begins to swell is no body yet)
+        moments.push([now.map(function (s) { return new Map([...s].filter(function (b) { return large.includes(b[0]); })); }), 'a cue by ' + by + ' beats, ' + later.toFixed(1) + ' beats on']);
+      });
+      for (const [stills, what] of moments) softly(stills, what, most);
+    }
   });
 }

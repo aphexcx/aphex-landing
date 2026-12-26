@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { hintQuad } from '../../hints';
 import { Hint, HintFrame } from '../../scene';
-import { clamp01, FAR, Inset, LENS, ON_SCREEN, PARTS } from '../hint-parts';
+import { clamp01, FAR, Inset, LENS, ON_SCREEN, PARTS, Travel } from '../hint-parts';
 import { BUMPED, WHALE_SWIM } from './deep';
 
 /** How long she is and how long her calf is, in heights of the picture. */
@@ -107,7 +107,7 @@ export class LogoTunnelHint implements Hint {
   private x = 0;           // where she is, in heights of the picture from its middle
   private way = 1;         // to the right, or to the left
   private rest = 0;        // beats until she comes again, once she is out of the picture
-  private beat = 0;        // of their swimming: it begins where their track is and runs on at its tempo, whatever is cued
+  private travel = new Travel();   // of their swimming
   private since = PASS;    // beats since the last hoop set off
   private euler = new THREE.Euler(0, 0, 0, 'ZYX');
 
@@ -126,11 +126,11 @@ export class LogoTunnelHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.fresh = true; this.way = 1; this.rest = 0; this.since = PASS; this.uHoop.value.set(1, 0); }
+  enter(): void { this.fresh = true; this.travel.enter(); this.way = 1; this.rest = 0; this.since = PASS; this.uHoop.value.set(1, 0); }
 
   update(h: HintFrame): void {
     const o = h.own, beats = h.dt * o.bpm / 60, wide = 0.5 * this.size.x / Math.max(1, this.size.y), out = wide + 0.5 * LONG + 0.03;
-    this.beat = this.fresh ? o.beatPos % 16 : (this.beat + beats) % 16;
+    this.travel.go(h);
     if (this.fresh) { this.x = h.dt <= 0 ? 0 : h.side === 'leaving' ? 0.42 * wide : -out; this.fresh = false; }   // (as it leaves she is past the middle already: a word may stand high)
 
     // she swims along the upper edge, over whatever stands in the middle, and comes back the other way
@@ -143,7 +143,7 @@ export class LogoTunnelHint implements Hint {
     const at = this.both.position.set(this.x - 0.10 * this.way, y - 0.02, -FAR);
     this.uSong.value.set((o.beatInBar + o.beatPhase) / 4, clamp01(o.mid));
     this.swim.forEach((w, i) => {
-      const size = i ? CALF : LONG, stroke = this.beat * Math.PI / (i ? 2 : 4) + i * 1.9, lean = Math.sin(h.t * 0.23 + i);
+      const size = i ? CALF : LONG, stroke = (this.travel.at % 16) * Math.PI / (i ? 2 : 4) + i * 1.9, lean = Math.sin(h.t * 0.23 + i);
       w.stroke.value = stroke % (4 * Math.PI);
       w.turn.value = 0.10 * lean;
       const m = w.mesh;
