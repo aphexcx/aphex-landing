@@ -948,7 +948,7 @@ function blocksOf(m: Machine, time: number): Array<{ at: THREE.Vector3; reach: n
     lean.makeRotationAxis(axis.set(Math.cos(dir), Math.sin(dir), 0), go * mix(BANDS.LEAN + BANDS.MORE * band + BANDS.SWAY * Math.sin(0.09 * time + band * 0.4), band > 6.5 ? to.y : to.z));
     const rin = 6 + 1.45 * (u(m, 'uOver') as number), rr = rin + (R - rin) * go + 1.3 * big * (1 - 0.65 * go);
     for (let k = 0; k < 16; k++) {
-      const a = k * step + twist + (u(m, 'uSpin') as number) + (mod(n, 2) < 0.5 ? turn.x : turn.y) - go * even;
+      const a = k * step + twist + (u(m, 'uSpin') as number) + (mod(n, 2) < 0.5 ? turn.x : turn.y) - go * even + (band > 5.5 ? go * (u(m, 'uRoll') as number) : 0);
       const at = new THREE.Vector3(Math.cos(a) * rr, Math.sin(a) * rr, 0).applyMatrix4(lean);
       at.z += z0 + (cz - z0) * go;
       out.push({ at, reach: 1.25 * big, go });
@@ -1013,7 +1013,7 @@ test('come apart, no block stands before the letters but in the two bands that s
   // the lines of the shader that blocksOf() follows
   const main = mainOf(vertexOf(make(), 0)), all = vertexOf(make(), 0), turn = all.slice(all.indexOf('mat3 bandTurn('), all.indexOf('float hash31('));
   ['if (band > 5.5) { dir = mix(dir, uSwing.w, uSwing.x); lean = mix(lean, band > 6.5 ? uSwing.y : uSwing.z, uSwing.x); }', 'sin(band * 0.4 + 0.07 * uTime);', ' * band + ', ' * sin(0.09 * uTime + band * 0.4);', 'turnAbout(vec3(cos(dir), sin(dir), 0.0), go * lean)'].forEach(function (line) { assert.ok(turn.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
-  ['mat3 T = bandTurn(band, go);', 'float rank = floor(-z0 / SP), band = floor(rank * 0.25);', 'float go = clamp(uApart * 1.5 - 0.5 * awayAt(z0), 0.0, 1.0);', '* band, big = mix(1.0, ',
+  ['mat3 T = bandTurn(band, go);', 'if (band > 5.5) a2 += go * uRoll;', 'float rank = floor(-z0 / SP), band = floor(rank * 0.25);', 'float go = clamp(uApart * 1.5 - 0.5 * awayAt(z0), 0.0, 1.0);', '* band, big = mix(1.0, ',
     'float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);', 'er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go))',
     'w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));'].forEach(function (line) { assert.ok(main.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
   [0, 120, 777, 1300, 2400, 3500].forEach(function (late) {

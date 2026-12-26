@@ -346,6 +346,7 @@ const M = {
   uHubZ: { value: 0 },
   uStar: { value: new THREE.Vector2(1, 0) },                 // the core as a star: its size (1: the ball), how far it is one
   uApart: { value: 0 },                                      // the shaft come apart: 0 whole (exactly), 1 its rings round the star
+  uRoll: { value: 0 },                                       // how far the two that swing over have stayed behind the others' turning
   uSwing: { value: new THREE.Vector4(0, 1.57, 1.57, 0) },    // the two narrowest bands: how far they have swung over, the lean of each before the logo, and their axis there
   uAir: { value: new THREE.Vector4(0, 0, 0, 0) },            // steam, jets, haze, light shafts
   uSparks: { value: 0 },
@@ -363,7 +364,7 @@ const M = {
 
 const GLSL_MACHINE = GLSL_COMMON + /* glsl */ `
 uniform float uBeatM, uZm, uZb, uSpin, uTwistDir, uChase, uPulse, uCalm, uDropE, uAper, uGlint, uRingRot, uArrive, uCoreI, uPx, uBeatN;
-uniform float uApart, uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs, uGrip, uLive, uBurst, uClimb, uFrost;
+uniform float uRoll, uApart, uOver, uMetal, uHeat, uFlow, uOpen, uHubZ, uSparks, uArcs, uGrip, uLive, uBurst, uClimb, uFrost;
 uniform vec4 uWave;
 uniform vec2 uSurge, uTurn, uFlush, uShock, uLoose, uStar;
 uniform vec3 uLevel, uCoreP, uCoreL, uP1, uP2, uP3, uCore, uEdge, uHaze, uEmber, uLamp;
@@ -719,6 +720,7 @@ void main() {
     float R = ${BANDS.OUT.toFixed(2)} - ${BANDS.STEP.toFixed(2)} * band, big = mix(1.0, ${BANDS.SIZE.toFixed(4)} * R, go);
     // (the helix goes out of a band: its blocks stand in even steps, the neighbours' between them)
     float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);
+    if (band > 5.5) a2 += go * uRoll;
     er = vec2(cos(a2), sin(a2)); et = vec2(er.y, -er.x);
     // the two that swing over turn their blocks round as they come: their lit faces look at us
     if (band > 5.5) {
@@ -731,7 +733,7 @@ void main() {
     w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));
     vN = normalize(T * vec3(et * ln.x + er * ln.y, ln.z));
     vW = w;
-    vEmit *= band > 5.5 ? mix(1.0 + 2.2 * go, 0.45, uSwing.x) : 1.0 + 2.2 * go;   // (so near to us, a wall of them that blinks on the beat: they keep their light low)
+    vEmit *= band > 5.5 ? mix(1.0 + 2.2 * go, 0.38, uSwing.x) : 1.0 + 2.2 * go;   // (so near to us, a wall of them that blinks on the beat: they keep their light low)
   }
 #endif
 #ifdef HULK
@@ -1901,7 +1903,7 @@ export class Machine implements Scene {
   private stepP = 0;                 // the progress the grid and the lamps show: it moves on the beat
   private orbit = 0; private spin = 0; private ringTarget = 0; private ringRot = 0; private aim = 0;
   private dist = 0; private flow = 0; private grid = 1; private lamps = 1;
-  private turnA = 0; private turnB = 0;
+  private turnA = 0; private turnB = 0; private roll = 0;
   private gimbal = 0;
   private calm = 0; private lvB = 0; private lvM = 0; private lvH = 0;
   private surge = 99; private voice = 0; private hush = 0; private lens = 0; private flare = 0;
@@ -2123,7 +2125,12 @@ export class Machine implements Scene {
       return snap || !(d > 0 && d < 1) ? 0 : d;   // a jump of the music's clock turns nothing, and nothing turns back
     };
     const cw = db * s.counter * live;
-    this.turnA = mod(this.turnA + step(0) * s.gear * (Math.PI * 2 / PER) + cw, Math.PI * 2);
+    const onward = step(0) * s.gear * (Math.PI * 2 / PER) + cw;
+    this.turnA = mod(this.turnA + onward, Math.PI * 2);
+    // (the two bands that swing over roll by slowly: at the others' pace such great blocks, some lit and some black, would
+    // make every place on the wall flicker)
+    this.roll = still > 0 ? this.roll - 0.7 * s.swing * onward : 0;
+    M.uRoll.value = this.roll;
     // (come apart, two neighbours are one band: they turn as one, half a block apart)
     const turned = this.turnB + (step(0) * still - step(1) * (1 - still)) * s.gear * (Math.PI * 2 / PER) + cw * (2 * still - 1);
     const half = Math.PI / PER, off = mod(this.turnA + half - turned + half, 2 * half) - half;
