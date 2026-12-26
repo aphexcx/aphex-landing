@@ -51,7 +51,7 @@ import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
 import { Tree } from './rain-window/tree';
-import { bendAt, climbAt, downAt, FASTEST, fewBeats, FINALE, gathering, headingAt, highAt, INTO, PHOTO_AT, revealFor, speedFor, UNIT } from './rain-window/way';
+import { bankFor, bendAt, climbAt, downAt, FASTEST, fewBeats, FINALE, gathering, headingAt, highAt, INTO, PHOTO_AT, revealFor, scudFor, speedFor, UNIT } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
 
 
@@ -79,6 +79,8 @@ export interface Look {
   crack: number; aloft: number; whirl: number;
   /** How far the sun has climbed on the beautiful day. */
   climb: number;
+  /** Up in the storm: how far a bank of cloud has closed over the word and all there is, and how far it has opened again (bankFor); in the first groove: how much there is of the low cloud that drifts over it (scudFor). */
+  shut: number; parts: number; scud: number;
   /** How wide the word in the clouds is (half of it, in the plane one unit ahead). */
   wide: number;
 }
@@ -119,7 +121,7 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
 
 export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s)): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
-  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = 0; o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
+  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = 0; o.scud = scudFor(s)[1]; [o.shut, o.parts] = bankFor(s); o.wide = s.chapter === 'intro' ? 0.24 : 0.18;
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = c01((day - 0.5) / 0.35);
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
@@ -209,7 +211,7 @@ export function penMost(s: Readonly<Story>): number {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3,
+  day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, shut: 0.25, parts: 0.25, scud: 0.5,
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -638,7 +640,7 @@ export class RainWindow extends Base {
     this.cracking(story, a, want.crack, cut || finale, dt);
     this.whole = !finale;
     for (const k of LOOKS) if (k !== 'crack') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
-    if (cued && !through_) { L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; }   // (up there or down here is a place too)
+    if (cued && !through_) { L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; L.shut = want.shut; L.parts = want.parts; L.scud = want.scud; }   // (up there or down here is a place too)
     if (first) this.wet = c01(L.rain * 3);              // it has rained since long before we looked
     const stab = this.answer(story, a, dt, beats);
     L.write = this.write(story, a, stab, cut, back, dt);
@@ -702,6 +704,9 @@ export class RainWindow extends Base {
     const inside = c01((this.at.z + 1) / 6);           // (seen from the room it stands clear of the window's wood)
     this.sky.uCloudWord.value.set(finale ? 0 : lerp(lerp(-0.10, -0.05, inside), 0, L.aloft), lerp(lerp(0.215, 0.165, inside), 0.045, L.aloft) + (finale ? 0.13 * Math.sin(Math.PI * L.aloft) : 0), L.wide,
       L.cloud * (lerp(0.12 + 0.20 * inside, 0.42, L.aloft) + lerp(finale ? 0.28 : 0.9, 0.22, L.aloft) * W.uBolt.value.w + 0.10 * (1 - L.aloft) * strokeAt(a.beatPhase) * int + 0.07 * L.aloft * swell * int + 0.5 * this.lights[ROLL] + lands) * (stands ? 1 - L.write * this.penInk : 1));   // (it goes from there to the glass)
+    this.sky.uBank.value.set(L.shut < 0.002 ? 0 : L.shut, L.parts);
+    if (want.scud > 0) this.sky.uScud.value.x = scudFor(story)[0];   // (called off it goes where it is)
+    this.sky.uScud.value.z = L.scud < 0.002 ? 0 : L.scud;
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
     const out = f.own && f.exit > 0 ? c01(f.exit) : 0, into = f.own && !(f.exit > 0) && story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;

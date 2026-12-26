@@ -60,6 +60,24 @@ export function longOf(s: Readonly<Story>): number { return s.beatsLeft === null
 
 /** The intro's way down out of the clouds, by its share: 1 in them, 0 on the ground. (The change of show has the first beats of it.) */
 export function downAt(p: number): number { return 1 - ease((p - 0.16) / 0.41); }
+/**
+ * THE BANKS. Up there the clouds take the word from time to time: in every 32 beats of the storm's peak, and of its eye, we fly into
+ * a bank of cloud. It closes over what is ahead of us, for some four beats nothing is seen but cloud, and it opens so that the word is
+ * out again on the next phrase's first beat. None begins that the chapter would cut short (by ear nobody knows: there it goes as it came).
+ * How far it has closed, and how far it has opened again: that one stays until the bank is behind us.
+ */
+export function bankFor(s: Readonly<Story>): [number, number] {
+  if (s.drops < FINALE || (s.chapter !== 'peak' && s.chapter !== 'breakdown')) return [0, 0];
+  const at = s.beatsIn % 32, next = s.beatsIn >= 32;
+  if (at < 16) return next ? [at < 4 ? 1 : 0, at < 10 ? 1 : 0] : [0, 0];
+  if (s.beatsLeft !== null && s.beatsLeft + at < 31.5) return [0, 0];
+  return [c01((at - 17) / 6), c01((at - 25.5) / 5.5)];
+}
+/** In the first groove the word stands far out over the hills, and once in 64 beats a low cloud drifts over it: where its middle is (the plane one unit ahead), and whether it is there. */
+export function scudFor(s: Readonly<Story>): [number, number] {
+  const b = s.beatsIn % 64, u = (b - 14) / 38;
+  return [lerp(-1.25, 1.25, c01(u)), s.chapter === 'groove' && s.drops < 1 && u > 0 && u < 1 && (s.beatsLeft === null || s.beatsLeft + b > 52) ? 1 : 0];
+}
 /** The way up into them, `b` beats after the third drop: slow as it starts, faster and faster. */
 export function climbAt(b: number): number { return Math.pow(c01((b - 3) / 8.8), 1.5); }
 
