@@ -114,7 +114,7 @@ export function riseFor(s: Readonly<Story>, r: number): number {
 }
 /** The notch in the far ridge over which it comes (the plane one unit ahead), and how high the sun then is. */
 export const NOTCH = 0.078;
-export function sunHigh(rise: number): number { return rise < 1 ? lerp(-0.13, 0.031, c01(rise)) : lerp(0.031, 0.255, c01(rise - 1)); }
+export function sunHigh(rise: number): number { return rise < 1 ? lerp(-0.13, 0.027, c01(rise)) : lerp(0.027, 0.255, c01(rise - 1)); }
 /**
  * THE BANKS. Up there the clouds take the word from time to time: in every 32 beats of the storm's peak, and of its eye, we fly into
  * a bank of cloud. It closes over what is ahead of us, for some four beats nothing is seen but cloud, and it opens so that the word is

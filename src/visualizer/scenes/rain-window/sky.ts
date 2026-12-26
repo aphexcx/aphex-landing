@@ -286,7 +286,7 @@ float glareOf(float ds) { return 10.0 * pow(1.0 + sq(ds / 0.0080), -1.30) + 1.05
 /** The colour the sun has through all that air: gold beside it, and the further from it the more of it is ember and rose. */
 vec3 dawnC(float far) { float l = lum(uSunC); return mix(mix(vec3(1.38, 0.86, 0.36), uSunC / max(l, 0.05), 0.15), mix(vec3(1.75, 0.62, 0.36), uGlow, 0.18), clamp(far, 0.0, 1.0)) * l; }
 vec3 skyAt(vec2 q) {
-  float day = uSky.x, h = clamp(q.y, 0.0, 1.0), ds = length(q - uSunAt.xy), sun = uSunAt.z + 0.22 * uDawn;   // (the sky has the sun long before the land has)
+  float day = uSky.x, h = clamp(q.y, 0.0, 1.0), ds = length(q - uSunAt.xy), sun = uSunAt.z + 0.12 * uDawn;   // (the sky has the sun long before the land has)
   vec3 air = mix(uHaze, uZenith, pow(min(h * 1.6, 1.0), 0.55));
   air += uSunC * sun * (0.10 * exp(-ds * 4.0) + 0.35 * exp(-ds * 14.0));
   vec2 t = onPhoto(q, 0.30), u = vec2(t.x, 0.5 * clamp(t.y, 0.002, 0.998)), d = vec2(0.0, 0.5);
@@ -320,7 +320,7 @@ vec3 skyAt(vec2 q) {
   if (uDawn > 0.0) {
     // before the sun is there: a band of light along the hills, widest over the notch where it will come; and what cloud there is catches fire from below
     float low = exp(-h * 9.0), wide = exp(-sq((q.x - uSunAt.x) * 1.25)), cover = mix(b2.y, f2.y, k2), heads = mix(b2.x, f2.x, k2), way = length((q - uSunAt.xy) * vec2(0.8, 1.6));
-    col += uDawn * (dawnC(0.35 + 1.6 * way) * low * (0.14 + 0.52 * wide) + dawnC(2.0 * way) * 0.42 * exp(-ds * 8.0));
+    col += uDawn * (dawnC(0.35 + 1.6 * way) * low * (0.14 + 0.52 * wide) + dawnC(0.2 + 2.0 * way) * 0.34 * exp(-ds * 8.0));
     col += uDawn * dawnC(0.6 + way) * cover * heads * heads * (0.45 + 2.3 * exp(-way * 2.2)) * smoothstep(0.75, 0.10, h);
   }
   float lifts = smoothstep(0.20, 0.42, day) * (1.0 - smoothstep(0.50, 0.72, day)) * smoothstep(0.02, 0.25, sun);
@@ -442,7 +442,7 @@ void main() {
     vec3 l = lampAt(i); vec2 o = q - l.xy;
     col += lampCol(i) * l.z * (6.0 * exp(-dot(o, o) * 3.0e5) + 0.10 * exp(-dot(o, o) * 9000.0));
   }
-  float sun = uSunAt.z + uDawn;
+  float sun = uSunAt.z + 0.55 * uDawn;
   if (sun > 0.01 && q.y > -0.02) {                       // rays fan out from the sun wherever the clouds let it through (the lake and the land lie before what is below)
     vec2 to = uSunAt.xy - q;
     float j = dither(gl_FragCoord.xy), s = 0.0;
@@ -453,7 +453,7 @@ void main() {
       s += (x.y > 0.0 ? 1.0 - 0.9 * coverAt(x) : 0.0) * hill * (0.25 + f) * exp(-sq(length(uSunAt.xy - x) * 3.6));
     }
     float a = atan(to.x, to.y), rays = 0.35 + 1.3 * vnoise(vec2(a * 5.0, uAir.z * 0.05)) * (0.5 + vnoise(vec2(a * 13.0 + 4.0, uAir.z * 0.07)));
-    col += uSunC * sun * s / 14.0 * rays * (1.0 - 0.75 * uSky.x + 0.8 * uDawn) * exp(-length(to) * 1.2) * 0.75;
+    col += uSunC * sun * s / 14.0 * rays * (1.0 - 0.75 * uSky.x) * exp(-length(to) * 1.2) * 0.75;
   }
   float land = texture2D(uFar, vec2(q.x / 2.72 + 0.5, (0.196 - max(q.y, -0.0032)) / 0.2)).a;
   gl_FragColor = vec4(min(col, vec3(24.0)), q.y < 0.195 ? land : 0.0);   // alpha: what stands before the lightning

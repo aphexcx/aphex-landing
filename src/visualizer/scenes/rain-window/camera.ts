@@ -87,10 +87,10 @@ function comingIn(u: number): Pose {
  * the left of it. Behind both, the window, and the sky over the notch in the hills. And one breath in, slowly, to the word.
  */
 function revealWay(few: number): Array<[number, Pose]> {
-  const goes = Math.max(lerp(TEA_AT, PHOTO_AT, 0.38), PHOTO_AT - 3.8 * few);
+  const goes = Math.max(lerp(TEA_AT, PHOTO_AT, 0.38), PHOTO_AT - 3.1 * few);
   return [
-    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [TEA_AT, see(2.55, -0.85, 9.8, 2.5, -1.7)], [goes, see(2.9, -0.35, 10.4, 2.85, -1.6)],
-    [PHOTO_AT - 0.3 * few, see(-0.25, 0.98, 14.1, -0.2, -0.80)], [1, see(-0.45, 1.05, 14.5, -0.3, -0.72)], [1.12, see(-0.4, 1.05, 14.3, -0.28, -0.68)], [1.97, WHOLE_2],
+    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [0.6 * TEA_AT, see(1.2, 0.1, 7.9, 1.0, 0.2)], [TEA_AT + 0.4 * few, see(2.55, -0.85, 9.8, 2.5, -1.7)], [goes, see(2.9, -0.35, 10.4, 2.85, -1.6)],
+    [PHOTO_AT + 0.4 * few, see(-0.25, 0.98, 14.1, -0.2, -0.80)], [1, see(-0.45, 1.05, 14.5, -0.3, -0.72)], [1.12, see(-0.4, 1.05, 14.3, -0.28, -0.68)], [1.97, WHOLE_2],
   ];
 }
 
