@@ -1027,10 +1027,10 @@ varying vec3 vC, vW, vN; varying float vPhone;
 void main() {
   float s = iMan.z, k = smoothstep(s * 0.94, s * 0.94 + 0.06, uCrowd.x);
   vec2 hb = uCrowdAt.zw + 0.52, q = iMan.xy * hb;
-  // they stand round the letters, not under them
-  vec2 in_ = abs(q) / vec2(uCrowdAt.z + 0.1, uCrowdAt.w * 0.8 + 0.12);
+  // they stand round the letters, not under them, and so far off that no raised hand is before the word
+  vec2 in_ = abs(q) / vec2(uCrowdAt.z + 0.3, uCrowdAt.w * 0.8 + 0.5);
   float m = max(in_.x, in_.y);
-  if (m < 1.0) q *= 1.0 / max(m, 0.05);
+  if (m < 1.0) q *= 1.0 / max(m, 0.001);
   q = clamp(q, -hb, hb);
   float ph = uPhase + (fract(s * 7.0) - 0.5) * 0.16, hop = abs(sin(PI * ph)) * uCrowd.y;
   float holds = smoothstep(-0.05, 0.05, uCrowd.z - fract(s * 23.0)); // a light in a raised hand
@@ -1519,6 +1519,7 @@ export class IsoCity implements Scene {
   private quarter = 0;            // the side the camera looks from; held while the logo is down on its square, and through a drop
   private azV = 0;
   private away = 1;               // how far the plane is off: 0 on its round over the roofs, 1 out of the picture
+  private veer = 0;               // how fast its round grows as it flies off (a second)
   private dip = 0;
   private ring = [99, 99]; private ringPow = [0, 0];
   private mistX = 0;
@@ -1920,9 +1921,14 @@ export class IsoCity implements Scene {
 
     // ---- The plane: once round the picture in eight bars, outside the letters; it clears off before a drop ----
     const wantAway = ch === 'drop' ? 1 : ch === 'build' ? ease((p - 0.6) / 0.3) : ch === 'intro' ? 1 - ease((p - 0.55) / 0.35) : ch === 'outro' ? ease((p - 0.35) / 0.4) : 0;
-    const speed = 1.5 * dt, way = g(this.away, wantAway, D ? 14 : 1.1) - this.away;
-    this.away += first ? way : Math.max(-speed, Math.min(speed, way)); // (at its fastest out of the picture in a fifth of a second)
-    this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom); // (over the airship and over every roof, whatever they do)
+    // while the word is on its way down to its square, and as long as the camera has not brought the square to the middle, the plane
+    // makes room: it flies off over the picture's edge, and comes back when the word stands
+    const w = u.uShipAt.value, lands = down && (L.land < 0.98 || Math.abs(w.x) > 0.24 || Math.abs(w.y) > 0.16);
+    const want = Math.max(wantAway, lands ? 0.4 : 0), speed = (D ? 1.5 : 0.55) * dt, way = g(this.away, want, D ? 14 : lands ? 5 : 1.1) - this.away;
+    const was = this.away;
+    this.away += first ? way : Math.max(-speed, Math.min(speed, way)); // (in a drop at its fastest: out of the picture in a fifth of a second)
+    this.veer = first || dt <= 0 ? 0 : g(this.veer, 1.3 * (this.away - was) / dt, 6);
+    this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom, bps); // (over the airship and over every roof, whatever they do)
 
     // ---- The last beat before a drop that is known: the city holds its breath, only the logo is lit ----
     const breath = ch === 'build' && s.toDrop !== null && s.toDrop < 1 ? ease((1 - s.toDrop) * 6) : 0;
@@ -1982,11 +1988,12 @@ export class IsoCity implements Scene {
   }
 
   /** The plane's place on its round (the music's clock: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. */
-  private fly(out: number, high: number, sE: number, zoom: number): void {
+  private fly(out: number, high: number, sE: number, zoom: number, bps: number): void {
     const an = this.u.uClock.value / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, ry = 0.54 * zoom * out; // (under the letters, up the sides, out over the top edge)
     const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, Math.cos(an) * ry + 0.16 * zoom);
     at.addScaledVector(this.F, (at.y - high) / -this.F.y);
-    const vx = Math.cos(an) * rx, vy = Math.sin(an) * ry / sE, sA = Math.sin(this.az), cA = Math.cos(this.az); // along the ground: to the right, and toward the camera
+    const grows = this.veer / out / (bps * Math.PI / 16); // (as the round grows it flies outward too: per radian of its way)
+    const vx = Math.cos(an) * rx + Math.sin(an) * rx * grows, vy = (Math.sin(an) * ry - Math.cos(an) * ry * grows) / sE, sA = Math.sin(this.az), cA = Math.cos(this.az); // along the ground: to the right, and toward the camera
     const hx = this.R.x * vx + sA * vy, hz = this.R.z * vx + cA * vy, l = Math.hypot(hx, hz) || 1, nx = hx / l, nz = hz / l, lean = 0.38, c = Math.cos(lean), s = Math.sin(lean);
     const k = TOYS.plane[0], ux = -nz * s, uz = nx * s; // (up leans to the right of the way, the inside of the turn)
     // its own axes: x to its left, y up, z along its nose

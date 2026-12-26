@@ -1,8 +1,8 @@
 // Iso City on the decks (cdj.ts: a player's packets, Decks, the Director): whatever stands, drives, floats, flies or dances in
 // the city stays where it is from one frame to the next, while a track plays through every change of chapter, and after ONE hot
 // cue: from inside a peak back onto its first beat, onto a drop's first beat, from the one breakdown into the other, and so on.
-// Nothing leaps (50 pixels a frame: the camera's own way on a drop takes what stands at the edge along by up to 46), nothing is gone
-// and nothing is there in one frame. Where a body is, is worked out here as its shader does.
+// Nothing leaps (15 pixels a frame over the ground, the camera's own way left out; the plane, which flies with the picture, 30 in
+// it), nothing is gone and nothing is there in one frame. Where a body is, is worked out here as its shader does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -19,7 +19,7 @@ const list = function (g: THREE.BufferGeometry, name: string): ArrayLike<number>
 /** Every body in the city, one after another, always in the same order: where it is on the screen (pixels from the middle) and how much of its full size it has. */
 class Bodies {
   names: string[] = [];
-  x: Float32Array; y: Float32Array; size: Float32Array;
+  x: Float32Array; y: Float32Array; size: Float32Array; ground: Float32Array;
   private meshes: Array<{ kind: 'car' | 'run' | 'tree' | 'crowd'; g: THREE.BufferGeometry }> = [];
   private n = 0; private naming = true;
   private there: (seed: number, w: number) => number; private come: (s: number, x: number) => number;
@@ -43,12 +43,18 @@ class Bodies {
     const roofs = people.find(function (v) { return v.includes('attribute vec2 iWho'); })!, square = people.find(function (v) { return !v.includes('attribute vec2 iWho'); })!;
     this.there = js(roofs, /(float t = [^;]+;)?\s*float k = ([^;]+);/, 'seed,w') as (seed: number, w: number) => number;
     this.come = js(square, /()k = (smoothstep\([^;]+uCrowd\.x\));/, 's,x') as (s: number, x: number) => number;
-    this.x = new Float32Array(20000); this.y = new Float32Array(20000); this.size = new Float32Array(20000);
+    this.x = new Float32Array(20000); this.y = new Float32Array(20000); this.size = new Float32Array(20000); this.ground = new Float32Array(60000);
   }
   private put(name: string, wx: number, wy: number, wz: number, size: number): void {
     const u = this.s.u, t = u.uTile.value, R = u.uRight.value, U = u.uUp.value, k = H / (this.s.camera.top * 2), i = this.n++, dx = wx - t.x, dz = wz - t.y;
     if (this.naming) this.names.push(name);
     this.x[i] = (dx * R.x + dz * R.z) * k; this.y[i] = (dx * U.x + wy * U.y + dz * U.z) * k; this.size[i] = size;
+    this.ground[i * 3] = wx; this.ground[i * 3 + 1] = wy; this.ground[i * 3 + 2] = wz;
+  }
+  /** How far a body went, in pixels: where it was a frame ago and where it is now, both seen by the camera of now. */
+  step(i: number, was: Float32Array): number {
+    const g = this.ground, u = this.s.u, R = u.uRight.value, U = u.uUp.value, k = H / (this.s.camera.top * 2), dx = wrap(g[i * 3] - was[i * 3]), dy = g[i * 3 + 1] - was[i * 3 + 1], dz = wrap(g[i * 3 + 2] - was[i * 3 + 2]);
+    return Math.hypot(dx * R.x + dz * R.z, dx * U.x + dy * U.y + dz * U.z) * k;
   }
   /** Where they all are now. */
   look(): void {
@@ -85,7 +91,7 @@ class Bodies {
       } else {
         const a = list(g, 'iMan');
         for (let i = 0; i < a.length; i += 4) {
-          const hb = [at.z + 0.52, at.w + 0.52], c = [a[i] * hb[0], a[i + 1] * hb[1]], far = Math.max(Math.abs(c[0]) / (at.z + 0.1), Math.abs(c[1]) / (at.w * 0.8 + 0.12)), k = far < 1 ? 1 / Math.max(far, 0.05) : 1;
+          const hb = [at.z + 0.52, at.w + 0.52], c = [a[i] * hb[0], a[i + 1] * hb[1]], far = Math.max(Math.abs(c[0]) / (at.z + 0.3), Math.abs(c[1]) / (at.w * 0.8 + 0.5)), k = far < 1 ? 1 / Math.max(far, 0.001) : 1;
           const x = Math.max(-hb[0], Math.min(hb[0], c[0] * k)), y = Math.max(-hb[1], Math.min(hb[1], c[1] * k));
           this.put('one of the crowd', at.x + qb.x * x - qb.y * y, 0, at.y + qb.y * x + qb.x * y, this.come(a[i + 2], u.uCrowd.value.x) * u.uCrowd.value.w);
         }
@@ -115,7 +121,7 @@ function watch(from: number, to: number, cue: [number, number] | null): { wrong:
   const rig = new Rig({}, ['Iso City']), deck = new Cdj(1), b = new Bodies(s), wrong: { [what: string]: number } = {};
   (rig.director.cur.scene as unknown as { story: unknown }).story = s.story;
   deck.load(BASE, 0.05, ms(from), true); deck.onAir = deck.master = true; rig.cdjs.push(deck);
-  let was: { x: Float32Array; y: Float32Array; size: Float32Array } | null = null, cued = cue === null, seen = 0, far = 0;
+  let was: { x: Float32Array; y: Float32Array; size: Float32Array; ground: Float32Array } | null = null, cued = cue === null, seen = 0, far = 0;
   rig.each = function () {
     if (!rig.lead) return;
     const f = rig.director.cur.frame as Frame & { audio: AudioFrame }, beat = (deck.ms - BASE.beats[0].ms) / BEAT;
@@ -127,13 +133,13 @@ function watch(from: number, to: number, cue: [number, number] | null): { wrong:
       const a = was.size[i], z = b.size[i];
       if (Math.max(a, z) < 0.05) continue;
       seen++;
-      const px = Math.min(a, z) > 0.05 ? Math.hypot(b.x[i] - was.x[i], b.y[i] - was.y[i]) : 0;
+      const px = Math.min(a, z) < 0.1 ? 0 : i === 0 ? Math.hypot(b.x[i] - was.x[i], b.y[i] - was.y[i]) : b.step(i, was.ground), most = i === 0 ? 30 : 15; // (the plane flies with the picture, all else over the ground)
       far = Math.max(far, px);
-      const how = px > 50 ? 'leaps' : a > 0.4 && z < 0.05 ? 'is gone in one frame' : a < 0.05 && z > 0.4 ? 'is there in one frame' : '';
-      if (how) { const k = b.names[i] + ' ' + how + ' (' + ch.split(' ')[0] + ', beat ' + ch.split(' ')[1] + (px > 50 ? ', ' + px.toFixed(0) + ' pixels' : '') + ')', key = Object.keys(wrong).find(function (w) { return w.startsWith(b.names[i] + ' ' + how); }) || k; wrong[key] = (wrong[key] || 0) + 1; }
+      const how = px > most ? 'leaps' : a > 0.4 && z < 0.05 ? 'is gone in one frame' : a < 0.05 && z > 0.4 ? 'is there in one frame' : '';
+      if (how) { const k = b.names[i] + ' ' + how + ' (' + ch.split(' ')[0] + ', beat ' + ch.split(' ')[1] + (px > most ? ', ' + px.toFixed(0) + ' pixels' : '') + ')', key = Object.keys(wrong).find(function (w) { return w.startsWith(b.names[i] + ' ' + how); }) || k; wrong[key] = (wrong[key] || 0) + 1; }
     }
-    if (!was) was = { x: new Float32Array(b.x.length), y: new Float32Array(b.x.length), size: new Float32Array(b.x.length) };
-    was.x.set(b.x); was.y.set(b.y); was.size.set(b.size);
+    if (!was) was = { x: new Float32Array(b.x.length), y: new Float32Array(b.x.length), size: new Float32Array(b.x.length), ground: new Float32Array(b.ground.length) };
+    was.x.set(b.x); was.y.set(b.y); was.size.set(b.size); was.ground.set(b.ground);
     if (!cued && beat >= cue![0]) { deck.ms = ms(cue![1]); cued = true; }
   };
   rig.run((cue ? cue[0] - from + to - cue[1] : to - from) * BEAT / 1000);
