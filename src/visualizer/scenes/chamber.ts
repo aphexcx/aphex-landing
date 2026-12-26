@@ -821,11 +821,13 @@ vec2 hall(vec3 p) {
   vec2 r = vec2(p.y, 0.0);
   if (up > 1.5) { if (up - 0.4 < r.x) r = vec2(up - 0.4, 2.0); } else {
   float d1 = 15.78 - length(vec2(x + 7.28, yu));   // and the nave's (across)
-  float dv = max(max(d1, d2), up);
+  float d3 = 6.06 - length(vec2(abs(x - 11.0) + 4.06, yu)); // and an arch over each side aisle, from pillar to wall
+  float dv = max(max(max(d1, d2), d3), up);
   if (dv < r.x) r = vec2(dv, 2.0);
   // Ribs: across the nave over each pair of pillars, the diagonals where the two vaults meet, and round each window
   float rib = min(length(vec2(d1, zl)) - 0.40, length(vec2(d1, d2)) - 0.24);
   rib = min(rib, length(vec2(d2, x - WX)) - 0.34);
+  rib = min(rib, length(vec2(d3, zl)) - 0.30);
   rib = max(rib, up - 0.4) * 0.75;
   if (rib < r.x) r = vec2(rib, 3.0);
   }
@@ -1346,7 +1348,7 @@ void main() {
   gl_Position = size < 1e-3 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
   float flick = 0.82 + 0.18 * sin(uClock * (5.0 + 4.0 * aRand.x) + aRand.y * 90.0) * sin(uClock * 3.1 + aRand.z * 50.0);
   float ends = smoothstep(0.0, 2.0, y) * (1.0 - smoothstep(33.0, 40.0, y));
-  vCol = vec4(1.0, 1.0, 1.0, flick * ends * smoothstep(3.0, 9.0, -mv.z) * exp(mv.z * 0.012) * (uMirror < 0.0 ? 0.22 : 1.0) * (0.8 + 0.5 * uPulse));
+  vCol = vec4(1.0, 1.0, 1.0, flick * ends * smoothstep(6.0, 13.0, -mv.z) * exp(mv.z * 0.012) * (uMirror < 0.0 ? 0.22 : 1.0) * (0.8 + 0.5 * uPulse));
   vC = aCorner;
 }`;
 const CANDLE_FS = /* glsl */ `
@@ -1357,7 +1359,7 @@ void main() {
   // the wax below, lit from its own flame; the flame, a drop of light; and its glow
   // (a small quad in the page's 4-sample target reads vC far outside -1..1: held there, or the exp below runs away)
   vec2 p = clamp(vC, -1.0, 1.0);
-  float wax = smoothstep(0.075, 0.055, abs(p.x)) * smoothstep(-0.50, -0.47, p.y) * smoothstep(-0.06, -0.09, p.y);
+  float wax = smoothstep(0.075, 0.055, abs(p.x)) * smoothstep(-0.50, -0.47, p.y) * smoothstep(-0.02, -0.05, p.y);
   vec2 f = p - vec2(0.0, 0.05);
   float wy = f.y > 0.0 ? f.y * 0.42 : f.y * 1.1;
   float flame = exp(-sq(length(vec2(f.x * 1.25, wy)) * 14.0));
@@ -1377,8 +1379,8 @@ float pBeat() { return fract(uPhase + 0.10 * (aRand.z - 0.5) + 1.0); }
 float pHolds() { return step(0.5, fract(aRand.x * 91.0)) * uCandle; }
 /** How far the arms are up: 0 down, 1 a hand before the chest (it holds the candle), 2 over the head. */
 float pArms() {
-  float ph = pBeat(), dance = step(0.35, fract(aRand.x * 57.0)) * smoothstep(0.05, 0.6, uHop);
-  return mix(dance * (2.0 - 0.26 * sq(2.0 * ph - 1.0)), 1.0, pHolds());
+  float ph = pBeat(), k = fract(aRand.x * 57.0), on = smoothstep(0.05, 0.6, uHop); // three in four dance; the others have their hands before them, or down
+  return mix(on * (k > 0.25 ? 2.0 - 0.26 * sq(2.0 * ph - 1.0) : k > 0.10 ? 0.9 : 0.0), 1.0, pHolds());
 }
 /** How far they have come: they walk in out of the dark of the side aisles, one after another, as the floor fills. */
 float pHere() { return smoothstep(aRand.z * 0.8, aRand.z * 0.8 + 0.2, uCrowd); }
@@ -1393,9 +1395,12 @@ float pSize(vec3 foot) {
 }
 float pTurn() { return ${Math.PI.toFixed(6)} + (fract(aRand.z * 37.0) - 0.5) * 1.3; } // all of them look down the hall, more or less
 vec3 pTurned(vec3 v) { float a = pTurn(), c = cos(a), k = sin(a); return vec3(c * v.x + k * v.z, v.y, c * v.z - k * v.x); }
+/** Half of them are the mirror image of the others, some are broader (the candle stays in the hand). */
+float pBuild() { return (fract(aRand.w * 71.0) < 0.5 ? -1.0 : 1.0) * (0.94 + 0.16 * fract(aRand.x * 13.0)); }
 /** A point of the body, in its own metres, to where it is: turned, swaying, giving at the knees as it lands. */
 vec3 pPlace(vec3 q, vec3 foot, float size) {
   float sway = sin(uClock * (1.1 + aRand.x) + aRand.y * 40.0), land = uHop * sq(sq(2.0 * pBeat() - 1.0));
+  q.x *= pBuild();
   q.x *= 1.0 - 0.5 * fract(aRand.w * 23.0) * (1.0 - smoothstep(0.25, 0.95, q.y)); // each with its own stand
   q = pTurned(q);
   q.x += 0.035 * sway * q.y;
@@ -1412,11 +1417,11 @@ void main() {
   float w = pArms(), a = min(w, 1.0), b = max(w - 1.0, 0.0);
   vec3 foot = pFoot(), q = mix(mix(aP0.xyz, aP1.xyz, a), aP2.xyz, b) / 12000.0;
   float size = pSize(foot);
-  vN = pTurned(mix(mix(aN0, aN1, a), aN2, b));
+  vN = pTurned(mix(mix(aN0, aN1, a), aN2, b) * vec3(sign(pBuild()), 1.0, 1.0));
   vW = pPlace(q, foot, size);
   vec4 mv = modelViewMatrix * vec4(vW, 1.0);
   vP = mv.xyz;
-  vTone = aP0.w / 32767.0;
+  vTone = aP0.w / 32767.0 * (0.6 + 0.8 * fract(aRand.z * 11.0));
   vHeld = pHolds() * exp(-dot(q - vec3(-0.2, 1.36, 0.36), q - vec3(-0.2, 1.36, 0.36)) * 16.0); // its candle shines on its hand and face
   gl_Position = size < 0.02 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
 }`;
@@ -1441,6 +1446,24 @@ void main() {
   col += uFlame * vHeld * (0.10 + 0.5 * vTone);
   col = mix(uHazeCol * 0.02, col, exp(-max(far, 0.0) * 0.016));
   gl_FragColor = vec4(col, 1.0);
+}`;
+// The dark under their feet, laid on the floor
+const SHADE_VS = PERSON + /* glsl */ `
+attribute vec2 aCorner;
+varying vec3 vC;
+void main() {
+  vec3 foot = pFoot();
+  float size = pSize(foot);
+  vec4 mv = modelViewMatrix * vec4(foot.x + aCorner.x * 0.62 * size, 0.02, foot.z + aCorner.y * 0.50 * size, 1.0);
+  mv.xyz *= 0.995 - 0.0015 * min(-mv.z, 40.0) / 40.0; // a little nearer, so that the floor does not swallow it
+  gl_Position = size < 0.02 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
+  vC = vec3(aCorner, 0.85 * (1.0 - 1.6 * foot.y) * (1.0 - smoothstep(24.0, 40.0, -mv.z)));
+}`;
+const SHADE_FS = /* glsl */ `
+varying vec3 vC;
+void main() {
+  float r = dot(vC.xy, vC.xy);
+  gl_FragColor = vec4(uHazeCol * 0.004, clamp(vC.z, 0.0, 1.0) * exp(-r * 3.2) * smoothstep(1.0, 0.7, r));
 }`;
 // The candles that some of them hold (drawn by CANDLE_FS)
 const HELD_VS = PERSON + /* glsl */ `
@@ -1656,6 +1679,7 @@ export class Chamber implements Scene {
   /** The people: each of the eight twice, fine for those near us and light for those far off; and who they are (their aRand). */
   private crowd: THREE.Mesh[] = [];
   private held: THREE.Mesh;
+  private shade: THREE.Mesh;
   private who = random(CROWD * 4);
   private rings: THREE.InstancedMesh;
   private ringGlow: THREE.InstancedBufferAttribute;
@@ -1833,6 +1857,8 @@ export class Chamber implements Scene {
       for (let i = 0; i < CROWD; i++) hands.setXYZ(i, h[i % KINDS * 3], h[i % KINDS * 3 + 1], h[i % KINDS * 3 + 2]);
       hands.needsUpdate = true;
     });
+    this.shade = new THREE.Mesh(hg, light(H + SHADE_VS, SHADE_FS, { side: THREE.DoubleSide, blending: THREE.NormalBlending }));
+    put(this.hallGroup, this.shade);
     this.held = new THREE.Mesh(hg, light(H + HELD_VS, CANDLE_FS, { side: THREE.DoubleSide }));
     put(this.hallGroup, this.held);
 
@@ -1962,6 +1988,7 @@ export class Chamber implements Scene {
   /** Who of the crowd is near and drawn fine, who is far and drawn light. */
   private people(there: boolean): void {
     for (const m of this.crowd) { m.visible = there; (m.geometry as THREE.InstancedBufferGeometry).instanceCount = 0; }
+    this.shade.visible = there;
     this.held.visible = there && this.u.uCandle.value > 0.01;
     if (!there) return;
     const w = this.who, at = this.u.uHScroll.value;
