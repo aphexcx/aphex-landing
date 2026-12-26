@@ -184,12 +184,12 @@ export const LOOK_KEYS = [
   'swap',   // the night's two colours: 1 the other way round (after a second drop)
   'warm',   // the gas: 1 neon's own orange, 0 the colour of the night
   'near',   // how far we are down between two rows of tubes: the camera strays less, and those beside us burn steadily
-  'lift', 'sink', 'px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll', // the camera: how far the word has risen with it, how far it has set behind the field, its place, what it looks at, its lens, its lean
+  'lift', 'sink', 'down', 'px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll', // the camera: how far the word has risen with it, how far it has set behind the field, how far we look down on the figures, its place, what it looks at, its lens, its lean
 ] as const;
 export type LookKey = typeof LOOK_KEYS[number];
 export type Look = { [K in LookKey]: number };
 /** The camera's keys: a new phrase moves only these. */
-const CAMERA_KEYS: LookKey[] = ['lift', 'sink', 'px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll'];
+const CAMERA_KEYS: LookKey[] = ['lift', 'sink', 'down', 'px', 'py', 'pz', 'tx', 'ty', 'tz', 'fov', 'roll'];
 
 export function emptyLook(): Look {
   const o = {} as Look;
@@ -261,7 +261,7 @@ function travel(o: Look, list: View[], n: number, b: number): void {
   o.wide = lerp(last ? last.wide : o.wide, next.wide, k);
   o.fold += lerp(last ? last.fold : 0, next.fold, k);
   o.near = lerp(last ? last.near : 0, next.near, k);
-  if (next.away === 'down') o.ty -= 112 * awayBy(DOWN, into);
+  if (next.away === 'down') { o.down = awayBy(DOWN, into); o.ty -= 112 * o.down; }
   if (next.away === 'set') o.sink = awayBy(SET, into);
 }
 const SWITCH: Shot = [7.2, 1.5, 10.4, 4.9, 0.95, 1.4, 27, 0];   // the switch on the box, before it clicks
@@ -303,7 +303,7 @@ export function climb(s: Pick<Story, 'p' | 'beatsIn' | 'beatsLeft'>, lateBar = 0
 export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, lateBar = 0, view = viewNo(s)): Look {
   const b = Math.max(0, s.beatsIn), onBeat = Math.max(0, b + late), again = s.drops > 0, shot = shotNo(s, variant, view);
   o.lab = 1; o.bench = 1; o.wall = 1; o.stars = 0; o.hero = 1; o.gone = 0; o.split = 0.4; o.glow = 1; o.race = 0; o.air = 0; o.inside = 0; o.deep = 0; o.again = again ? 1 : 0;
-  o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1; o.near = 0; o.lift = 0; o.sink = 0;
+  o.rows = 0; o.wave = 0; o.hush = 0; o.fold = 0; o.swap = 0; o.work = 1; o.world = 0; o.word = 0; o.wide = 0.95; o.fly = 0; o.warm = 1; o.near = 0; o.lift = 0; o.sink = 0; o.down = 0;
   switch (s.chapter) {
     case 'intro': {
       // the switch clicks on beat 4; the tubes strike from there (tubeStrike); the room comes up with them
@@ -779,7 +779,7 @@ export class NixieDriver {
     u.uNxPat.value.set(this.pattern, this.patternWas, over >= 0 && over < 1 ? smooth(over) : 1, L.wave);
 
     const rowsGone = Math.floor(this.scroll / FZ);
-    u.uNxField.value.set(rowsGone, this.scroll - rowsGone * FZ, L.rows, 1 - 0.94 * this.hush);
+    u.uNxField.value.set(rowsGone, this.scroll - rowsGone * FZ, L.rows, (1 - 0.94 * this.hush) * (1 - 0.34 * L.down)); // (looked down on, the field is the whole picture: a new figure on it would flash)
     u.uNxFold.value = L.fold;
     u.uNxLift.value = L.lift; u.uNxSink.value = L.sink; u.uNxNear.value = L.near;
     u.uNxSet.value.set(L.lab, L.hero, L.world, L.inside);
