@@ -1411,6 +1411,7 @@ export class ChillwavePlanet implements Scene {
   private over = 1;        // beats that change is drawn out over
   private fresh = true;    // the next frame is this visit's first
   private told: Story = Object.assign({}, STORY_AT_REST); // the story as this show tells it: a DJ's loop does not run it back
+  private sunk = 0; private tucked = 0; // how far the word is down in the groove, and behind the planet in the peak
   private place = 0;       // where in its chapter the music was, a frame ago
   private lastVariant = 0;
   private lastT = 0;
@@ -1585,6 +1586,12 @@ export class ChillwavePlanet implements Scene {
     }
     this.told = now;
     const to = lookOf(now, f.variant);
+    // (what comes round in a long chapter keeps the music's own count, not ours, which stays ahead of it after a loop: the word goes away on
+    // the phrase, whatever the DJ did before. In a loop it follows that count back and forth no faster than it goes by itself)
+    const mine = s.chapter === 'groove' ? sinks(s) : 0, behind = s.chapter === 'peak' ? tucks(s) : 0, most = 0.2 * beats;
+    if (this.fresh || !same || sought) { this.sunk = mine; this.tucked = behind; }
+    else { this.sunk += Math.max(-most, Math.min(most, mine - this.sunk)); this.tucked += Math.max(-most, Math.min(most, behind - this.tucked)); }
+    to.sink = this.sunk; to.tuck = this.tucked;
 
     // ---- Where we are: from what was shown when the last change began, to the target; always between the two ----
     if (this.fresh) {

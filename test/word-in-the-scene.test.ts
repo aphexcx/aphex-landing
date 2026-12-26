@@ -4,7 +4,9 @@
 //  - each of its moments comes, on the beats it belongs to, and the word is out again when it is over;
 //  - for most of the track the word is there;
 //  - nothing pops: how much of it is covered, and where it stands, never steps in one frame: in a track that simply plays, at
-//    every change of chapter, and after ONE hot cue onto any chapter's first beat (a drop is a cut, and so is Rain Window's cue).
+//    every change of chapter, and after ONE hot cue onto any chapter's first beat (a drop is a cut, and so is Rain Window's cue);
+//  - each moment that comes round begins on the track's OWN count of the chapter's beats, whatever the DJ did before it: ONE hot cue
+//    from later in the chapter back to its first beat, or a loop of four beats held for eight turns.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -96,14 +98,14 @@ const CASES: Case[] = [
   },
 ];
 
-/** The track on a deck, the page's story of it, frame by frame into the scene. `cue`: at a beat, to a beat, ONE hot cue. */
-function deck(c: Case, a: ReturnType<typeof madeUp>, from: number, until: number, cue: [number, number] | null, each: (s: Story, beat: number, since: number) => void): void {
+/** The track on a deck, the page's story of it, frame by frame into the scene. `cue`: at a beat, to a beat, ONE hot cue. `loop`: at a beat the four before it are held, for so many turns. */
+function deck(c: Case, a: ReturnType<typeof madeUp>, from: number, until: number, cue: [number, number] | null, each: (s: Story, beat: number, since: number) => void, loop: [number, number] | null = null): void {
   const r = new Rig({}, [c.name]), d = new Cdj(1, false), at = function (b: number): number { return FIRST + b * BEAT; }, now = function (): number { return (d.ms - FIRST) / BEAT; };
   (r.director.cur.scene as unknown as { story: unknown }).story = (c.scene as unknown as { story: unknown }).story;
   d.load(a, 0.05, at(from), true); d.onAir = d.master = true; r.cdjs.push(d);
   U.uRes.value.set(1920, 1080);
   c.scene.enter!(); c.scene.resize!(1920, 1080);
-  let since = NaN;
+  let since = NaN, until1 = Infinity;
   r.each = function () {
     if (!r.lead) return;
     const f = r.director.cur.frame as Frame;
@@ -111,6 +113,8 @@ function deck(c: Case, a: ReturnType<typeof madeUp>, from: number, until: number
     if (since >= 0) since++;
     each(f.story as Story, now(), since);
     if (cue && Number.isNaN(since) && now() >= cue[0]) { d.ms = at(cue[1]); since = 0; }
+    if (loop && Number.isNaN(since) && now() >= loop[0] - 0.1) { d.loop = [at(loop[0] - 4), at(loop[0])]; since = 0; until1 = r.t + loop[1] * 4 * BEAT / 1000; }
+    if (r.t > until1) d.loop = null;
   };
   r.run((until - from) * BEAT / 1000);
 }
@@ -166,5 +170,32 @@ CASES.forEach(function (c, i) {
     }
     assert.ok(cues > 40, cues + ' cues');
     assert.deepEqual(steps.slice(0, 12), [], steps.length + ' steps in ' + cues + ' cues');
+  });
+
+  test(c.name + ', the word: each of its moments begins on the track\'s own count, also after ONE hot cue back to the chapter\'s first beat and after a held loop of four beats, and in all of it nothing pops', function () {
+    const { a, map } = tracks[i], all = chaptersOf(map), wrong: string[] = [];
+    for (const m of c.moments) {
+      const ch = all.find(function (x) { return x.name === m.chapter; })!, late = Math.min(m.back + 5, ch.to - ch.from - 2);
+      const row = function (what: string, from: number, sec: number, cue: [number, number] | null, loop: [number, number] | null, free = true): void {
+        const seen: Array<[number, number]> = []; let was: Word | null = null;
+        deck(c, a, from, from + sec, cue, function (s, _b, since) {
+          const w = c.word(), here = s.chapter + ' ' + s.drops === m.chapter;
+          // (only what comes after the cue or the first turn counts)
+          if (since > (c.cuts && cue ? 8 : 0)) {
+            if (was && stepped(was, w, CUED)) wrong.push(what + ', ' + s.chapter + ' beat ' + s.beatsIn.toFixed(2) + ': covered ' + was.gone.toFixed(2) + ' to ' + w.gone.toFixed(2) + ', at ' + was.y.toFixed(2) + ' to ' + w.y.toFixed(2));
+            if (here) seen.push([s.beatsIn, w.gone]);
+          }
+          was = w;
+        }, loop);
+        const part = function (x: number, y: number): number[] { return seen.filter(function (q) { return q[0] >= x && q[0] <= y; }).map(function (q) { return q[1]; }); };
+        const there = part(m.from, m.to), after = part(m.back, m.back + 3), before = !free || m.chapter.startsWith('breakdown') ? [0] : part(m.from - 18, m.from - 16);
+        if (there.length < 30 || after.length < 30 || !before.length) wrong.push(what + ': not played: ' + there.length + ', ' + after.length + ', ' + before.length);
+        else if (Math.min(...there) < m.least || Math.max(...after) > 0.12 || Math.max(...before) > 0.12) wrong.push(what + ': covered ' + Math.max(...before).toFixed(2) + ' before it, ' + Math.min(...there).toFixed(2) + ' in it, ' + Math.max(...after).toFixed(2) + ' after it');
+      };
+      row(m.chapter + ', beats ' + m.from + ' to ' + m.to + ', cued back from beat ' + late, ch.from + late - 6, 6 + m.back + 5, [ch.from + late, ch.from + 0.02], null);
+      row(m.chapter + ', beats ' + m.from + ' to ' + m.to + ', after a loop', ch.from + Math.max(1, m.from - 34), 8 * 4 + 11 + m.back - Math.max(1, m.from - 34), null, [ch.from + Math.max(6, m.from - 20), 8]);
+      row(m.chapter + ', beats ' + m.from + ' to ' + m.to + ', a loop on its way in', ch.from + m.from - 8, 8 * 4 + 11 + m.back - m.from + 8, null, [ch.from + m.from - 1, 8], false);
+    }
+    assert.deepEqual(wrong.slice(0, 14), [], wrong.length + ' wrong');
   });
 });
