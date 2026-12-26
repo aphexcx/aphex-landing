@@ -161,7 +161,7 @@ vec3 struckAt(vec3 p, float crease) {
   // stand dark before it; and where nothing is in its way the cloud's face is lit, each head on the side that looks there
   to = unit(to) * 0.26;
   vec3 w = uFly.xyz + storms(p); float no, x = deepAt(w + storms(to), p.xz + to.xz, leanAt(w), log2(max(length(p) * 0.14, 1.0)), 1, no);
-  return cellC(s) * s * 5.0 * (0.03 + 1.0 / (1.0 + exp(9.0 * (x - 0.06)))) * (0.12 + 1.5 * crease * crease);
+  return cellC(s) * s * 5.4 / (1.0 + 0.8 * s) * (0.03 + 1.0 / (1.0 + exp(9.0 * (x - 0.06)))) * (0.12 + 1.5 * crease * crease);
 }
 #define RAGS 5
 #define GAP 0.55

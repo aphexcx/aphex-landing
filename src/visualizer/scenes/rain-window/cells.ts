@@ -23,7 +23,7 @@ uniform int uLit;            // THE CELLS of light in the storm's clouds (cells.
 uniform vec4 uCell[CELLS];   // where (from us, as the world lies; a unit is a hundred metres), how bright
 uniform vec2 uCellOf[CELLS]; // the square of how wide it is; how much of it what is far behind the towers takes
 /** The colour of so much of it: blue, and white only where it is strongest. */
-vec3 cellC(float s) { return mix(boltC(0.35) * vec3(0.55, 0.84, 1.40), vec3(0.92, 1.02, 1.20), smoothstep(0.25, 1.1, s)); }
+vec3 cellC(float s) { return mix(boltC(0.50) * vec3(0.55, 0.84, 1.40), vec3(0.92, 1.02, 1.20), smoothstep(0.25, 1.1, s)); }
 /** Their light on what is far off in the direction d (one long). */
 float cellsTo(vec3 d) {
   float s = 0.0;
@@ -58,13 +58,12 @@ interface Cell {
  * (s) and how bright it is at each (0 to 1), one pair after the other.
  */
 export function pulses(n: number): number[] {
-  const h = function (k: number): number { return hash(n * 1.7 + k * 3.1); }, first = 0.62 + 0.38 * h(1), second = h(2) < 0.5 ? 1 : 0.55 + 0.3 * h(3), out = [0, 0];
+  const h = function (k: number): number { return hash(n * 1.7 + k * 3.1); }, first = 0.62 + 0.38 * h(1), dip = first * (0.50 + 0.2 * h(2)), second = h(3) < 0.5 ? 1 : Math.min(1, dip + 0.18 + 0.25 * h(4)), out = [0, 0];
   let t = 0;
   const to = function (by: number, light: number): void { out.push(t += by, light); };
-  to(0.066 + 0.02 * h(4), first); to(0.08 + 0.06 * h(5), first * (0.52 + 0.2 * h(6)));
-  to(0.066 + 0.02 * h(7), second);
-  if (h(8) > 0.45) { to(0.10 + 0.05 * h(9), second * (0.42 + 0.2 * h(10))); to(0.07, second * (0.55 + 0.15 * h(11))); }
-  to(0.20 + 0.10 * h(12), 0);
+  to(0.066 + 0.02 * h(5), first); to(0.07 + 0.05 * h(6), dip); to(0.066 + 0.02 * h(7), second);
+  if (h(8) > 0.45) { const last = second * (0.42 + 0.2 * h(9)); to(0.08 + 0.05 * h(10), last); to(0.07, last + 0.12 + 0.10 * h(11)); }
+  to(0.17 + 0.07 * h(12), 0);
   return out;
 }
 /** Its light `t` seconds after it began. */
@@ -79,7 +78,7 @@ export function pulseAt(p: readonly number[], t: number): number {
  * have few of them and some a flurry. `up`: we are up in the clouds.
  */
 export function litFor(s: Readonly<Story>, beat: number, off: boolean, up: boolean): number {
-  const p = c01(s.p), n = beat * 2 + (off ? 1 : 0), mood = hash(Math.floor(beat / 4) * 2.3 + 7), of = mood < 0.25 ? 0.45 : mood > 0.68 ? 1.45 : 1;
+  const p = c01(s.p), n = beat * 2 + (off ? 1 : 0), mood = hash(Math.floor(beat / 4) * 2.3 + 7), of = s.chapter === 'intro' ? 1 : mood < 0.25 ? 0.45 : mood > 0.68 ? 1.45 : 1;
   let on = 0, half = 0, more = 0;                          // the chance on the beat, on its half, and that it is two of them
   if (s.chapter === 'intro') { on = up ? 0.85 : 0.45; half = up ? 0.16 : 0.08; more = up ? 0.14 : 0; }
   else if (s.drops >= FINALE) {
@@ -87,7 +86,7 @@ export function litFor(s: Readonly<Story>, beat: number, off: boolean, up: boole
     if (s.chapter === 'breakdown') on = 0.14;
     else if (s.chapter === 'build') { on = lerp(0.14, 0.6, p); half = 0.3 * p * p; more = 0.3 * p; }
     else if (s.chapter === 'outro') { on = lerp(0.55, 0.06, p); half = 0.2 * (1 - p) * (1 - p); }
-    else { const w = s.chapter === 'peak' ? s.source === 'decks' ? p : c01(s.beatsIn / 96) : 0; on = lerp(0.58, 0.90, w); half = lerp(0.22, 0.50, w); more = lerp(0.24, 0.50, w); }
+    else { const w = s.chapter === 'peak' ? s.source === 'decks' ? p : c01(s.beatsIn / 96) : 0; on = lerp(0.50, 0.92, w); half = lerp(0.14, 0.58, w); more = lerp(0.16, 0.56, w); }
   } else if (s.drops < 1 && s.chapter === 'groove') on = lerp(0.42, 0.16, ease(p));
   else if (s.drops === 1 && (s.chapter === 'drop' || s.chapter === 'peak')) return !off && hash(beat * 2.9 + 1) < 0.42 ? 1 : 0;   // (the storm after the first drop)
   if (hash(n * 0.731 + s.drops * 5.3) >= (off ? half : on) * of) return 0;
@@ -104,7 +103,7 @@ export function crawlsFor(s: Readonly<Story>, beat: number): boolean {
 /** The most light there is of them all at once: each counts by how much of the picture it takes. */
 export const SHINE = 0.24;
 /** How much of the picture a cell takes, about: nearer and wider ones more, never more than a part. */
-function shareOf(wide: number, off: number): number { return Math.min(0.5, 1.6 * wide * wide / Math.max(1, off * off)); }
+export function shareOf(wide: number, off: number): number { return Math.min(0.5, 1.6 * wide * wide / Math.max(1, off * off)); }
 
 /** What it needs to know in a frame. */
 export interface Sees {
@@ -115,7 +114,7 @@ export interface Sees {
   top: number;
   /** The word: its middle and half its width in the plane one unit ahead. */
   word: THREE.Vector4;
-  /** The whole sky was lit a moment ago, or a hot cue has just brought us here: none begins now. */
+  /** The whole sky was lit a moment ago, or a hot cue has just brought us here, or the weather is fair: none begins now. */
   still: boolean;
 }
 
@@ -156,8 +155,12 @@ export class Cells implements Part {
   };
   /** All there are now, burning or still to come. */
   all: Cell[] = [];
-  /** How many there were; seconds since the last one began. */
-  count = 0; since = 99;
+  /** How many there have been, and seconds since the last one began. */
+  begun = 0; since = 99;
+  /** Does a bolt crawl through the clouds, and where is it? */
+  get crawling(): boolean { return this.crawls !== null; }
+  get bolt(): THREE.Vector3 { return this.crawls!.at; }
+  private count = 0;                                       // (each has a number of its own)
   outside: THREE.Object3D[] = [];
   private lastAt = [9, 9, 9, 9];                           // where the last two stood in the picture: the next ones stand elsewhere
   private half = true;                                     // this beat's half has been
@@ -174,7 +177,7 @@ export class Cells implements Part {
     this.outside = [this.crawl];
     return this;
   }
-  enter(): void { this.all = []; this.crawls = null; this.count = 0; this.since = 99; this.half = true; this.lastAt = [9, 9, 9, 9]; this.show(0); }
+  enter(): void { this.all = []; this.crawls = null; this.count = this.begun = 0; this.since = 99; this.half = true; this.lastAt = [9, 9, 9, 9]; this.was.set(0, 0, 0); this.uCrawl.value.set(0, 0, 0, 0); this.show(0); }
 
   /** The next frame. */
   go(o: Sees): void {
@@ -227,7 +230,7 @@ export class Cells implements Part {
     for (const c of this.all) left -= c.light * shareOf(c.wide, c.at.length());
     light = Math.min(light, left / shareOf(wide, off));
     if (light < 0.12) return;
-    this.all.push({ at, sky, wide, light, behind, age: -wait, pulse: pulses(n) }); this.since = 0;
+    this.all.push({ at, sky, wide, light, behind, age: -wait, pulse: pulses(n) }); this.begun++; this.since = 0;
   }
   /** How good a place is, z units ahead of us: 0 (near by) beside a tower, 1 inside one that we see, 2 right over the heads of those before it. */
   private fits(o: Sees, kind: number, x: number, y: number, z: number): number {
@@ -248,7 +251,7 @@ export class Cells implements Part {
   private strike(o: Sees): void {
     const n = ++this.count, h = function (k: number): number { return hash(n * 1.91 + k * 4.7); }, intro = o.story.chapter === 'intro';
     // (in the flight behind the word and over it, so that it crosses no letter)
-    const z = (intro ? 4.6 : 7.2) + 2.8 * h(1), long = (0.30 + 0.20 * h(2)) * z, side = h(3) < 0.5 ? -1 : 1, x = side * z * (0.15 + 0.32 * h(4)), y = z * ((intro ? 0.10 : 0.29) + 0.12 * h(5)), tilt = (h(6) - 0.45) * 0.5;
+    const z = (intro ? 4.6 : 7.2) + 2.8 * h(1), long = (0.30 + 0.20 * h(2)) * z, side = h(3) < 0.5 ? -1 : 1, x = side * z * (0.15 + 0.32 * h(4)), y = z * (intro ? 0.10 + 0.12 * h(5) : 0.25 + 0.08 * h(5)), tilt = (h(6) - 0.45) * 0.5;
     const a = [-long * side, -long * tilt, 0.5 * long * (h(7) - 0.5)], b = [long * side, long * tilt, -0.5 * long * (h(7) - 0.5)];
     const from = this.segs.getAttribute('aFrom') as THREE.InstancedBufferAttribute, to = this.segs.getAttribute('aTo') as THREE.InstancedBufferAttribute, how = this.segs.getAttribute('aHow') as THREE.InstancedBufferAttribute;
     let m = 0;
@@ -290,16 +293,17 @@ export class Cells implements Part {
   /** What the shaders read. Those that are dark are nowhere. */
   private show(head: number): void {
     const { uLit, uCell, uCellOf } = this.uniforms, c = Math.cos(head), s = Math.sin(head);
-    let n = 0;
+    let n = 0, all = 0;
     for (const q of this.all) {
       const l = q.light * pulseAt(q.pulse, q.age);
       if (l < 0.004) continue;
       if (q.sky) uCell.value[n].set(q.at.x, q.at.y, q.at.z, l); else uCell.value[n].set(c * q.at.x + s * q.at.z, q.at.y, c * q.at.z - s * q.at.x, l);
-      uCellOf.value[n++].set(q.wide * q.wide, q.behind);
+      uCellOf.value[n++].set(q.wide * q.wide, q.behind); all += l * shareOf(q.wide, q.at.length());
     }
+    if (all > SHINE) for (let i = 0; i < n; i++) uCell.value[i].w *= SHINE / all;   // (we fly to them: what was a small part of the picture is a large one soon)
     uLit.value = n;
     const b = this.crawls, t = b ? b.age : 0, light = b ? pulseAt(b.pulse, t) * (1 - ease((t - 0.30) / 0.30)) : 0;
-    if (b) this.uCrawl.value.set(c * b.at.x + s * b.at.z, b.at.y, c * b.at.z - s * b.at.x, light);
+    if (b) this.uCrawl.value.set(c * b.at.x + s * b.at.z, b.at.y, c * b.at.z - s * b.at.x, light); else this.uCrawl.value.w = 0;
     this.uGrown.value = t / 0.16;                          // (from one end to the other in ten frames: one sees it go)
     if (this.crawl) this.crawl.visible = light > 0.004;
   }
