@@ -58,8 +58,59 @@ export function gathering(s: Readonly<Story>): number {
 /** How much of a journey the first breakdown has time for: 0 a short one, 1 a long one. */
 export function longOf(s: Readonly<Story>): number { return s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40); }
 
-/** The intro's way down out of the clouds, by its share: 1 in them, 0 on the ground. (The change of show has the first beats of it.) */
-export function downAt(p: number): number { return 1 - ease((p - 0.16) / 0.41); }
+/**
+ * THE WAY IN: we come down out of the storm's clouds, backwards, so that they go away from us and up; the lake and the land open
+ * under us; and we draw back over them, slower and slower, until we are behind the window. It is one way, 0 to 1, and it ends
+ * WHERE THE VOCAL TEASE BEGINS: so many beats after the first breakdown's first beat (under 0: before it). On playlist number 9
+ * that breakdown begins on beat 96 of the track: for a tease on beat n of the track this is n - 96.
+ */
+export const TEASE = 0;
+/** How far on it a long intro takes us (over the lake, under the clouds), and how fast we go there (a beat): the groove goes on from that. */
+const OVER_THE_LAKE = 0.5, DRIFT = OVER_THE_LAKE / 64;
+/** How far on it we were as this chapter began, where in the chapter that was, and how fast we went (a beat). */
+export interface Come { at: number; p: number; by: number }
+export const FROM_THE_LAKE: Readonly<Come> = { at: OVER_THE_LAKE, p: 0, by: DRIFT };
+/**
+ * How far on the way in we are. An intro of 32 beats leaves the slow half of it to the groove. One of 16 (the scene comes in late in
+ * its track, or by ear) goes all of it, and so does the beginning of a breakdown that no groove came before: never cut off out there.
+ */
+export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE): number {
+  if (s.drops > 0 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return 1;
+  const p = c01(s.p), len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
+  if (s.chapter === 'intro') { const share = len ? lerp(1, OVER_THE_LAKE, c01((len - 16) / 16)) : 1; return share * p * (2 - share + (share - 1) * p); }
+  if (from.at >= 1) return 1;
+  let w = 0, beats = 64;                                   // how far through what is left of it, and how many beats that takes
+  if (s.chapter === 'groove') {
+    const end = len ? Math.max(from.p + 0.02, 1 + TEASE / len) : 1;
+    w = c01((p - from.p) / (end - from.p)); if (len) beats = len * (end - from.p);
+  } else { beats = TEASE > 0 ? TEASE : Math.min(24, Math.max(3, 0.2 * (len || 48))); w = c01(s.beatsIn / beats); }
+  const a = Math.min(2, from.by * beats / Math.max(1e-6, 1 - from.at));   // (it goes on as fast as it went)
+  return from.at + (1 - from.at) * (a * w + (1 - a) * w * w);
+}
+/** On that way: how far up in the clouds we are (1 in them, 0 out of them); how high over where we stand at the window (m); how far behind it (m; under 0: before it). */
+export function sinkAt(u: number): number { return 1 - ease((u - 0.02) / 0.38); }
+export function heightAt(u: number): number { return 90 * Math.pow(1 - c01(u), 3.2); }
+const LAKE_M = -30, IN_M = 0.68, EASE_IN = 1.9;
+export function behindAt(u: number): number {
+  return u < OVER_THE_LAKE ? LAKE_M - EASE_IN * (IN_M - LAKE_M) / (1 - OVER_THE_LAKE) * (OVER_THE_LAKE - u) : IN_M - (IN_M - LAKE_M) * Math.pow(1 - c01((u - OVER_THE_LAKE) / (1 - OVER_THE_LAKE)), EASE_IN);
+}
+
+/**
+ * THE SUNRISE. How high the sun is: 0 deep under the hills, 1 on the brink, right under the notch in their ridge, 2 where it stands by day.
+ * It climbs through all of the breakdown after the first drop, and by its end it has almost breached the ridge. There it stays while
+ * the build holds its breath; THE SECOND DROP lifts it over the hills, and it rises on through the peak. Where no second drop
+ * comes it rises by itself, once the photograph has been found (`r`: revealFor).
+ */
+export function riseFor(s: Readonly<Story>, r: number): number {
+  if (s.chapter === 'intro' || s.drops < 1) return 0;
+  if (s.drops === 1) return r < 1 ? r : s.chapter === 'peak' || s.chapter === 'outro' ? 1 + 0.8 * ease((r - 1) / 0.4) : 1;
+  if (s.drops > 2) return 2;
+  const up = 1 + 0.26 * (1 - Math.exp(-s.beatsIn / 0.9)) + 0.12 * c01(s.beatsIn / 16);
+  return s.chapter === 'drop' ? up : s.chapter === 'peak' ? 1.38 + 0.62 * ease((s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128)) / 0.9) : 2;
+}
+/** The notch in the far ridge over which it comes (the plane one unit ahead), and how high the sun then is. */
+export const NOTCH = 0.078;
+export function sunHigh(rise: number): number { return rise < 1 ? lerp(-0.13, 0.031, c01(rise)) : lerp(0.031, 0.255, c01(rise - 1)); }
 /**
  * THE BANKS. Up there the clouds take the word from time to time: in every 32 beats of the storm's peak, and of its eye, we fly into
  * a bank of cloud. It closes over what is ahead of us, for some four beats nothing is seen but cloud, and it opens so that the word is
@@ -95,7 +146,6 @@ export const INTO = 280, FASTEST = 720, QUIET = 90;
 /** How fast we fly now (m/s), `per` beats to the second. In the third drop it is the flight's own speed, which comes up to the storm's; then faster and faster to the end of the peak; the outro slows down. */
 export function speedFor(s: Readonly<Story>, per: number): number {
   const p = c01(s.p);
-  if (s.chapter === 'intro') return 70 * downAt(p);
   if (s.drops < FINALE) return 0;
   switch (s.chapter) {
     case 'drop': return s.drops > FINALE ? INTO : INTO * (1 - Math.exp(-1.13 * goesAt(s.beatsIn) * per / INTO));   // (1.13: we climb as well)

@@ -27,8 +27,8 @@ export const SHEET = [8.8, 4.4];
 export const WORD_Y = 0.5, WORD_W = 2.6;
 /** Where the window is struck. */
 export const BLOW = [0.45, 0.30];
-/** The one ray of sun that finds the photograph: which way it comes from (past the post, through the middle pane). */
-export const RAY = [1.10, 1.55, -1.0];
+/** The one ray of sun that finds the photograph: which way it comes from (past the post, through the middle pane; from where the camera then stands it points at the notch the sun comes over). */
+export const RAY = [1.0, 0.95, -1.0];
 
 // ---- The place outside (metres)
 /** The lake's level. */

@@ -133,7 +133,7 @@ export class Air implements Part {
   update(n: Now): void {
     this.whirl.visible = n.look.whirl * n.look.aloft > 0.01;
     const way = this.uWhirl.value.y;
-    if (n.dt > 0) this.uOpen.value = Math.max(0, Math.min(MOST, (way - this.was) / n.dt * SHUTTER));
+    if (n.dt > 0) this.uOpen.value = Math.min(MOST, Math.abs(way - this.was) / n.dt * SHUTTER);
     this.was = way;
   }
 }
