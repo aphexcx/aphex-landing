@@ -31,6 +31,12 @@
 // The core swells with a voice, when one is known (Story.vocal).
 // A second breakdown and a second drop are the same chapters with more of everything (Story.drops).
 //
+// The logo is a part of the machine, and it is not always to be seen. In the groove the gimbals leave the core for some
+// phrases and turn round the plate, and their arms go across it (State.gyro); in the build the core draws the word in,
+// smaller and smaller, until it is gone in the light, and the drop throws it out again (State.into); in the long
+// breakdown the block adrift covers it; and when the shaft has come apart, two of its bands swing over and roll by right
+// before the giant letters (State.swing).
+//
 // Layers, back to front: the outer wall; the shaft (512 instanced modules whose ring, twist, look and light are
 // worked out on the GPU from the travel distance); the hub (a machined portal ring, twelve hinged claws, three
 // gimbal rings, the burning core); the logo and its plate; loose parts, dust, sparks, arcs and steam; and the haze,
@@ -162,13 +168,16 @@ export interface State {
   star: number;     // the core: 0 a ball between the claws, 1 a star that fills the shaft
   apart: number;    // the shaft: 0 whole, to WAY.STOP it comes to a stand, 1 come apart, its rings hung round the star
   near: number;     // how far we have drawn nearer to them
+  swing: number;    // the two narrowest bands: 0 hung round the star with the others, 1 swung over, rolling by before the logo
+  gyro: number;     // the gimbals (closed): 0 round the core, 1 come forward and turning round the small logo
+  into: number;     // the small logo: 0 on its plate, 1 drawn into the core
 }
 
 const GROOVE: Readonly<State> = {
   speed: 1, hub: 0, big: 0, grid: 1, dead: 0, panel: 1, lampTo: 1, lamp: 0.7, windows: 0.35, heat: 0.5, core: 0.85, wave: 1,
   open: 0, over: 0, metal: 0, steam: 0.12, jets: 0.25, sparks: 0.3, arcs: 0, torch: 0, afloat: 0, gear: 1, counter: 0,
   gimbal: 0.7, haze: 0.7, face: 0.42, shake: 0, stand: 0, close: 0, floor: 0, free: 0,
-  climb: 0, dive: 0, frost: 0, star: 0, apart: 0, near: 0,
+  climb: 0, dive: 0, frost: 0, star: 0, apart: 0, near: 0, swing: 0, gyro: 0, into: 0,
 };
 
 /** The groove after a drop goes a step further every 64 beats: how far its heat has got, and which stretch of its way it is on (WAY). */
@@ -181,21 +190,23 @@ function stretchOf(s: Readonly<Story>): number { const n = s.chapter === 'peak' 
  * the star, seen from outside; we draw nearer to them. By 192, or by the chapter's end when that comes first, it has closed
  * round us again; the core stays bigger than it was, and 48 beats later the way begins anew. The shaft opens only in a
  * chapter whose length (whole, in beats) is known and leaves two phrases for it and one to shut (OPEN): by the microphone,
- * which cannot know, the star stays.
+ * which cannot know, the star stays. While it is open two bands swing over (SWING), so that their blocks roll by between us and
+ * the letters for four bars, and swing back before it shuts.
  */
-export const WAY = { FIRST: 48, LAP: 192, TURN: 16, APART: 64, HOME: 128, OPEN: 48, STOP: 0.15, REST: 0.4 };
-export function wayOf(beatsIn: number, whole: number | null): { star: number; apart: number; near: number } {
+export const WAY = { FIRST: 48, LAP: 192, TURN: 16, APART: 64, HOME: 128, OPEN: 48, STOP: 0.15, REST: 0.4, SWING: 80 };
+export function wayOf(beatsIn: number, whole: number | null): { star: number; apart: number; near: number; swing: number } {
   const b = beatsIn - WAY.FIRST;
-  if (!(b > 0)) return { star: 0, apart: 0, near: 0 };
+  if (!(b > 0)) return { star: 0, apart: 0, near: 0, swing: 0 };
   const lap = Math.floor(b / WAY.LAP), c = b - lap * WAY.LAP, rest = lap > 0 ? WAY.REST : 0;
   const star = rest + (1 - rest) * smooth01(c / WAY.TURN) - (1 - WAY.REST) * smooth01((c - WAY.HOME) / WAY.TURN);
   const room = whole === null ? 0 : whole - WAY.FIRST - lap * WAY.LAP;   // from this lap's start to the chapter's end: the same all through the lap
-  if (room < WAY.APART + WAY.OPEN) return { star, apart: 0, near: 0 };
+  if (room < WAY.APART + WAY.OPEN) return { star, apart: 0, near: 0, swing: 0 };
   // up to STOP the shaft only comes to a stand (two bars before the line); from the line on it opens, at once and then ever
   // slower; it shuts ever faster, so that it is whole on the line, or on the chapter's last beat
-  const o = clamp01((c - WAY.APART) / 12), shut = clamp01((c - Math.min(WAY.HOME + WAY.TURN, room)) / WAY.TURN + 1);
+  const end = Math.min(WAY.HOME + WAY.TURN, room), o = clamp01((c - WAY.APART) / 12), shut = clamp01((c - end) / WAY.TURN + 1);
+  const swing = end - WAY.TURN < WAY.SWING + 32 ? 0 : smooth01((c - WAY.SWING) / 8) * (1 - smooth01((c - WAY.SWING - 24) / 8));   // (over by the bar, for four of them, and back)
   const open = WAY.STOP * smooth01((c - WAY.APART + 8) / 8) + (1 - WAY.STOP) * (1 - (1 - o) * (1 - o));
-  return { star, apart: open * (1 - shut * shut), near: smooth01((c - WAY.APART - WAY.TURN) / 48) * (1 - shut) };
+  return { star, apart: open * (1 - shut * shut), near: smooth01((c - WAY.APART - WAY.TURN) / 48) * (1 - shut), swing };
 }
 
 /**
@@ -207,6 +218,9 @@ export function wholeOf(was: number | null, s: Readonly<Story>): number | null {
   const now = s.beatsIn + s.beatsLeft;
   return was !== null && Math.abs(now - was) < 0.01 ? was : now;   // (one number all through, whatever the sum rounds to)
 }
+
+/** The gimbals round the logo: for the second half of every 64 beats of a groove, forward by the phrase line and home by the next. */
+function gyroAt(beatsIn: number): number { const t = mod(beatsIn, 64); return smooth01((t - 27) / 5) * (1 - smooth01((t - 59) / 5)); }
 
 /** The chapter's state: a pure function of the story, finite and bounded for any progress and any number of drops. */
 export function stateOf(s: Readonly<Story>, whole: number | null = wholeOf(null, s)): State {
@@ -221,7 +235,7 @@ export function stateOf(s: Readonly<Story>, whole: number | null = wholeOf(null,
     });
   } else if (s.chapter === 'groove') {
     // it runs hotter and hotter, from the core up the shaft, until the breakdown cuts it off
-    Object.assign(v, { climb: p, heat: 0.4 + 0.32 * p, core: 0.78 + 0.2 * p, steam: 0.08 + 0.3 * p, jets: 0.2 + 0.35 * p, sparks: 0.25 + 0.3 * p, haze: 0.75 - 0.2 * p });
+    Object.assign(v, { climb: p, heat: 0.4 + 0.32 * p, core: 0.78 + 0.2 * p, steam: 0.08 + 0.3 * p, jets: 0.2 + 0.35 * p, sparks: 0.25 + 0.3 * p, haze: 0.75 - 0.2 * p, gyro: gyroAt(s.beatsIn) });
   } else if (s.chapter === 'breakdown') {
     // we sink down the shaft to the core, and the cold comes over the dead blocks behind us
     const w = smooth01((p - 0.06) / 0.82);
@@ -236,7 +250,7 @@ export function stateOf(s: Readonly<Story>, whole: number | null = wholeOf(null,
       speed: 0.3 + 2.4 * q, close: 6 * q, floor: 0.15 + 0.6 * p, hub: -4 * (1 - smooth01(p)), grid: p, panel: 0.7 + 0.5 * p, lamp: 0.5, windows: 0.8 - 0.5 * p, heat: 0.22 + 0.88 * p,
       core: 0.5 + 0.6 * q, wave: 0.15 + 0.9 * p, steam: 0.4 + 0.2 * p, jets: 0.3 + 0.7 * p, sparks: 0.15 + 0.85 * q, arcs: smooth01((p - 0.35) / 0.5),
       torch: 1.6 * (1 - smooth01(p * 2.5)), afloat: 0.7 * (1 - smooth01(p * 1.4)), gear: 0.5 + 0.5 * p, counter: 0.05 + (0.75 + 0.2 * again) * q,
-      gimbal: 0.3 + 4.2 * q, haze: 0.75 - 0.35 * q, face: 0.38 + 0.2 * p, metal: 0.2 * again * (1 - p), shake: q,
+      gimbal: 0.3 + 4.2 * q, haze: 0.75 - 0.35 * q, face: 0.38 + 0.2 * p, metal: 0.2 * again * (1 - p), shake: q, into: smooth01((p - 0.33) / 0.3),
     });
   } else if (s.chapter === 'drop' || s.chapter === 'peak') {
     const hit = s.chapter === 'drop' ? 1 : 0;
@@ -330,6 +344,7 @@ const M = {
   uHubZ: { value: 0 },
   uStar: { value: new THREE.Vector2(1, 0) },                 // the core as a star: its size (1: the ball), how far it is one
   uApart: { value: 0 },                                      // the shaft come apart: 0 whole (exactly), 1 its rings round the star
+  uSwing: { value: new THREE.Vector4(0, 1.57, 1.57, 0) },    // the two narrowest bands: how far they have swung over, the lean of each before the logo, and their axis there
   uAir: { value: new THREE.Vector4(0, 0, 0, 0) },            // steam, jets, haze, light shafts
   uSparks: { value: 0 },
   uArcs: { value: 0 },
@@ -351,7 +366,7 @@ uniform vec4 uWave;
 uniform vec2 uSurge, uTurn, uFlush, uShock, uLoose, uStar;
 uniform vec3 uLevel, uCoreP, uCoreL, uP1, uP2, uP3, uCore, uEdge, uHaze, uEmber, uLamp;
 uniform mat4 uLogoInv;
-uniform vec4 uPow, uGrid, uTorch, uAir, uLogoK;
+uniform vec4 uPow, uGrid, uTorch, uAir, uLogoK, uSwing;
 const float SP = ${SP.toFixed(1)}, NR = ${NR.toFixed(1)}, SLEN = ${LEN.toFixed(1)}, PER = ${PER.toFixed(1)};
 const float PW = ${POWER.W.toFixed(3)}, PJ = ${POWER.J.toFixed(3)};
 const float PNEAR = ${POWER.NEAR.toFixed(2)}, PFAR = ${POWER.FAR.toFixed(2)};
@@ -369,6 +384,20 @@ vec4 blockHash(float n, float k) {
   float nm = mod(n, NPER);
   return vec4(hash21(vec2(nm, k)), hash21(vec2(nm + 17.31, k * 1.7 + 3.1)),
               hash21(vec2(k + 5.13, nm * 0.371 + 9.7)), hash21(vec2(nm * 1.31 + 2.9, k + 11.3)));
+}
+mat3 turnAbout(vec3 ax, float a) {
+  float c = cos(a), s = sin(a), t = 1.0 - c;
+  return mat3(t * ax.x * ax.x + c, t * ax.x * ax.y + s * ax.z, t * ax.x * ax.z - s * ax.y,
+              t * ax.x * ax.y - s * ax.z, t * ax.y * ax.y + c, t * ax.y * ax.z + s * ax.x,
+              t * ax.x * ax.z + s * ax.y, t * ax.y * ax.z - s * ax.x, t * ax.z * ax.z + c);
+}
+// The shaft come apart: how one of its eight bands is turned (go: how far it has gone out to its place). The two
+// narrowest swing over, and then roll by right before the letters.
+mat3 bandTurn(float band, float go) {
+  float dir = ${BANDS.AXIS.toFixed(2)} * sin(band * 0.4 + 0.07 * uTime);
+  float lean = ${BANDS.LEAN.toFixed(3)} + ${BANDS.MORE.toFixed(3)} * band + ${BANDS.SWAY.toFixed(3)} * sin(0.09 * uTime + band * 0.4);
+  if (band > 5.5) { dir = mix(dir, uSwing.w, uSwing.x); lean = mix(lean, band > 6.5 ? uSwing.y : uSwing.z, uSwing.x); }
+  return turnAbout(vec3(cos(dir), sin(dir), 0.0), go * lean);
 }
 float hash31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float vnoise(vec3 x) {
@@ -607,12 +636,6 @@ varying vec4 vH;
 varying float vPart, vRing;
 flat varying vec3 vPow;    // per module: its power (the move's and the grid's), the move's alone with the dark's breath, the climbing heat
 flat varying vec4 vLamp;   // per module: where its small lamp is (local), and how bright
-mat3 turnAbout(vec3 ax, float a) {
-  float c = cos(a), s = sin(a), t = 1.0 - c;
-  return mat3(t * ax.x * ax.x + c, t * ax.x * ax.y + s * ax.z, t * ax.x * ax.z - s * ax.y,
-              t * ax.x * ax.y - s * ax.z, t * ax.y * ax.y + c, t * ax.y * ax.z + s * ax.x,
-              t * ax.x * ax.z + s * ax.y, t * ax.y * ax.z - s * ax.x, t * ax.z * ax.z + c);
-}
 void main() {
   float r = aInst.x, k = aInst.y;
   float z0 = -mod(r * SP - uZm, SLEN);
@@ -695,14 +718,18 @@ void main() {
     // (the helix goes out of a band: its blocks stand in even steps, the neighbours' between them)
     float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);
     er = vec2(cos(a2), sin(a2)); et = vec2(er.y, -er.x);
+    // the two that swing over turn their blocks round as they come: their lit faces look at us
+    if (band > 5.5) {
+      float f = PI * uSwing.x * go, cf = cos(f), sf = sin(f);
+      lq.yz = vec2(1.3, 0.0) + vec2((lq.y - 1.3) * cf - lq.z * sf, (lq.y - 1.3) * sf + lq.z * cf);
+      ln.yz = vec2(ln.y * cf - ln.z * sf, ln.y * sf + ln.z * cf);
+    }
     vec3 q = vec3(et * lq.x * big + er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go)), lq.z * big * (1.0 + 0.35 * go));
-    float dir = ${BANDS.AXIS.toFixed(2)} * sin(band * 0.4 + 0.07 * uTime);
-    float lean = ${BANDS.LEAN.toFixed(3)} + ${BANDS.MORE.toFixed(3)} * band + ${BANDS.SWAY.toFixed(3)} * sin(0.09 * uTime + band * 0.4);
-    mat3 T = turnAbout(vec3(cos(dir), sin(dir), 0.0), go * lean);
+    mat3 T = bandTurn(band, go);
     w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));
     vN = normalize(T * vec3(et * ln.x + er * ln.y, ln.z));
     vW = w;
-    vEmit *= 1.0 + 2.2 * go;
+    vEmit *= 1.0 + 2.2 * go * (band > 5.5 ? 1.0 - 0.9 * uSwing.x : 1.0);   // (so near to us they need no more light than in the shaft)
   }
 #endif
 #ifdef HULK
@@ -1408,6 +1435,18 @@ void main() {
     float tn = max(a0.x, max(a0.y, a0.z)), tf = min(a1.x, min(a1.y, a1.z));
     if (tf > max(tn, 0.0) && tn > 0.0) { solid = 1.0; tEnd = min(tEnd, tn); }
   }
+  // and on the two bands as they roll by before the letters (each a hoop about the star, as thick as its blocks are deep)
+  if (uSwing.x > 0.0) for (int i = 6; i < 8; i++) {
+    float band = float(i), R = ${BANDS.OUT.toFixed(2)} - ${BANDS.STEP.toFixed(2)} * band, big = ${BANDS.SIZE.toFixed(4)} * R;
+    vec3 n = bandTurn(band, 1.0) * vec3(0.0, 0.0, 1.0), o = ro - uCoreP;
+    float on = dot(o, n), dn = dot(rd, n);
+    vec3 op = o - n * on, dp = rd - n * dn;
+    float qa = max(dot(dp, dp), 1e-5), qb = dot(op, dp), h2 = qb * qb - qa * (dot(op, op) - (R + 0.9 * big) * (R + 0.9 * big));
+    if (h2 <= 0.0) continue;
+    float t = (-qb - sqrt(h2)) / qa;
+    if (t > 0.0 && abs(on + dn * t) < 1.16 * big) { solid = 1.0; tEnd = min(tEnd, t); }
+  }
+  onLogo *= 1.0 - solid; inBox *= 1.0 - solid; plate *= 1.0 - solid;   // (what is behind a solid thing leaves no trace before it)
   const int STEPS = 18;
   float dt = tEnd / float(STEPS);
   vec3 coreC = normCol(uCore);
@@ -2151,9 +2190,11 @@ export class Machine implements Scene {
     const t = f.t;
     const big = Math.max(0, Math.min(1.12, s.big + 0.09 * over));
     const fly = b < 1.5 ? Math.sin(clamp01(b / 1.5) * Math.PI) : 0;   // from inside the core, not past it
-    const lz = (LOGO_Z + s.hub) * (1 - big) + BIG_Z * big - 1.6 * fly * (1 - Math.min(1, big)) - 0.2 * pulse * (0.4 + 0.6 * s.big);
+    // (drawn into the core it goes back and dwindles to nothing: it is never cut off by the light)
+    const left = Math.max(0.012, Math.pow(1 - clamp01(s.into), 1.4)), small = SMALL * left, smallZ = LOGO_Z + s.hub + (CORE_Z + 0.4 - LOGO_Z) * s.into;
+    const lz = smallZ * (1 - big) + BIG_Z * big - 1.6 * fly * (1 - Math.min(1, big)) - 0.2 * pulse * (0.4 + 0.6 * s.big);
     const down = this.dive * (1 - Math.min(1, big));
-    const scale = (SMALL + (0.95 - SMALL) * big) * (1 - 0.54 * down) * (1 + 0.75 * apart * apart);   // (it grows after the bands have made way)
+    const scale = (small + (0.95 - small) * big) * (1 - 0.54 * down) * (1 + 0.75 * apart * apart);   // (it grows after the bands have made way)
 
     // ---- camera: always on the logo or the core, which stay level on screen ----
     const cam = this.camera;
@@ -2175,7 +2216,8 @@ export class Machine implements Scene {
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
 
-    this.logo.position.set(0, -1.12 * down, lz);
+    this.logo.position.set(0, -1.12 * down * (1 - s.into), lz);
+    this.logo.visible = scale > 0.013;
     this.logo.rotation.set(Math.sin(t * 0.37) * 0.05 + oy * 0.03, Math.sin(t * 0.29) * 0.09 + ox * 0.035 * (1 - 0.6 * apart), -roll * 0.9 + Math.sin(t * 0.21) * 0.03);
     this.logo.scale.setScalar(scale);
     this.logo.updateMatrixWorld();
@@ -2183,7 +2225,7 @@ export class Machine implements Scene {
     this.plate.quaternion.copy(this.logo.quaternion);
     const shut = clamp01(1 - M.uOpen.value * 1.6);   // a shutter: solid while it is there, so nothing behind it is switched
     this.plate.scale.set(scale, scale * shut, scale);
-    this.plate.visible = shut > 0.001;
+    this.plate.visible = shut > 0.001 && this.logo.visible;
     M.uLogoK.value.set(s.face * (1 - 0.5 * hush), 0.22 + 0.78 * Math.min(1, s.wave * 0.7 + s.big * 0.6), 0.85 * s.metal * smooth01((s.metal - 0.35) / 0.4), scale);
     M.uFlush.value.set(Math.min(-13, -13 + s.hub), -5.2 + s.hub * (1 - big) + (BIG_Z - LOGO_Z) * big);
 
@@ -2206,7 +2248,9 @@ export class Machine implements Scene {
     const R = M.uGimR.value, A = M.uGimA.value, mm = M.uGimM.value;
     for (let i = 0; i < 3; i++) {
       const H = HOOP[i];
-      const rr = ((1.9 + 0.32 * i) * (1 - o) + (H.r * (1 - rise) + H.up * rise) * o) * (1 + 0.8 * apart) + out;
+      // (they come forward as wide as the plate, clear of its corners: first they open, then they come)
+      const wide = smooth01(s.gyro * 1.7), forth = smooth01(s.gyro * 1.7 - 0.7);
+      const rr = ((1.9 + 0.32 * i + (1.74 - 0.07 * i) * wide) * (1 - o) + (H.r * (1 - rise) + H.up * rise) * o) * (1 + 0.8 * apart) + out;
       if (i === 0) R.x = rr; else if (i === 1) R.y = rr; else R.z = rr;
       const own = (i === 1 ? -1 : 1) * g * (0.7 + 0.15 * i);
       if (i === 0) A.x = own; else if (i === 1) A.y = own; else A.z = own;
@@ -2217,12 +2261,21 @@ export class Machine implements Scene {
       // to stand up, a hoop first draws back behind the logo, then rises there
       this.q1.slerp(this.q2.setFromEuler(this.eu.set(0.1 * Math.sin(sw), 0.1 * Math.cos(sw), 0)), rise);
       this.q0.slerp(this.q1, o);
-      this.v0.set(0, 0, cz).lerp(this.v1.set(0, oy * 0.3 * (1 - back), lz - 0.3 - 2.5 * back), o);
+      this.v0.set(0, 0, cz + (lz + 0.3 - cz) * forth).lerp(this.v1.set(0, oy * 0.3 * (1 - back), lz - 0.3 - 2.5 * back), o);
       mm[i].compose(this.v0, this.q0, this.one);
       // the hoops are flat towards the camera, which stands close: their depth is pressed
       const sq = 1 - 0.62 * o * (1 - rise), e = mm[i].elements;
       e[2] *= sq; e[6] *= sq; e[10] *= sq;
     }
+
+    // ---- the two bands that swing over: each leans just so that its near side goes by before the logo ----
+    if (s.swing > 0.0005) {
+      const axis = this.logo.rotation.z, at = (R: number, off: number): number => {
+        const near = cz + R, share = (near - lz) / Math.max(1, cam.position.z - lz);   // where our line to the logo passes the band's depth
+        return Math.acos(Math.max(-0.5, Math.min(0.5, (share * (cam.position.y * Math.cos(axis) - cam.position.x * Math.sin(axis)) + off) / R)));
+      };
+      M.uSwing.value.set(s.swing, at(BANDS.OUT - 7 * BANDS.STEP, 0.5), at(BANDS.OUT - 6 * BANDS.STEP, -0.62), axis);
+    } else M.uSwing.value.x = 0;
 
     // ---- the block adrift: across the line from us to the core, near enough to cover it, turning slowly ----
     // on a count of its own (a loop does not throw it back), and whatever comes next it leaves the frame before it goes

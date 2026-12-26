@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, STORY_AT_REST, Story, StoryClock } from '../src/visualizer/story';
+import { BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 import { ADRIFT, BANDS, Machine, POWER, State, stateOf, WAY, wayOf, wholeOf } from '../src/visualizer/scenes/machine';
 
 function uniformsOf(m: Machine): { [name: string]: THREE.IUniform } {
@@ -334,6 +335,7 @@ test('the logo: small through the story, as wide as the frame from the drop, nev
   tell(parts, 138, function (m, _a, s) {
     const l = logoOnScreen(m), at = s.chapter + ' ' + s.beatsIn.toFixed(1) + ': ' + (l.width * 100).toFixed(0) + '%';
     assert.ok(l.reach < 1.04, 'inside the frame at ' + at + ', reach ' + l.reach.toFixed(2));
+    if (s.chapter === 'build' && s.p > 0.33) { if (s.p > 0.7) assert.ok(l.width < 0.02, 'drawn into the core at ' + at); return; }   // (the core draws it in: the table at this file's end)
     if (s.chapter === 'breakdown' ? s.beatsIn > 14 : s.chapter !== 'drop' && s.chapter !== 'peak' && s.chapter !== 'outro') assert.ok(l.width > 0.11 && l.width < 0.42, 'small at ' + at);
     if (s.chapter === 'drop' ? s.beatsIn > 3 : s.chapter === 'peak') assert.ok(l.width > 0.72, 'big at ' + at);
     if (s.chapter === 'outro') assert.ok(l.width > 0.33, 'still there at ' + at);
@@ -941,8 +943,9 @@ function blocksOf(m: Machine, time: number): Array<{ at: THREE.Vector3; reach: n
     const R = BANDS.OUT - BANDS.STEP * band, big = 1 + (BANDS.SIZE * R - 1) * go;
     const twist = (u(m, 'uTwistDir') as number) * (n * TAU * 78 / 4096 + 2.3 * Math.sin(n * TAU * 40 / 4096));
     const even = mod(twist + step / 2, step) - step / 2 - mod(Math.floor(rank * 0.5), 2) * step * 0.25;
-    const dir = BANDS.AXIS * Math.sin(band * 0.4 + 0.07 * time);
-    lean.makeRotationAxis(axis.set(Math.cos(dir), Math.sin(dir), 0), go * (BANDS.LEAN + BANDS.MORE * band + BANDS.SWAY * Math.sin(0.09 * time + band * 0.4)));
+    const over = band > 5.5 ? (u(m, 'uSwing') as THREE.Vector4).x : 0, to = u(m, 'uSwing') as THREE.Vector4, mix = function (a: number, b: number): number { return a + (b - a) * over; };
+    const dir = mix(BANDS.AXIS * Math.sin(band * 0.4 + 0.07 * time), to.w);
+    lean.makeRotationAxis(axis.set(Math.cos(dir), Math.sin(dir), 0), go * mix(BANDS.LEAN + BANDS.MORE * band + BANDS.SWAY * Math.sin(0.09 * time + band * 0.4), band > 6.5 ? to.y : to.z));
     const rin = 6 + 1.45 * (u(m, 'uOver') as number), rr = rin + (R - rin) * go + 1.3 * big * (1 - 0.65 * go);
     for (let k = 0; k < 16; k++) {
       const a = k * step + twist + (u(m, 'uSpin') as number) + (mod(n, 2) < 0.5 ? turn.x : turn.y) - go * even;
@@ -990,7 +993,7 @@ test('the way through a long peak: on the phrases, whole at every beat of ten mi
   }
   assert.ok(open > 300, 'it goes there again and again: ' + open.toFixed(0) + ' beats of 1500');
   [WAY.FIRST, WAY.LAP, WAY.TURN, WAY.APART, WAY.HOME].forEach(function (n) { assert.equal(n % 16, 0, 'a phrase'); });
-  assert.deepEqual(wayOf(-3, null), { star: 0, apart: 0, near: 0 });
+  assert.deepEqual(wayOf(-3, null), { star: 0, apart: 0, near: 0, swing: 0 });
 });
 
 test('the shaft opens only for a chapter that leaves it open for two phrases or more: never by the microphone, which cannot know', function () {
@@ -1006,12 +1009,13 @@ test('the shaft opens only for a chapter that leaves it open for two phrases or 
   for (let b = 192; b < 336; b++) assert.equal(wayOf(b, 336).apart, 0, 'beat ' + b + ' of 336');
 });
 
-test('come apart, no block stands before the letters or comes near us, whenever the show began', function () {
+test('come apart, no block stands before the letters but in the two bands that swing over, and none comes near us, whenever the show began', function () {
   // the lines of the shader that blocksOf() follows
-  const main = mainOf(vertexOf(make(), 0));
-  ['float rank = floor(-z0 / SP), band = floor(rank * 0.25);', 'float go = clamp(uApart * 1.5 - 0.5 * awayAt(z0), 0.0, 1.0);', '* band, big = mix(1.0, ',
+  const main = mainOf(vertexOf(make(), 0)), all = vertexOf(make(), 0), turn = all.slice(all.indexOf('mat3 bandTurn('), all.indexOf('float hash31('));
+  ['if (band > 5.5) { dir = mix(dir, uSwing.w, uSwing.x); lean = mix(lean, band > 6.5 ? uSwing.y : uSwing.z, uSwing.x); }', 'sin(band * 0.4 + 0.07 * uTime);', ' * band + ', ' * sin(0.09 * uTime + band * 0.4);', 'turnAbout(vec3(cos(dir), sin(dir), 0.0), go * lean)'].forEach(function (line) { assert.ok(turn.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
+  ['mat3 T = bandTurn(band, go);', 'float rank = floor(-z0 / SP), band = floor(rank * 0.25);', 'float go = clamp(uApart * 1.5 - 0.5 * awayAt(z0), 0.0, 1.0);', '* band, big = mix(1.0, ',
     'float a2 = ang - go * (mod(twist(n) + PI / PER, TAU / PER) - PI / PER - mod(floor(rank * 0.5), 2.0) * TAU / PER * 0.25);', 'er * (mix(rin, R, go) + lq.y * big * (1.0 - 0.65 * go))',
-    'sin(band * 0.4 + 0.07 * uTime);', ' * band + ', ' * sin(0.09 * uTime + band * 0.4);', 'w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));'].forEach(function (line) { assert.ok(main.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
+    'w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));'].forEach(function (line) { assert.ok(main.indexOf(line) >= 0, 'the shader has changed, change blocksOf() with it: ' + line); });
   [0, 120, 777, 1300, 2400, 3500].forEach(function (late) {
     let most = 0, near = 99, looked = 0, gap = 99, touch = 99, over = 0, points = 0;
     longPeak(400, late, function (m, b, k, time) {
@@ -1029,12 +1033,14 @@ test('come apart, no block stands before the letters or comes near us, whenever 
         all.forEach(function (o, j) { if (j !== i && o.reach === q.reach) next = Math.min(next, o.at.distanceTo(q.at)); });
         gap = Math.min(gap, next / q.reach);
       }
+      const swung = (u(m, 'uSwing') as THREE.Vector4).x;
       all.forEach(function (q) {
         near = Math.min(near, q.at.distanceTo(m.camera.position) - q.reach);
         const l = q.at.clone().applyMatrix4(inv);
         // how far it is from the letters themselves (a box in the logo's own frame): a band may not run through their ends
         touch = Math.min(touch, Math.hypot(Math.max(0, Math.abs(l.x) - 5), Math.max(0, Math.abs(l.y) - 1.2), Math.max(0, Math.abs(l.z) - 0.35)) * logo.scale.x - q.reach);
         if (l.z <= 0.3 || l.z >= eye.z - 0.1) return;   // behind the letters, or behind us
+        if (swung > 0.001 && q.reach < 1.25 * BANDS.SIZE * (BANDS.OUT - 5.5 * BANDS.STEP)) return;   // one of the two that swing over
         const t = eye.z / (eye.z - l.z), x = eye.x + (l.x - eye.x) * t, y = eye.y + (l.y - eye.y) * t, r = q.reach * t / logo.scale.x;
         for (let i = 0; i < 50; i++) for (let j = 0; j < 12; j++) if (Math.hypot(-4.9 + i * 0.2 - x, -1.1 + j * 0.2 - y) < r) covered[i * 12 + j] = true;
       });
@@ -1167,4 +1173,115 @@ test('every peak from 100 to 400 beats, left on any beat and run on for 32: the 
     }
   }
   assert.deepEqual(faults.slice(0, 8), [], faults.length + ' faults');
+});
+
+// ---- The logo is a part of the machine: covered, drawn in, and back again -----------------------------------------
+const logoOf = function (m: Machine): THREE.Object3D { return m.scene.children.filter(function (o) { return Array.isArray((o as THREE.Mesh).material); })[0]; };
+/** What hides the logo: the core (1: it is drawn in), the gimbals (1: they turn round it), the two bands (1: they roll by before it). */
+function hides(m: Machine): { core: number; gimbals: number; bands: number } {
+  const s = (m as unknown as { s: State }).s;
+  return { core: s.into, gimbals: s.gyro, bands: (u(m, 'uSwing') as THREE.Vector4).x };
+}
+/** From beat `from` of the made-up track on, and after `lead` beats a hot cue onto beat `cue`: a deck, through the page's own deck code. */
+function onDeck(from: number, lead: number, cue: number | null, beats: number, each: (m: Machine, s: Story, cued: boolean) => void): void {
+  const r = new Rig({ 'A|nobody|167': 'machine' }), c = new Cdj(1), m = make();
+  r.send({ t: 'track', deck: 1, analysis: named('A') });
+  c.ms = ms(from); c.playing = c.onAir = true; r.cdjs = [c];
+  let cued = false, k = 0;
+  r.each = function () {
+    const s = r.director.cur.clock.story;
+    m.update(Object.assign(frame(r.a, k++, null), { t: r.t, variant: Math.floor(r.a.beatIndex / 16), story: s }));
+    if (s.source === 'decks') each(m, s, cued);
+  };
+  r.run(lead * BEAT / 1000);
+  if (cue !== null) { c.ms = ms(cue); cued = true; }
+  r.run(beats * BEAT / 1000);
+}
+const begins = function (c: Chapter): number { return MAP.chapters.filter(function (x) { return x.chapter === c; })[0].fromBeat; };
+
+test('the logo is covered or gone from time to time, by the chapter\'s own beats, and is back when the table says', function () {
+  const table: Array<[Chapter, number, number, 'core' | 'gimbals' | 'none']> = [
+    ['intro', 4, 31, 'none'],
+    ['groove', 5, 26.5, 'none'], ['groove', 34, 58.5, 'gimbals'],
+    ['breakdown', 5, 27, 'none'],
+    ['build', 3, 10, 'none'], ['build', 23, 31.9, 'core'],                              // the core draws it in
+    ['drop', 1.2, 15.9, 'none'],                                                       // and throws it out
+    ['peak', 1, 47, 'none'], ['outro', 3, 31, 'none'],
+  ];
+  const seen = table.map(function () { return 0; }), faults: string[] = [];
+  let last: { [k: string]: number } | null = null, home = false;
+  onDeck(0, 383, null, 0, function (m, s) {
+    const h = hides(m), b = s.beatsIn, logo = logoOf(m);
+    table.forEach(function (row, i) {
+      if (s.chapter !== row[0] || b < row[1] || b > row[2]) return;
+      seen[i]++;
+      const ok = row[3] === 'none' ? h.core < 0.02 && h.gimbals < 0.02 && h.bands === 0 && logo.visible : row[3] === 'core' ? h.core > 0.95 && logoOnScreen(m).width < 0.012 : h.gimbals > 0.95;
+      if (!ok && faults.length < 8) faults.push(row[0] + ' ' + b.toFixed(1) + ': wanted ' + row[3] + ', is ' + JSON.stringify(h));
+      // turning round it, they stand clear of the plate and of us
+      if (row[3] === 'gimbals') {
+        const R = u(m, 'uGimR') as THREE.Vector3, at = new THREE.Vector3().setFromMatrixPosition(u(m, 'uGimM')[0]);
+        const plate = Math.hypot(Math.hypot(5.75, 1.75) * logo.scale.x, at.z - logo.position.z) + 0.14;   // (a ring is as thick as that)
+        if (!(Math.min(R.x, R.y, R.z) > plate && at.z + Math.max(R.x, R.y, R.z) < m.camera.position.z - 1) && faults.length < 8) faults.push('groove ' + b.toFixed(1) + ': rings of ' + R.toArray().map(function (x) { return x.toFixed(2); }) + ' round a plate of ' + plate.toFixed(2) + ' at ' + at.z.toFixed(2) + ', we at ' + m.camera.position.z.toFixed(2));
+      }
+    });
+    if (s.chapter === 'breakdown' && b > 4) home = home || h.gimbals < 0.05;
+    const now: { [k: string]: number } = { core: h.core, gimbals: h.gimbals, 'its size': logo.scale.x, 'its place': logo.position.z / 6 };
+    if (last && !(s.chapter === 'drop' && b < 2)) for (const k of Object.keys(now)) if (Math.abs(now[k] - last[k]) > 0.05 && faults.length < 8) faults.push(s.chapter + ' ' + b.toFixed(2) + ': ' + k + ' goes from ' + last[k].toFixed(3) + ' to ' + now[k].toFixed(3) + ' in a frame');
+    last = now;
+  });
+  assert.deepEqual(faults, []);
+  seen.forEach(function (n, i) { assert.ok(n > 20, table[i].join(' ') + ' was played: ' + n + ' frames'); });
+  assert.ok(home, 'the gimbals are home round the core');
+});
+
+test('one hot cue onto any chapter\'s first beat while the logo is covered or gone: nothing of it switches in a frame', function () {
+  const faults: string[] = [];
+  let looked = 0;
+  for (const from of [begins('groove') + 45.4, begins('groove') + 30.3, begins('build') + 27.4, begins('build') + 16.4]) for (const to of CHAPTERS) {
+    let last: { [k: string]: number } | null = null;
+    onDeck(from - 6, 6, begins(to), 9, function (m, s, cued) {
+      const h = hides(m), logo = logoOf(m), R = u(m, 'uGimR') as THREE.Vector3, at = new THREE.Vector3().setFromMatrixPosition(u(m, 'uGimM')[0]);
+      const now: { [k: string]: number } = { core: h.core, gimbals: h.gimbals, 'the logo\'s size': logo.scale.x, 'the logo\'s place': logo.position.z / 6, 'the rings\' size': R.x / 6, 'the rings\' place': at.z / 6 };
+      if (cued && last && !(s.chapter === 'drop' && s.beatsIn < 2)) { looked++; for (const k of Object.keys(now)) if (Math.abs(now[k] - last[k]) > 0.08 && faults.length < 8) faults.push(from + ' to the ' + to + ', at beat ' + s.beatsIn.toFixed(2) + ' of the ' + s.chapter + ': ' + k + ' ' + last[k].toFixed(2) + ' to ' + now[k].toFixed(2)); }
+      last = now;
+    });
+  }
+  assert.ok(looked > 4000);
+  assert.deepEqual(faults, []);
+});
+
+test('in a long peak two bands swing over, stand before the letters for four bars and swing back before the shaft shuts', function () {
+  let least = 1, frames = 0, stepped = 0, was = -1, away = 0;
+  [208, 192, 400].forEach(function (beats) {
+    was = -1;
+    longPeak(beats, 300, function (m, b, k, time) {
+      const x = (u(m, 'uSwing') as THREE.Vector4).x;
+      if (was >= 0) stepped = Math.max(stepped, Math.abs(x - was));
+      was = x;
+      if (x > 0.001) { away++; assert.ok((u(m, 'uApart') as number) > 0.85, 'only while the shaft is wide open: ' + beats + ' beats, at ' + b.toFixed(1)); }
+      const c = (b - WAY.FIRST) % WAY.LAP;
+      if (beats < 400 && (c < WAY.SWING - 0.5 || c > WAY.SWING + 38)) assert.ok(x < 0.03, 'the letters are clear at beat ' + b.toFixed(1) + ' of ' + beats);
+      if (k % 9 || c < WAY.SWING + 13 || c > WAY.SWING + 23 || b > beats - 60) return;
+      // how much of the letters' box the blocks of the two bands cover, as we see it
+      frames++;
+      const logo = logoOf(m), inv = logo.matrixWorld.clone().invert(), eye = m.camera.position.clone().applyMatrix4(inv), covered: { [cell: number]: boolean } = {};
+      blocksOf(m, time).forEach(function (q) {
+        const l = q.at.clone().applyMatrix4(inv);
+        if (l.z <= 0.3 || l.z >= eye.z - 0.1) return;
+        const t = eye.z / (eye.z - l.z), r = q.reach * t / logo.scale.x * 0.95;
+        for (let i = 0; i < 50; i++) for (let j = 0; j < 12; j++) if (Math.hypot(-4.9 + i * 0.2 - eye.x - (l.x - eye.x) * t, -1.1 + j * 0.2 - eye.y - (l.y - eye.y) * t) < r) covered[i * 12 + j] = true;
+      });
+      least = Math.min(least, Object.keys(covered).length / 600);
+    });
+  });
+  assert.ok(frames > 20 && away > 200, 'it was looked at: ' + frames);
+  assert.ok(least > 0.6, 'at the least ' + (100 * least).toFixed(0) + '% of the word is behind them');
+  assert.ok(stepped < 0.03, 'over beats: ' + stepped.toFixed(3) + ' in a frame');
+  assert.equal(wayOf(WAY.FIRST + WAY.SWING + 14, null).swing, 0, 'never by the microphone, which cannot know');
+  // whatever the chapter's length, the shaft stands wide open as long as they are over, and a peak with no room for them has none
+  for (let whole = 100; whole <= 400; whole += 1) {
+    let most = 0;
+    for (let b = 0; b <= whole; b += 0.25) { const w = wayOf(b, whole); most = Math.max(most, w.swing); if (w.swing > 0) assert.ok(w.apart > 0.99, 'a peak of ' + whole + ' beats, at ' + b + ': ' + JSON.stringify(w)); }
+    assert.ok(whole < 176 ? most === 0 : most > 0.99, 'a peak of ' + whole + ' beats: ' + most);
+  }
 });
