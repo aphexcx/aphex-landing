@@ -10,11 +10,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Look, TUBE_ORDER, WRAPS, WireEcho, awayFor, dustAt, fillAt, hushFor, lookFor, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
+import { Look, TUBE_ORDER, WRAPS, WireEcho, awayFor, dustAt, fillAt, hushFor, lookFor, parked, spill2, spillAt, strikeAt, strikeFor, tubeLight } from '../src/visualizer/scenes/neon-echo';
 import { LETTER_CENTERS } from '../src/visualizer/logo';
 import { Director } from '../src/visualizer/director';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Decks } from '../src/visualizer/story/decks';
+import { heard } from './booth';
+import { madeUp } from './made-up-tracks';
 
 function colors() {
   return { a: new THREE.Color(1, 0.3, 0.85), b: new THREE.Color(0.16, 0.9, 1), c: new THREE.Color(0.42, 0, 1) };
@@ -56,7 +59,7 @@ function snapshot(s: WireEcho): Record<string, number[]> {
     const m = (o as THREE.Mesh).material;
     if (m instanceof THREE.ShaderMaterial) for (const k of Object.keys(m.uniforms)) out[n + k] = numbers(m.uniforms[k].value);
     const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined;
-    for (const k of ['aA', 'aB']) {
+    for (const k of ['aA', 'aB', 'aCar']) {
       const at = g && g.getAttribute(k) as THREE.InstancedBufferAttribute | undefined;
       if (at && at.usage === THREE.DynamicDrawUsage) out[n + k] = Array.from(at.array as Float32Array).slice(0, g!.instanceCount * 4);
     }
@@ -469,14 +472,14 @@ test('Neon Echo, the lightning: none in the calm chapters, nearer and more often
 });
 
 /** Plays `script` ([chapter, beats, drops]...) through the show at `bpm` and `fps`; `each` sees every frame. */
-function play(bpm: number, fps: number, script: Array<[Chapter, number, number]>, each: (s: WireEcho, f: Frame, fresh: boolean) => void, start = 0, origin = 0, s = scene()): WireEcho {
+function play(bpm: number, fps: number, script: Array<[Chapter, number, number]>, each: (s: WireEcho, f: Frame, fresh: boolean) => void, start = 0, origin = 0, s = scene(), variant = 5): WireEcho {
   let beat = start, prev = start - 0.01, from: Chapter | null = null;
   for (const [c, len, drops] of script) {
     const frames = Math.max(1, Math.round(len * 60 / bpm * fps));
     for (let i = 0; i < frames; i++) {
       const inn = i / fps * bpm / 60;
       const story: Story = { chapter: c, p: Math.min(1, inn / len), beatsIn: inn, beatsLeft: Math.max(0, len - inn), toDrop: c === 'build' ? len - inn : null, drops, vocal: 0, source: 'decks', entered: i === 0, from };
-      const f = Object.assign(at(bpm, beat, prev, 1 / fps, {}, c === 'breakdown' || c === 'build'), { story, audio: clock(bpm, beat, prev, 1 / fps, c === 'breakdown' || c === 'build', origin) });
+      const f = Object.assign(at(bpm, beat, prev, 1 / fps, {}, c === 'breakdown' || c === 'build'), { story, variant, audio: clock(bpm, beat, prev, 1 / fps, c === 'breakdown' || c === 'build', origin) });
       s.update(f);
       each(s, f, i === 0);
       prev = beat;
@@ -559,6 +562,124 @@ test('Neon Echo, the camera never runs into the world: clear of the poles on the
     if (m.look.rise > 0.05) assert.ok(Math.abs(cam.x) < 10.5 && cam.y < 10.6, c + ' after ' + d + ': a sign at ' + cam.x.toFixed(1) + ', or an arch at ' + cam.y.toFixed(1));
     assert.ok(cam.y > -2.25 + 0.2, c + ' after ' + d + ': over the ground');
   });
+});
+
+// ---- What stands at the kerbs and along the open road (live/neon-echo/cars.bin.gz, poles.bin.gz)
+
+/** The things drawn alike this frame: [x, z, turn, how much is there] each. */
+function fleet(s: WireEcho, name: string): number[][] {
+  const m = s as unknown as Record<string, Record<string, { at: THREE.InstancedBufferAttribute; drawn: THREE.InstancedBufferGeometry[] }>>;
+  const f = (m.fleets[name] || m.posts[name] || m[name] as unknown as typeof m.fleets[string]), a = f.at.array as Float32Array;
+  return Array.from({ length: f.drawn[0].instanceCount }, function (_, i) { return Array.from(a.slice(i * 4, i * 4 + 4)); });
+}
+test('Neon Echo, the parked cars: along both kerbs, none in another, none on the crossing, on the crossroads or in an arch\'s post', function () {
+  const cars = parked();
+  assert.ok(cars.length > 30 && cars.some(function (c) { return c.cover; }));
+  for (const side of [-1, 1]) {
+    const row = cars.filter(function (c) { return Math.sign(c.x) === side; }).sort(function (a, b) { return a.anchor - b.anchor; });
+    assert.ok(row.length > 14, 'on side ' + side + ': ' + row.length);
+    row.forEach(function (c, i) {
+      const next = i + 1 < row.length ? row[i + 1].anchor : row[0].anchor + 240;   // the belt goes round
+      assert.ok(next - c.anchor > 7.6, 'two at ' + c.anchor.toFixed(1));
+      assert.ok(Math.abs(c.x) - 1.5 > 8 && Math.abs(c.x) + 1.5 < 11.67, 'between the road and the posts: ' + c.x);
+      for (const [from, to, what] of [[3, 7, 'the crossing'], [123, 127, 'the crossing'], [108, 126, 'the crossroads']] as Array<[number, number, string]>) assert.ok(c.anchor + 3.7 < from || c.anchor - 3.7 > to, what + ': ' + c.anchor.toFixed(1));
+    });
+  }
+});
+test('Neon Echo, the cars and the poles come and go with their world, and none is in the camera', function () {
+  let seen = 0, poles = 0;
+  for (const [c, d] of WAYS) play(138, 12, [[c, 552, d]], function (s) {
+    const m = s as unknown as { look: Look }, cam = s.camera.position, there = ['near', 'far', 'cover'].reduce(function (all: number[][], n) { return all.concat(fleet(s, n)); }, []).filter(function (a) { return a[3] > 0; });
+    const posts = ['post', 'post-far', 'trafo', 'trafo-far'].reduce(function (all: number[][], n) { return all.concat(fleet(s, n)); }, []).filter(function (a) { return a[3] > 0; });
+    if (m.look.rise < 0.002) assert.equal(there.length, 0, c + ' after ' + d + ': cars on the open road');
+    if (m.look.poles < 0.002) assert.equal(posts.length, 0, c + ' after ' + d + ': poles in the street');
+    seen = Math.max(seen, there.length); poles = Math.max(poles, posts.length);
+    if (cam.y < -2.25 + 2.2) for (const a of there) assert.ok(Math.abs(cam.x - a[0]) > 1.45 || Math.abs(cam.z - a[1]) > 3.7, c + ' after ' + d + ': the camera is in a car');
+  });
+  assert.ok(seen > 20 && poles > 10, seen + ' cars, ' + poles + ' poles');
+});
+
+test('Neon Echo, one car a phrase drives down the street: past us within the phrase, clear of the camera, on the music\'s place', function () {
+  let past = 0, back = 0, last = -999, gone = 1, phrase = -1;
+  for (let v = 0; v < 4; v++) play(138, 60, [['drop', 16, 1], ['peak', 40, 1], ['outro', 8, 1]], function (s, f, fresh) {
+    if (fresh && f.story.chapter === 'drop') phrase = -1;
+    const d = (s as unknown as { w: { uDrive: { value: THREE.Vector4 } } }).w.uDrive.value, cam = s.camera.position, at = Math.floor((f.audio.beatIndex + f.audio.beatPhase) / 16);
+    if (at === phrase) {
+      if (d.w > 0.002 && gone > 0.002) assert.ok(d.y >= last, 'it comes nearer all the way');
+      assert.ok(Math.abs(d.w - gone) < 0.12, 'it comes and goes, no jump: ' + gone.toFixed(2) + ' to ' + d.w.toFixed(2));
+      if (last < cam.z && d.y >= cam.z && d.w > 0.3) { if (d.z < 0) past++; else back++; }
+      if (d.w > 0.3 && Math.abs(d.y - cam.z) < 3.7) assert.ok(Math.abs(d.x - cam.x) > 1.45 || cam.y > -2.25 + 2, 'not through us: ' + d.x + ' and ' + cam.x.toFixed(1));
+    } else if (phrase >= 0) assert.ok(gone < 0.1 && d.w < 0.1, 'a new phrase takes it from out of sight');
+    last = d.y; gone = d.w; phrase = at;
+  }, 0, 0, scene(), v);
+  assert.ok(past >= 4 && back >= 4, past + ' overtaken, ' + back + ' came towards us');
+});
+// The page counts its phrases from the chapter's first beat (decks.ts, phraseFrom): the count starts again at a chapter line,
+// wherever the phrase was, and at a cue. A thing in the picture never leaves it in one frame for that.
+/** A deck plays a track whose peak has `peak` beats, from `lead` beats before the drop on; `cue`: from this beat of the peak on
+ *  it plays from another place, in beats from the drop. Looks at every frame until eight beats after the peak or the cue. */
+function deckPlays(peak: number, cue: [number, number] | null, look: (s: WireEcho, f: Frame) => void): void {
+  const bars = 17 + 4 + peak / 4 + 16, a = madeUp([['full', bars + 8]]), beat = 60000 / a.bpm, drop = 64, ref = 'on deck 1';
+  let t = 0, ms = a.beats[drop - 8].ms, said = -1, end = a.beats[drop + 16 + peak + 8].ms, cued = false;
+  const decks = new Decks(function () { return t; }), s = scene();
+  decks.setLocal({ [a.id]: 'neonecho' }, [{ id: a.id, starts: [{ chapter: 'groove', bar: 1 }, { chapter: 'build', bar: 9 }, { chapter: 'drop', bar: 17 }, { chapter: 'breakdown', bar: 21 + peak / 4 }] }]);
+  const show = { name: 'Neon Echo', kind: 'break', scene: s.scene, camera: s.camera, bloom: 1, story: s.story, enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } } as unknown as Scene;
+  const page = new Director([show], 0, 5);
+  decks.receive({ t: 'track', deck: 1, ref, analysis: a });
+  while (ms < end) {
+    t += 1 / 60; ms += 1000 / 60;
+    if (cue && !cued && ms >= a.beats[drop + 16 + cue[0]].ms) { cued = true; ms = a.beats[drop + cue[1]].ms; end = ms + 24 * beat; }
+    if (t - said > 0.03) { said = t; decks.receive({ t: 'pos', deck: 1, ref, ms, bpm: a.bpm, playing: true, onAir: true, master: true, at: t + 4321 }); }
+    const heardNow = heard(t, 1 / 60, t * 2), lead = decks.step(heardNow, page);
+    page.update(heardNow, lead);
+    if (t < 0.5) continue;   // the deck takes over
+    s.update(page.cur.frame);
+    look(s, page.cur.frame);
+  }
+}
+test('Neon Echo, the car that drives never leaves the picture in one frame: peaks of any length played to their end, and a cue', function () {
+  const slips: string[] = [];
+  let out = 0;
+  const cases: Array<[number, [number, number] | null]> = [[48, null], [60, null], [64, null], [96, null], [112, null], [52, null], [112, [12, 16]], [112, [12, 0]], [112, [28, 16 + 8]], [112, [6, 16 + 61]]];
+  for (const [peak, cue] of cases) {
+    let was: number[] | null = null;
+    deckPlays(peak, cue, function (s, f) {
+      const d = (s as unknown as { w: { uDrive: { value: THREE.Vector4 } } }).w.uDrive.value, cam = s.camera.position, at = 'a peak of ' + peak + (cue ? ', from its beat ' + cue[0] + ' to beat ' + cue[1] + ' after the drop' : '') + ', ' + f.story.chapter + ' ' + f.story.beatsIn.toFixed(2);
+      if (was && was[3] > 0.2 && was[1] < cam.z + 4) {
+        out++;
+        if (d.w < was[3] - 0.15) slips.push(at + ': gone in one frame, from ' + was[3].toFixed(2) + ' to ' + d.w.toFixed(2));
+        else if (d.z !== was[2] || Math.abs(d.y - was[1]) > 2) slips.push(at + ': it is somewhere else in one frame, ' + was[1].toFixed(1) + ' to ' + d.y.toFixed(1));
+      }
+      if (d.w > 0.2 && Math.abs(d.y - cam.z) < 3.7) assert.ok(Math.abs(d.x - cam.x) > 1.45, at + ': through us');
+      // what comes, comes from its end of the road
+      if (d.w > 0.2 && (!was || was[3] <= 0.2) && d.y > -30) slips.push(at + ': it comes up in the middle of the road, at ' + d.y.toFixed(1));
+      was = d.toArray();
+    });
+  }
+  assert.ok(out > 2000, 'it was seen: ' + out + ' frames');
+  assert.deepEqual(slips, []);
+});
+test('Neon Echo, a parked car takes its shadow along as it goes under the water', function () {
+  let under = 0, dark = 0;
+  play(138, 30, [['peak', 16, 1], ['breakdown', 24, 1]], function (s) {
+    const water = (s as unknown as { look: Look }).look.water, shade = fleet(s, 'shades');
+    const share = Math.max(0, ...shade.map(function (a) { return a[3]; }));
+    if (2.4 * water > 1.78) { under++; assert.ok(share < 0.002, 'its roof is under at water ' + water.toFixed(2) + ', its shadow still ' + share.toFixed(2)); }
+    else if (water < 0.02 && share > 0.9) dark++;
+  });
+  assert.ok(under > 20 && dark > 20, under + ' frames under, ' + dark + ' on the dry road');
+});
+// A polygon seen end-on hands over values guessed far beyond its corners (this is how one white sun came to sit on a car, and
+// how single frames went black): what the models' shaders are given is taken inside the polygon
+test('Neon Echo, the models\' shaders guess nothing beyond a polygon\'s edge', function () {
+  let n = 0;
+  scene().scene.traverse(function (o) {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (!m || !m.vertexShader || !/attribute vec4 aPart;/.test(m.vertexShader)) return;
+    n++;
+    for (const text of [m.vertexShader, m.fragmentShader]) for (const l of text.split('\n')) if (/^varying/.test(l)) assert.ok(/^varying vec2 (vCar|vUv);/.test(l), l);   // a car's own numbers, the same all over it; a place on a picture
+  });
+  assert.ok(n >= 8, n + ' of them');
 });
 
 test('Neon Echo, a build of two beats, a chapter of no length, a p of 1 held: nothing divides by nothing', function () {
