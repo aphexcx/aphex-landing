@@ -672,11 +672,12 @@ const enum K {
   LI, LG, LB, LD, LX_, LK, LO,            // each chapter's own light
   RAILS, SHEET, DUST, HEART, DRIVE,
   CALL, HOT, RUNS, SHIPS,                 // how far a build has called the lights in, the drop's heat, lights to a rail, the traffic outside
+  SHUT, SWELL,                            // how far the crystal has closed over its heart, how high the rows swell before the big logo
   N,
 }
 
 /** Shares of the picture among them: between 0 and 1, always. */
-export const SHARES: number[] = [K.OUT, K.SPACE, K.NEAR, K.LI, K.LG, K.LB, K.LD, K.LX_, K.LK, K.LO, K.CALL, K.HOT, K.SHIPS, K.LAMPS, K.FACE, K.WAY];
+export const SHARES: number[] = [K.OUT, K.SPACE, K.NEAR, K.LI, K.LG, K.LB, K.LD, K.LX_, K.LK, K.LO, K.CALL, K.HOT, K.SHIPS, K.LAMPS, K.FACE, K.WAY, K.SHUT, K.SWELL];
 
 /** The camera's numbers come first; how far each may swing on (what it did in its last beat, at most this). */
 const CAMERA = K.HW;
@@ -694,6 +695,16 @@ const SETTLE: Record<Chapter, number> = { intro: 6, groove: 8, breakdown: 12, bu
 const FLY = 5, LATE = 4;
 /** The fastest a logo flies on in any direction (units a beat): a little over the flock's own fastest, the wheel tipping over. */
 const FAST = 26;
+/**
+ * A door in the tunnel: so many layers in a row close across it once they have passed the big logo, and open again as
+ * they come up to us, the last of them on the first beat of a phrase. One in every DOOR_EVERY beats of a groove, the
+ * first at DOOR_FIRST.
+ */
+const DOOR = 4, DOOR_FIRST = 32, DOOR_EVERY = 64;
+/** A door's layer has closed so far past the big logo, and opens over so many units; the last one is open this far before us too. */
+const DOOR_SHUTS = 6, DOOR_OPENS = 7;
+/** The outro's rows swell: from its beat SWELL_FIRST, every SWELL_EVERY beats, a wave that takes SWELL_LASTS to roll through them. */
+const SWELL_FIRST = 12, SWELL_EVERY = 28, SWELL_LASTS = 24;
 /** The flight's count of layers starts again after this many (hours): the crystal's numbers and the dust both come round in it. */
 const SCROLL_WRAP = 64 * NL * 25;
 
@@ -869,6 +880,10 @@ export class Lattice implements Scene {
   private notches = 0;                          // how many notches the drop's gears have turned: from its second bar on, one a beat
   private notchFrom = 0;                        // the music's beat they began at
   private part = 0;                             // how far the birds part round the big logo
+  private loose = 0;                            // how far a loose one that goes by close to us, across the big logo, is left out
+  private door = NaN;                           // the door on its way through the tunnel: its last layer (by its own number, see place)
+  private doorZ = 0;                            // and where that one is, all open, on the first beat of the phrase
+  private roll = 0;                             // how far the swell has rolled through the rows, in beats
   private belt = 0;                             // how far the belt round the crystal has gone
   private hush = 1;                             // the lights, going out in the last beat before a drop that is known to come
   private scroll = 0;                           // the flight down the tunnel, in layers
@@ -900,6 +915,7 @@ export class Lattice implements Scene {
   // per layer, worked out once a frame
   private lz = new Float32Array(NL);
   private lid = new Int32Array(NL);
+  private ln = new Int32Array(NL);              // each layer's own number: it is one higher for the next one ahead of it on its way to us
   private order = new Array<number>(NL);
   private way = new Float32Array(3 * 6 * 3);    // the flocks' way points round this bar
 
@@ -1037,7 +1053,7 @@ export class Lattice implements Scene {
     w[K.R] = 30; w[K.FOC] = c[LOOK.FOCAL]; w[K.HW] = 3.7; w[K.CORE] = 1; w[K.HAZE] = 0.65;
     w[K.BW] = c[0]; w[K.BH] = c[1]; w[K.BR] = c[2]; w[K.BS] = c[3];
     w[K.CHX] = w[K.CHY] = 3.4; w[K.CHL] = 8; w[K.YAW] = c[LOOK.YAW]; w[K.CLEAR] = 2.5; w[K.DEEP] = 9; w[K.SUN] = -0.53; w[K.SUNH] = -0.16; w[K.FACE] = 0.8; w[K.DRIVE] = 1;
-    w[K.DUST] = 1; w[K.RAILS] = 1; w[K.RUNS] = 1; w[K.SHIPS] = 1;
+    w[K.DUST] = 1; w[K.RAILS] = 1; w[K.RUNS] = 1; w[K.SHIPS] = 1; w[K.SHUT] = 1;
     switch (s.chapter) {
       case 'intro': {
         const q = p * p * (3 - 2 * p);
@@ -1053,12 +1069,14 @@ export class Lattice implements Scene {
         w[K.ROLL] = c[8] + c[9] * Math.sin(t * 0.11 + 0.4); w[K.FOG] = c[LOOK.FOG]; w[K.STREAM] = 1; w[K.TWIST] = c[LOOK.TWIST]; w[K.LG] = 1; w[K.SHEET] = 1;
         break;
       case 'breakdown':
-        // first the whole of it, small in open space; then we come nearer, its lamps come on, the sun comes up
+        // first the whole of it, small in open space, closed all round: of the big logo only the light between the others.
+        // Then we come nearer, its lamps come on, the sun comes up, and it opens on its heart
+        w[K.SHUT] = 1 - Math.max(ss(0.30, 0.44, p), ss(56, 78, b));   // (in the longest breakdown too it is open by beat 78)
         w[K.OUT] = 1; w[K.SPACE] = 1; w[K.MOUTH] = 7; w[K.FOG] = 0.0008; w[K.CLEAR] = 12; w[K.NEAR] = 0.85;
         w[K.PHI] = 0.75 + b * 0.024; w[K.EL] = 0.40 - 0.18 * p + 0.05 * Math.sin(b * 0.045); w[K.R] = 152 - 50 * ss(0.15, 1, p) - 8 * again;
-        w[K.HW] = 13; w[K.CHX] = 13; w[K.CHY] = 8; w[K.CHL] = 34; w[K.LAMPS] = 0.10 + 0.75 * p; w[K.SUNH] = -0.32 + 0.26 * p;
+        w[K.HW] = 13 - 7.5 * w[K.SHUT]; w[K.CHX] = 13; w[K.CHY] = 8; w[K.CHL] = 34; w[K.LAMPS] = 0.10 + 0.75 * p; w[K.SUNH] = -0.32 + 0.26 * p;
         w[K.LX] = 5 * Math.sin(b * 0.031); w[K.LY] = 2 * Math.sin(b * 0.053); w[K.ROLL] = 0.07 * Math.sin(b * 0.027); w[K.FOC] = 1.12;
-        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = 0.012; w[K.HEART] = 0.25 + 0.2 * p; w[K.CORE] = 0.85; w[K.DUST] = 0.35; w[K.SHIPS] = 0.7; w[K.DRIVE] = 0.35;
+        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = 0.012; w[K.HEART] = 0.25 + 0.2 * p; w[K.CORE] = 0.85 - 0.4 * w[K.SHUT]; w[K.DUST] = 0.35; w[K.SHIPS] = 0.7; w[K.DRIVE] = 0.35;
         break;
       case 'build': {
         // on round it from where the orbit is, once and a bit, faster and faster, down to the axis, and in at the mouth
@@ -1069,7 +1087,7 @@ export class Lattice implements Scene {
         w[K.PHI] = this.turnTo - (this.turnTo - this.turnFrom) * (1 - sweep); w[K.EL] = 0.34 * (1 - ss(0, 0.85, p));
         w[K.R] = lerp(102, 74, p) - 46 * Math.pow(dive, 2.4); w[K.ROLL] = -0.35 * Math.sin(Math.PI * ss(0.15, 0.9, p)); w[K.FOC] = lerp(1.12, 0.86, p * p);
         w[K.OPEN] = 4.5 * again * (1 - ss(0.3, 0.8, p)); w[K.LD] = 1; w[K.RAILS] = 0.35 + p; w[K.BELT] = 0.012 + 0.14 * p * p; w[K.HEART] = (0.45 + 0.9 * p) * (1 - 0.8 * ss(0.7, 0.95, p)); w[K.CORE] = 0.85 + 0.6 * p; w[K.DUST] = 0.35 + p; w[K.DRIVE] = 0.5 + 0.5 * p;
-        w[K.CALL] = p; w[K.RUNS] = 2; w[K.SHIPS] = 0.7 * (1 - ss(0.85, 1, p));
+        w[K.SHUT] = 0; w[K.CALL] = p; w[K.RUNS] = 2; w[K.SHIPS] = 0.7 * (1 - ss(0.85, 1, p));
         break;
       }
       case 'drop': {
@@ -1088,6 +1106,7 @@ export class Lattice implements Scene {
       case 'outro':
         w[K.R] = 36; w[K.PHI] = 0.10 * Math.sin(b * 0.02); w[K.EL] = 0.03 + 0.02 * Math.sin(b * 0.03); w[K.OY] = 0.4; w[K.FOC] = 1.05;
         w[K.HW] = this.wide(0.30, 36, 1.05); w[K.SPACE] = 0.8; w[K.FOG] = 0.012; w[K.LO] = 1; w[K.NEAR] = 0.5; w[K.SUN] = -0.66; w[K.SUNH] = -0.10 - 0.2 * p; w[K.WAY] = p; w[K.RAILS] = 0; w[K.DUST] = 0.5; w[K.DRIVE] = 0.6; w[K.CORE] = 0.9;
+        { const r = mod(b - SWELL_FIRST, SWELL_EVERY) / SWELL_LASTS; w[K.SWELL] = b < SWELL_FIRST ? 0 : ss(0, 0.2, r) * (1 - ss(0.8, 1, r)); }
         break;
     }
   }
@@ -1184,8 +1203,13 @@ export class Lattice implements Scene {
     const dark = T.chapter === 'build' ? ss(0, 1.2, T.toDrop) : 1;
     this.belt += db * v[K.BELT];
     this.aloft += db;
-    const parts = form === Form.Flock || this.flown < FLY + LATE ? 1 : 0;   // on their way to any formation, too
-    this.part = this.fresh ? parts : this.part < parts ? Math.min(parts, this.part + db / 1.5) : Math.max(parts, this.part - db / 1.5);
+    // the flock parts round the big logo, but for the phrases in which it winds round it: one bar before it, one behind
+    const verse = this.bars / 4, winds = mod(Math.floor(verse), 3) === 0 && verse - Math.floor(verse) > 0.2;
+    const parts = form === Form.Flock && !(winds && this.flown > FLY + LATE) ? 1 : 0;
+    const loose = form === Form.Flock || this.flown < FLY + LATE ? 1 : 0;     // (on their way to any formation, too)
+    const near = (is: number, to: number): number => this.fresh ? to : is < to ? Math.min(to, is + db / 1.5) : Math.max(to, is - db / 1.5);
+    this.part = near(this.part, parts); this.loose = near(this.loose, loose);
+    this.roll = v[K.SWELL] > 1e-4 ? this.roll + db : 0;
     this.hush = T.chapter === 'drop' ? 1 : Math.min(dark, this.hush + 3 * db);
 
     // ---- the flight: a layer a beat, and a layer goes by on the beat ----
@@ -1194,7 +1218,8 @@ export class Lattice implements Scene {
     const speed = v[K.STREAM] * (1 - ss(0.05, 0.3, v[K.OUT]));      // seen from outside it stands still
     let ahead = this.scroll - beats; ahead -= Math.round(ahead);   // out of step with the music by this much of a layer
     this.scroll += step * speed - ahead * Math.min(1, step * 0.12) * speed;
-    if (this.scroll > SCROLL_WRAP) this.scroll -= SCROLL_WRAP;
+    if (this.scroll > SCROLL_WRAP) { this.scroll -= SCROLL_WRAP; this.door += SCROLL_WRAP; }
+    this.hangDoor(count, begins);
     // the flock turns on the bar line: its clock is never set, it closes up to the music's
     if (begins && form !== Form.Flock) this.bars = count / 4;
     let late = count / 4 - this.bars; late -= Math.round(late);
@@ -1214,6 +1239,22 @@ export class Lattice implements Scene {
     this.paint(f, v, { count, phase, kick, inten, gone, front, dt, onKick: !!(a && a.onKick) });
     this.place(v, { db, beats, count, phase, kick, front, t, shove: (1 - Math.pow(1 - phase, 3) - phase) * inten * speed, bar: finite(a ? a.barPhase : 0, 0) });
     this.fresh = false;
+  }
+
+  /**
+   * The next door of a groove is chosen while its layers are still behind the big logo, where nothing of it is seen: its
+   * last layer is open on the first beat of a phrase. None that would still be shut when the groove ends.
+   */
+  private hangDoor(count: number, begins: boolean): void {
+    const T = this.tale, at = (layer: number): number => (layer + this.scroll + 0.5) * CZ - ZH;
+    if (this.fresh || at(this.door) > this.eye.z + CZ) this.door = NaN;
+    if (T.chapter !== 'groove' || begins || !isNaN(this.door)) return;
+    const next = DOOR_FIRST + DOOR_EVERY * Math.max(0, Math.ceil((T.b + 9 - DOOR_FIRST) / DOOR_EVERY));
+    const wait = 4 * Math.round((count + next - T.b) / 4) - count;           // on a bar line of the music
+    if (wait < 9 || wait > 14 || next > T.len - 4) return;
+    const then = Math.round(this.scroll + wait);
+    this.door = Math.round((this.now[K.R] - DOOR_OPENS + ZH) / CZ - 0.5) - then;
+    this.doorZ = (this.door + then - 0.5) * CZ - ZH;                         // (the last of it a beat before, so that nothing is left of it on the first beat)
   }
 
   /** The logos leave for another formation: each remembers where it is and how it flies. */
@@ -1353,7 +1394,8 @@ export class Lattice implements Scene {
     for (let k = 0; k < NL; k++) {
       const turnN = Math.floor((k * CZ + S) / PER);
       this.lz[k] = k * CZ + S - turnN * PER - ZH + CZ / 2;
-      this.lid[k] = mod(k - NL * turnN, 64);
+      this.ln[k] = k - NL * turnN;
+      this.lid[k] = mod(this.ln[k], 64);
     }
     const inside = 1 - out;
     // the bore, as sdBore() in the shader
@@ -1369,11 +1411,12 @@ export class Lattice implements Scene {
     const verse = Math.floor(m.count / 16), leadNow = mod(verse, 3), leadWas = mod(verse - 1, 3), leadIn = ss(0, 2, m.count - verse * 16);
     const phrase = Math.floor(tau / 4), phraseF = tau / 4 - phrase, wayNow = mod(phrase, 3), wayWas = mod(phrase - 1, 3);
     const tip = 0.50 * Math.cos(Math.PI * (bar0 + ss(0, 0.35, barF))), tipC = Math.cos(tip), tipS = Math.sin(tip);   // the wheel's tilt: over to the other side
+    const swell = v[K.SWELL], rollZ = -75 + 5 * this.roll;
     const sheetZ = ez * m.bar, sheetK = v[K.SHEET];
     const beltC = Math.cos(0.10), beltS = Math.sin(0.10);
     const perBeat = m.db > 1e-3 ? 1 / m.db : 0, blend = this.fresh || m.db <= 1e-3 ? 0 : 1 - Math.exp(-m.db * 4);
     if (this.fresh) pace.fill(0);
-    const part = this.part, clear = v[K.CLEAR], deepest = v[K.DEEP] + 60 * ss(0.4, 0.95, out), window = ss(0, 0.3, out), nearFade = v[K.NEAR], open = v[K.OPEN], twist = v[K.TWIST], facing = v[K.FACE] * (1 - ss(0.1, 0.5, out)), lamps = v[K.LAMPS], far01 = v[K.WAY];
+    const part = this.part, loose = this.loose, clear = v[K.CLEAR], deepest = v[K.DEEP] + 60 * ss(0.4, 0.95, out), window = ss(0, 0.3, out) * (1 - v[K.SHUT]), nearFade = v[K.NEAR], open = v[K.OPEN], twist = v[K.TWIST], facing = v[K.FACE] * (1 - ss(0.1, 0.5, out)), lamps = v[K.LAMPS], far01 = v[K.WAY];
     const NB = this.near, FB = this.far;
     let nn = 0, nf = 0;
 
@@ -1388,13 +1431,16 @@ export class Lattice implements Scene {
       const shift = (odd ? CX / 2 : 0) + fsin(id * 1.7 + t * 0.21) * 0.6 * inside;
       const az0 = z0 < 0 ? -z0 : z0;
       const fl = 1 - ss(0, chl, az0), mo = mouth * ss(ZH * 0.55, ZH, az0);
-      const hx = bw + chx * fl + mo, hy = bh + chy * fl + mo, hr = Math.min(br + Math.min(chx, chy) * fl + mo, hx, hy);
+      // a door closes across the tunnel once it is past the big logo, and opens before it is at us
+      const nth = this.ln[k] - this.door;
+      const shut = nth >= 0 && nth < DOOR ? v[K.LG] * ss(1, DOOR_SHUTS, z0) * (1 - ss(this.doorZ - DOOR_OPENS, this.doorZ, z0)) : 0;
+      const hx = lerp(bw + chx * fl + mo, -3, shut), hy = lerp(bh + chy * fl + mo, -3, shut), hr = Math.min(br + Math.min(chx, chy) * fl + mo, hx, hy);
       const ends = lerp(ss(0, 7, ZH - az0), 1, ss(0.3, 0.6, out));      // while they stream past, the layers grow in and out at the two ends
       const ga = gear * (odd ? 1 : -1) + twist * z0, gc = Math.cos(ga), gs = Math.sin(ga);
       const runS = az0 / ZH, run = Math.exp(-Math.max(0, runS - (1 - phase)) * 9) * (runS >= 1 - phase ? 1 : 0); // the light on the rails goes by
       const behind = sheetZ - z0, sheet = sheetK * (behind > 0 ? Math.exp(-behind * 0.45) : Math.exp(behind * 3));
       for (let iy = 0; iy < NY; iy++) {
-        const y0 = (iy - (NY - 1) / 2) * CY;
+        const y0 = (iy - (NY - 1) / 2) * CY + (odd ? CY / 2 * shut : 0);
         for (let ix = 0; ix < NX; ix++, i++) {
           const a1 = h1[i], a2 = h2[i], a3 = h3[i], a4 = h4[i];
           let x: number, y: number, z: number, qx = 0, qy = 0, qz = 0, qw = 1, sc = 1;
@@ -1409,8 +1455,9 @@ export class Lattice implements Scene {
             sc = d <= 0 ? 0 : d >= soft ? 1 : d / soft; sc = sc * sc * (3 - 2 * sc) * ends;
             if (a1 < 0.06) sc *= out;                        // a wall has gaps
             if (d > deepest) sc *= 1 - ss(deepest, deepest + 3, d);   // nobody sees that deep into the walls
-            const wall = Math.exp(-(d > 0 ? d : 0) * 0.5);
+            const wall = lerp(Math.exp(-(d > 0 ? d : 0) * 0.5), 0.7, shut);
             dim = wall;
+            sc *= 1 + 0.42 * shut;
             // ---- its turn: the walls look into the tunnel and at us ----
             qy = syaw; qw = cyaw;
             if (inside > 0.02 && a1 < 0.4) {                 // some spin once round their vertical axis, in a sweep every two bars
@@ -1419,7 +1466,7 @@ export class Lattice implements Scene {
               if (ph < 1.6) { const h = Math.PI * ss(0, 1.6, ph), c = Math.cos(h), n = Math.sin(h); qw = c * cyaw - n * syaw; qy = n * cyaw + c * syaw; }
             }
             if (facing > 0.01) {
-              const len = Math.sqrt(mx * mx + my * my), k3 = facing * 0.80, gx = len > 1e-3 ? mx / len : dx > dy ? 1 : 0, gy = len > 1e-3 ? my / len : dx > dy ? 0 : 1;
+              const len = Math.sqrt(mx * mx + my * my), k3 = facing * 0.80 * (1 - shut), gx = len > 1e-3 ? mx / len : dx > dy ? 1 : 0, gy = len > 1e-3 ? my / len : dx > dy ? 0 : 1;
               // the shortest turn from us to the axis: about (-ny, nx, 0)
               const nx = (x < 0 ? gx : -gx) * k3, ny = (y < 0 ? gy : -gy) * k3 * 0.75, w1 = 1 + Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)), l1 = 1 / Math.sqrt(nx * nx + ny * ny + w1 * w1);
               const ax = -ny * l1, ay = nx * l1, aw = w1 * l1, cy2 = qy, cw = qw;
@@ -1518,14 +1565,15 @@ export class Lattice implements Scene {
               const way = w ? wayNow : wayWas;
               if (way === 0) {
                 // one great flock and a small one across from it: over to the other side on every bar, each bird a little behind
-                const at = 3 + barF - lag[i], n = Math.floor(at), q = at - n, o = (g * 6 + n) * 3, W = this.way, rd2 = 0.3;
+                // (and it winds round the big logo: over to one side before it, back behind it; the small one the other way round)
+                const at = 3 + barF - lag[i], n = Math.floor(at), q = at - n, over = mod(bar0 + n + (g === 2 ? 1 : 0), 2) ? fsin(Math.PI * q) : 0, o = (g * 6 + n) * 3, W = this.way, rd2 = 0.3;
                 let wa = 1 - q, wb = q, wp = 0, wn = 0;          // straight flight with rounded corners
                 if (q < rd2) { const u = rd2 - q, c = u * u / (4 * rd2); wp = c; wa -= 2 * c; wb += c; }
                 else if (q > 1 - rd2) { const u = q - 1 + rd2, c = u * u / (4 * rd2); wn = c; wb -= 2 * c; wa += c; }
                 const op = o - 3, on = o + 6;
                 x += share * (W[o] * wa + W[o + 3] * wb + W[op] * wp + W[on] * wn + (bx * 13 + 5.0 * fsin(by * 3.1 + t * 0.9 + g) + 2.4 * fsin(bz * 5.3 - t * 1.3)) * br2);
-                y += share * (W[o + 1] * wa + W[o + 4] * wb + W[op + 1] * wp + W[on + 1] * wn + (by * 6.5 + 3.4 * fsin(bz * 2.7 + t * 0.8 + 2 * g) + 1.6 * fsin(bx * 6.1 + t * 1.1)) * br2);
-                z += share * (W[o + 2] * wa + W[o + 5] * wb + W[op + 2] * wp + W[on + 2] * wn + (bz * 14 + 6.0 * fsin(bx * 2.9 - t * 0.7) + 2.2 * fsin(by * 4.7 + t * 1.2)) * br2);
+                y += share * ((W[o + 1] * wa + W[o + 4] * wb + W[op + 1] * wp + W[on + 1] * wn) * (1 - 0.85 * over) + (by * 6.5 + 3.4 * fsin(bz * 2.7 + t * 0.8 + 2 * g) + 1.6 * fsin(bx * 6.1 + t * 1.1)) * br2);
+                z += share * (W[o + 2] * wa + W[o + 5] * wb + W[op + 2] * wp + W[on + 2] * wn + 24 * over + (bz * 14 * (1 - 0.5 * over) + 6.0 * fsin(bx * 2.9 - t * 0.7) + 2.2 * fsin(by * 4.7 + t * 1.2)) * br2);
               } else if (way === 1) {
                 // one wheel of them round the big logo; it tips over to the other side on every bar
                 const an = a1 * TAU + tau * (1.15 - 0.4 * a2), rr = (19 + 15 * a2 * a2 + 1.8 * fsin(an * 3 + t * 0.7)) * br2, h = (by * 2.2 + 2.2 * fsin(an * 2 - t * 0.9)) * br2;
@@ -1552,9 +1600,14 @@ export class Lattice implements Scene {
             const j3 = i * 3, side = seat[j3 + 1], back = seat[j3 + 2];
             x = seat[j3]; z = 34 - back * 3.1 + mod(t * 0.35, 6.2);   // (two rows make one: every other one stands half a seat over)
             y = side * (5.2 + 1.8 * far01 + 0.0019 * x * x + 0.55 * fsin(x * 0.045 + t * 0.35) + 0.45 * fsin(z * 0.06 - t * 0.28 + side));
+            let crest = 0;
+            if (swell > 0) {                                 // a swell rolls through them to us, and over the big logo: the rows stand close in it
+              const h = (z - rollZ) / 12; crest = swell * Math.exp(-h * h);
+              y += (side < 0 ? 9 : 2) * crest; z += (rollZ - z) * 0.45 * crest;
+            }
             const ya = 0.10 * fsin(x * 0.03 + t * 0.2 - z * 0.05); qy = fsin(ya); qw = fcos(ya);
             qx = -side * 0.12 * qw; qz = side * 0.12 * qy;
-            sc = ss(0, 8, z + 175) * 1.1 * (1 - ss(20, 32, z)); dim = 0.7;
+            sc = ss(0, 8, z + 175) * (1.1 + 0.35 * crest) * (1 - ss(20, 32, z)); dim = 0.7;
             const far = Math.sqrt(x * x * 0.35 + z * z), w = Math.exp(-Math.abs(far * 0.022 - phase * 1.25) * 6) * (1 - phase * 0.5);
             const low = 1 - 0.45 * far01; L = (0.16 + 1.1 * w * drive) * low; F = (0.05 + 0.4 * w * drive) * low; tint = Math.exp(-far * 0.03);
           }
@@ -1588,14 +1641,14 @@ export class Lattice implements Scene {
           }
           const depth = vx * fx + vy * fy + vz * fz;
           let sx = vx * rx + vy * ry + vz * rz, sy = vx * ux + vy * uy + vz * uz;
-          // ---- the big logo stays readable: birds part round it, the crystal opens a window on it, whatever is behind it is dark ----
+          // ---- the big logo among them: birds part round it (but where the flock winds), the crystal opens a window on it (when it is not shut), whatever is behind it is dark ----
           const D = v[K.R], sizeAt = depth / D;
-          if (part > 0 && depth > 0.3 && depth < D - 1) {
-            // a loose one close to us stands large: across the big logo it is not seen
+          if (loose > 0 && depth > 0.3 && depth < D - 1) {
+            // a loose one close to us stands large, and is by in a frame or two: across the big logo it would only flicker
             const own = sc * LS, large = ss(0.10, 0.20, own / (hero * sizeAt));
             if (large > 0) {
               const over = Math.max(((sx < 0 ? -sx : sx) - own) / (hero * sizeAt), ((sy < 0 ? -sy : sy) - own * 0.27) / (heroY * sizeAt));
-              sc *= 1 - part * large * (1 - ss(1, 1.5, over));
+              sc *= 1 - loose * large * (1 - ss(1, 1.5, over));
             }
           }
           if (depth > 3) {
@@ -1607,7 +1660,7 @@ export class Lattice implements Scene {
               x += rx * mx + ux * my; y += ry * mx + uy * my; z += rz * mx + uz * my; sx += mx; sy += my;
               sc *= 1 - Math.min(1, w * 4) * (1 - ss(0.35, 0.8, r1));
             }
-            if (out > 0 && depth < D) { const ry2 = sy / (hero * 0.62 * sizeAt); sc *= 1 - window * (1 - ss(0.85, 1.3, Math.sqrt(qx2 * qx2 + ry2 * ry2))); }
+            if (window > 0 && depth < D) { const ry2 = sy / (hero * 0.62 * sizeAt); sc *= 1 - Math.min(1, window * 2) * (1 - ss(1.5 * window - 0.65, 1.3 * window, Math.sqrt(qx2 * qx2 + ry2 * ry2))); }   // (it opens from its middle)
             const ox = Math.abs(sx) / (hero * sizeAt);
             if (ox < 1.35 && depth > D) {
               const across = 1 - ss(0.95, 1.35, ox), oy = Math.abs(sy) / (heroY * sizeAt), k2 = 1 - (0.88 - 0.3 * out) * across * (1 - ss(0.95, 1.5, oy));
