@@ -518,6 +518,12 @@ vec3 neon(float h) {
   float m = max(max(c.r, c.g), max(c.b, 1e-3));
   return c * (max(m, 0.72) / m);
 }
+// The reddest colour the palette has: for tail lights
+vec3 reddest() {
+  vec3 r = vec3(dot(uColA, vec3(1.0, -0.5, -0.5)), dot(uColB, vec3(1.0, -0.5, -0.5)), dot(uColC, vec3(1.0, -0.5, -0.5)));
+  vec3 c = r.x >= r.y && r.x >= r.z ? uColA : r.y >= r.z ? uColB : uColC;
+  return c * (0.9 / max(max(c.r, max(c.g, c.b)), 0.05));
+}
 // How much of the lightning is on the sign \`id\`
 float struck(float id) { return (abs(uHit.x - id) < 0.5 ? uHit.y : 0.0) + (abs(uHit.z - id) < 0.5 ? uHit.w : 0.0); }
 // The light of the street's sign \`id\` (on side -1 or 1) at z: 0 dark, 1 on, more on the beat
@@ -1111,10 +1117,11 @@ void main() {
   light += neon(hash11(blk + 40.0 * step(0.0, vW.x)) * 0.75) * kerb * (0.4 + 0.6 * exp(-bf * bf * 9.0)) * 0.22 * street * uStreet.y * lit
     * (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, uHead.z - vW.z)) * (0.6 + 0.8 * energyAt(d * 0.42)) * uClock.z;
   // the lamps of the car that drives: a cone on the wet road before it, a little of its tail lights behind
+  vec3 beam = vec3(0.0);
   if (uDrive.w > 0.001) {
-    float along = (vW.z - uDrive.y) * uDrive.z, ahead = max(along - 3.4, 0.0), side = vW.x - uDrive.x;
-    light += mix(neon(0.15), vec3(1.0), 0.5) * smoothstep(0.0, 4.0, ahead) * exp(-0.10 * ahead - sq(side / (1.2 + 0.16 * ahead))) * 0.55 * uDrive.w;
-    light += neon(0.02) * exp(-0.45 * max(-along - 3.4, 0.0) - sq(side * 0.6)) * step(along, -3.0) * 0.35 * uDrive.w;
+    float along = (vW.z - uDrive.y) * uDrive.z, ahead = max(along - 3.4, 0.0), side = vW.x - uDrive.x, on = uDrive.w * lit * uClock.z;
+    beam = mix(neon(0.15), vec3(1.0), 0.5) * smoothstep(0.0, 4.0, ahead) * exp(-0.10 * ahead - sq(side / (1.2 + 0.16 * ahead))) * 0.35 * on;
+    light += reddest() * exp(-0.45 * max(-along - 3.4, 0.0) - sq(side * 0.6)) * step(along, -3.0) * 0.35 * on;
   }
   vec3 toS = uStrike.xyz - vW;
   light += mix(uColB, vec3(1.0), 0.6) * uStrike.w * (0.05 + 3.2 / (1.0 + 0.012 * dot(toS, toS))) * uLight.w;
@@ -1126,7 +1133,7 @@ void main() {
   float line = max(band(al, 5.85, 6.02, px), dash) * smoothstep(0.25, 0.55, worn + 0.25) * fine * (1.0 - iron);
   float walk = street * band(fract(g.y / 120.0) * 120.0, 3.0, 7.0, 0.05) * step(al, 9.0) * step(0.5, fract(vW.x / 1.5)) * smoothstep(0.2, 0.5, worn + 0.2) * fine;
   road += 0.75 * max(line, walk) * (1.0 - 0.5 * puddle);
-  vec3 col = uColC * 0.006 + light * road * (1.0 - water);
+  vec3 col = uColC * 0.006 + (light * road + beam * min(road, 0.2)) * (1.0 - water);   // (its lamps do not make the paint blaze)
   // wet grains and the iron's edges catch the sign and the street
   col += light * smoothstep(0.62, 0.95, grit) * close * 0.8 * (1.0 - smooth_);
   col += light * iron * close * smoothstep(0.1, 0.6, length(tar.gb * 2.0 - 1.0)) * 0.5 * (1.0 - water);
@@ -1261,10 +1268,10 @@ void main() {
       float wet = vnoise(vec2(q.x * 3.1 + seed * 50.0, q.y * 0.22)) * 0.7 + 0.3 * vnoise(q * vec2(9.0, 2.0));
       col *= 1.0 + detail * (0.9 * ledge * above + 0.7 * (wet - 0.5));
       // the shop front
-      float shop = step(vP.y, 3.5) * step(0.5, vP.y);
+      float yw = fwidth(vP.y) + 1e-4, shop = 1.0 - smoothstep(3.5 - yw, 3.5 + yw, vP.y);
       float shops = max(1.0, floor(wide / 6.0 + 0.5)), sw = wide / shops, si = min(floor((q.x + wide * 0.5) / sw), shops - 1.0), sx = q.x + wide * 0.5 - si * sw;
       float bf = fract(sx / sw * 2.0);
-      float bw = fwidth(bf) + 1e-4, glass = smoothstep(0.03, 0.03 + bw, bf) * (1.0 - smoothstep(0.97 - bw, 0.97, bf)) * band(vP.y / 3.5, 0.17, 0.92);
+      float bw = fwidth(bf) + 1e-4, glass = smoothstep(0.03, 0.03 + bw, bf) * (1.0 - smoothstep(0.97 - bw, 0.97, bf)) * smoothstep(0.6 - yw, 0.6 + yw, vP.y) * (1.0 - smoothstep(3.22 - yw, 3.22 + yw, vP.y));
       glass *= 1.0 - 0.8 * (1.0 - smoothstep(0.012, 0.012 + bw, abs(bf - 0.5))) * step(vP.y, 2.75);   // its frame
       glass *= 1.0 - 0.8 * (1.0 - smoothstep(0.035, 0.036 + fwidth(vP.y), abs(vP.y - 2.75)));
       glass *= step(0.16, sx) * step(sx, sw - 0.16);
@@ -1338,12 +1345,6 @@ float litAt(float z) {
   return uStreet.x * uStreet.y * (1.0 - smoothstep(uStreet.z - 9.0, uStreet.z + 9.0, uHead.z - z)) * (0.7 + 0.5 * energyAt(d * 0.42)) * uClock.z * spillAt(d);
 }
 vec3 houseAt(float z, float side) { float e = step(0.0, side); return neon(hash11(floor((z + uPath.z) / 11.0 + 0.5 * e) + 40.0 * e) * 0.75); }
-// The reddest colour the palette has: for tail lights
-vec3 reddest() {
-  vec3 r = vec3(dot(uColA, vec3(1.0, -0.5, -0.5)), dot(uColB, vec3(1.0, -0.5, -0.5)), dot(uColC, vec3(1.0, -0.5, -0.5)));
-  vec3 c = r.x >= r.y && r.x >= r.z ? uColA : r.y >= r.z ? uColB : uColC;
-  return c * (0.9 / max(max(c.r, max(c.g, c.b)), 0.05));
-}
 float letters(vec2 p, float soft) {
   float d = (textureLod(uSdf, clamp(vec2(p.x * 0.5 + 0.5, p.y * 2.0 + 0.5), 0.001, 0.999), 0.0).r - 0.5) * 0.25 + max(max(abs(p.x) - 1.0, abs(p.y) - 0.25), 0.0);
   return (1.0 - smoothstep(-0.008 - soft, 0.008 + soft, d)) / (1.0 + 9.0 * soft) + 0.22 * exp(-max(d, 0.0) * 14.0);
@@ -1379,7 +1380,7 @@ void main() {
   float dist = length(V), look = fract(vCar.x), drives = step(5.0, vCar.x);
   V /= max(dist, 1e-4);
   vec3 N = vN / max(length(vN), 1e-5);
-  float kind = floor(vPart.x + 0.5), ao = clamp(vPart.y, 0.0, 1.0), near = 1.0 - smoothstep(14.0, 34.0, dist);
+  float kind = floor(vPart.x + 0.5), ao = clamp(vPart.y, 0.0, 1.0), near = 1.0 - smoothstep(8.0, 20.0, dist);
 #ifdef COVER
   vec3 tx = texture2D(uCover, vUv).rgb;
   vec2 b = (tx.gb * 2.0 - 1.0) * 1.7;
@@ -1395,6 +1396,9 @@ void main() {
   float h = hash21(floor(cell) + look * 31.0);
   vec2 at = fract(cell) - 0.5 - 0.4 * (vec2(fract(h * 17.0), fract(h * 53.0)) - 0.5);
   float drop = step(0.45, h) * (1.0 - smoothstep(0.09, 0.11 + 0.22 * fract(h * 7.0), length(at))) * near * uWeather.x * (kind < 0.5 || kind > 5.5 ? 1.0 : 0.0);
+#ifdef COVER
+  drop = 0.0;   // cloth drinks them
+#endif
   N += mix(vec3(at.x, at.y, at.x), vec3(at.x, 0.0, at.y), flat_) * drop * 1.3;
   N /= max(length(N), 1e-4);
   float face = clamp(-dot(N, V), 0.0, 1.0), rim = pow(1.0 - face, 5.0);
@@ -1413,7 +1417,7 @@ void main() {
   vec3 col;
 #ifdef COVER
   // wet cloth: dark, a dull shine on its folds
-  col = fall * tx.r * 1.0 + streetSeen(vW, R, 0.10) * (0.05 + 0.45 * rim + 0.30 * drop) * (0.3 + 0.7 * tx.r);
+  col = (fall * tx.r + streetSeen(vW, R, 0.10) * (0.05 + 0.45 * rim) * (0.3 + 0.7 * tx.r)) * mix(0.35, 1.0, smoothstep(3.0, 14.0, dist));   // no pale lump beside us
 #else
   vec3 seen = streetSeen(vW, R, kind < 0.5 || kind > 5.5 ? 0.012 : kind < 1.5 ? 0.02 : 0.2) * (0.25 + 0.75 * ao);
   if (kind < 0.5) {
@@ -1423,14 +1427,14 @@ void main() {
     col = fall * paint * ao * ao + seen * mix(0.27, 1.0, rim) * mix(vec3(1.0), paint * 2.2 + 0.3, 0.35);
   } else if (kind < 1.5) col = seen * 0.95 + fall * 0.22;                  // chrome
   else if (kind < 2.5) col = fall * mix(0.05, 0.75, vPart.z) * (0.3 + 0.7 * ao) + seen * 0.03;
-  else if (kind < 3.5) col = seen * 0.6 + fall * 0.7 + mix(neon(0.15), vec3(1.0), 0.7) * drives * (0.25 + 0.9 * face * face) * uClock.z;   // its lamps, dark in all but one
+  else if (kind < 3.5) col = seen * 0.6 + fall * 0.7 + mix(neon(0.15), vec3(1.0), 0.7) * drives * (0.25 + 0.9 * face * face) * uClock.z * spillAt(max(uHead.z - vW.z, 0.0));   // its lamps, dark in all but one
   else if (kind < 4.5) col = seen * 0.12 + reddest() * (0.05 * on + (0.35 + 0.35 * face) * max(drives, step(0.72, fract(look * 11.3))) * uStreet.x * uClock.z * spillAt(max(uHead.z - vW.z, 0.0)));   // some have their tail lights on
   else if (kind < 5.5) col = fall * 0.10 * ao;
   else col = seen * mix(0.06, 0.45, rim);                                   // its panes: only what they mirror
 #endif
   float fog = exp(-max(dist - 14.0, 0.0) * 0.0075) * (1.0 - smoothstep(LEN - NEAR - 45.0, LEN - NEAR - 8.0, -vW.z));
 #ifdef PANES
-  gl_FragColor = vec4(col * fog, 1.0);
+  gl_FragColor = vec4(col * fog * (1.0 - smoothstep(28.0, 39.0, dist)), 1.0);   // the far cars have none
 #else
   gl_FragColor = vec4(mix(hazeCol(vec3(V.x, max(V.y, 0.0), V.z)), col, fog), 1.0);
 #endif
@@ -2711,8 +2715,9 @@ export class WireEcho extends Base {
       const z = this.beltZ(c.anchor);
       if (z > eye.z + 6 || z < NEAR + 10 - LEN) continue;
       const off = Math.hypot(Math.max(Math.abs(eye.x - c.x) - CAR[0], 0), Math.max(Math.abs(eye.z - z) - CAR[1], 0), Math.max(eye.y - FLOOR_Y - CAR[2], 0));
-      put(c.cover ? F.cover : z > eye.z - 44 ? F.near : F.far, c.x, z, c.turn, ease((off - 0.3) / 1.2), c.look);
-      put(S, c.x, z, c.turn, 1, 0);
+      const there = ease((off - 0.3) / 1.2);
+      put(c.cover ? F.cover : z > eye.z - 44 ? F.near : F.far, c.x, z, c.turn, there, c.look);
+      put(S, c.x, z, c.turn, there, 0);
     }
     const d = this.w.uDrive.value;
     if (d.w > 0.002) { put(d.y > eye.z - 44 ? F.near : F.far, d.x, d.y, d.z < 0 ? 0 : Math.PI, d.w, 10.3); put(S, d.x, d.y, 0, d.w, 0); }
