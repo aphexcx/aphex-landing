@@ -25,6 +25,7 @@ import { LETTERS } from '../logo';
 import { Frame, Moves } from '../scene';
 import { Stock } from '../stock';
 import { Chapter, Story } from '../story';
+import { LiquidMetalHint } from './liquid-metal-hint';
 import { Herd, HORSES } from './liquid-metal-horses';
 import { pageRenderer } from './kit';
 import { ShadertoyScene } from './shadertoy-kit';
@@ -1315,7 +1316,7 @@ interface Splash { x: number; y: number; age: number; amp: number; size: number;
  *  frame, and is gone in 0.12 s (the closest the detector says two kicks), so its place is free for the next one. */
 function spent(left: number, dt: number): number { return Math.max(0, (left + 0.054) * Math.exp(-dt / 0.0387) - 0.054); }
 
-export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' }; load: () => Promise<void>; herd: Herd } {
+export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' }; load: () => Promise<void>; herd: Herd; hint: LiquidMetalHint } {
   const own = new Stock('liquid-metal'), rain = new Stock('rain-window'); // (the storm's sky is Rain Window's)
   const herd = new Herd(own);
   const v4 = function (): THREE.Vector4 { return new THREE.Vector4(); };
@@ -1741,7 +1742,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   });
   const passes = scene.passScenes.bind(scene);
   return Object.assign(scene, {
-    moves: MOVES, story: { drop: 'own' as const }, herd,
+    moves: MOVES, story: { drop: 'own' as const }, herd, hint: new LiquidMetalHint(herd),
     passScenes: function () { return passes().concat(herd.scene); },
     load: function () {
       const c = pageRenderer && pageRenderer.domElement;

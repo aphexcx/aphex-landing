@@ -380,7 +380,7 @@ test('hints: the opening page names a scene whose hint would not run, beside the
 
 /** The scenes that have no hint yet. A scene that gets one leaves this list; nothing is ever added to it. */
 const OWED = ['Flythrough', 'Logo Tunnel', 'Zoom Through', 'Neon Echo', 'Iso City', 'Chillwave Planet',
-  'Solines', 'Cyber Fuji', 'Dancing Cubes', 'Liquid Metal', 'Sign'];
+  'Solines', 'Cyber Fuji', 'Dancing Cubes', 'Sign'];
 
 test('hints: the scenes here are the ones the page builds, and each has a hint or is still owed one', function () {
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'main.ts'), 'utf8'), list = main.slice(main.indexOf('const builders'), main.indexOf('const scenes: Scene[]'));

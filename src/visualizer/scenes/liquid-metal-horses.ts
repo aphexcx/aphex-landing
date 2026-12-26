@@ -39,6 +39,13 @@ export function outOf(h: Pick<Horse, 'age' | 'len'>): number {
   return up * (1 - smooth(h.len - UNDER, h.len, h.age));
 }
 
+/** How one that is so far `out` of the metal holds itself: its nose up (radians); how high its middle stands over the metal, in its own measure; how wild its mane is. `stroke`: that of its forelegs (radians). */
+export function poseOf(h: Pick<Horse, 'age' | 'len' | 'lean'>, out: number, stroke: number): { nose: number; high: number; wild: number } {
+  const under = smooth(h.len - UNDER, h.len, h.age), up = 1 - smooth(0, UP * 1.4, h.age);
+  // it leaps up nose first, rocks with its stroke, and dives
+  return { nose: 0.5 * up - h.lean * (1 - up) - 0.95 * under + 0.07 * Math.sin(stroke + 0.8), high: DEEP + (HIGH - DEEP) * out + 0.035 * Math.sin(stroke * 2), wild: 1 + 1.2 * up };
+}
+
 export class Herd {
   readonly horses: Horse[] = [];
   /** For the scene's shader: the picture, how many horses there are to look for, and the swell each one pushes up (where, how high, how wide). */
@@ -56,6 +63,9 @@ export class Herd {
   /** The bearing of the way we look (radians, from the pool's y): they ride a wave that turns with us. */
   private bearing = 0;
   private made = false; // drawn once since the GPU knows of it: its program and its picture are there
+  /** One horse for itself, for the scene's hint: its places, faces and shares (aMoves) are there once the files are in; and its fine shape (HORSE_SKIN). */
+  readonly shape = new THREE.BufferGeometry();
+  readonly skin: THREE.Texture;
 
   constructor(stock: Stock) {
     for (let i = 0; i < HORSES; i++) {
@@ -67,12 +77,16 @@ export class Herd {
     this.at.setUsage(THREE.DynamicDrawUsage); this.how.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aAt', this.at); g.setAttribute('aHow', this.how);
     g.instanceCount = 0;
+    const one = this.shape;
     stock.model('horse.bin.gz', function (p) {
       p.into(g, 'horse');
       g.setAttribute('aMoves', new THREE.BufferAttribute(p.numbers('horse.w') as Uint8Array, 4, true));
+      for (const k of ['position', 'normal', 'uv', 'aMoves']) one.setAttribute(k, g.getAttribute(k)); // (the same buffers: the GPU holds them once)
+      one.setIndex(g.index);
     });
+    this.skin = stock.picture('horse-n.webp');
     const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      uniforms: { uShape: { value: stock.picture('horse-n.webp') } }, vertexShader: HORSE_VS, fragmentShader: HORSE_FS, blending: THREE.NoBlending,
+      uniforms: { uShape: { value: this.skin } }, vertexShader: HORSE_VS, fragmentShader: HORSE_FS, blending: THREE.NoBlending,
     }));
     mesh.frustumCulled = false;
     this.scene.add(mesh);
@@ -113,12 +127,9 @@ export class Herd {
       const sea = level(spot.x, spot.y);
       if (out <= 0) { h.base = sea; hump.set(0, 0, 0, 1); continue; }
       h.base += (sea - h.base) * (1 - Math.exp(-db * 5));
-      const under = smooth(h.len - UNDER, h.len, h.age), up = 1 - smooth(0, UP * 1.4, h.age), stroke = Math.PI * beat + i * 2.1;
-      // it leaps up nose first, rocks with its stroke, and dives
-      const pitch = 0.5 * up - h.lean * (1 - up) - 0.95 * under + 0.07 * Math.sin(stroke + 0.8);
-      const z = h.base + h.size * (DEEP + (HIGH - DEEP) * out + 0.035 * Math.sin(stroke * 2));
-      at[n * 4] = spot.x; at[n * 4 + 1] = spot.y; at[n * 4 + 2] = z; at[n * 4 + 3] = Math.PI / 2 - this.bearing - h.slant + h.turn;
-      how[n * 4] = h.size; how[n * 4 + 1] = pitch; how[n * 4 + 2] = stroke; how[n * 4 + 3] = 1 + 1.2 * up;
+      const stroke = Math.PI * beat + i * 2.1, pose = poseOf(h, out, stroke);
+      at[n * 4] = spot.x; at[n * 4 + 1] = spot.y; at[n * 4 + 2] = h.base + h.size * pose.high; at[n * 4 + 3] = Math.PI / 2 - this.bearing - h.slant + h.turn;
+      how[n * 4] = h.size; how[n * 4 + 1] = pose.nose; how[n * 4 + 2] = stroke; how[n * 4 + 3] = pose.wild;
       // the metal heaves up as it breaks through, and stays drawn up round it
       const breaks = Math.exp(-Math.pow((h.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((h.age - h.len + 0.7) / 0.5, 2));
       hump.set(spot.x, spot.y, h.size * (0.10 + 0.16 * breaks) * smooth(0, 0.3, out), h.size * 0.34);
@@ -151,43 +162,56 @@ export class Herd {
   }
 }
 
-const HORSE_VS = /* glsl */ `
-attribute vec4 aMoves; // its share of: the right foreleg's stroke, the left one's, the head's nod, the mane's
-attribute vec4 aAt;    // where its middle is in the pool, which way it looks
-attribute vec4 aHow;   // its size, how far its nose is up, its stroke, how wild the mane is
-varying vec3 vP, vN;
-varying vec2 vUvs;
+/** How it moves: `m`: a point's share of the right foreleg's stroke, the left one's, the head's nod, the mane's (aMoves); its stroke, how wild the mane is, how far its nose is up (poseOf). */
+export const HORSE_MOVES = /* glsl */ `
 // about the axis across it, through c
 void swing(inout vec3 p, inout vec3 n, vec3 c, float a) {
   float s = sin(a), k = cos(a);
   p -= c; p = vec3(p.x * k + p.z * s, p.y, p.z * k - p.x * s) + c;
   n = vec3(n.x * k + n.z * s, n.y, n.z * k - n.x * s);
 }
+void moved(inout vec3 p, inout vec3 n, vec4 m, float stroke, float wild, float nose) {
+  swing(p, n, vec3(-0.20, 0.065, 0.185), m.x * 0.62 * sin(stroke));
+  swing(p, n, vec3(-0.20, -0.090, 0.150), m.y * 0.62 * sin(stroke + 3.14159));
+  vec3 f = vec3(sin(stroke * 1.5 + p.z * 13.0), 1.3 * sin(stroke + p.x * 17.0 + p.z * 9.0), cos(stroke * 1.5 + p.x * 11.0));
+  p += m.w * wild * 0.030 * f;
+  swing(p, n, vec3(-0.025, 0.0, 0.25), m.z * (0.13 * sin(stroke * 2.0 + 0.6) + 0.04));
+  swing(p, n, vec3(0.10, 0.0, -0.10), nose);
+}
+`;
+/** Its skin at the place w of it, with the normal N and the place uv on `shape` (Herd.skin): which way the fine surface looks (xyz), and how much light reaches it (w). */
+export const HORSE_SKIN = /* glsl */ `
+vec4 horseSkin(sampler2D shape, vec3 w, vec3 N, vec2 uv) {
+  vec3 n = normalize(N + vec3(0.0, 0.0, 1e-5)), t = texture2D(shape, uv).xyz;
+  vec2 m = t.xy * 2.0 - 1.0;
+  vec3 dx = dFdx(w), dy = dFdy(w), px = cross(n, dx), py = cross(dy, n);
+  vec2 ux = dFdx(uv), uy = dFdy(uv);
+  vec3 a = py * ux.x + px * uy.x, b = py * ux.y + px * uy.y;
+  float k = inversesqrt(max(max(dot(a, a), dot(b, b)), 1e-20));
+  return vec4(normalize(n * max(sqrt(max(0.0, 1.0 - dot(m, m))), 0.2) + (a * m.x - b * m.y) * k), t.z); // (v runs down the picture)
+}
+`;
+
+const HORSE_VS = HORSE_MOVES + /* glsl */ `
+attribute vec4 aMoves;
+attribute vec4 aAt;    // where its middle is in the pool, which way it looks
+attribute vec4 aHow;   // its size, how far its nose is up, its stroke, how wild the mane is
+varying vec3 vP, vN;
+varying vec2 vUvs;
 void main() {
   vec3 p = position, n = normal;
-  swing(p, n, vec3(-0.20, 0.065, 0.185), aMoves.x * 0.62 * sin(aHow.z));
-  swing(p, n, vec3(-0.20, -0.090, 0.150), aMoves.y * 0.62 * sin(aHow.z + 3.14159));
-  vec3 f = vec3(sin(aHow.z * 1.5 + p.z * 13.0), 1.3 * sin(aHow.z + p.x * 17.0 + p.z * 9.0), cos(aHow.z * 1.5 + p.x * 11.0));
-  p += aMoves.w * aHow.w * 0.030 * f;
-  swing(p, n, vec3(-0.025, 0.0, 0.25), aMoves.z * (0.13 * sin(aHow.z * 2.0 + 0.6) + 0.04));
-  swing(p, n, vec3(0.10, 0.0, -0.10), aHow.y);
+  moved(p, n, aMoves, aHow.z, aHow.w, aHow.y);
   p *= aHow.x;
   float s = sin(aAt.w), k = cos(aAt.w);
   p.xy = vec2(p.x * k - p.y * s, p.x * s + p.y * k); n.xy = vec2(n.x * k - n.y * s, n.x * s + n.y * k);
   vP = p + aAt.xyz; vN = n; vUvs = uv;
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
 }`;
-const HORSE_FS = /* glsl */ `
+const HORSE_FS = HORSE_SKIN + /* glsl */ `
 uniform sampler2D uShape; // its fine shape (x, y) and how much light reaches it (z)
 varying vec3 vP, vN;
 varying vec2 vUvs;
 void main() {
-  vec3 n = normalize(vN + vec3(0.0, 0.0, 1e-5)), t = texture2D(uShape, vUvs).xyz;
-  vec2 m = t.xy * 2.0 - 1.0;
-  vec3 dx = dFdx(vP), dy = dFdy(vP), px = cross(n, dx), py = cross(dy, n);
-  vec2 ux = dFdx(vUvs), uy = dFdy(vUvs);
-  vec3 a = py * ux.x + px * uy.x, b = py * ux.y + px * uy.y;
-  float k = inversesqrt(max(max(dot(a, a), dot(b, b)), 1e-20));
-  n = normalize(n * max(sqrt(max(0.0, 1.0 - dot(m, m))), 0.2) + (a * m.x - b * m.y) * k); // (v runs down the picture)
-  gl_FragColor = vec4(n * (0.25 + 0.75 * t.z), length(vP - cameraPosition));
+  vec4 k = horseSkin(uShape, vP, vN, vUvs);
+  gl_FragColor = vec4(k.xyz * (0.25 + 0.75 * k.w), length(vP - cameraPosition));
 }`;
