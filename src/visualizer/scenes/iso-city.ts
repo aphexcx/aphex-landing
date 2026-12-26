@@ -1022,12 +1022,13 @@ void main() {
   float holds = smoothstep(-0.05, 0.05, uCrowd.z - fract(s * 23.0)); // a light in a raised hand
   vec3 n, p = figure(max(2.0 * holds, uCrowd.y * (1.2 + 0.8 * abs(sin(PI * ph)))), n);
   float a = s * TAU * 3.0 + sin(uClock * PI * 0.25 + s * 20.0) * 0.4; p.xz = rot(a) * p.xz; n.xz = rot(a) * n.xz;
+  vPhone = holds * smoothstep(0.95, 1.15, (aP2.y - aP0.y) / 12000.0) * step(0.0, aP2.x); // (what goes up furthest is a hand)
+  p += n * inversesqrt(max(dot(n, n), 1e-4)) * 0.09 * vPhone; // the light in it is larger than the hand
   vec2 w2 = uSquare.xy + uSquareB.xy * q.x + vec2(-uSquareB.y, uSquareB.x) * q.y;
   k *= standing(w2);
   vec3 w = vec3(w2.x, 0.0, w2.y) + p * iMan.w * k + vec3(0.0, 0.06 * hop * k, 0.0);
   if (k * uSquare.w < 0.02) w.y = -1.0;
-  vPhone = holds * smoothstep(0.95, 1.15, (aP2.y - aP0.y) / 12000.0) * step(0.0, aP2.x); // (what goes up furthest is a hand)
-  vC = paint(s, fract(s * 11.0) < 0.5 ? uHb * 0.16 : uHc * 0.2 + 0.02) * 0.6;
+  vC = paint(s, fract(s * 11.0) < 0.5 ? uHb * 0.3 : uHc * 0.35 + 0.05);
   vN = n; vW = w;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
@@ -1037,7 +1038,7 @@ varying vec3 vC, vW, vN; varying float vPhone;
 ` + SHARED + LIGHT + /* glsl */ `
 void main() {
   vec3 n = vN * inversesqrt(max(dot(vN, vN), 1e-4));
-  vec3 glow = mix(uHb, uHa, 0.3) * 0.12 * (0.7 - 0.5 * n.y); // the square lights them from below
+  vec3 glow = (mix(uHb, uHa, 0.3) * 0.10 + vC * mix(uHb, uHa, 0.5) * 0.9) * (0.75 - 0.4 * n.y); // the square and the letters light them
   glow += mix(uHa, vec3(1.0, 0.8, 0.5), 0.4) * smoothstep(0.4, 1.0, vPhone) * 2.4;
   gl_FragColor = vec4(finish(lit(vC + 0.03, n, vW, 1.0, 1.0) + glow, vW), 1.0);
 }`;
@@ -1071,6 +1072,11 @@ void main() {
   leaf = kind > 0.86 ? mix(leaf, uHb * 0.45, 0.7) : leaf; // one in seven in the palette's colour
   vec3 alb = mix(vec3(0.24, 0.15, 0.09), leaf * flock * flock, crown) * (0.35 + 0.9 * vUv.x);
   vec3 glow = uHb * uMood.z * 0.06 * exp(-uPhase * 3.5) * crown;
+  // little lamps hang in the crown by night, a third of them brighter with each beat in turn
+  vec3 q = vL * 8.0 + vSeed * 7.0, id = floor(q), off = vec3(hash21(id.xy + id.z * 7.1), hash21(id.yz + id.x * 3.7), hash21(id.zx + id.y * 5.3));
+  float lamp = sdown(0.16, 0.30, length(fract(q) - 0.3 - 0.4 * off)) * step(0.35, fract(off.x * 17.0)) * crown;
+  float turn = step(fract(off.y * 9.0 + floor(uClock) / 3.0), 0.334) * exp(-uPhase * 3.0);
+  glow += (off.z < 0.6 ? mix(vec3(1.0, 0.6, 0.28), uHa, 0.4) : uHb) * lamp * smoothstep(0.35, 0.9, uMood.x) * (0.55 + 0.5 * turn);
   gl_FragColor = vec4(finish(lit(alb, n, vW, sunlit(vSh), 0.35 + 0.65 * vUv.x) + glow, vW), 1.0);
 }`;
 
