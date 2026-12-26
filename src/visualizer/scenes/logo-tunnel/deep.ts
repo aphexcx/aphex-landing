@@ -396,7 +396,7 @@ export class Deep {
   private wreck = new THREE.Vector4(1e4, 1e4, 5.8, 1);
   private m = new THREE.Matrix4();
 
-  /** `hills`: the seabed's heights (N x N, 0..1, a unit each), as the shaders read them. */
+  /** `hills`: the height of the seabed's hills at (x, the place along the way), as the shaders read it. */
   constructor(scene: THREE.Scene, shared: Uniforms, stock: Stock, whales: number, mantas: number, private hills: (x: number, z: number) => number) {
     const uniforms: Uniforms = Object.assign({ uWreck: { value: this.wreck }, uShip: { value: this.ship } }, shared);
     const add = (g: THREE.BufferGeometry, order: number, m: THREE.ShaderMaterialParameters, own: Uniforms = {}): THREE.Mesh => {

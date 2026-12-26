@@ -16,8 +16,8 @@
 // screen. The walls are the one thing that travels: they end or begin ahead of us and the edge flies past (WALLS).
 //
 // Four layers in one scene: the world outside (a quad), the motes and streaks in it, the whales and the bursting glass
-// (meshes), the real things of the deep (logo-tunnel/deep.ts), and in front the tunnel (a quad again: a polygon shaft that may bend, met analytically, with ribs, gates and
-// panes; where it is glass, or gone, it lets the world behind through). Only the solid logo is raymarched, in its box.
+// (meshes), the real things of the deep among them (logo-tunnel/deep.ts), and in front the tunnel (a quad again: a polygon
+// shaft that may bend, met analytically, with ribs, gates and panes; where it is glass, or gone, it lets the world behind through). Only the solid logo is raymarched, in its box.
 //
 // Its own exit and entrance (transitions-interface.md): the POWER. Leaving, from any chapter, the lights go out from
 // the camera down to the far end, until the logo hangs alone in its light; coming in, they come back on from the far
@@ -1286,12 +1286,12 @@ function textures(): Made {
   const noise = repeating(new THREE.DataTexture(data, N, N, THREE.RGBAFormat));
   noise.minFilter = THREE.LinearMipmapLinearFilter;
   noise.generateMipmaps = true;
-  // (half floats: in steps of 1/255 the lines of height would run in stairs)
+  // (half floats: in steps of 1/255 the ground would rise in stairs)
   const M = 128, h = octaves(M, 8, 16, rnd), half = new Uint16Array(M * M);
   for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(clamp01(0.5 + h[i] * 1.2));
   const hills = repeating(new THREE.DataTexture(half, M, M, THREE.RedFormat, THREE.HalfFloatType));
   hills.minFilter = THREE.LinearFilter;
-  // (the same heights for what must stand on them, as the shaders read them: a texel a unit, HILL high)
+  // (the same heights for what must stand on them, as the shaders read them: a texel a unit, 11.6 units high)
   const at = function (x: number, z: number): number { return clamp01(0.5 + h[(z & (M - 1)) * M + (x & (M - 1))] * 1.2); };
   const hill = function (x: number, z: number): number {
     const x0 = Math.floor(x - 0.5), z0 = Math.floor(z - 0.5), fx = x - 0.5 - x0, fz = z - 0.5 - z0;
