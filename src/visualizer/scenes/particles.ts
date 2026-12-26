@@ -584,7 +584,7 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
     heat = (row < 0.5 ? mix(0.72, 0.50, vb) : row < 1.5 ? mix(0.95, 0.60, vb) : 1.25) * (w == 0.0 ? 1.7 : 1.0) * (0.75 + 0.5 * seed);
     heat *= smoothstep(0.0, 0.04, flow) * (1.0 - smoothstep(0.86, 1.0, flow));
   }
-  heat *= mix(mix(0.22, 1.0, smoothstep(0.02, 0.40, u)), 0.5 + 0.9 * s.j.z * (1.0 - 0.75 * u), closes);        // at the shoulder all the feathers' roots meet: each gives less
+  heat *= mix(mix(0.22, 1.0, smoothstep(0.02, 0.40, u)), 0.45 + 0.25 * s.j.z * (1.0 - 0.75 * u), closes);        // at the shoulder all the feathers' roots meet: each gives less
   // the whole wing swings to the front as it comes down
   z += 5.6 * lifts;                                          // (closed, they hang before the letters)
   float reach = (p.x - 2.2) * 0.075;
