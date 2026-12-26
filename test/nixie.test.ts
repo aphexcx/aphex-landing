@@ -1153,3 +1153,20 @@ test('a move a drop interrupts runs out from where it was, with no jump', functi
   }
   assert.ok(d.uniforms.uNxPow.value.every(function (v) { return v === 0; }), 'the exit did not run out to cold');
 });
+
+test('the great numbers inside the glass set off when they can be seen, in a short breakdown too, and end at the 0', function () {
+  // digit n of the stack stands at -((10 - n) * 0.1 - deep) * 170 - 8 (inZ): over 0 it is behind us
+  const behind = function (n: number, deep: number): boolean { return -((10 - n) * 0.1 - deep) * 170 - 8 > 0; };
+  for (const len of [16, 32, 64, 128]) for (const drops of [0, 1]) {
+    const at = function (b: number): Look { return lookOf(story('breakdown', { beatsIn: b, p: b / len, beatsLeft: len - b, drops }), 0, emptyLook()); };
+    let was = 0;
+    for (let b = 0; b <= len; b += 0.25) {
+      const l = at(b);
+      if (l.inside < 0.5) assert.ok(!behind(9, l.deep), len + ' beats: the 9 has gone by unseen at beat ' + b);
+      if (l.inside < 0.97) assert.ok(!behind(8, l.deep), len + ' beats: the 8 has gone by at beat ' + b);
+      assert.ok(l.deep >= was && l.deep - was < 0.045, len + ' beats: it steps at beat ' + b);
+      was = l.deep;
+    }
+    assert.ok(was === 1, 'and the breakdown ends before the 0');
+  }
+});
