@@ -204,7 +204,7 @@ export class Cells implements Part {
     if (!up) {
       // under the clouds: they are over the hills, ten units off, where we see the sky, and softer than up there
       const x = (h(1) - 0.5) * 1.5, y = lerp(0.05, Math.max(0.08, Math.min(0.28, o.top)), h(2));
-      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.85 : 0.65) * (0.7 + 0.3 * h(4)), 1, wait);
+      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.85 : o.story.drops === 0 ? 0.65 : 0.5) * (0.7 + 0.3 * h(4)), 1, wait);
       return;
     }
     // near by as we pass (from one side), in a tower ahead, or far off behind them: of so many places the one that is best for that
@@ -219,7 +219,7 @@ export class Cells implements Part {
     }
     this.lastAt = [bx / bz, by / bz, this.lastAt[0], this.lastAt[1]];
     TO.set(bx, by, -bz); inStorm(TO, o.head);
-    this.put(n, TO.clone(), false, kind === 0 ? 1.1 + 0.6 * h(6) : kind === 1 ? 1.2 + 0.9 * h(6) : 2.2 + 1.2 * h(6), (kind === 0 || o.story.chapter === 'intro' ? 0.75 : 1) * (0.7 + 0.3 * h(7)), kind === 0 ? 0 : kind === 1 ? 0.5 : 1, wait);
+    this.put(n, TO.clone(), false, kind === 0 ? 1.1 + 0.6 * h(6) : kind === 1 ? 1.2 + 0.9 * h(6) : 2.2 + 1.2 * h(6), (o.story.chapter === 'intro' ? 0.66 : kind === 0 ? 0.75 : 1) * (0.7 + 0.3 * h(7)), kind === 0 ? 0 : kind === 1 ? 0.5 : 1, wait);
   }
   private put(n: number, at: THREE.Vector3, sky: boolean, wide: number, light: number, behind: number, wait: number): void {
     const off = at.length();

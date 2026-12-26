@@ -156,7 +156,7 @@ vec3 struckAt(vec3 p, float crease) {
   // (the strike comes down among them: they are lit all along its line)
   if (uBolt.w > 0.002) { vec3 o = vec3(uBolt.x, 0.0, -1.0) * 4.6 - p; o.y = sign(o.y) * max(abs(uBolt.y * 3.4 - p.y) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); s = uBolt.w * (1.2 / (1.0 + 0.6 * o2) + 0.05 / (1.0 + 0.08 * o2)); to = o * s; }
   for (int i = 0; i < uLit; i++) { vec3 o = uCell[i].xyz - p; float l = uCell[i].w / sq(1.0 + dot(o, o) / uCellOf[i].x); s += l; to += o * l; }
-  if (s < 0.01) return vec3(0.0);
+  s -= 0.02; if (s < 0.0) return vec3(0.0);               // (so little no eye sees, and it costs as much as the rest)
   // it comes through the cloud: how much of it is in the way, a little further on towards the light? Its thin places glow, its heads
   // stand dark before it; and where nothing is in its way the cloud's face is lit, each head on the side that looks there
   to = unit(to) * 0.26;
