@@ -2097,10 +2097,8 @@ const TWIGS: Array<[number, number, number, number, number, number, number, numb
   [2.50, 0.74, 0.16, 0.56, -0.45, -1.0, 0.35, 1.2], [2.68, 1.00, 0.16, 0.50, -1.0, 0.05, 0.5, 3.1], [2.72, 1.42, 0.04, 0.52, 0.2, 0.9, 0.55, 0.9], [2.76, 1.12, 0.14, 0.46, 0.9, -0.5, 0.7, 2.7],
   [3.17, 0.64, -0.02, 0.56, -0.2, -1.0, 0.3, 4.6], [3.28, 0.94, -0.06, 0.52, -0.9, -0.2, 0.6, 1.9], [3.34, 1.50, 0.02, 0.52, 0.1, 0.7, 0.8, 3.6], [3.40, 1.20, -0.08, 0.50, 0.9, 0.1, 0.6, 5.8], [1.94, 1.78, -0.14, 0.50, -0.6, 0.6, 0.4, 2.0],
 ];
-/** `limb`: how much of the wood's index is the bough itself, without its branches. */
-function boughGeometry(): { wood: THREE.BufferGeometry; limb: number; twigs: THREE.InstancedBufferGeometry } {
+function boughGeometry(): { wood: THREE.BufferGeometry; twigs: THREE.InstancedBufferGeometry } {
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], along: number[] = [], idx: number[] = [], R = rng(1912), ROUND_ = 14;
-  let limb = 0;
   for (const run of BOUGH_RUNS) {
     const curve = new THREE.CatmullRomCurve3(run.way.map(function (p) { return new THREE.Vector3(p[0], p[1], p[2]); })), long = curve.getLength(), n = Math.ceil(long / 0.035), base = pos.length / 3;
     const T = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), P = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), knot = R() * 50;
@@ -2118,7 +2116,6 @@ function boughGeometry(): { wood: THREE.BufferGeometry; limb: number; twigs: THR
         if (i < n && k < ROUND_) { const q = base + i * (ROUND_ + 1) + k, o = q + ROUND_ + 1; idx.push(q, o, q + 1, q + 1, o, o + 1); }
       }
     }
-    limb = limb || idx.length;
   }
   const wood = new THREE.BufferGeometry();
   wood.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); wood.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -2131,7 +2128,7 @@ function boughGeometry(): { wood: THREE.BufferGeometry; limb: number; twigs: THR
   twigs.setAttribute('aAt', new THREE.InstancedBufferAttribute(new Float32Array(at), 4));
   twigs.setAttribute('aTurn', new THREE.InstancedBufferAttribute(new Float32Array(turn), 4));
   twigs.instanceCount = TWIGS.length;
-  return { wood, limb, twigs };
+  return { wood, twigs };
 }
 
 function lum(c: THREE.Color): number { return c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; }
@@ -2379,7 +2376,7 @@ export class CyberFuji extends Base {
       this.great.push({ mesh, to, fly, hot, lit: this.floorU.uStone.value[i], k: 0, age: APART, on: 0 });
     }
     this.hint = new CyberFujiHint({ mountain: far, summit: SUMMIT, span: SPAN, surf: m.surf, shade: m.shade, moon: MOONLIGHT, ribs: this.fujiU.uRibs.value as THREE.Texture,
-      wood: tree.wood, limb: tree.limb, twigs: tree.twigs, bark: this.bark.picture('bark.webp', { repeat: true, colour: true }), stone: this.great[0].mesh.geometry });
+      wood: tree.wood, twigs: tree.twigs, bark: this.bark.picture('bark.webp', { repeat: true, colour: true }), stone: this.great[0].mesh.geometry });
     [900, 1700, 900].forEach((n, i) => {
       const f = { field: v4(), kind: v4(i - 1, 1, 0, 1) }, over = Object.assign({}, OVER, { side: THREE.DoubleSide });
       this.fields.push(f);
