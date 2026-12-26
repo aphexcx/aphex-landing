@@ -83,12 +83,12 @@ void main() {
   vec2 g = vec2(vUv.x * cols, vUv.y * 7.0), cell = floor(g), f = (g - cell - 0.5) * vec2(1.0, ry);
   float px = max(fwidth(g.x), 1e-4), x = cell.x / 26.0, two = floor(cell.x * 0.5);
   float band = mix(mix(uMeter.x, uMeter.y, smoothstep(0.15, 0.55, x)), uMeter.z, smoothstep(0.55, 1.0, x));
-  float high = (0.35 + 0.65 * vnoise(vec2(two * 3.7, uHintBeats * 2.0))) * band * (1.0 + 0.25 * uMeter.w) * 7.4 + 0.6;
+  float high = (0.12 + 0.88 * vnoise(vec2(two * 3.7, uHintBeats * 2.0))) * band * (1.0 + 0.30 * uMeter.w) * 6.6 + 0.7;
   float on = smoothstep(cell.y, cell.y + 0.8, high), r = length(f);
   float dome = smoothstep(0.30 + px, 0.30 - px, r), halo = exp(-r * r * 12.0);
   vec3 room = min(behind(onScreen(vW), 6.0), 1.0);
   vec3 col = (0.012 + room * 0.05) * (0.4 + 0.6 * smoothstep(0.34, 0.28, abs(f.y))) + (0.05 + room * 0.10) * dome * (1.0 - on);
-  gl_FragColor = vec4(col + uDots * on * (dome * 1.9 + halo * 0.4), 1.0);
+  gl_FragColor = vec4(col + uDots * on * (dome * 1.25 + halo * 0.22), 1.0);
 }`; }
 const BODY_FS = LIT + /* glsl */ `
 varying vec2 vUv; varying vec3 vN, vW;
@@ -123,7 +123,7 @@ void main() {
   vec3 p = vec3(cos(turn) * r, a < 0.42 ? mix(-0.62, -0.02, a / 0.42) : k * uString.x * 1.03, sin(turn) * r);
   // light runs up the string, a wave in every two beats
   float w = 0.5 + 0.5 * cos(6.2831853 * (a * 2.0 - uHintBeats * 0.5 + uString.z * 0.37));
-  vCol = mix(hue(uHintA), hue(uHintB), step(0.5, fract(float(gl_InstanceID) * 0.5))) * (0.55 + 2.4 * w * w);
+  vCol = mix(hue(uHintA), hue(uHintB), step(0.5, fract(float(gl_InstanceID) * 0.5))) * (0.45 + 1.8 * w * w);
   vP = position.xy * 3.2;
   vec4 mv = viewMatrix * (modelMatrix * vec4(p, 1.0));
   mv.xy += vP * 0.0033;
