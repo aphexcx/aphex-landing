@@ -1917,7 +1917,8 @@ export class LogoTunnel implements Scene {
       w.pose.makeRotationFromEuler(this.euler);
       const m = w.pose.elements, dx = x - cam.x, dy = y - cam.y, d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy + z * z));
       there *= endOn((m[8] * dx + m[9] * dy + m[10] * z) / d);
-      there *= this.deep.clear(x, y, z, way, depth) * smooth01((d - 4) / 5);       // (nor inside the ship, nor right before our eyes)
+      // (nor inside the ship; and one that falls behind us is gone before it is a huge grey shape over our heads)
+      there *= this.deep.clear(x, y, z, way, depth) * smooth01((z + 2) / 9);
       w.pose.scale(this.v.setScalar(size));
       w.pose.setPosition(x, y, z);
       w.glow.set(there, song, i, L.alive);
