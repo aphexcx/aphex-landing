@@ -98,9 +98,9 @@ export function flownAt(b: number): number { const x = Math.max(0, b); return 0.
 /** How fast that is (m a beat): its slope. */
 export function goesAt(b: number): number { const x = Math.max(0, b); return 0.024 * x + 0.00162 * Math.pow(x, 4.4); }
 /** How high we are in the storm's own world (units, 0 where we fly in the end), by how far we are up in the clouds. */
-export function riseAt(aloft: number): number { return -9 * (1 - c01(aloft)); }
+export function riseAt(aloft: number): number { const a = c01(aloft); return -9 * (1 - a) - 3 * Math.exp(-8 * a) * (1 - a); }
 /** THE DECK, the cloud between the land and the storm: how high its underside hangs in that world, and its top. */
-export const DECK = [-7.0, -3.6];
+export const DECK = [-7.3, -3.7];
 /** How fast we fly in the storm (m/s): as we come out of the cloud into it, at the end of its last peak, and in its quiet eye. */
 export const INTO = 280, FASTEST = 720, QUIET = 90;
 /** How fast we fly now (m/s), `per` beats to the second. In the third drop it is the flight's own speed, which comes up to the storm's; then faster and faster to the end of the peak; the outro slows down. */

@@ -94,7 +94,7 @@ uniform float uHeads;                                     // how far the towers'
 uniform vec4 uBody;                                       // THE CLOUD IN OUR WAY (Sky.meet): how far off its near side is and its far side, along our way (under 0: behind us); how much of a cloud it is, 0..1; half its width
 uniform float uHollow;                                    // and while it is still far off the word stands clear in a hollow of it: how much
 uniform vec4 uMoved;                                      // from the storm's world to that cloud's own (it may move a little); how high over us its top is
-uniform vec3 uDeck;                                       // THE DECK between the land and the storm: how high over us its underside is, and its top; how much of it there is
+uniform vec4 uDeck;                                       // THE DECK between the land and the storm: how high over us its underside is, and its top; how much of it is seen, and whether it is there at all
 layout(location = 1) out highp vec4 gFar;                 // how far off what is seen here is: how much of a blur our speed makes of it (AIR_FS); and how much of the word's own distance is seen here: so much of its glow too
 const vec3 KEY = vec3(-0.42, 0.74, -0.52);                // where the light comes from: high up on the left and behind them: it takes their edges
 /** How high the cloud stands at x (in the storm), c: the same place from us. There is a lane before us, the way we shall fly: it bends as we do and wanders a little. */
@@ -150,12 +150,13 @@ float outline(vec3 p) {
  * And with all that is in it. It is no fog: masses of cloud, small ones on big ones, with air between them that is only a little
  * gray; seen from outside they stand together as one heap. m: the place in its own world, out_: its outline there, t: how far off.
  */
+float apart;                                              // (how far we are in it ourselves: there its masses stand apart)
 float skin, swell, full, lets;                            // (the same outline, uneven: under 0 we are outside; by how much; how close its masses stand together; how much light the clouds over it let through)
 float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   // (deep inside nobody sees how uneven it is)
   swell = out_ < 1.8 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 2.6 : 0.0; skin = 0.7 * out_ + swell;
   vec2 wide = textureLod(uTowers, m.xz * 0.055 + 0.3, 0.0).rg;
-  full = 0.06 + 1.10 * smoothstep(1.5, 5.0, t) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.z)); lets = mix(1.0, wide.g, 0.45);
+  full = 0.06 + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
   float x = min(skin, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + full);
   crease = 0.5;
   if (x < -0.40) return x;
@@ -186,6 +187,7 @@ void main() {
   // under the deck there is nothing but it: from where its heaps hang
   float under = uDeck.x - 1.1;
   if (under > 0.0) t = d.y > 0.02 ? max(t, under / d.y) : 99.0;
+  apart = smoothstep(-0.4, 1.0, outline(vec3(0.0)));
   for (int i = 0; i < 120; i++) {
     if (t > 17.0 || T < 0.02) break;
     if (there < 0.0 && t > at - deep) there = T;
@@ -202,13 +204,14 @@ void main() {
     }
     float lod = log2(max(t * 0.14, 1.0)), out_ = outline(p), x = -9.0, thick = 0.0; bool mass = false;
     vec3 m = w + uMoved.xyz;
-    if (out_ > -1.4) { x = massAt(m, out_, t, lod, crease) - 3.0 * uHollow * clear * smoothstep(at + 1.2, at - 0.4, t); mass = true; thick = smoothstep(-0.05, 0.45, skin) * max(uBody.z, uDeck.z); }
+    if (out_ > -1.4) { x = massAt(m, out_, t, lod, crease) - 3.0 * uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 1.2, at - 0.4, t); mass = true; thick = smoothstep(-0.05, 0.45, skin) * max(uBody.z, uDeck.w); }
     vec2 lean = vec2(0.0);
     if (out_ < 0.3 && p.y > uDeck.y - 0.4) {               // (the towers stand on the deck; and none stands in the cloud we go through)
       float c2; lean = leanAt(w);
       float y = deepAt(w, p.xz, lean, lod, 2, c2) - 1.6 * exp(-t * t * 1.6) * uAloft.x - mix(3.0, 0.75, uHeads) * clear * smoothstep(at + 1.2, at - 0.4, t);   // (what is right before us opens. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
       if (y > x) { x = y; crease = c2; mass = false; }
     }
+    float well = 1.0 - 0.55 * uDeck.w * (1.0 - exp(-0.8 * max(uDeck.y - p.y, 0.0)));   // (deep in the deck it is dark, and lighter and lighter towards its top)
     float go, a = 0.0, top = max(max(uDeck.y, uBody.z > 0.002 ? uMoved.w : -99.0) - p.y, 0.0); vec3 c = vec3(0.0);
     if (x <= 0.0) {
       go = clamp(-x * 0.60, 0.025 + 0.007 * t, thick > 0.0 ? 0.30 : 1.2);
@@ -216,10 +219,10 @@ void main() {
     } else if (mass) {
       // near by it is thin: one sees into it, and how it goes past; from afar it is as dense as they all are
       go = (0.035 + 0.026 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * mix(4.0, 17.0, smoothstep(0.6, 5.0, t)));
-      float od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.28 * shadeOf(m + wk * 0.32, p + key * 0.32) + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
-      float lit_ = (0.85 * exp(-od * 5.0) + 0.15 * exp(-od * 0.8)) * lets;
+      float low = uDeck.w * exp(-1.1 * max(p.y - uDeck.x, 0.0)), od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.28 * shadeOf(m + wk * 0.32, p + key * 0.32) + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
+      float lit_ = (0.85 * exp(-od * 5.0) + 0.15 * exp(-od * 0.8)) * lets * well;
       float heads = 0.10 + 1.55 * crease * crease;
-      c = (sun * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + uHaze * 0.55 * uDeck.z * exp(-1.3 * max(p.y - uDeck.x, 0.0)) * (0.2 + 1.3 * crease * crease);
+      c = (sun * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + (low > 0.01 ? uHaze * low * (0.10 + 0.75 * (1.0 - shadeOf(m - vec3(0.0, 0.24, 0.06), p - vec3(0.0, 0.24, 0.06)))) * heads : vec3(0.0));   // (what lights the deck's underside comes from the open horizon)
     } else {
       go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
       // the light that gets here: through the heads right before it, and past the towers further off
@@ -230,14 +233,16 @@ void main() {
       lit_ *= textureLod(uTowers, w.xz * 0.055 + 0.3, 0.0).g * (1.0 - 0.80 * dim); open_ *= 1.0 - 0.75 * dim;   // (the deck over them lets it through in places)
       c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
     }
+    float seen = uDeck.w > 0.0 ? mix(1.0, uDeck.z * smoothstep(16.0, 8.0, t), step(p.y, uDeck.y + 0.6)) : 1.0;   // (far off the deck goes into the light over the horizon)
+    a *= seen;
     if (a > 0.0) {
       c += struckAt(p, crease) + glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
       c = mix(murk(d.y), c * mix(mass ? 0.70 : 0.50, 1.0, smoothstep(0.3, 3.6, t)), exp(-max(t - 1.0, 0.0) * 0.085));   // (what is close by lies in our own shade: the word is the light in here)
       col += T * a * c; far += T * a * t; T *= 1.0 - a;
     }
     if (thick > 0.0) {                                     // the air in there is gray
-      float h = 1.0 - exp(-0.17 * thick * go);
-      col += T * h * ((sun * 0.24 * lets * mix(0.7, 1.0, exp(-0.45 * top)) + sky * 0.8) + struckAt(p, 0.5) * 0.25); far += T * h * t; T *= 1.0 - h;
+      float h = 1.0 - exp(-(0.17 + 0.08 * uDeck.w) * thick * seen * go);
+      col += T * h * ((sun * 0.24 * lets * well * mix(0.7, 1.0, exp(-0.45 * top)) + sky * 0.8) + struckAt(p, 0.5) * 0.25); far += T * h * t; T *= 1.0 - h;
     }
     t += go;
   }
@@ -475,7 +480,7 @@ export class Sky implements Part {
   uBody = { value: new THREE.Vector4(0, 0, 0, 1) };
   uHollow = { value: 0 };
   uMoved = { value: new THREE.Vector4() };
-  uDeck = { value: new THREE.Vector3() };
+  uDeck = { value: new THREE.Vector4() };
   uScud = { value: new THREE.Vector4(0, 0.52, 0, 0) };
   uDots = { value: 0 };
   private clouds = new THREE.WebGLRenderTarget(16, 16, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });
@@ -530,7 +535,7 @@ export class Sky implements Part {
     const up = n.look.aloft, high = riseAt(up);
     this.air.visible = n.finale || up > 0.002; this.back.visible = groundSeen(up);   // (once the deck has closed under us nothing is seen of the land)
     // (it is as far over us as we have still to rise; once we fly up there it is sunk among the towers' feet)
-    this.uDeck.value.set(DECK[0] - high, DECK[1] - high - 5 * ease((up - 0.8) / 0.2), ease(up / 0.10) * (1 - ease((up - 0.90) / 0.08)));
+    this.uDeck.value.set(DECK[0] - high, DECK[1] - high - 5 * ease((up - 0.8) / 0.2), ease(up / 0.06), 1 - ease((up - 0.90) / 0.08));
   }
   draw(r: THREE.WebGLRenderer, n: Now): void {
     if (n.look.aloft > 0.002) { r.setRenderTarget(this.clouds); r.render(this.march, this.flat); }
