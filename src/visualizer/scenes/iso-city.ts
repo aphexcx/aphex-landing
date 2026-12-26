@@ -13,6 +13,10 @@
 // building is one instance of a box or a cylinder. A building is one texel of a small texture written every frame:
 // its height, how many of its windows are lit, its neon, its party. The heights are springs, so any chapter can follow
 // any other at any moment: the city moves there by itself. The sun is a shadow map of the scene's own.
+//
+// What it is made of (live/iso-city/, CREDITS.md): the blocks are painted wood, their grain a photograph; what drives, floats
+// and flies between them are scans of real wooden toys; the dancers are eight real figures, the trees two scanned ones. All of
+// it is drawn as often as it is needed from one mesh each.
 
 import * as THREE from 'three';
 import { AudioFrame } from '../audio';
@@ -385,18 +389,17 @@ export function planCity(): Plan {
     box(0, 0, line ? PITCH / 2 : 0.15, line ? 0.15 : PITCH / 2, 0, RAIL_Y - 0.09, 0, RAIL_Y, K.TRACK, { seed: 0.55 });
     for (let e = -1; e <= 1; e += 2) box(line ? e * 1.25 : 0, line ? 0 : e * 1.25, 0.04, 0.04, 0, 0, 0, RAIL_Y - 0.09, K.METAL, { seed: 0.7 });
   }
-  // ---- The roof gardens: small trees round their edge (which roofs: as the shader has it, iSty.y) ----
-  [boxes, tubes].forEach(function (p, round) {
-    for (let i = 0; i < p.lot.length / 4; i++) {
-      const o = i * 4, what = p.sty[o + 1] * 23 % 1, hx = p.box[o + 2], hz = p.box[o + 3];
-      if (p.sty[o] > 4.5 || p.sty[o + 3] !== 1 + 2 * round || what < 0.22 || what >= 0.5 || round || Math.min(hx, hz) < 0.3) continue;
-      const n = 3 + Math.floor((hx + hz) * 4);
-      for (let k = 0; k < n; k++) {
-        const an = (k + 0.7 * rnd()) / n * 6.283, c = Math.cos(an), q = Math.sin(an), m = 0.6 / Math.max(Math.abs(c), Math.abs(q));
-        trees.push(p.lot[o], p.lot[o + 1], p.lot[o + 2], p.lot[o + 3], p.box[o] + c * m * hx, p.box[o + 1] + q * m * hz, p.y[o + 2], p.y[o + 3], rnd(), 0.17 + 0.09 * rnd());
-      }
+  // ---- The roof gardens: small trees round their edge ----
+  const p = boxes;
+  for (let o = 0; o < p.lot.length; o += 4) {
+    const what = p.sty[o + 1] * 23 % 1, hx = p.box[o + 2], hz = p.box[o + 3];
+    if (p.sty[o] > 4.5 || p.sty[o + 3] !== 1 || what < 0.22 || what >= 0.5 || Math.min(hx, hz) < 0.3) continue; // (an open roof the city's shader makes a garden of, and a large one)
+    const n = 3 + Math.floor((hx + hz) * 4);
+    for (let k = 0; k < n; k++) {
+      const an = (k + 0.7 * rnd()) / n * 6.283, c = Math.cos(an), q = Math.sin(an), m = 0.6 / Math.max(Math.abs(c), Math.abs(q));
+      trees.push(p.lot[o], p.lot[o + 1], p.lot[o + 2], p.lot[o + 3], p.box[o] + c * m * hx, p.box[o + 1] + q * m * hz, p.y[o + 2], p.y[o + 3], rnd(), 0.17 + 0.09 * rnd());
     }
-  });
+  }
   return { buildings, boxes, tubes, roofs, lots, trees, masts, stacks, squares, sights };
 }
 
