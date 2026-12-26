@@ -2191,7 +2191,7 @@ export class Machine implements Scene {
     // the core: it jumps on the beat; in a breakdown it breathes, two bars in, two bars out
     const breathe = 0.5 + 0.5 * Math.sin(a.beatPos * Math.PI / 4);
     M.uCoreI.value = (s.core * (1 + (0.35 + 0.3 * s.wave * (1 - 0.6 * s.over)) * (1 - 0.6 * s.star) * pulse + 0.2 * Math.min(1.5, this.lvB)) * (1 - this.calm * (0.55 - 0.55 * breathe)) + 0.35 * hit) * (1 + 0.45 * this.voice * (1 - s.over)) * (1 - 0.6 * hush) * coreF;
-    M.uCoreI.value *= 1 - 0.34 * s.into;   // (with the word gone into it nothing stands before it: it gives that much less light, and the wall is no brighter)
+    M.uCoreI.value *= (1 - 0.34 * s.into) * (1 - 0.35 * s.swing);   // (with the word gone into it nothing stands before it: it gives that much less light, and the wall is no brighter; nor is it to blink through the gaps of the two bands)
     M.uHeat.value = s.heat * (1 - 0.25 * this.calm * (1 - breathe)) + 0.2 * hit;
 
     // ---- the logo: small on its plate before the core; at the drop it comes out of the core at us ----
