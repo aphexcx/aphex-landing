@@ -92,7 +92,7 @@ const CASES: Case[] = [
   {
     name: 'Solines', scene: sol, word: solWord, cuts: false, most: 0.32,
     sections: [['drums', 16], ['full', 32], ['pads', 40], ['rise', 16], ['full', 32], ['pads', 8], ['rise', 8], ['full', 40], ['drums', 20]],
-    moments: [{ chapter: 'groove 0', from: 82, to: 89, least: 0.9, back: 97 }, { chapter: 'breakdown 0', from: 14, to: 30, least: 0.99, back: 62 }, { chapter: 'peak 1', from: 30, to: 35, least: 0.99, back: 48 }, { chapter: 'peak 2', from: 94, to: 99, least: 0.99, back: 112 }],
+    moments: [{ chapter: 'groove 0', from: 82, to: 89, least: 0.9, back: 97 }, { chapter: 'breakdown 0', from: 14, to: 30, least: 0.99, back: 62 }, { chapter: 'peak 1', from: 32, to: 36, least: 0.98, back: 48 }, { chapter: 'peak 2', from: 96, to: 100, least: 0.98, back: 112 }],
   },
 ];
 

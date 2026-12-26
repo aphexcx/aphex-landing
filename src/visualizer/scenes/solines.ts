@@ -1013,7 +1013,7 @@ export function swellOf(at: At): [number, number] {
 /** On the ride the word sets once in 64 beats, and is up again on the first beat of a phrase. How far down it is. */
 export function setOf(at: At): number {
   const b = at.beats - 64 * Math.floor(at.beats / 64);
-  return room(at, 48) ? smooth((b - 18) / 11) * (1 - smooth((b - 36) / 11)) : 0;
+  return room(at, 56) ? smooth((b - 24) / 9) * (1 - smooth((b - 34.5) / 10)) : 0;   // (the picture follows some two beats late)
 }
 
 /**
