@@ -5,8 +5,8 @@
 import { WIN } from './contract';
 import { RAIL, SASH_GLASS } from './joinery';
 
-/** What stands on the sill: x, z, and how far it is turned. Two cups, each on its saucer, and the pot. */
-export const CUPS = [[2.45, 2.15, 2.15], [3.72, 1.18, 0.75]];
+/** What stands on the sill: x, z, and how far it is turned. Two cups, each on its saucer, and the pot; the word's light lies on the bare wood before them. */
+export const CUPS = [[2.80, 2.02, 2.15], [4.06, 1.10, 0.75]];
 export const POT = [6.05, 1.55, -0.75];
 const f = function (x: number): string { return x.toFixed(4); };
 
@@ -37,8 +37,10 @@ float windowOn(vec3 p, vec3 n) {
 }
 /** The light that stands in the window, taken together: what is outside, dimmed by the mist, and the lightning. */
 vec3 daylight() { return textureLod(uView, vec2(0.5, 0.56), 9.0).rgb * 0.9 + uHaze * 0.12; }
+/** How much of the sun gets to the window: behind the clouds a little, that comes and goes as they pass, and more the thinner they are. */
+float sunHere() { float free = sunFree(); return free >= 1.0 ? 1.0 : mix(mix(0.08, 0.32, smoothstep(0.40, 0.85, uSky.x)) + 0.28 * smoothstep(0.35, 0.75, vnoise(vec2(0.055 * uGust.x, 4.0))), 1.0, free); }
 /** Its strength on a face it strikes squarely: the sun in the room. */
-vec3 sunlight() { return uSunC * uSunAt.z * 1.55 * uWord.w; }
+vec3 sunlight() { return uSunC * uSunAt.z * 1.55 * uWord.w * sunHere(); }
 /**
  * What of it all comes back from the room's own walls and floor: a little, from everywhere; and from the sill, on what
  * stands over it and does not look away from it. In the sun that is the light the wood is seen by.
@@ -52,11 +54,13 @@ vec3 around(vec3 p, vec3 n, vec3 day) {
 float through(vec2 g, float fine) {
   if (uSunAt.z < 0.002) return 0.0;                                       // (no sun, no work)
   float open = openAt(g, 0.028); if (open <= 0.0) return 0.0;
-  float gone = step(POST, abs(g.x)) * step(g.y, BAR) * uGlass.z, m = mistAt(g);
-  vec2 w = wordAt(g);
+  // (the sun would lay the word on the sill upside down: its light falls the way the word is read, from where we stand)
+  vec4 st = strokeAt(vec2(g.x, 2.0 * WORD.y - g.y));
+  float gone = step(POST, abs(g.x)) * step(g.y, BAR) * uGlass.z, m = mistAt(g, st, handAt(g));
+  vec2 w = vec2(st.x, writtenAt(st.y));
   float word = smoothstep(0.040, -0.030, w.x) * w.y * uWord.y, halo = 0.16 * exp(-max(w.x, 0.0) * 5.0) * w.y * uWord.y;
   float small = fine > 0.0 ? mix(1.0, flecksAt(g), fine) : 1.0, ripple = 1.0 + 0.30 * (vnoise(g * vec2(1.3, 0.55) + 5.0) - 0.5) + 0.22 * (vnoise(g * vec2(3.1, 1.2) + vec2(0.7 * g.y, 0.0)) - 0.5);
-  float l = mix(0.44, 0.16, m) * ripple * small;
+  float l = mix(mix(0.44, 0.62, uGlassWarm.x), 0.16, m) * ripple * small;
   l = mix(l + halo * (0.6 + 0.4 * uWord.z), 1.55 + 0.65 * uWord.z, word);
   return open * mix(l, 0.62, gone);
 }
