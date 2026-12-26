@@ -251,8 +251,9 @@ vec3 ballFire(vec2 q, float px) {
   float r2 = max(1.0 + (r - 1.0) / (1.0 + 0.26 * uBeat), 1.004);
   float f = r2 < 1.29 ? sunRead(p * (r2 / r), px) : 0.0;
   vec3 c = mix(uMidC * 1.15, uHot, smoothstep(0.22, 0.80, f) * exp(-s * 5.0)) * (0.40 * f + 1.20 * f * f) * (1.0 - 0.45 * exp(-s * 45.0));
-  float streams = pow(clamp(fbm(vec2(atan(p.y, p.x + 1e-5) * 0.715, s * 0.06 - uTime * 0.012)) * 1.35, 0.0, 1.0), 3.0);
-  streams *= 0.35 + 1.3 * smoothstep(0.3, 0.7, noiseAt(vec2(atan(p.y, p.x + 1e-5) * 0.035 + 0.2, uTime * 0.0006)).x);   // some of them stronger
+  float way = atan(p.x, p.y + 1e-5);                                           // (it wraps straight down, under the horizon)
+  float streams = pow(clamp(fbm(vec2(way * 0.715, s * 0.06 - uTime * 0.012)) * 1.35, 0.0, 1.0), 3.0);
+  streams *= 0.35 + 1.3 * smoothstep(0.3, 0.7, noiseAt(vec2(way * 0.035 + 0.2, uTime * 0.0006)).x);   // some of them stronger
   c += mix(uLn2, uHot, 0.25) * exp(-s * 2.6) * (0.10 + 0.9 * streams) * 0.34;      // beyond the picture its light goes on in beams
   c += mix(uMidC, uHot, 0.5) * exp(-s * 16.0) * 0.08;
   return c * uSun2.y * uSun2.x * (1.0 - 0.14 * uBeat);                        // (they grow and thin out: no flash)
