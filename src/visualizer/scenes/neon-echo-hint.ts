@@ -99,8 +99,8 @@ vec3 sees(vec3 w, vec3 r, float b) {
   vec3 see = behind(mix(at, vec2(0.5), 0.45) + r.xy * vec2(0.34, 0.40) * (1.0 - 0.35 * r.z), 2.5 + 10.0 * b); see = see / (1.0 + 0.45 * see);
   vec3 room = min(behind(vec2(0.5), 7.0), 1.2), o = see * mix(0.15, 1.0, smoothstep(-0.05, 0.12, r.y)) * 0.8 + (room * 0.45 + 0.04) * exp(-sq((r.y - 0.34) / (0.09 + b)));
   // the long tube on this side, and its sisters over the shops of the other
-  float side = r.x < 0.0 ? -1.0 : 1.0, t = (side * ${TUBE_X.toFixed(1)} - w.x) / (side * max(abs(r.x), 0.02)), s = 0.07 + b * t; vec3 q = w + r * t;
-  float line = exp(-sq((abs(q.y) - ${TUBE_Y.toFixed(2)}) / s)) * 0.12 / (0.05 + 0.6 * s) * exp(-t * 0.02);
+  float side = r.x < 0.0 ? -1.0 : 1.0, gap = ${TUBE_X.toFixed(1)} - side * w.x, t = max(gap, 0.0) / max(abs(r.x), 0.02), s = 0.07 + b * t; vec3 q = w + r * t;
+  float line = exp(-sq((abs(q.y) - ${TUBE_Y.toFixed(2)}) / s)) * 0.12 / (0.05 + 0.6 * s) * exp(-t * 0.02) * step(0.0, gap);          // (what lies beyond the tube does not see it: a way back to it would be a light under nothing)
   o += (side > 0.0 ? gas(${SIGNS}) * uTubes[${SIGNS}] * 2.4 : gas(1) * (uTubes[0] + uTubes[1]) * 0.8) * line;
   // the signs across the road
   for (int i = 0; i < ${SIGNS}; i++) {
