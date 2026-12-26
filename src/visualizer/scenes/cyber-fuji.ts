@@ -476,8 +476,9 @@ vec3 sky(vec3 rd) {
     vec2 q = rot(-0.62) * (vec2(az * cos(asin(up)), asin(up)) - vec2(0.16, 0.36)), g = vec2(q.x / 1.38 + 0.5, 0.5 - q.y / 0.56);
     float in1 = smoothstep(0.0, 0.16, g.x) * fall(1.0, 0.84, g.x) * smoothstep(0.0, 0.26, g.y) * fall(1.0, 0.74, g.y);
     vec3 far = texture2D(uMilky, g).rgb;
-    float l = dot(far, vec3(0.3, 0.5, 0.2)), cloud = dot(texture2D(uMilky, g, 5.0).rgb, vec3(0.3, 0.5, 0.2)), point = smoothstep(0.04, 0.30, l - cloud);
-    col += (mix(uDeep * 2.4 + uCool * 0.25, white(uPale, 0.45), smoothstep(0.05, 0.42, l)) * max(l - 0.035, 0.0) * 1.8 + white(uPale, 0.6) * point * l * 1.1) * in1 * st * (1.0 - dayK);
+    // (its glow from a softer picture of it, without the camera's own grain; only the stars from the sharp one)
+    float l = dot(far, vec3(0.3, 0.5, 0.2)), glow = dot(texture2D(uMilky, g, 2.2).rgb, vec3(0.3, 0.5, 0.2)), cloud = dot(texture2D(uMilky, g, 5.0).rgb, vec3(0.3, 0.5, 0.2)), point = smoothstep(0.07, 0.30, l - cloud);
+    col += (mix(uDeep * 2.4 + uCool * 0.25, white(uPale, 0.45), smoothstep(0.05, 0.42, glow)) * max(glow - 0.035, 0.0) * 1.8 + white(uPale, 0.6) * point * l * 1.7) * in1 * st * (1.0 - dayK);
   }
   if (uMoon.w > 0.004) {
     vec3 md = vec3(sin(uMoon.x) * cos(uMoon.y), sin(uMoon.y), -cos(uMoon.x) * cos(uMoon.y));
