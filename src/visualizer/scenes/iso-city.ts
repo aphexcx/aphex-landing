@@ -1299,6 +1299,8 @@ const FIRE_FS = /* glsl */ `
 varying vec2 vQ; varying vec3 vCol;
 void main() { float r = 1.0 - vQ.y * vQ.y, h = smoothstep(-1.0, 1.0, vQ.x); gl_FragColor = vec4(vCol * r * r * h * (1.0 - vQ.x * vQ.x * 0.6), 1.0); }`;
 
+/** How large the clouds that throw the shadows are: these lie before their clouds in the picture, so they grow as the bank comes in, and go as it leaves. */
+export const SHADE_SIZE = 'sdown(0.95, 1.2, abs(uBank.x))';
 /** The clouds: cotton wool on threads, as over a model railway. A bank of them drifts across the picture, higher than the logo and the plane. */
 const COTTON_VS = SHARED + /* glsl */ `
 attribute vec4 iCloud; // its place in the bank (across, in picture widths; up, in heights), its size, its seed
@@ -1308,7 +1310,7 @@ uniform vec4 uBank; // where the bank's middle is (across, in picture widths; up
 uniform float uBankH; // how high it hangs
 varying vec3 vL, vN, vW; varying vec4 vSh; flat varying float vShell, vSeed;
 void main() {
-  float s = iCloud.z * uBank.z, a = iCloud.w * TAU + 0.3 * sin((uClock / 32.0 + iCloud.w * 3.0) * TAU);
+  float s = iCloud.z * uBank.z * COTTON_SIZE, a = iCloud.w * TAU + 0.3 * sin((uClock / 32.0 + iCloud.w * 3.0) * TAU);
   vec3 c = vec3(uTile.x, 0.0, uTile.y) + uRight * ((uBank.x + iCloud.x) * uBank.z * uBank.w) + uUp * ((uBank.y + iCloud.y + 0.006 * sin((uClock / 16.0 + iCloud.w * 5.0) * TAU)) * uBank.z);
   #ifdef SHADE
     float high = 0.42 * uBankH; // (so low that the shadow lies on the streets beside the cloud, in the picture)
@@ -1794,8 +1796,8 @@ export class IsoCity implements Scene {
     const wool = cotton(), put: number[] = [], shell: number[] = [], LAYERS = 5;
     for (let k = 1; k <= LAYERS; k++) for (const b of BANK) { put.push.apply(put, b); shell.push(k / (LAYERS + 1)); }
     const clouds = instanced(wool, { iCloud: [BANK.reduce(function (a, b) { return a.concat(b); }, []), 4], iShell: [BANK.map(function () { return 0; }), 1] }, BANK.length);
-    add(clouds, material(COTTON_VS, COTTON_FS), 6); add(clouds, material('#define SHADE\n' + COTTON_VS, SHADOW_FS), 4, shadowScene);
-    add(instanced(wool, { iCloud: [put, 4], iShell: [shell, 1] }, shell.length), material(COTTON_VS, '#define FLUFF\n' + COTTON_FS, { transparent: true, depthWrite: false }), 8);
+    add(clouds, material('#define COTTON_SIZE 1.0\n' + COTTON_VS, COTTON_FS), 6); add(clouds, material('#define SHADE\n#define COTTON_SIZE ' + SHADE_SIZE + '\n' + COTTON_VS, SHADOW_FS), 4, shadowScene);
+    add(instanced(wool, { iCloud: [put, 4], iShell: [shell, 1] }, shell.length), material('#define COTTON_SIZE 1.0\n' + COTTON_VS, '#define FLUFF\n' + COTTON_FS, { transparent: true, depthWrite: false }), 8);
 
     // the logo, lying flat over the city
     const letters = logoGeometry({ depth: 0.62, bevel: 0.04 });
@@ -2067,7 +2069,7 @@ export class IsoCity implements Scene {
     else if (Math.abs(C.x) >= OUT) { if (pass >= 0 && pass < 0.06) { C.x = Math.min(want, -OUT + 0.02); C.v = pace; } } // (a new one begins at the edge, never in the picture)
     else {
       // with its beats; where the music has gone elsewhere, on and out ahead of the wind, in a drop within a beat
-      const off = want - C.x, vT = off > -0.15 && off < 0.15 ? pace + Math.max(-pace, Math.min(pace, off * 2)) : D ? 2.4 : 0.42;
+      const off = want - C.x, vT = off > -0.15 && off < 0.15 ? pace + Math.max(-pace, Math.min(pace, off * 2)) : D ? 2.4 : 0.35;
       C.v += (vT - C.v) * (1 - Math.exp(-beats * (D ? 9 : 2)));
       C.x = Math.min(OUT + 0.1, C.x + C.v * beats);
     }

@@ -926,11 +926,13 @@ void main() {
   gl_Position = pa.z < 0.001 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
 export const SHELL_FS = WORLD_FS + /* glsl */ `
-uniform float uMirror;
+uniform float uMirror, uShell;      // uShell: how much of it is there to be seen
 varying vec3 vW, vP;
 varying float vT;
 void main() {
   if (vT < 0.5) discard;
+  // (it dissolves, other pixels every frame: what stands behind it and what flies within it keep their places in the picture)
+  if (uShell < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0), vec2(0.06711056, 0.00583715)))) >= uShell) discard;
   if (uMirror > 0.5 ? vW.y > 0.0 : vW.y < 0.0) discard;
   vec3 v = vW - cameraPosition;
   float dist = length(v);
@@ -1970,7 +1972,7 @@ export class Flythrough extends Base {
   };
   private roadU = { uCars: { value: RIV_COL.map(function (c) { return new THREE.Vector4(0, 0, 0, c); }) }, uRoad: { value: 1 }, uRoadEnd: { value: -1e5 }, uRamp: { value: 0 }, uLineZ: { value: -40 }, uLine: { value: 0 }, uStreakR: { value: 1 } };
   private floorU = { uRing: { value: new THREE.Vector4() }, uRoadLow: { value: 1 } };
-  private shellU = { uTunnel: { value: 0 } };
+  private shellU = { uTunnel: { value: 0 }, uShell: { value: 1 } };
   private streakU = { uLen: { value: 1 }, uCamXY: { value: new THREE.Vector2() }, uStreakGain: { value: 1 } };
   private dotU = { uSize: { value: 40 } };
   private dustU = { uDustAt: { value: new THREE.Vector3() }, uDustGain: { value: 1 } };
@@ -2040,7 +2042,8 @@ export class Flythrough extends Base {
   private bankK = 1;         // how much of it is there
   private long = Infinity;   // how long the chapter is, as what comes in it takes it
   private tunnels0 = 0;      // the travel the tunnels are counted from
-  private dug = 1;           // how far they stand out of the ground
+  private dug = 1;           // how much of them is there, in their places
+  private shell = 1;         // and how much of that is to be seen
   private passBeats = 99;    // beats since the camera last went under a logo
   private landBeats = 99;    // beats since the last landing on a roof
   private lastVis = 0;
@@ -2721,18 +2724,18 @@ export class Flythrough extends Base {
     }
 
     // ---- The tunnels stand by the track's own count of the groove ----
-    // (where the road and that count have parted, at a cue or a loop, they sink into the ground, and rise in their new places)
+    // (where the road and that count have parted, at a cue or a loop, they dissolve, and gather again in their new places)
     if (ch === 'groove') {
       const zero = Math.round((this.mode === 'glide' ? this.seg.G - this.seg.L + live : this.dist) - inside);   // the travel at its first beat
       if (first || S.tunnel < 0.01 || this.dug <= 0) this.tunnels0 = zero;
       this.dug = first ? 1 : clamp(this.dug + (zero === this.tunnels0 ? step : -step) / 3, 0, 1);
     }
-    const dug = S.tunnel * smooth(0, 1, this.dug), T0 = this.tunnels0;
+    const dug = smooth(0, 1, this.dug), T0 = this.tunnels0;
 
     // ---- Camera ----
     this.camLook(mod(v, 4), 1 - Math.exp(-dt * 0.8));
     const c = this.cam, cam = this.camera;
-    const wayX = function (d: number): number { return S.curve * pathX(d) + dug * bendX(d - T0); };   // the road's middle, sideways
+    const wayX = function (d: number): number { return S.curve * pathX(d) + S.tunnel * dug * bendX(d - T0); };   // the road's middle, sideways
     const X0 = wayX(vis);
     // over the road, on springs: its height averaged round us, and a dip at every landing
     let ry = 0;
@@ -2788,7 +2791,7 @@ export class Flythrough extends Base {
       pt[i * 4] = wayX(d) - X0;
       pt[i * 4 + 1] = this.roadY(d);
       const air = mod(d, 4);      // between two roofs the road is glass: we see the city under it
-      pt[i * 4 + 2] = dug > 0.001 ? this.tunnelAt(d - T0) : -S.leap * smooth(LEAP_A, LEAP_A + 0.25, air) * (1 - smooth(LEAP_B - 0.25, LEAP_B, air));
+      pt[i * 4 + 2] = S.tunnel > 0.001 ? this.tunnelAt(d - T0) : -S.leap * smooth(LEAP_A, LEAP_A + 0.25, air) * (1 - smooth(LEAP_B - 0.25, LEAP_B, air));
       pt[i * 4 + 3] = clamp((wayX(d + 1) - 2 * wayX(d) + wayX(d - 1)) * 0.02, -0.12, 0.12) * clamp(S.alt / 60, 0, 1);
     }
     this.u.uPathT.value.needsUpdate = true;
@@ -3002,8 +3005,10 @@ export class Flythrough extends Base {
     this.floorU.uRoadLow.value = (1 - smooth(0.2, 14, S.alt)) * (1 - ramp.k);
 
     // ---- Tunnels ----
-    this.shellU.uTunnel.value = smooth(0, 1, dug) * (1 - smooth(0, 0.14, S.fly));
-    this.shells.forEach((m, i) => { m.visible = this.shellU.uTunnel.value > 0.01 && (i === 0 || mirrored); });
+    // they rise out of the ground with a groove and sink into it as it ends; no roof is seen that comes near the camera on its way
+    const risen = this.shellU.uTunnel.value = smooth(0, 1, S.tunnel) * (1 - smooth(0, 0.14, S.fly)), roof = this.pathAt(0, 1) + PY + 1.2 - 24 * (1 - risen) - cy;
+    const seen = dug * smooth(1, 7.4, roof), shell = this.shellU.uShell.value = this.shell = first ? seen : Math.min(seen, this.shell + step / 1.5);   // (it gathers over a beat and a half at least)
+    this.shells.forEach((m, i) => { m.visible = risen > 0.01 && shell > 0.004 && (i === 0 || mirrored); });
 
     // ---- The roofs under the leaping road ----
     const grown = smooth(0, 0.6, S.leap);      // they rise to meet the road, and sink from under it

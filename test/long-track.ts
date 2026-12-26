@@ -41,10 +41,11 @@ export function chapters(a: TrackAnalysis): Array<{ ch: string; from: number; to
 export interface Played { story: Frame['story']; audio: AudioFrame; beat: number }
 /**
  * Plays the scene on the track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. `each`
- * sees every frame after the scene has drawn it. (It plays from two phrases earlier: the decks take a few seconds to lead.)
+ * sees every frame after the scene has drawn it. (It plays from two phrases earlier: the decks take a few seconds to lead.
+ * With `roll` 0 the scene comes on at `from` itself, as it does wherever its track is when the old one's fader is down.)
  */
-export function play(s: Scene, key: string, a: TrackAnalysis, from: number, to: number, cue: [number, number] | null, each: (at: Played) => void): void {
-  let t = 0, said = -1, cued = !cue, ms = a.beats[Math.max(0, from - 32)].ms;
+export function play(s: Scene, key: string, a: TrackAnalysis, from: number, to: number, cue: [number, number] | null, each: (at: Played) => void, roll = 32): void {
+  let t = 0, said = -1, cued = !cue, ms = a.beats[Math.max(0, from - roll)].ms;
   const decks = new Decks(function () { return t; }), last = a.beats.length - 1, dt = 1 / 60;
   decks.setLocal({ [a.id]: key }, []);
   const page = new Director([{ name: s.name, kind: 'both', scene: s.scene, camera: s.camera, bloom: 1, story: s.story, enter() { /* */ }, update() { /* */ }, resize() { /* */ } } as never], 0, 5);

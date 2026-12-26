@@ -1,7 +1,8 @@
 // Flythrough on the decks (long-track.ts: the bridge's messages, Decks, the Director): the far logo goes behind the scene's
 // own things from time to time and comes back: behind the wall of a bent tunnel, into the clouds of a long breakdown, behind
 // a bank of cloud at dawn. It is wholly gone at moments, there for most of the track, and neither goes nor comes in one
-// frame, in a track that plays and after ONE hot cue. How much of it is seen is worked out here as the shaders draw it.
+// frame, in a track that plays and after ONE hot cue. Nor does a tunnel's wall or roof, wherever it is dug: it never passes
+// through the camera to be seen. How much of all this is seen is worked out here as the shaders draw it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -11,23 +12,40 @@ import { TrackAnalysis } from '../src/visualizer/story/map';
 import { chapters, play, tell, track } from './long-track';
 
 type U1<T> = { value: T };
-type Inner = { path: Float32Array; u: { uLight: U1<THREE.Vector3> }; shellU: { uTunnel: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uBank: U1<THREE.Vector2> } };
+type Inner = { path: Float32Array; u: { uLight: U1<THREE.Vector3> }; shellU: { uTunnel: U1<number>; uShell?: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uBank: U1<THREE.Vector2> } };
 const Z0 = 40, DZ = 4, WALL = 25.2, ROOF = 18.2;   // the road's path (a texel every 4 units, from 40 behind us on), half a tunnel's width and its height
 
-/** How much of the far logo is seen, 0 to 1: at 25 places across it and 9 up. A look goes behind a tunnel where it meets its wall, its roof or its road. */
+/** How much of a tunnel is there to be seen, 0 to 1. */
+function there(s: Flythrough): number { const u = (s as unknown as Inner).shellU; return u.uTunnel.value > 0.01 ? u.uShell ? u.uShell.value : 1 : 0; }
+/** Does a look from the camera, so far to the right and up for each unit ahead, meet a tunnel's wall, its roof or its road (from inside or out)? */
+function meets(s: Flythrough, right: number, up: number): boolean {
+  const I = s as unknown as Inner, eye = s.camera.position, under = (1 - I.shellU.uTunnel.value) * 24;
+  let was: boolean | null = null;
+  for (let z = 0; z < 760; z += z < 48 ? 0.5 : DZ) { // (near us in short steps: a tunnel's mouth rushes past)
+    const i = Math.floor((z + Z0) / DZ), q = (z + Z0) / DZ - i, at = function (k: number): number { return I.path[i * 4 + k] * (1 - q) + I.path[i * 4 + 4 + k] * q; };
+    if (at(2) < 0.5) { was = null; continue; }
+    const y = eye.y + up * z - at(1) + under, within = Math.abs(eye.x + right * z - at(0)) < WALL && y < ROOF && y > 0;
+    if (was !== null && within !== was) return true;
+    was = within;
+  }
+  return false;
+}
+/** What a tunnel covers of the picture, 0 to 1 at each of 13 places across it and 9 up. */
+function covers(s: Flythrough): number[] {
+  const out: number[] = [], v = new THREE.Vector3(), k = there(s);
+  for (let y = -4; y <= 4; y++) for (let x = -6; x <= 6; x++) {
+    v.set(x / 6.2, y / 4.2, 0.5).unproject(s.camera).sub(s.camera.position);
+    out.push(k > 0 && v.z < 0 && meets(s, v.x / -v.z, v.y / -v.z) ? k : 0);
+  }
+  return out;
+}
+/** How much of the far logo is seen, 0 to 1: at 25 places across it and 9 up. */
 function seen(s: Flythrough): number {
-  const I = s as unknown as Inner, d = I.bgU.uDest.value, L = I.u.uLight.value, eye = s.camera.position, bank = I.bgU.uBank.value, under = (1 - I.shellU.uTunnel.value) * 24;
+  const I = s as unknown as Inner, d = I.bgU.uDest.value, L = I.u.uLight.value, eye = s.camera.position, bank = I.bgU.uBank.value, tunnel = there(s);
   let n = 0;
   for (let k = 0; k < 25; k++) for (let row = 0; row < 9; row++) {
     const across = (k / 12 - 1) * d.x, up = 0.02 + row * 0.05, slope = (L.x - eye.x) / 900 + across;
-    let open = 1, was: boolean | null = null;
-    if (I.shellU.uTunnel.value > 0.01) for (let i = 11; i < 200 && open; i++) {
-      const z = i * DZ - Z0;
-      if (I.path[i * 4 + 2] < 0.5) { was = null; continue; }
-      const y = eye.y + up * d.x * z - I.path[i * 4 + 1] + under, within = Math.abs(eye.x + slope * z - I.path[i * 4]) < WALL && y < ROOF && y > 0;
-      if (was !== null && within !== was) open = 0;
-      was = within;
-    }
+    const open = tunnel > 0 && meets(s, slope, up * d.x) ? 1 - tunnel : 1;
     // (bankOf(): at half a slope from its middle it is as high as the letters)
     const q = Math.min(1, Math.max(0, (0.75 - Math.abs(across - bank.x)) / 0.3));
     n += open * (1 - bank.y * q * q * (3 - 2 * q));
@@ -35,20 +53,25 @@ function seen(s: Flythrough): number {
   return n / 225 * d.y;
 }
 
-interface Seen { ch: string; b: number; beat: number; see: number; roof: number; bank: THREE.Vector2 }
+interface Seen { ch: string; b: number; beat: number; see: number; bank: THREE.Vector2; covered: number[] }
 /** The word through the track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. */
-function through(a: TrackAnalysis, from: number, to: number, cue: [number, number] | null = null): Seen[] {
+function through(a: TrackAnalysis, from: number, to: number, cue: [number, number] | null = null, roll = 32): Seen[] {
   const s = new Flythrough(), out: Seen[] = [];
-  play(s, 'flythrough', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s), roof: s.camera.position.y - ROOF + (1 - (s as unknown as Inner).shellU.uTunnel.value) * 24, bank: (s as unknown as Inner).bgU.uBank.value.clone() }); });
+  play(s, 'flythrough', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s), bank: (s as unknown as Inner).bgU.uBank.value.clone(), covered: covers(s) }); }, roll);
   return out;
 }
-/** Where more of it goes or comes in one frame than a tunnel's end uncovers as it rushes past, in three or four (a drop is a cut; and where a breakdown or its end takes
- *  the camera up or down through a tunnel's roof, the whole view changes, as it did when the word shone through all). */
+/** Where more of it goes or comes in one frame than a tunnel's end uncovers as it rushes past, in three or four; and where more
+ *  of the picture is covered by a tunnel, or no more, than its mouth covers as it rushes past (a drop is a cut). */
 function jumps(run: Seen[], most = 0.3): string[] {
   const bad: string[] = [];
-  for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && run[i - 1].ch !== 'drop' && run[i].roof * run[i - 1].roof > 0 && Math.abs(run[i].see - run[i - 1].see) > most) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
+  for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && run[i - 1].ch !== 'drop') {
+    if (Math.abs(run[i].see - run[i - 1].see) > most) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
+    let moved = 0; run[i].covered.forEach(function (x, k) { moved += Math.abs(x - run[i - 1].covered[k]) / run[i].covered.length; });
+    if (moved > MOUTH) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': a tunnel covers or uncovers ' + (100 * moved).toFixed(0) + '% of the picture');
+  }
   return bad;
 }
+const MOUTH = 0.27; // (up to 24% on the road as it always was)
 /** What was seen after the cue. */
 function after(run: Seen[]): Seen[] { return run.slice(run.findIndex(function (x, i) { return i > 0 && Math.abs(x.beat - run[i - 1].beat) > 2; })); }
 /** From beat a to beat b of the track: the least and the most of it that was seen. */
@@ -90,10 +113,18 @@ test('Flythrough, on the decks: the far logo is there for most of the track', fu
   assert.ok(there > 0.6 && gone > 0.05 && gone < 0.35, (100 * there).toFixed(0) + '% there, ' + (100 * gone).toFixed(0) + '% gone');
 });
 
+// A long groove, and the scene coming on anywhere in it: its tunnels are dug anew once its travel has found the music's clock
+const LONG = track('a long groove', [['intro', 32], ['groove', 144], ['breakdown', 32]]), LG = chapters(LONG)[1];
+for (const part of [0, 1, 2, 3]) test('Flythrough, on the decks: it comes on anywhere in a groove, and no tunnel\'s roof or wall goes through the camera (' + (part + 1) + ' of 4)', function () {
+  const bad: string[] = [];
+  for (let at = 1 + 2 * part; at < 64; at += 8) for (const b of jumps(through(LONG, LG.from + at, LG.from + at + 44, null, 0))) bad.push('come on at beat ' + at + ', ' + b);
+  assert.deepEqual(bad, []);
+});
 const B = first('breakdown'), G = first('groove'), O = first('outro'), P = first('peak'), D = first('drop');
 const CUES: Array<[string, number, number]> = [
   ['out of the clouds back to the breakdown\'s first beat', B.from + 42, B.from], ['out of the clouds onto the drop', B.from + 42, D.from], ['out of the clouds back into the groove', B.from + 42, G.from],
   ['out of a tunnel onto the breakdown', G.from + 18, B.from], ['out of a tunnel back to the groove\'s first beat', G.from + 48, G.from], ['from a peak back into the groove', P.from + 20, G.from],
+  ['inside the groove, eight beats back out of the long tunnel', G.from + 46, G.from + 38], ['from before a tunnel into the middle of the long one', G.from + 10, G.from + 50], ['from the breakdown into a tunnel', B.from + 20, G.from + 48], ['from the groove\'s first beats into a tunnel', G.from + 6, G.from + 17],
   ['from under the bank of cloud back to the outro\'s first beat', O.from + 20, O.from], ['from under the bank of cloud back to the track\'s first beat', O.from + 20, 0], ['from the groove onto the outro', G.from + 30, O.from],
 ];
 for (const [what, at, to] of CUES) test('Flythrough, on the decks: a cue ' + what + ': the far logo neither goes nor comes in one frame', function () {
@@ -114,7 +145,7 @@ for (const [what, c, at, from, to] of ROUND) test('Flythrough, on the decks: aft
 // A length that is lost or found in the middle (the decks fall silent, or come on), and a chapter nobody knows the end of
 function told(ch: 'breakdown' | 'outro', from: number, to: number, len: (b: number) => number | null): Seen[] {
   const s = new Flythrough(), out: Seen[] = [];
-  tell(s, ch, from, to, 1, len, function (b) { out.push({ ch, b, beat: b, see: seen(s), roof: 1, bank: (s as unknown as Inner).bgU.uBank.value.clone() }); });
+  tell(s, ch, from, to, 1, len, function (b) { out.push({ ch, b, beat: b, see: seen(s), bank: (s as unknown as Inner).bgU.uBank.value.clone(), covered: [] }); });
   return out;
 }
 test('Flythrough: whether a dive or a bank comes is settled as it begins: a length lost or found in the middle of it switches nothing', function () {
