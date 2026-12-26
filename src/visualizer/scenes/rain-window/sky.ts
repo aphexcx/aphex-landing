@@ -284,9 +284,9 @@ float sunSeen() {
 /** The sun, looked into: a point far too bright for any eye, and its light spread wide by the air and the lens. No disc: nobody sees its edge. */
 float glareOf(float ds) { return 10.0 * pow(1.0 + sq(ds / 0.0080), -1.30) + 1.05 * exp(-ds * 26.0) + 0.12 * exp(-ds * 9.0); }
 /** The colour the sun has through all that air: gold beside it, and the further from it the more of it is ember and rose. */
-vec3 dawnC(float far) { return mix(uSunC * vec3(1.0, 0.78, 0.52), mix(uSunC * vec3(1.0, 0.44, 0.34), uGlow * vec3(0.9, 0.5, 0.62), 0.30), clamp(far, 0.0, 1.0)); }
+vec3 dawnC(float far) { float l = lum(uSunC); return mix(mix(vec3(1.38, 0.86, 0.36), uSunC / max(l, 0.05), 0.15), mix(vec3(1.75, 0.62, 0.36), uGlow, 0.18), clamp(far, 0.0, 1.0)) * l; }
 vec3 skyAt(vec2 q) {
-  float day = uSky.x, h = clamp(q.y, 0.0, 1.0), ds = length(q - uSunAt.xy), sun = uSunAt.z + 0.30 * uDawn;   // (the sky has the sun long before the land has)
+  float day = uSky.x, h = clamp(q.y, 0.0, 1.0), ds = length(q - uSunAt.xy), sun = uSunAt.z + 0.22 * uDawn;   // (the sky has the sun long before the land has)
   vec3 air = mix(uHaze, uZenith, pow(min(h * 1.6, 1.0), 0.55));
   air += uSunC * sun * (0.10 * exp(-ds * 4.0) + 0.35 * exp(-ds * 14.0));
   vec2 t = onPhoto(q, 0.30), u = vec2(t.x, 0.5 * clamp(t.y, 0.002, 0.998)), d = vec2(0.0, 0.5);
@@ -320,8 +320,8 @@ vec3 skyAt(vec2 q) {
   if (uDawn > 0.0) {
     // before the sun is there: a band of light along the hills, widest over the notch where it will come; and what cloud there is catches fire from below
     float low = exp(-h * 9.0), wide = exp(-sq((q.x - uSunAt.x) * 1.25)), cover = mix(b2.y, f2.y, k2), heads = mix(b2.x, f2.x, k2), way = length((q - uSunAt.xy) * vec2(0.8, 1.6));
-    col += uDawn * (dawnC(0.35 + 1.6 * way) * low * (0.08 + 0.34 * wide) + dawnC(3.0 * way) * 0.55 * exp(-ds * 8.0));
-    col += uDawn * dawnC(0.6 + way) * cover * heads * heads * (0.20 + 1.3 * exp(-way * 2.6)) * smoothstep(0.75, 0.10, h);
+    col += uDawn * (dawnC(0.35 + 1.6 * way) * low * (0.14 + 0.52 * wide) + dawnC(2.0 * way) * 0.42 * exp(-ds * 8.0));
+    col += uDawn * dawnC(0.6 + way) * cover * heads * heads * (0.45 + 2.3 * exp(-way * 2.2)) * smoothstep(0.75, 0.10, h);
   }
   float lifts = smoothstep(0.20, 0.42, day) * (1.0 - smoothstep(0.50, 0.72, day)) * smoothstep(0.02, 0.25, sun);
   col += uHaze * mix(0.55, 1.9, lifts) * (1.0 - day) * exp(-sq((q.y - 0.012) * mix(26.0, 13.0, lifts)));   // the slit of light under the storm; as it leaves, there first it gets bright

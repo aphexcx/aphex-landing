@@ -52,9 +52,9 @@ function led(way: Array<[number, Pose]>, x: number, ahead: number): Pose { const
  * The word as wide as the picture: at the first drop with the hand under it; at the second from higher up, so that the ridge the sun
  * comes over stands above it, and the lake and the meadow are what is behind it; and at the third.
  */
-const WHOLE_1 = see(0, -0.12, 4.95, 0, -0.16), WHOLE_2 = see(0.6, 1.25, 4.7, 0.25, 1.0), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
+const WHOLE_1 = see(0, -0.12, 4.95, 0, -0.16), WHOLE_2 = see(0.6, 1.4, 4.7, 0.25, 1.08), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
 /** A drop goes back a little from it, to here. */
-const AFTER_1 = see(0, 0.05, 5.7, 0, 0.25), AFTER_2 = see(0.7, 1.25, 5.7, 0.3, 0.98);
+const AFTER_1 = see(0, 0.05, 5.7, 0, 0.25), AFTER_2 = see(0.7, 1.35, 5.7, 0.3, 1.0);
 /** From where we go when a cue takes us out of the room up into the storm. */
 export const BEFORE_THE_GLASS = WHOLE;
 /** Close behind the glass in the first groove, from its first beat to its last (the way in ends at the second); and the whole window, with nothing of what stands on the sill. */
@@ -63,7 +63,7 @@ const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)
 const PEN: Array<[number, Pose]> = [[0, see(-2.0, 0.35, 5.2, -1.85, 0.55)], [0.3, see(-1.5, 0.2, 4.9, -1.2, 0.45)], [0.6, see(-0.2, 0.35, 5.3, 0, 0.5)], [1, see(0.35, 0.2, 6.1, 0.15, 0.25)]];
 const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.25);
 /** In a peak we wander, without ever hurrying, from one place to the next: in the storm before the glass; on the fair day by turns before the word and back in the room, always so high that the sun is over the word. */
-const STORM = [see(-0.7, 0.35, 7.6, -0.15, 0.45), see(1.4, 0.6, 8.4, 0.35, 0.55), see(-1.6, 0.2, 6.9, -0.45, 0.5), see(0.3, 0.9, 9.4, 0, 0.7)];
+const STORM = [see(-1.3, 0.35, 8.0, -0.3, 0.45), see(1.6, 0.6, 8.8, 0.4, 0.55), see(-1.9, 0.2, 6.9, -0.5, 0.5), see(0.4, 0.9, 9.6, 0, 0.7)];
 const FAIR = [see(1.0, 1.15, 8.6, 0.35, 0.75), see(-0.7, 1.1, 13.6, -0.3, -0.35), see(1.9, 1.0, 13.0, 0.4, -0.4), see(-0.7, 0.9, 9.4, 0.1, 0.7)];
 /** So many beats from one to the next. */
 const LEG = 32;
@@ -74,7 +74,7 @@ const OUT = -260;
 /** Which way we look on the flight, beats after the third drop: at the word; ahead, with the land falling away under us; up, into the clouds; ahead again. */
 const NOSE: Array<[number, Pose]> = [[1.5, WHOLE], [6.2, [0, 0, 0, 0, 0.05]], [10.4, [0, 0, 0, 0, 0.25]], [15, [0, 0, 0, 0, 0.04]]];
 /** And on the way in, by how far on it we are: ahead, among the clouds; down, where the lake opens; and up again to the far shore, as the land comes under us. */
-const GAZE: Array<[number, Pose]> = [[0, [0, 0, 0, 0, -0.02]], [0.16, [0, 0, 0, 0, -0.06]], [0.38, [0, 0, 0, -0.02, -0.18]], [0.60, [0, 0, 0, -0.05, -0.08]], [0.85, [0, 0, 0, GROOVE[1][3], 0]], [1, GROOVE[1]]];
+const GAZE: Array<[number, Pose]> = [[0, [0, 0, 0, 0, -0.02]], [0.16, [0, 0, 0, 0, -0.06]], [0.36, [0, 0, 0, -0.02, -0.15]], [0.56, [0, 0, 0, -0.04, -0.24]], [0.70, [0, 0, 0, -0.06, -0.18]], [0.90, [0, 0, 0, GROOVE[1][3], 0]], [1, GROOVE[1]]];
 /** Out there we are where the way in says. Beside the glass and over its middle only when we come to it. */
 function comingIn(u: number): Pose {
   const m = behindAt(u), inside = ease(m / 0.56 + 0.2), look = along(GAZE, u);
@@ -89,8 +89,8 @@ function comingIn(u: number): Pose {
 function revealWay(few: number): Array<[number, Pose]> {
   const goes = Math.max(lerp(TEA_AT, PHOTO_AT, 0.38), PHOTO_AT - 3.8 * few);
   return [
-    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [TEA_AT, see(2.6, -0.1, 10.7, 2.75, -1.3)], [goes, see(3.0, 0.3, 11.1, 3.1, -1.25)],
-    [PHOTO_AT, see(0.0, 0.95, 13.6, 0, -0.78)], [1, see(-0.4, 1.05, 14.3, -0.25, -0.62)], [1.12, see(-0.3, 1.05, 14.1, -0.2, -0.60)], [1.97, WHOLE_2],
+    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [TEA_AT, see(2.55, -0.85, 9.8, 2.5, -1.7)], [goes, see(2.9, -0.35, 10.4, 2.85, -1.6)],
+    [PHOTO_AT - 0.3 * few, see(-0.25, 0.98, 14.1, -0.2, -0.80)], [1, see(-0.45, 1.05, 14.5, -0.3, -0.72)], [1.12, see(-0.4, 1.05, 14.3, -0.28, -0.68)], [1.97, WHOLE_2],
   ];
 }
 

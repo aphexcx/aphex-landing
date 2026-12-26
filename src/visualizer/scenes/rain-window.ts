@@ -136,7 +136,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     const beats = 4 * (r - PHOTO_AT) / few, u = c01(r / PHOTO_AT), falls = ease((beats - (s.source === 'decks' ? 1.6 : 3.2)) / 3), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), up = c01(o.rise - 1), rises = Math.max(ease((r - 1.1) / 0.5) * 0.35, ease(up / 0.4));
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(u / 0.68)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
-    o.burn = 1 - 0.75 * ease(u / 0.6) * (1 - 0.5 * on); o.dark = lerp(1 - 0.1 * ease(u / 0.6), 0.2, ease(up / 0.5));   // the drop's strike sets the word alight, and it burns until the weather clears and the sun takes it over
+    o.burn = 1 - ease(u / 0.5); o.dark = lerp(1 - 0.1 * ease(u / 0.6), 0.2, ease(up / 0.5));   // the drop's strike sets the word alight, and it burns until the weather clears and the sun takes it over
     o.mist = r > PHOTO_AT ? lerp(0.42, 0.38, on) : lerp(0.42, calm ? 0.95 : 0.52, Math.pow(1 - u, 1.7));
     // (the eye goes from the water on the glass to the land)
     o.soft = calm ? 1 - ease((u - 0.08) / 0.30) : 0;
@@ -163,9 +163,9 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     o.mist = d ? 0.6 * (1 - 0.35 * p) : lerp(1, 0.75, p); o.sun = d ? 0.34 + 0.42 * p * p : 0; o.ray = d ? 0.16 + 0.34 * p * p : 0; o.blaze = 0.36 + 0.5 * p; o.shaft = d ? 0.1 + 0.25 * p : 0;
     if (!d) o.dark = 0.9 * ease((p - 0.88) / 0.08);        // (and in its last beats it goes dark)
   } else if (s.chapter === 'drop') {
-    o.rain = 0; o.sun = 0.8; o.ray = 0.9; o.mist = 0.5; o.blaze = 0.8; o.shaft = 1; o.wind = 0.3; o.burn = 0.95; o.dark = 0.5; o.dawn = 0.5;   // (the sun stands over the word, not behind it: it is a light of its own, before a deeper sky)
+    o.rain = 0; o.sun = 0.8; o.ray = 0.9; o.mist = 0.5; o.blaze = 0.8; o.shaft = 1; o.wind = 0.3; o.burn = 0.95; o.dark = 0.5; o.dawn = 0.3;   // (the sun stands over the word, not behind it: it is a light of its own, before a deeper sky)
   } else if (s.chapter === 'peak') {
-    o.dawn = 0.5 * (1 - ease(lastWay(s) / 0.55)); o.burn = lerp(0.95, 0.75, ease(lastWay(s) / 0.7)); o.dark = 0.5 * (1 - ease(lastWay(s) / 0.7));
+    o.dawn = 0.3 * (1 - ease(lastWay(s) / 0.55)); o.burn = lerp(0.95, 0.75, ease(lastWay(s) / 0.7)); o.dark = 0.5 * (1 - ease(lastWay(s) / 0.7));
     o.rain = 0; o.sun = 0.9; o.ray = 0.9; o.mist = lerp(0.62, 0.16, day); o.blaze = 1; o.shaft = 0.85; o.open = ease((lastWay(s) - 0.25) / 0.3); o.climb = 0.7 * lastWay(s);
   } else if (s.chapter === 'outro') {
     o.rain = 0; o.sun = 0.85; o.ray = 0.8; o.mist = 0.3; o.blaze = 0.8; o.shaft = 0.6; o.burn = d ? 0.75 : 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 + 0.3 * p;
@@ -673,7 +673,7 @@ export class RainWindow extends Base {
     // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
     const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, t, { r, few, pen: this.penSeen, inn, here: this.here }), dt, {
       cut: first || (cued && !through_) || (cut && came !== 'build' && came !== 'breakdown'), jump,
-      quick: story.chapter === 'drop' ? 5 : 0.75 * (story.drops === 1 && r > 0 ? Math.max(1, 18 * few) : 1), free: finale || inn < 1,
+      quick: story.chapter === 'drop' ? 5 : 0.75 * (story.drops === 1 && r > 0 ? Math.max(1, 16 * few) : 1), free: finale || inn < 1,
     });
     this.at.set(e[0] + 0.25 * Math.sin(t * 0.13), e[1] + 0.12 * Math.sin(t * 0.17 + 1), e[2]);
     this.w.uGoes.value.copy(this.at).sub(this.stood).multiplyScalar(cut || cued || dt <= 0 ? 0 : 1 / dt);
