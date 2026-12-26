@@ -1,7 +1,7 @@
 // Fire on the word: real flames (computed fluids, rendered frame by frame: live/fire/, see the CREDITS.md there) that stand on
 // every upward edge of the logo's letters. They are drawn into a picture of their own, in the word's own places, as heat alone;
-// a scene reads it with fireAt() and gives it its colours, its light and its place in the picture. Nixie and Particles burn
-// their words with it.
+// a scene reads it with fireAt() and gives it its colours, its light and its place in the picture. Nixie, Particles and Solines
+// burn their words with it.
 //
 // Every flame has its own place in its sequence and its own speed, so no two of them flicker together.
 
@@ -91,6 +91,9 @@ export class WordFire {
       this.sets.push({ of, at, how });
     });
   }
+
+  /** What it draws by itself, for the page's warm-up (the scene's passScenes()): a shader of it that would not run is then named there. */
+  passes(): THREE.Scene[] { return [this.scene]; }
 
   load(): Promise<void> {
     const c = pageRenderer && pageRenderer.domElement;
