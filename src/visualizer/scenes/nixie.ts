@@ -20,8 +20,10 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Frame, Moves, OwnStory, U } from '../scene';
+import { Stock } from '../stock';
 import { STORY_AT_REST, Story } from '../story';
 import { LETTERS, LETTER_CENTERS, LOGO_WIDTH } from '../logo';
+import { Burning, FIRE_AT, WordFire } from './fire';
 import { ShadertoyScene } from './shadertoy-kit';
 
 /** Letter centres in logo space (the logo spans x -1..1), for the cathodes. */
@@ -312,7 +314,9 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, l
       // down into the glass: the camera goes to the tube and through it, and the forest comes up round us
       const k = ramp(b, 0, 9);
       o.inside = ramp(b, 6, 9.5);
-      o.deep = clamp01(s.p);
+      // the great numbers set off, softly, when the forest is there to be seen, and reach the 0 at the end
+      const x = Math.max(0, b - 7), seen = x < 2 ? x * x / 4 : x - 1;
+      o.deep = clamp01(s.p * seen / Math.max(seen + 8 * (1 - s.p), 1e-6));
       o.lab = o.wall = o.hero = 1 - ramp(b, 5.5, 8.5);
       o.air = 1 - ramp(b, 2, 7);
       if (again) { // from the other world: the field burns down as we sink into it
@@ -387,9 +391,9 @@ export function lookOf(s: Readonly<Story>, variant: number, o: Look, late = 0, l
       break;
     case 'outro':
       o.lab = 0.55; o.wall = 0; o.stars = 1;
-      o.split = 0.3;
+      o.split = 0.12; // the stars are too fine to be torn into colours
       o.glow = 0.46;
-      o.air = 0.4;
+      o.air = 0.55;
       aim(o, NIGHT);
       o.pz += 7 * (1 - 1 / (1 + b / 48)); // it draws back for as long as it holds, slower and slower
       break;
@@ -580,6 +584,8 @@ export class NixieDriver {
     uNxInY: { value: new THREE.Vector3(0, 1, 0) },
     uNxInZ: { value: new THREE.Vector3(0, 0, -1) },
   };
+  /** The word's flames: they climb with the kick and with the drop's flash, each letter's with its power. */
+  readonly burning: Burning = { t: 0, tall: 0, power: this.uniforms.uNxPow.value, low: 0.3 };
   readonly camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.3, 1200);
   private inCam = new THREE.PerspectiveCamera(58, 16 / 9, 0.2, 200);
 
@@ -754,6 +760,7 @@ export class NixieDriver {
     this.bloom = lerp(lerp(0.27, 0.12, L.world), 0.2, L.inside);
 
     this.power(f, t);
+    this.burning.t = this.haze * 1.6; this.burning.tall = 0.25 + 0.05 * u.uNxLvl.value + 0.11 * u.uNxFlash.value;
     this.place(t, pulse);
   }
 
@@ -1772,6 +1779,7 @@ vec3 starsAt(vec2 p, float n, float t) {
   }
   return c;
 }
+uniform sampler2D uNight;
 vec3 skyAt(vec3 rd, float world, float stars) {
   vec2 p = rd.xy / max(-rd.z, 0.25);
   float t = uNxTime, up = rd.y;
@@ -1780,10 +1788,14 @@ vec3 skyAt(vec3 rd, float world, float stars) {
   float n = fbm(q * 1.6 + 1.9 * w + t * 0.012), m = fbm(q * 3.1 - 1.4 * w - t * 0.01);
   float cloud = smoothstep(0.42, 0.86, n), vein = smoothstep(0.10, 0.0, abs(m - 0.5)) * cloud;
   vec3 col = c * 0.010 + (mix(c, b, smoothstep(0.35, 0.75, m)) * cloud * cloud * 0.15 + a * vein * 0.07) * (0.35 + 0.75 * world);
-  float band = exp(-sq((p.y - 0.42 - p.x * 0.30 + 0.10 * (n - 0.5)) * 3.0)); // the milky way over the bench
-  col += (mix(b, vec3(1.0), 0.35) * 0.085 * band * n * (0.5 + m)) * stars;
-  col *= 1.0 - 0.35 * stars * (1.0 - band); // dark over the bench but for the milky way
-  col += starsAt(p, 26.0, t) * (0.55 + 0.75 * band * stars) * (1.0 - 0.7 * cloud * world);
+  col += starsAt(p, 26.0, t) * 0.55 * (1.0 - stars) * (1.0 - 0.7 * cloud * world);
+  if (stars > 0.002) { // over the bench: the Milky Way as it was photographed (live/night/), its own colours mixed with the palette's
+    vec2 u = vec2((p.x + 0.8) / 1.6, (0.6 - p.y) / 0.65), e = smoothstep(vec2(0.0), vec2(0.06), u) * smoothstep(vec2(1.0), vec2(0.94), u);
+    vec3 night = textureLod(uNight, u, max(0.0, log2(5120.0 * length(uNxCamY) / iResolution.y))).rgb;
+    float lit = dot(night, vec3(0.3, 0.5, 0.2)), point = smoothstep(0.08, 0.35, lit - dot(textureLod(uNight, u, 5.0).rgb, vec3(0.3, 0.5, 0.2))); // a star, not the cloud
+    night = mix(night, lit * mix(b, vec3(1.0), 0.40) * 1.25, 0.62) * (1.0 + 0.45 * point * sin(t * 2.6 + 40.0 * vn(p * 60.0)));
+    col = col * (1.0 - 0.6 * stars) + night * mix(0.45, 1.0, smoothstep(0.03, 0.30, lit)) * (0.56 - 0.20 * smoothstep(0.08, 0.40, lit) * (1.0 - point)) * e.x * e.y * smoothstep(0.0, 0.10, up) * stars;
+  }
   col += mix(b, c, 0.4) * exp(-max(up, 0.0) * 13.0) * (0.105 * world + 0.055 * stars) * (0.85 + 0.35 * uNxLvl); // light over the horizon
   // from high up the floor ends before the horizon does: below it lies the haze the floor ends in
   vec3 under = mix(b, c, 0.4) * 0.098 * world * (0.85 + 0.35 * uNxLvl) * smoothstep(0.0, 12.0, uNxLift);
@@ -1807,7 +1819,7 @@ vec3 wheelAt(vec2 p, float much) {
 }
 
 // ---- the letters: five cathodes as wide as the sky, on fire ----
-float inkOf(vec2 q) { return smoothstep(0.006, -0.006, aphexLogoDist(q)); }
+${FIRE_AT}float inkOf(vec2 q) { return smoothstep(0.006, -0.006, aphexLogoDist(q)); }
 vec3 wordAt(vec3 ro, vec3 rd) {
   if (rd.z > -0.02) return vec3(0.0);
   float hw = wordPlace().x, fire = uNxFar.z;
@@ -1835,23 +1847,16 @@ vec3 wordAt(vec3 ro, vec3 rd) {
     vec2 u = ((ro + rd * ((z - ro.z) / rd.z)).xy - mid) / hw;
     c = mix(c, mix(gas, lamp(aphexColC), 0.35) * (0.40 - 0.045 * float(k)) * p, inkOf(u) * 0.85);
   }
-  // flames climb off every edge: how far above the ink are we, and does the fire reach there
-  if (abs(q.x) < 1.12 && q.y > -0.32 && q.y < 0.62) { // no fire reaches further
-    float high = 1.0, tall = 0.15 + 0.05 * uNxLvl + 0.08 * uNxFlash;
-    float lean = (fbm(vec2(q.x * 5.0, q.y * 5.0 - t * 1.5)) - 0.47) * 0.10;
-    for (int k = 0; k <= 26; k++) {
-      float fk = float(k) / 26.0;
-      high = min(high, fk + 2.0 * max(aphexLogoDist(q - vec2(lean * fk, fk * tall)), 0.0) / tall);
-    }
-    float tongue = fbm(vec2(q.x * 24.0 + 9.0 * lean, q.y * 5.0 - t * 3.6)) * 1.05 + 0.75 * sq(vn(vec2(q.x * 9.0 + t * 0.7, t * 1.9))) + 0.02;
-    float fl = smoothstep(0.0, 0.36, tongue - high) * (1.0 - high) * (1.0 - in1) * mix(0.16, 1.0, smoothstep(0.12, 0.215, q.y)); // from the top edges: between the bars it only glows
-    c += (mix(gas, NEON, 0.85) * fl * 0.62 + mix(hi, NEON, 0.75) * sq(fl) * 0.42 + hot * sq(sq(fl)) * 0.16) * round1;
-  }
-  c += aphexLogo(q).y * gas * 0.16 * round1 * (1.0 - in1);
+  // the flames that stand on its edges (fire.ts); the letter's face lies before them
+  float px = uNxPx * length(rd) / max(length(uNxCamX) * uNxFar.w, 1e-3); // a pixel, in halves of the word
+  float heat = fireAt(q, px), red = 1.0 - exp(-heat * 2.2), gold = 1.0 - exp(-heat * heat * 1.7), white = 1.0 - exp(-heat * heat * heat * 0.5);
+  // before the gas's own light: orange over blue were pink
+  c = c * exp(-heat * 5.0) + (mix(gas, vec3(1.0, 0.20, 0.008), 0.95) * red * 0.80 + mix(hi, vec3(1.0, 0.50, 0.04), 0.95) * gold * 0.80 + hot * white * 0.44) * (1.06 - 0.18 * uNxLvl) * (1.0 - in1); // (it climbs with the kick: it need not flash with it as well)
+  c += aphexLogo(q).y * gas * 0.16 * round1 * (1.0 - in1) * (1.0 - 0.85 * red);
   // the face: a plate under a mesh, white-hot along its edge
   float e = abs(d + 0.007), scale = 78.0;
   vec2 hp = q * scale, r2 = vec2(1.0, 1.7320508), hh = r2 * 0.5, ga = mod(hp, r2) - hh, gb = mod(hp - hh, r2) - hh, gg = abs(dot(ga, ga) < dot(gb, gb) ? ga : gb);
-  float cell = 0.5 - max(dot(gg, vec2(0.5, 0.8660254)), gg.x), w = scale * uNxPx * length(rd) / max(length(uNxCamX) * uNxFar.w, 1e-3);
+  float cell = 0.5 - max(dot(gg, vec2(0.5, 0.8660254)), gg.x), w = scale * px;
   float mesh = mix(smoothstep(0.03, 0.03 + 0.10 + w, cell), 0.8, smoothstep(0.35, 0.9, w));
   float roil = 0.75 + 0.55 * fbm(vec2(q.x * 7.0, q.y * 7.0 - t * 1.6));
   vec3 plate = (gas * 0.55 + hi * 0.10) * roil * roil * mix(0.30, 1.0, mesh);
@@ -2091,7 +2096,7 @@ class NixieScene extends ShadertoyScene {
   private sheet = { value: null as THREE.Texture | null };
   private shown: Array<{ mesh: THREE.Mesh; on: () => boolean }> = [];
 
-  constructor(private drv: NixieDriver) {
+  constructor(private drv: NixieDriver, private fire = new WordFire(), private night = new Stock('night')) {
     super({
       name: 'Nixie',
       kind: 'both',
@@ -2099,8 +2104,8 @@ class NixieScene extends ShadertoyScene {
       time: 'seconds',
       cubeSize: 1024,
       common: UNIFORMS,
-      uniforms: drv.uniforms,
-      onFrame: function (f: Frame) { drv.update(f); },
+      uniforms: Object.assign({ uNight: { value: night.picture('milkyway.webp', { colour: true }) } }, drv.uniforms, fire.uniforms),
+      onFrame: function (f: Frame) { drv.update(f); fire.draw(drv.burning, drv.uniforms.uNxFar.value.z > 0.002); },
       passes: [
         { id: 'A', glsl: BUF_A },
         { id: 'B', glsl: BUF_B },
@@ -2176,6 +2181,8 @@ class NixieScene extends ShadertoyScene {
     add(25, many(new THREE.PlaneGeometry(2, 2), { aSeed: [seeds(700, 11), 4] }), ION_VS, ION_FS, SHINES, inside);
     add(30, new THREE.PlaneGeometry(2, 2), SCREEN_VS, FLASH_FS, Object.assign({}, SHINES, { depthTest: false }), function () { return v.uNxFlash.value > 0.002; });
   }
+
+  load(): Promise<void> { return Promise.all([this.fire.load(), this.night.load()]).then(function () { /* both are in */ }); }
 
   enter(): void { super.enter(); this.drv.enter(); } // every visit starts anew
 

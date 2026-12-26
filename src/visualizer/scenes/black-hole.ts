@@ -30,6 +30,7 @@
 import * as THREE from 'three';
 import { Frame, Moves, Scene, U } from '../scene';
 import { Chapter, Story } from '../story';
+import { BlackHoleHint } from './black-hole-hint';
 import { ShadertoyScene } from './shadertoy-kit';
 
 const COMMON = String.raw`
@@ -1639,6 +1640,8 @@ class BlackHoleScene extends ShadertoyScene {
   moves = MOVES;
   /** It tells its own story, and its drop is its own bang: the page keeps its own flash small. */
   story = { drop: 'own' as const };
+  /** What it teases itself with over another scene. */
+  hint = new BlackHoleHint();
   private trace = { value: null as THREE.Texture | null };
   private lit: Array<{ mesh: THREE.Mesh; on: () => boolean }> = [];
 
