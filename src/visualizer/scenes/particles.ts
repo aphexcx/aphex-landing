@@ -3,13 +3,14 @@
 //   intro      drifting dust; a few sparks find each other, then more, until a faint logo gathers
 //   groove     the logo is alive: small, made of sparks, hopping on every kick, a swarm circling it that fills up and takes a new
 //              shape every phrase (a shoal, a planetary ring, a double helix, echoes of the logo, a vortex, a knotted
-//              ribbon, crossing orbits)
+//              ribbon, crossing orbits); once the letters go into a small wheel of sparks themselves, and come back
 //   breakdown  a slow wind takes it apart from one end, its letters burning away like paper; we float in the cloud of
 //              ash among big soft lights, and rise out of it, until it is a sea below us
 //   build      the ash turns: a slow whirl, then a storm, tighter and brighter, falling into one burning point
 //   drop       the point bursts, and the logo stands there again, many times bigger, on fire
 //   peak       a phoenix: two great wings of sparks open from the logo and beat once a bar; it grows, the fire rises,
-//              a second pair of wings splits off the first and a flock of firebirds comes
+//              a second pair of wings splits off the first and a flock of firebirds comes; now and then it closes its wings
+//              before the word and throws them open again, or the word goes up into a wheel of fire and is wound out of it
 //   outro      the wings fold and crumble into falling ash, the fire burns down to embers that still hold the shape of
 //              the letters
 //
@@ -31,8 +32,8 @@
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
-import { logoGeometry, logoSdfTexture } from '../logo';
-import { Chapter } from '../story';
+import { LETTER_CENTERS, logoGeometry, logoSdfTexture } from '../logo';
+import { Chapter, Story } from '../story';
 import { Burning, FIRE_AT, WordFire } from './fire';
 import { Base, persp } from './kit';
 import { ParticlesHint } from './particles-hint';
@@ -55,7 +56,7 @@ const LAG = 0.05;           // seconds: a streak reaches back this far
 const HIST = 24;            // snapshots kept for the streaks
 const TRAVEL_WRAP = 1024;   // every travel-driven pattern repeats within this many beats
 const SHAPES = 7;           // shoal, ring, helix, echo, vortex, knot, orbits
-const NVEC = 9;             // the state the streaks are drawn from: St, nine vec4
+const NVEC = 10;            // the state the streaks are drawn from: St, ten vec4
 const STATE = NVEC * 4;
 
 // ---------------------------------------------------------------------------
@@ -74,11 +75,12 @@ struct St {
   vec4 g;  // the wings: how open, how folded, the wing beat (bars); debris of the drop still in the air
   vec4 h;  // how far the wind has blown the ash, the whirl's angle, how far it has fallen in, the embers' glow
   vec4 i;  // how much of the letters the ash remembers, how far we have risen out of it, the phoenix's growth, the outro's cooling
+  vec4 j;  // the wings closed before the word; the word gone into the wheel of sparks; the light that gathers behind the closed wings
 };
 uniform vec4 uS[${NVEC}];
 uniform vec4 uP[${NVEC}];        // the same a moment ago
-St now() { return St(uS[0], uS[1], uS[2], uS[3], uS[4], uS[5], uS[6], uS[7], uS[8]); }
-St ago() { return St(uP[0], uP[1], uP[2], uP[3], uP[4], uP[5], uP[6], uP[7], uP[8]); }
+St now() { return St(uS[0], uS[1], uS[2], uS[3], uS[4], uS[5], uS[6], uS[7], uS[8], uS[9]); }
+St ago() { return St(uP[0], uP[1], uP[2], uP[3], uP[4], uP[5], uP[6], uP[7], uP[8], uP[9]); }
 uniform mat4 uPrevVP;         // the camera a moment ago
 uniform float uFocus, uAperture, uGlintP, uSweep, uSweepAmp, uMaxStreak;
 uniform float uKickG;          // the kick, scaled to zero in a breakdown like the scene's other kick reactions
@@ -175,6 +177,29 @@ vec4 cloudOf(vec4 q, St s) {
   // thick and thin places, so the cloud has banks and gaps
   float bank = 0.5 + 0.5 * sin(p.x * 0.33 + 1.3 * sin(p.y * 0.4 + t * 0.07)) * sin(p.y * 0.52 + p.z * 0.21 + t * 0.09);
   return vec4(p, smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.92, 1.0, k)) * (0.2 + 1.5 * bank * bank + 1.3 * swell * s.i.y) * thick * front);
+}
+// The word goes into a wheel of sparks that turns where it stood: small in the groove, a ring of fire round the phoenix's
+// heart in the peak. The letters are unspooled from their downwind end, as the wind takes them, and wound up again the same way.
+float wheelShare(St s, float x, float r) {
+  float o = ashOrder(x, r, 0.0) * 0.7;
+  return smoothstep(o, o + 0.3, s.j.y);
+}
+vec4 wheelOf(vec4 q, St s) {
+  float t = s.a.x, k = (s.e.z - 1.0) / ${(BIG - 1).toFixed(2)}, R = mix(3.7, 7.6, k);
+  float strand = floor(q.y * 3.0), a = q.x * TAU + s.c.z * 3.0 * (1.0 + 0.16 * (strand - 1.0)), tw = a * 3.0 + strand * 2.0944 + t * 0.9;
+  // three strands wound loosely round each other, and flames that leave them outwards, swept back as it turns
+  float flame = sq(sin(a * 2.5 + 1.7 * sin(a * 3.0 - t * 1.1) - t * 1.6)), lick = q.w * q.w * q.w * (0.12 + 0.88 * flame);
+  float rad = R + (0.75 * cos(tw) * (0.4 + 0.6 * sin(a * 2.0 + t * 0.7)) + (q.z - 0.5) * 0.7 + 4.2 * lick) * mix(0.42, 1.0, k);
+  a -= 0.42 * lick + 0.05 * sin(lick * 9.0 - t * 4.0 + strand);
+  vec3 p = vec3(cos(a) * rad, sin(a) * rad, 0.7 * sin(tw) + 0.9 * (fract(q.z * 17.0) - 0.5));
+  p.xz = rot(0.42 * sin(t * 0.31)) * p.xz;
+  p.yz = rot(mix(0.95, 0.30, k) + 0.12 * sin(t * 0.23)) * p.yz;
+  return vec4(p + vec3(0.0, 3.0 * k, -0.6), (0.55 + 1.1 * sq(sin(a * 0.5 - s.c.z * 5.0))) * (1.0 - 0.7 * sqrt(lick)));
+}
+// The wings closed before it: how much of what lies at height y is hidden behind them (they come down over it).
+float hiddenAt(St s, float y) {
+  float front = mix(6.5, -6.5, smoothstep(0.40, 1.0, s.j.x));
+  return smoothstep(front - 1.4, front + 1.4, y);
 }
 // The way there: first off on the wind, then spread into the cloud.
 vec3 toCloud(vec3 p, vec3 cloud, float g, vec3 q, float t) {
@@ -313,6 +338,12 @@ vec4 logoPos(St s) {                                          // w: its light th
   p += vec3(p.xy / max(dd, 0.3) * 0.06, 0.18) * wave;
   p = p * vec3(big, big, 0.75 + 0.25 * big) + vec3(0.0, s.b.w, 0.0);
   float light = 1.0;
+  if (s.j.y > 0.0) {                                          // gone into the wheel
+    float g = wheelShare(s, aA.x, own()), k = g * g * (3.0 - 2.0 * g);
+    vec4 q = wheelOf(seat(), s);
+    p = mix(p, q.xyz, k) + vec3(0.0, 0.9, 1.6) * sin(k * PI) * (0.4 + 0.6 * aB.z);
+    light = mix(1.0, q.w, k);
+  }
   if (s.f.x > 0.0) {                                          // gone to ash
     float g = ashOf(s, aA.x, own());
     if (g > 0.0) {
@@ -346,7 +377,8 @@ void main() {
   float wall = step(1.5, aA.w);
   float shade = 1.0;
   float big = s.e.z;
-  float home = 1.0 - max(ashOf(s, aA.x, own()), caughtOf(s, aB.z) * step(0.001, s.f.z));   // 1 on its letter
+  float wheel = wheelShare(s, aA.x, own());
+  float home = 1.0 - max(max(ashOf(s, aA.x, own()), wheel), caughtOf(s, aB.z) * step(0.001, s.f.z));   // 1 on its letter
 #ifdef MIRROR
   float above = p1.y - FLOOR_Y;
   p1.y = 2.0 * FLOOR_Y - p1.y;
@@ -397,12 +429,14 @@ void main() {
   vec3 ca = mix(uSwB, uSwA, aB.x) * (0.65 + 1.2 * hotAsh);
   float T = s.f.z * s.f.w, stormy = s.f.z * (0.8 + 0.2 * s.f.w);
   ca = mix(ca, mix(uFireB, uFireA, T * T * (aB.x < 0.66 ? 1.0 : 0.25)), stormy);
+  ca = mix(ca, mix(mix(uFireC * 1.4, uFireB, aB.x), uFireA, 0.55 * aB.y * aB.y), wheel * fire);   // (a wheel of fire, where the word was on fire)
   c = mix(ca, c, home);
-  lift = mix(3.3 * (1.0 - 0.68 * s.f.y), lift, home);          // (the intro's dust is dim: a few of it shine)
+  lift = mix(3.3 * (1.0 - 0.68 * s.f.y) * (1.0 - 0.30 * wheel), lift, home);          // (the intro's dust is dim: a few of it shine)
   // its own move: a spark flares and goes out on the wind; out of the drop's point its light grows with it
   float mv = fadeOf(awayOf(s.e.x, aA.x, own())) * min(1.0, burstOf(s.e.y, own()));
   // the intro's logo is faint: its light comes up with the sparks that have found it
   float faint = 1.0 - 0.45 * s.f.y * home;
+  shade *= 1.0 - hiddenAt(s, aA.y * big) * home * smoothstep(0.0, 0.05, s.j.x) * (1.0 - 0.40 * s.j.z);   // (before they open the word glows through them)
   vec3 col = c * 0.115 * lift * slab * shade * mv * max(q1.w, 0.0) * faint * crowdOf(s, fract(aB.y * 13.7), aB.x) * mix(0.82, 1.0, clamp(big - 1.0, 0.0, 1.0));
   float g = glintOf(aB.x, s.a.x, uGlintP) * shade * min(1.0, mv) * step(1e-6, col.r + col.g + col.b);
   emit(p1, p0, size, col + uHot * g * 1.6, g, 0.0, uMaxStreak * mix(1.0, 0.45, home), 1.0, mix(1.0, 0.2, home));
@@ -502,7 +536,13 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
   float a3 = mix(0.46 + 0.27 * b3, -0.92 + 0.04 * b3, fold);
   a1 += pair * air * 0.30; a2 += pair * air * (0.52 - 0.10 * b2); a3 += pair * air * (0.62 - 0.16 * b3);
   float l1 = mix(3.6, 4.6, fold), l2 = mix(4.2, 7.2, fold), l3 = mix(3.6, 4.8, fold);
-  vec2 j0 = vec2(1.5, 0.6), j1 = j0 + along(a1) * l1 * 1.25, j2 = j1 + along(a2) * l2, j3 = j2 + along(a3) * l3 * 1.15;
+  // closing before the word: first up and forward over it, then down before it like a cloak, the shoulders together
+  float lifts = smoothstep(0.0, 0.5, s.j.x), closes = smoothstep(0.35, 1.0, s.j.x);
+  a1 = mix(mix(a1, 1.20 + 0.04 * b1, lifts), 0.40 + 0.03 * b1, closes);
+  a2 = mix(mix(a2, 0.80 + 0.05 * b2, lifts), -0.08 + 0.03 * b2, closes);
+  a3 = mix(mix(a3, 0.55 + 0.06 * b3, lifts), -0.62 + 0.05 * b3, closes);
+  float ring = smoothstep(0.2, 1.0, s.j.y);                  // with the word gone into the wheel the two wings meet in its heart
+  vec2 j0 = mix(mix(vec2(1.5, 0.6), vec2(0.25, 1.9), ring), vec2(0.1, 3.4), closes), j1 = j0 + along(a1) * l1 * 1.25, j2 = j1 + along(a2) * l2, j3 = j2 + along(a3) * l3 * 1.15;
   float iu = 1.0 - u;                                        // one curve from the shoulder to the hand
   vec2 arm = j0 * (iu * iu * iu) + j1 * (3.0 * iu * iu * u) + j2 * (3.0 * iu * u * u) + j3 * (u * u * u);
   float z = -1.4 - 1.2 * u - 1.6 * pair;
@@ -521,7 +561,7 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
     // where it points: across the arm by the body, more and more along it, the last of them fanned out from the hand
     float lie = u < 0.5 ? mix(a1, a2, u * 2.0) : mix(a2, a3, u * 2.0 - 1.0);
     float dirA = lie - mix(1.72, 0.10, smoothstep(0.30, 1.0, u));
-    dirA = mix(dirA, mix(-1.72, -1.50, u), fold);
+    dirA = mix(mix(dirA, mix(-1.72, -1.50, u), fold), mix(-1.48, -1.95, u), closes);
     // sparks stream along it (each barb a line of them), quicker on the downstroke's gust
     float flow = fract(aA.z + t * (0.10 + 0.05 * seed));
     v = flow;
@@ -544,10 +584,11 @@ vec4 wingOf(St s, out float u, out float row, out float heat) {
     heat = (row < 0.5 ? mix(0.72, 0.50, vb) : row < 1.5 ? mix(0.95, 0.60, vb) : 1.25) * (w == 0.0 ? 1.7 : 1.0) * (0.75 + 0.5 * seed);
     heat *= smoothstep(0.0, 0.04, flow) * (1.0 - smoothstep(0.86, 1.0, flow));
   }
-  heat *= mix(0.22, 1.0, smoothstep(0.02, 0.40, u));        // at the shoulder all the feathers' roots meet: each gives less
+  heat *= mix(mix(0.22, 1.0, smoothstep(0.02, 0.40, u)), 0.45 + 0.25 * s.j.z * (1.0 - 0.75 * u), closes);        // at the shoulder all the feathers' roots meet: each gives less
   // the whole wing swings to the front as it comes down
+  z += 5.6 * lifts;                                          // (closed, they hang before the letters)
   float reach = (p.x - 2.2) * 0.075;
-  z += reach * reach * mix(3.0 - 4.5 * b2, 3.0, fold);
+  z += reach * reach * mix(3.0 - 4.5 * b2, 3.0, max(fold, closes));
   // opening: the wing grows out of the logo, the feathers by the body first
   float grown = smoothstep(u * 0.45, u * 0.45 + 0.55, open);
   p = mix(vec2(1.6, 0.0), p, grown);
@@ -570,6 +611,7 @@ vec4 birdOf(St s, out float u, out float row, out float heat) {
     // the breast: a flame between the shoulders, wide at the letters, drawn up to a point; the sparks stream up it
     float h = fract(aA.z + t * (0.16 + 0.16 * aB.x)), across = (aA.y * 2.0 - 1.0) * (0.35 + 0.65 * abs(aA.y * 2.0 - 1.0));
     float wide = 3.0 * (1.0 - h) * sqrt(1.0 - h) * (1.0 + 0.55 * h);
+    wide = mix(wide, 2.3 * sqrt(h) * (1.0 - h) * (1.3 - 0.5 * h), smoothstep(0.2, 0.9, s.j.y));   // (with the word gone into the wheel it is a flame, closed at its foot, where the wings meet)
     p = vec3(across * wide + 0.35 * h * sin(h * 7.0 - t * 2.6 + across), -1.0 + h * (6.6 + 0.5 * nod) * up, -2.0 + (1.0 - across * across) * wide * 0.4);
     heat = (0.35 + 0.75 * (1.0 - h)) * smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.75, 1.0, h));
   } else if (part < 0.52) {
@@ -591,6 +633,7 @@ vec4 birdOf(St s, out float u, out float row, out float heat) {
   }
   p.xy *= vec2(0.95 + 0.12 * s.i.z, part < 0.52 ? 0.95 + 0.12 * s.i.z : 1.0);
   heat *= smoothstep(0.15, 0.75, open);
+  if (part < 0.52) heat *= (1.0 - smoothstep(0.1, 0.7, s.j.x)) * (part < 0.34 ? 1.0 : 1.0 - smoothstep(0.2, 0.8, s.j.y));   // the crown stands behind the letters, not alone
   return vec4(p, 0.5);
 }
 
@@ -732,7 +775,8 @@ void main() {
   float share = mix(0.4, 0.55 + 0.45 * s.i.z, fire) * (1.0 - 0.65 * coal);    // how many of them there are
   float fade = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.45, 1.0, age)) * step(aC.w, share)
              * fadeOf(awayOf(s.e.x, aA.x, own())) * min(1.0, burstOf(s.e.y, own()))
-             * (1.0 - smoothstep(0.0, 0.3, ashOf(s, aA.x, own())));
+             * (1.0 - smoothstep(0.0, 0.3, max(ashOf(s, aA.x, own()), wheelShare(s, aA.x, own()))))
+             * (1.0 - hiddenAt(s, aA.y * s.e.z) * smoothstep(0.0, 0.05, s.j.x));
   vec3 c = mix(uHot, mix(uLogoB, uSwB, 0.5), smoothstep(0.0, 0.5, age));
   c = mix(c, mix(mix(uFireA, uFireB, smoothstep(0.0, 0.25, age)), uFireC, smoothstep(0.35, 0.9, age)), max(fire, coal));
   float plume = 0.5 + 0.5 * sin(p1.x * 0.9 + 1.4 * sin(p1.y * 0.55 - s.a.x * 1.7) + s.a.x * 0.3) * sin(p1.y * 0.7 - s.a.x * 2.3 + p1.x * 0.31);
@@ -999,6 +1043,7 @@ const CARD_FS = GLSL_COMMON + FIRE_AT + /* glsl */ `
 uniform vec3 uGlowCol, uFireA, uFireB, uFireC;
 uniform float uGlow;
 uniform float uFlame;     // how much fire
+uniform vec2 uHidden;     // the wings closed before the word: the height from which on it is hidden (the letters' own units), and whether at all
 varying vec2 vP;
 // one blurred tap of the logo's glow (or, sharp, of the logo itself), fading out just past the texture's edges (the A
 // and the X touch them, and the clamped edge column would otherwise smear sideways to the card's ends)
@@ -1027,7 +1072,7 @@ void main() {
     vec3 fc = mix(mix(uFireC * 1.4, uFireB, smoothstep(0.02, 0.36, hot)), uFireA, smoothstep(0.48, 0.95, hot) * 0.85);
     col += fc * hot * (1.22 - 0.34 * uBeat * uInt);         // (on the beat the page's bloom lifts it: it gives that back, or it would flash)
   }
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(col * (1.0 - smoothstep(uHidden.x - 0.6, uHidden.x + 0.6, p.y) * uHidden.y), 1.0);
 }`;
 
 // The letters' body: a dark, solid face just behind the front sparks, so that nothing behind the logo shines through
@@ -1037,6 +1082,7 @@ const BODY_FS = GLSL_COMMON + NOISE + /* glsl */ `
 uniform sampler2D uSdf;
 uniform vec3 uFireA, uFireB, uFireC;
 uniform float uClock, uCoal;
+uniform vec2 uHidden;     // (as in the flames)
 uniform vec4 uBody;       // burnt away (the ash's share), in what order, the coal's glow, the fire
 varying vec2 vP;
 // blocks of about one unit: how far this place is from the split between its own block and the next
@@ -1061,6 +1107,8 @@ void main() {
   float o = clamp(mix(0.3 * grain + 0.7 * (0.5 - vP.x * 0.1), grain, uBody.y), 0.0, 1.0) * 0.7;
   float left = o + 0.08 - uBody.x * 1.12;                 // how long this place still has
   if (left < 0.0) discard;
+  float hidden = smoothstep(uHidden.x - 0.6, uHidden.x + 0.6, vP.y) * uHidden.y;
+  if (hidden > 0.35 + 0.6 * grain) discard;               // (nor does its black shape stand behind the closed wings)
   float edge = exp(-left * 42.0) * smoothstep(0.0, 0.08, uBody.x);
   // cracks: wood that chars splits into blocks, and those into smaller ones; the light in a split comes and goes along it
   vec2 bent = vP + 0.10 * (vec2(vn2(vP * 4.0), vn2(vP * 4.0 + 7.0)) - 0.5) + 0.03 * (vec2(vn2(vP * 15.0), vn2(vP * 15.0 + 7.0)) - 0.5);
@@ -1075,6 +1123,7 @@ void main() {
   vec3 col = uFireC * 0.012;
   col += mix(uFireC, uFireB, clamp(glow * 1.3, 0.0, 1.0)) * glow * 0.62;
   col += mix(uFireB, uFireA, edge) * edge * 0.9;
+  col *= 1.0 - hidden;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -1220,14 +1269,27 @@ interface Want {
   rise: number;    // how far through it (the breakdown): up out of the ash, and the light grows
   rage: number;    // how far the phoenix has grown (the peak)
   cool: number;    // how far it has cooled and crumbled (the outro)
+  // The word goes away for a while, and comes back
+  cloak: number;   // the wings closed before it
+  wheel: number;   // gone into the wheel of sparks
 }
-const WANTS = ['ash', 'storm', 'tight', 'big', 'fire', 'coal', 'wings', 'fold', 'fill', 'rise', 'rage', 'cool'] as const;
-const AT_HOME: Readonly<Want> = { ash: 0, storm: 0, tight: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0, fill: 1, rise: 0, rage: 0, cool: 0 };
+const WANTS = ['ash', 'storm', 'tight', 'big', 'fire', 'coal', 'wings', 'fold', 'fill', 'rise', 'rage', 'cool', 'cloak', 'wheel'] as const;
+const AT_HOME: Readonly<Want> = { ash: 0, storm: 0, tight: 0, big: 1, fire: 0, coal: 0, wings: 0, fold: 0, fill: 1, rise: 0, rage: 0, cool: 0, cloak: 0, wheel: 0 };
 /** How many beats each takes for its whole way (a change of 1), going up and going down. */
 const PACE: Readonly<Record<keyof Want, readonly [number, number]>> = {
   ash: [14, 5], storm: [10, 4], tight: [5, 5], big: [5, 7], fire: [3, 14], coal: [14, 4], wings: [9, 9], fold: [12, 5],
-  fill: [8, 8], rise: [18, 10], rage: [16, 14], cool: [20, 6],
+  fill: [8, 8], rise: [18, 10], rage: [16, 14], cool: [20, 6], cloak: [6, 3], wheel: [8, 5],
 };
+/**
+ * When the word is away, in the beats of its chapter: [from, back on, as often as the chapter goes on (beats)]. It comes back on a
+ * phrase line: the wings are thrown open, the wheel is wound up into the letters again. One begins only where the chapter goes on
+ * long enough for it to be back.
+ */
+const CLOAK = [52, 64, 128], WHEEL = [96, 112, 128], GROOVE_WHEEL = [34, 48, 64];
+function awayNow(st: Readonly<Story>, [from, to, every]: number[]): number {
+  const b = st.beatsIn, m = b % every;
+  return m >= from && m < to && (st.beatsLeft === null || b + st.beatsLeft >= b - m + to + 8) ? 1 : 0;
+}
 /** A deck that jumps back this many beats or less plays a loop: the story holds where it is, it does not run backwards. */
 const LOOP_BEATS = 16.5;
 /** The drop's burst out of its point, in beats. */
@@ -1273,8 +1335,9 @@ export class Particles extends Base {
     uLogoScr: { value: new THREE.Vector2() }, uSkyA: { value: new THREE.Color() }, uSkyB: { value: new THREE.Color() },
     uShaft: { value: 0.3 }, uClock: { value: 0 }, uAir: { value: new THREE.Vector4() },
   };
-  private card = { uGlowCol: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uFlame: { value: 0 } };
-  private bodyU = { uBody: { value: new THREE.Vector4() } };
+    private hidden = { value: new THREE.Vector2(9, 0) };
+  private card = { uGlowCol: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uFlame: { value: 0 }, uHidden: this.hidden };
+  private bodyU = { uBody: { value: new THREE.Vector4() }, uHidden: this.hidden };
   private orbU = { uOrb: { value: new THREE.Vector4() } };
   private fire = new WordFire();
   private burning: Burning = { t: 0, tall: 0, power: [1, 1, 1, 1, 1], low: 0.7 };
@@ -1303,6 +1366,7 @@ export class Particles extends Base {
   private gather = 0;                       // 1: the letters come together one spark here, one there (the intro's way)
   private debris = 0;
   private flock = 0;
+  private glow = 0;                         // the light that gathers behind the closed wings before they open
   private memory = 0;
   private sinceDrop = 99;                   // seconds since the drop's burst,
   private outOf = 99;                       // and beats
@@ -1484,14 +1548,14 @@ export class Particles extends Base {
   }
 
   /** What a chapter asks for, p through it (the drop: `beats` since its burst). */
-  private want(ch: Chapter, p: number, beats: number): Want {
-    const w: Want = Object.assign({}, AT_HOME);
+  private want(st: Readonly<Story>, p: number, beats: number): Want {
+    const w: Want = Object.assign({}, AT_HOME), ch = st.chapter;
     switch (ch) {
       case 'intro':                                   // a few sparks have found each other at once; a few never do
         w.ash = 0.96 - 0.72 * ease(p * 1.05); w.fill = 0.4;
         break;
       case 'groove':                                  // towards its end the first few sparks slip off on the wind
-        w.ash = 0.07 * ease((p - 0.7) / 0.3); w.fill = 0.4 + 0.6 * p;
+        w.ash = 0.07 * ease((p - 0.7) / 0.3); w.fill = 0.4 + 0.6 * p; w.wheel = awayNow(st, GROOVE_WHEEL);
         break;
       case 'breakdown':
         w.ash = 1; w.rise = p;
@@ -1503,7 +1567,7 @@ export class Particles extends Base {
         w.big = BIG; w.fire = 1; w.wings = 0.42 * ease((beats - 7) / 8);
         break;
       case 'peak':
-        w.big = BIG; w.fire = 1; w.wings = 1; w.rage = p;
+        w.big = BIG; w.fire = 1; w.wings = 1; w.rage = p; w.cloak = awayNow(st, CLOAK); w.wheel = awayNow(st, WHEEL);
         break;
       case 'outro':
         w.big = BIG; w.coal = 1; w.wings = 1; w.fold = 1; w.fire = 0.07; w.cool = 0.92 * p;
@@ -1594,7 +1658,7 @@ export class Particles extends Base {
     this.sinceDrop = hitDrop ? st.beatsIn / bps : first ? 99 : Math.min(99, this.sinceDrop + dt);
     // (brought in later in a drop, or by a cue, it is as far out of the burst as the drop is: the pullback and the wings still come)
     this.outOf = ch === 'drop' && (st.entered || first) ? st.beatsIn : first ? 99 : Math.min(99, this.outOf + db);
-    const w = this.want(ch, this.way, this.outOf);
+    const w = this.want(st, this.way, this.outOf);
     const s8 = this.is;
     // The breath before a drop that is known to come; a loop of the last beats lets it out again
     const hush = ch === 'build' && st.toDrop !== null && st.toDrop < 2 ? ease(1 - st.toDrop / 2) : 0;
@@ -1603,6 +1667,7 @@ export class Particles extends Base {
     if (first || hitDrop) {
       Object.assign(s8, w);
       this.gather = ch === 'intro' ? 1 : 0;
+      this.glow = 0;
       this.debris = hitDrop ? 1 : 0;
       this.memory = 0;
       this.flap = bar;
@@ -1618,6 +1683,7 @@ export class Particles extends Base {
         s8[k] = glide(s8[k], w[k], db / PACE[k][0] * way, db / PACE[k][1] * way);
       }
       this.gather = glide(this.gather, ch === 'intro' ? 1 : 0, db / 3, db / 3);
+      this.glow = glide(this.glow, w.cloak > 0 && st.beatsIn % CLOAK[2] > CLOAK[1] - 5 ? 1 : 0, db / 5, db / 2);
       // the debris hangs in the air through the drop; then the wings and the swarm take it up
       this.debris = ch === 'drop' ? this.debris : glide(this.debris, 0, 0, db / 8);
       // In a long breakdown the ash remembers the letters: in every third phrase of the music, once the wind has them all
@@ -1717,6 +1783,7 @@ export class Particles extends Base {
     s[24] = s8.wings; s[25] = ease(s8.fold); s[26] = this.flap; s[27] = this.debris;
     s[28] = this.blown; s[29] = this.whirl; s[30] = this.fallen; s[31] = s8.coal;
     s[32] = this.memory; s[33] = this.u.uRise.value; s[34] = s8.rage; s[35] = s8.cool;
+    s[36] = s8.cloak; s[37] = s8.wheel; s[38] = this.glow;
 
     // Camera: the chapter's path, in the groove and the peak a new one each phrase; it glides there over a few seconds
     this.camT += dt * (0.3 + 0.7 * drive);
@@ -1801,19 +1868,23 @@ export class Particles extends Base {
 
     // The logo's glow, flames and body go with the logo: gone by the time most of its sparks are (in its own move, or
     // to ash), so no blurred ghost of the letters hangs where they were; and they come back as the sparks settle
-    const lg = (1 - ae) * (1 - pt) * clamp01(1 - 1.25 * s8.ash);
+    const lg = (1 - ae) * (1 - pt) * clamp01(1 - 1.25 * s8.ash) * (1 - 0.8 * s8.wheel);
     const gust = (a.kick || 0) * hit;
     this.card.uGlow.value = (0.16 + 0.2 * (a.beat || 0) * i1 + 0.12 * (a.bass || 0) * i1) * lg * lg * lg * (1 - 0.6 * s8.fire) * (1 - 0.88 * s8.coal);
-    this.card.uFlame.value = s8.fire * lg * lg * lg;
+    // (by three quarters of the way into the wheel no letter burns any more: the fire's picture is not drawn then, nor shown)
+    this.card.uFlame.value = s8.wheel < 0.75 ? s8.fire * Math.pow((1 - ae) * (1 - pt) * clamp01(1 - 1.25 * s8.ash), 3) : 0;
+    // into the wheel the letters go one after another, each with its flames (the last of the word first, as the wind takes it)
+    for (let i = 0; i < 5; i++) (this.burning.power as number[])[i] = 1 - ease((s8.wheel - 0.7 * (0.15 + 0.7 * (0.5 - LETTER_CENTERS[i] * 0.1))) / 0.16);
+    this.hidden.value.set((13 * (1 - ease((s8.cloak - 0.4) / 0.6)) - 6.5) / s8.big, clamp01(s8.cloak / 0.05));
     this.burning.t = this.clock; this.burning.tall = 0.285 + 0.10 * s8.rage + 0.03 * gust;
-    this.fire.draw(this.burning, s8.fire * lg > 0);
+    this.fire.draw(this.burning, this.card.uFlame.value > 0);
     this.cardMesh.scale.setScalar(s8.big);
     this.cardMesh.position.set(0, this.hop, 0.19 * (0.75 + 0.25 * s8.big));   // just behind the body
     this.cardMesh.visible = lg > 0;
     this.bodyMesh.scale.setScalar(s8.big);
     this.bodyMesh.position.set(0, this.hop, 0.21 * (0.75 + 0.25 * s8.big));
     // (it burns away with whatever takes the logo: the ash, its own move, or the burst it has not come out of yet)
-    const gone = Math.max(s8.ash, Math.min(1, ae * 1.6), pt > 0.25 ? 1 : pt * 4);
+    const gone = Math.max(s8.ash, s8.wheel, Math.min(1, ae * 1.6), pt > 0.25 ? 1 : pt * 4);
     this.bodyU.uBody.value.set(gone, this.gather, Math.max(0.8 * s8.fire, s8.coal * (1 - 0.4 * s8.cool)) * (0.75 + 0.7 * gust), s8.fire);
     this.bodyMesh.visible = gone < 1;
 

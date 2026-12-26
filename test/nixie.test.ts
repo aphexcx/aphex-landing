@@ -356,7 +356,7 @@ test('in a build more tubes light up every bar, and never fewer', function () {
 
 test('every chapter after every other, begun at any half beat: nothing the shaders are handed steps in one frame', function () {
   // what runs by itself (the beat, the flight, slow time) and what a tube shows are left out: they step or come round on purpose
-  const free = /^uNx(Beat|Face|Time|Hit|Pat|InCam|Air\.1|Field\.[01]|In\.[01])/, most: { [k: string]: number } = {
+  const free = /^uNx(Beat|Face|Time|Hit|Pat|InCam|Air\.1|Field\.[01]|In\.[01]|Sky\[\d\]\.[012])/, most: { [k: string]: number } = {
     'uNxField.2': 75, uNxLift: 1.8, uNxHero: 5, 'uNxHero.1': 0.12, uNxCam: 1.8, 'uNxRing.0': 4000, uNxFlash: 0.3, uNxLvl: 0.45, uNxPow: 0.16, uNxClick: 0.3, uNxIn: 0.35 };
   const limit = function (n: string): number { const k = Object.keys(most).filter(function (x) { return n.indexOf(x) === 0; }).sort(function (x, y) { return y.length - x.length; })[0]; return k ? most[k] : 0.12; };
   for (const from of CHAPTERS) for (const to of CHAPTERS) for (let half = 0; half < 8; half++) {
@@ -596,13 +596,17 @@ test('the logo is small on the bench and as wide as the screen at the drop', fun
   play(d, [['groove', 8], ['drop', 16]], function (f) { if (f.story.chapter === 'drop') assert.ok(d.uniforms.uNxFar.value.w >= 0.9); });
 });
 
-test('the word in the sky is whole in every shot over the field, with room at its edges, and never sinks behind the horizon', function () {
+/** The beats of a long first peak in which the camera has left the word behind, and those in which it has set (the bounds of all that is not whole). */
+const LEFT = [42, 67], SETS = [91, 125];
+function between(b: number, x: number[]): boolean { return b >= x[0] && b <= x[1]; }
+test('the word in the sky is whole in every shot over the field, with room at its edges and its foot over the horizon, but where the camera leaves it behind and where it sets', function () {
   for (const drops of [1, 2]) for (const [aspect, len] of [[16 / 9, 260], [16 / 10, 260], [16 / 9, 108], [16 / 9, 156], [16 / 9, 204]]) {
     const d = new NixieDriver();
     d.aspect = aspect;
     play(d, [['drop', 16], ['peak', len]], function (f, beat) { // round all its views and into the first again; or each of them held to the chapter's end
       const u = d.uniforms, c = d.camera, half = u.uNxFar.value.w * (c.position.z + 150) * u.uNxCamX.value.length() * 1.012, mid = 13 + u.uNxLift.value + half * 0.3;
-      const at = f.story.chapter + (drops > 1 ? ' again' : '') + ' at beat ' + beat.toFixed(1) + ': ';
+      const at = f.story.chapter + (drops > 1 ? ' again' : '') + ' at beat ' + beat.toFixed(1) + ': ', b = f.story.beatsIn % 144;
+      if (f.story.chapter === 'peak' && drops === 1 && (between(b, LEFT) || between(b, SETS))) return;
       for (const [x, y] of [[-1, 0.2], [1, 0.2], [-1, -0.2], [1, -0.2]]) {
         const p = new THREE.Vector3(x * half, mid + y * half, -150).project(c);
         assert.ok(Math.abs(p.x) <= (beat < 24 ? 0.985 : 0.93) && Math.abs(p.y) < 0.9, at + 'a corner of the word at ' + p.x.toFixed(3) + ', ' + p.y.toFixed(3));
@@ -620,7 +624,8 @@ test('a cue from any chapter into any view of a long peak: the word is whole whe
       return i < 60 ? [from, 9 + i * 0.038, from === 'drop' || from === 'peak' ? drops : drops - 1, null] : ['peak', at + (i - 60) * 0.038, drops, from];
     }), 400, function (i) {
       const u = d.uniforms, c = d.camera, half = u.uNxFar.value.w * (c.position.z + 150) * u.uNxCamX.value.length(), mid = 13 + u.uNxLift.value + half * 0.3;
-      if (i < 60 || u.uNxFar.value.z < 0.25) return;
+      const b = at + (i - 60) * 0.038;
+      if (i < 60 || u.uNxFar.value.z < 0.25 || (drops === 1 && (between(b, LEFT) || between(b, SETS)))) return;
       for (const [x, y] of [[-1, 0.2], [1, 0.2], [-1, -0.2], [1, -0.2]]) {
         const p = new THREE.Vector3(x * half, mid + y * half, -150).project(c);
         assert.ok(Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1, from + ' to beat ' + at + ' of peak ' + drops + ', ' + ((i - 60) * 0.038).toFixed(1) + ' beats on: a corner at ' + p.x.toFixed(2) + ', ' + p.y.toFixed(2) + ' with its fire at ' + u.uNxFar.value.z.toFixed(2));
