@@ -1101,6 +1101,7 @@ export class Shaderlamp extends ShaderScene {
   // how far up a build is, how much of the breath is held, the light of the drop's hit
   private rise = 0;
   private held = 0;
+  private gulps = 0;     // how much of the great swallow this bar has
   private bang = 0;
   // the two-bar swing of the light across the logo, and the bar of the light on the strings
   private swing = new Round(8);
@@ -1139,7 +1140,7 @@ export class Shaderlamp extends ShaderScene {
     this.heardAt = NaN;
     this.drift = 0;
     this.race = 0;
-    this.rise = this.held = this.bang = 0;
+    this.rise = this.held = this.bang = this.gulps = 0;
     this.phrase = NaN;
     this.chapter = null;
     this.nod = 0;
@@ -1261,7 +1262,10 @@ export class Shaderlamp extends ShaderScene {
     this.uBody.value.set(L.tube + 0.03 * Math.min(1, a.bass || 0) - L.beatIn * heart, clamp01(L.soft), L.amp + 0.012 * this.kickE * inten, L.fold);
     this.uSwell.value.set(L.swell * (1 - phase) * (1 - phase) * inten, 0.15 + 1.7 * phase, L.clear);
     // the great swallow: a bar long, from the deep to the eye, on the first bar of every phrase (in a build, on every bar)
-    const gone = inBar / 4, swell = Math.sin(Math.PI * gone), wave = L.wave * swell * (inPhrase < 4 ? 1 : Math.min(1, up * 4));
+    // (it comes and goes where a bar begins, when there is nothing of it; a cue in the middle of one lets it fade in or out)
+    const gone = inBar / 4, swell = Math.sin(Math.PI * gone), due = inPhrase < 4 ? 1 : Math.min(1, up * 4), most = swell < 0.12 ? 1 : 1.5 * dt * bps;
+    this.gulps += Math.max(-most, Math.min(most, due - this.gulps));
+    const wave = L.wave * swell * this.gulps;
     this.uWave.value.set(wave, 3.2 * (1 - gone), 3.2 * wave * swell);
     // the last beat before a drop that is known: the breath is held, all light but the lamp's is gone
     const held = 1 - 0.9 * this.held;

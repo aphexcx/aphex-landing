@@ -813,6 +813,7 @@ interface Tale {
   b: number;              // beats in it, running on through a loop and a cue
   at: number;             // beats in it by the track's own count: what comes round in a chapter (a door, a swell, the flock's phrases) comes by this one
   cued: boolean;          // the DJ has gone to another place in it: farther than a loop, or no farther and the deck has since played on past where it was
+  leapt: boolean;         // it has gone forward in it, on this frame
   back: number;           // so many beats back it went, and it may be a loop (0: it did not)
   since: number;          // beats since then
   shut: number;           // how far the crystal is closed over its heart: over beats, also where p leaps
@@ -881,7 +882,7 @@ export class Lattice implements Scene {
   private since = 1e9;                          // beats since the chapter began
   private turnFrom = -2.5 * Math.PI;            // a build's way round the crystal: from here, to the line of the mouth
   private turnTo = 0;
-  private tale: Tale = { chapter: 'groove', p: 0, b: 0, at: 0, cued: false, back: 0, since: 0, shut: 1, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
+  private tale: Tale = { chapter: 'groove', p: 0, b: 0, at: 0, cued: false, leapt: false, back: 0, since: 0, shut: 1, len: NaN, toDrop: Infinity, drops: 0, vocal: 0 };
   private look = new Float64Array(NLOOK);
   private seedLook = 0;
   private fresh = true;                         // nothing has been drawn since enter()
@@ -1135,7 +1136,8 @@ export class Lattice implements Scene {
     const step = this.fresh || chapter !== T.chapter ? 0 : b - T.at - db;
     T.since += db;
     if (step < -0.5 && step >= -LOOP_BEATS) { T.back = -step; T.since = 0; }
-    T.cued = step < -LOOP_BEATS || step > 2 || (T.back > 0 && T.since > T.back + 1);
+    T.leapt = step > 2;
+    T.cued = step < -LOOP_BEATS || T.leapt || (T.back > 0 && T.since > T.back + 1);
     if (T.cued || this.fresh || chapter !== T.chapter) T.back = 0;
     T.at = b;
     if (this.fresh || begins) { T.b = b; T.p = p; }
@@ -1218,7 +1220,7 @@ export class Lattice implements Scene {
     if (this.fresh) { this.form = form; this.flown = 1e9; this.scroll = Math.round(finite(f.travel, 0)); this.lastBeats = beats; }
     else if (form !== this.form || (begins && form === Form.Site) || (T.cued && form === Form.Flock)) this.takeOff(form, T.chapter === 'drop' ? 1e9 : db);
     else this.flown += db;
-    this.settle(begins, db);
+    this.settle(begins || T.leapt, db);     // (a cue forward leaps in the chapter's progress, and all that hangs on it: the camera, the sun)
     const v = this.now;
     const dark = T.chapter === 'build' ? ss(0, 1.2, T.toDrop) : 1;
     this.belt += db * v[K.BELT];
@@ -1271,7 +1273,7 @@ export class Lattice implements Scene {
   private hangDoor(count: number, begins: boolean): void {
     const T = this.tale, at = (layer: number): number => (layer + this.scroll + 0.5) * CZ - ZH;
     if (this.fresh || at(this.door) > this.eye.z + CZ) this.door = NaN;
-    if (T.chapter !== 'groove' || begins || !isNaN(this.door) || this.since < SETTLE.groove) return;     // (first the flight is up to its speed, or the door comes late)
+    if (T.chapter !== 'groove' || begins || !isNaN(this.door) || this.now[K.STREAM] < 0.999) return;     // (first the flight is up to its speed, or the door comes late)
     const next = DOOR_FIRST + DOOR_EVERY * Math.max(0, Math.ceil((T.at + 9 - DOOR_FIRST) / DOOR_EVERY));
     const wait = 4 * Math.round((count + next - T.at) / 4) - count;           // on a bar line of the music
     if (wait < 9 || wait > 14 || next > T.len - 4) return;

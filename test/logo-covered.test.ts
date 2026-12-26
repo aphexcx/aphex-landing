@@ -158,8 +158,9 @@ for (const [name, chapter, cue, from, to] of CUED) {
 }
 
 /** Every frame of the scene as the page shows it: what steps farther than it may, and the stretches (beats in the chapter) in which the logo is away. */
-function watched(name: string): { rig: Rig; go: (from: () => boolean) => void; wrong: string[]; gone: Array<{ chapter: string; from: number; to: number }> } {
-  const [, make, look, most, away] = SCENES.find((s) => s[0] === name)!, rig = new Rig(), s = make(), dice = Math.random;
+function watched(name: string, more: (s: any) => Look = () => ({}), most2: Look = {}): { rig: Rig; go: (from: () => boolean) => void; wrong: string[]; gone: Array<{ chapter: string; from: number; to: number }> } {
+  const [, make, look1, most1, away] = SCENES.find((s) => s[0] === name)!, rig = new Rig(), s = make(), dice = Math.random;
+  const look = (q: Scene): Look => Object.assign({}, look1(q), more(q)), most = Object.assign({}, most1, most2);
   Math.random = () => 0.3;
   try { s.enter(); s.resize(1920, 1080); } finally { Math.random = dice; }
   const out = { rig, go: (f: () => boolean): void => { on = f; }, wrong: [] as string[], gone: [] as Array<{ chapter: string; from: number; to: number }> };
@@ -219,5 +220,42 @@ for (const name of ['Shaderlamp', 'Letters', 'Lattice']) {
     assert.deepEqual(w.wrong.slice(0, 6), []);
     assert.ok(w.gone.some((g) => g.chapter === 'groove'), 'in the groove: ' + JSON.stringify(w.gone));
     assert.ok(name === 'Letters' || w.gone.some((g) => g.chapter === 'breakdown' && g.to < 80), 'and in the breakdown, and it is back: ' + JSON.stringify(w.gone));
+  });
+}
+
+// A long breakdown and a long outro, on the same grid
+const SLOW = madeUp([['drums', 8], ['full', 8], ['pads', 24], ['rise', 8], ['full', 16], ['drums', 20]], { bpm: BASE.bpm, firstMs: BASE.beats[0].ms, phrases: [['Intro', 8], ['Chorus', 8], ['Down', 24], ['Up', 8], ['Chorus', 16], ['Outro', 20]] });
+const SLOW_MAP = buildMap(SLOW).chapters;
+/** What else is seen to jump where a scene's count is set anew: the camera and the sun of Lattice, the swallow that runs through Shaderlamp; and the most each may change in a frame. */
+const ELSE: Record<string, [(s: any) => Look, Look]> = {
+  Shaderlamp: [(s) => ({ swallow: s.uWave.value.x, 'its light': s.uWave.value.z }), { swallow: 0.03, 'its light': 0.1 }],
+  Letters: [() => ({}), {}],
+  Lattice: [(s) => ({ went: camera(s).went, turned: camera(s).turned, sun: uni(s, 'u', 'uSun').y, glow: uni(s, 'u', 'uGlow').z }), { went: 0.6, turned: 0.03, sun: 0.012, glow: 0.12 }],
+};
+/** [the scene, a cue forward from this beat of the chapter, by so many]: from just before and from inside whatever hides the logo there */
+const FORWARD: Array<[string, string, number, number]> = [
+  ['Shaderlamp', 'groove', 34, 8], ['Shaderlamp', 'peak', 45, 8], ['Shaderlamp', 'breakdown', 28, 16], ['Shaderlamp', 'breakdown', 46, 16], ['Shaderlamp', 'outro', 40, 16],
+  ['Letters', 'groove', 74, 16], ['Letters', 'groove', 88, 8], ['Letters', 'peak', 20, 8], ['Letters', 'peak', 29, 8], ['Letters', 'outro', 24, 16], ['Letters', 'outro', 38, 16],
+  ['Lattice', 'groove', 20, 8], ['Lattice', 'groove', 28, 8], ['Lattice', 'peak', 24, 16], ['Lattice', 'peak', 40, 16], ['Lattice', 'breakdown', 14, 16], ['Lattice', 'breakdown', 26, 16], ['Lattice', 'outro', 10, 16], ['Lattice', 'outro', 27, 16],
+];
+for (const name of ['Shaderlamp', 'Letters', 'Lattice']) {
+  test(name + ', a hot cue forward by 8 or 16 beats inside a chapter, from before and from inside what hides the logo: nothing jumps in a frame after it', function () {
+    const wrong: string[] = [];
+    for (const [, chapter, at, by] of FORWARD.filter((r) => r[0] === name)) {
+      const slow = chapter === 'breakdown' || chapter === 'outro', up = chapter === 'groove' ? 24 : 12, first = Math.round((slow ? SLOW_MAP : LONG_MAP).find((x) => x.chapter === chapter)!.fromBeat);
+      const w = watched(name, ELSE[name][0], ELSE[name][1]), deck = new Cdj(1);
+      let cued = false;
+      w.go(() => cued);
+      deck.load(slow ? SLOW : LONG, 0.05, ms(first + at - up), true); deck.onAir = true;
+      w.rig.cdjs.push(deck);
+      w.rig.run(up * BEAT / 1000);
+      const st = w.rig.director.cur.clock.story;
+      assert.ok(w.rig.lead && st.chapter === chapter && Math.abs(st.beatsIn - at) < 1.5, 'at the cue: ' + JSON.stringify(st));
+      cued = true;
+      deck.ms = ms(first + at + by);
+      w.rig.run(10 * BEAT / 1000);
+      for (const x of w.wrong.slice(0, 3)) wrong.push(chapter + ' ' + at + ' + ' + by + ': ' + x);
+    }
+    assert.deepEqual(wrong, []);
   });
 }
