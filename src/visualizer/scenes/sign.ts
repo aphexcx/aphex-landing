@@ -755,10 +755,12 @@ void main() {
   // the night itself: over the field behind the sign, as far as the lights let it be seen
   vec3 nq = vec3(dot(rd, ${NIGHT.X}), dot(rd, ${NIGHT.Y}), dot(rd, ${NIGHT.Z}));
   vec2 nv = nq.xy / max(nq.z, 0.05) / vec2(1.08, 0.44);         // (drawn 1.36 times as large as it stands in the sky)
-  vec3 night = texture2D(uNight, vec2(0.5 + 0.5 * nv.x, 0.5 - 0.5 * nv.y)).rgb;
+  vec3 night = texture2D(uNight, vec2(0.5 + 0.5 * nv.x, 0.5 - 0.5 * nv.y), 0.6).rgb;
   float nk = uStars * step(0.05, nq.z) * sdown(0.55, 1.0, abs(nv.x)) * sdown(0.35, 1.0, abs(nv.y)) * smoothstep(0.0, 0.2, el);
   night = night * night * 1.5 + night * 0.12;                   // (deeper: its dust lanes, its stars)
-  night = mix(night, luma(night) * uNightCol, 0.45) * nk * 0.6;
+  // (small stars at the frame's edges would fall apart into the lens's colours)
+  vec2 sc = gl_FragCoord.xy / uRes - 0.5;
+  night = mix(night, luma(night) * uNightCol, 0.45) * nk * 0.42 * (1.0 - 0.7 * smoothstep(0.28, 0.62, length(sc)));
 
   float own = 1.0 - uGlow.z;            // the stage of the hand-held sign: gone once the sign is the stage
   // ---- the stage, 70 m off: its screen with the logo, light towers, the deck, who plays on it ----
@@ -819,9 +821,8 @@ void main() {
     st += uWashCol * cloud * 0.55 * (0.85 + 0.15 * uStage.x) * sdown(0.12, 0.55, rd.y);
     col += st * own * uMisc.z;
     // the stage stands before the stars
-    night *= 1.0 - 0.85 * own * sdown(20.4, 21.4, h.y) * sdown(22.4, 23.4, abs(pw.x));
+    night *= 1.0 - own * sdown(20.4, 21.4, h.y) * sdown(22.4, 23.4, abs(pw.x));
   }
-  col += night;
 
   // ---- the ground, dark under the crowd; past the last people drawn, their lights run on to the horizon ----
   float gT = 1e9;
@@ -886,6 +887,7 @@ void main() {
   float db = length(cross(rd, pb - ro));
   float aroundBar = exp(-sq(db / 0.32)) * 0.45 + exp(-sq(db / 0.9)) * 0.1;
   col += barLight((sx * 2.0 - 1.0) * ${WIN_X.toFixed(4)}, 1.0) * aroundBar * uMisc.y * haze(pb * 4.0);
+  col += night * (1.0 - 0.75 * exp(-sq(db / 0.75)));                 // (its glare hides the stars next to it)
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -964,7 +966,7 @@ void arm(float side) {
   if (side < 0.0) gUp *= step(0.42, gQ.z);
   // right before us nobody's arm stands across the sign
   vec2 ln = -uCamF.xz / max(length(uCamF.xz), 1e-3), pc = gBase.xz - uCamF.xz;
-  gUp *= max(smoothstep(0.5, 1.1, abs(pc.x * ln.y - pc.y * ln.x)), smoothstep(5.0, 8.0, gDist));
+  gUp *= max(smoothstep(0.5, 1.1, abs(pc.x * ln.y - pc.y * ln.x)), smoothstep(5.0, 8.0, gDist)) * smoothstep(1.3, 2.3, gDist);   // (nor hangs, cut off, at the picture's edge)
   if (side > 0.0) gUp = max(gUp, gHold);
   gS = vec3(side * 0.185, 1.4 * gH, 0.0);
   float sway = sin(6.2831853 * (uGlow.w * 0.125) + gBase.x * 0.13 + gR.x * 1.2);
@@ -1158,7 +1160,7 @@ void main() {
   float tone = 2.0 * pow(vL.w > 1.5 && vL.w < 2.5 ? hair.r : wear.r, 2.2);
   if (vL.w < 2.5) alb *= tone;
   // the nearest stand darker, against the light
-  alb *= 1.0 - 0.35 * (1.0 - smoothstep(1.5, 6.0, length(vF - uCamF)));
+  alb *= 1.0 - 0.68 * (1.0 - smoothstep(1.2, 5.0, length(vF - uCamF)));
   if (vL.w < 0.5) {
     // the cloth's own folds
     N = bumped(N, (wear.gb - 0.5) * 1.8 * nearBy, px, py, qx, qy);
@@ -1218,6 +1220,9 @@ void main() {
   // (skin lets a little of it through at its edge)
   float wrap = vL.w > 0.5 && vL.w < 1.5 ? 0.24 : 0.12;
   col += sc * (alb * max(nl * (1.0 - wrap) + wrap, 0.0) + rim * smoothstep(-0.35, 0.6, nl) * 0.5);
+#if !defined(REAL) && !defined(THING)
+  if (vL.w > 2.5 && vL.w < 3.5) col += sc * (2.2 * pow(max(dot(reflect(-V, N), L), 0.0), 36.0) + 0.25 * pow(max(dot(reflect(-V, N), L), 0.0), 5.0));     // the sign itself, in its shine
+#endif
   // the wristbands round them light their heads and shoulders; the ring of light runs out through them from the drop
   if (uGlow.y > 0.004) col += bandLight(vF.xz, vec4(0.5)) * (0.1 + alb) * 0.3 * (0.3 + 0.7 * max(N.y, 0.0)) * smoothstep(1.0, 1.7, vF.y);
   col += (alb * 0.8 + rim * 0.6) * uBandA * ringAt(length(vF.xz)) * 1.4;
@@ -2642,7 +2647,7 @@ export class Sign extends Base {
     // ---- the beach balls ----
     const R = rng(7);
     const ball = new Mould();
-    ball.egg(0, [0, 0, 0], [1, 1, 1], 24, 14);
+    ball.egg(0, [0, 0, 0], [1, 1, 1], 72, 36);
     const balls = new THREE.InstancedBufferGeometry();
     balls.setAttribute('position', new THREE.Float32BufferAttribute(ball.pos, 3));
     balls.setAttribute('uv', new THREE.Float32BufferAttribute(ball.uv, 2));
@@ -3761,7 +3766,7 @@ export class Sign extends Base {
     lumCap(this.tc.copy(C.a).lerp(C.b, 0.25), 0.42, u.uBandA.value);
     lumCap(this.tc.copy(C.b).lerp(C.c, 0.35), 0.3, u.uBandB.value);
     lumCap(this.tc.setRGB(1, 1, 1).lerp(C.b, 0.6), 1, u.uNightCol.value);
-    u.uWheel.value = fin(f.travel) * 0.01;        // the wheel turns as the music travels
+    u.uWheel.value = fin(f.travel) * 0.02;        // the wheel turns as the music travels, once in some 300 beats
     u.uFair.value = 1 - 0.9 * this.dark;          // the fairground's lamps hold their breath with the sign
     u.uSkyCol.value.setRGB(0.0015, 0.002, 0.005).lerp(u.uHazeCol.value, 0.05 * M.stars);
     u.uStageW.value.set(mix(STAGE_X / 70, 0, big), 0.18, -1).normalize();

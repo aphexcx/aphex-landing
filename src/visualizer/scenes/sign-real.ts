@@ -80,6 +80,7 @@ void main() {
   vF = F;
   vW = toWorld(F);
   vL = vec4(P, what);
+  cloth *= mix(0.3, 1.0, smoothstep(0.98, 1.0, position.y));      // dark trousers
   vC = vec4(what < 0.5 ? cloth : what < 1.5 ? skin : what < 2.5 ? locks : vec3(0.35), 0.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }
@@ -173,7 +174,7 @@ export const TOTEM_POLE = '2.62 + 0.62 * gR.x';
 const THINGS = 8;                 // a rubber duck, a garden gnome, a horse's head, a stone cat, a Roman, bananas, a boombox, an elephant
 const TALL = [0.62, 0.80, 0.72, 0.66, 0.74, 0.62, 0.52, 0.58];
 const STRING = 46;                // lamps on a string: up the pole, then round the thing
-const TOTEMS_FAR = 62;            // metres
+const TOTEMS_FAR = 46;            // metres
 const TOTEMS_FINE = 18;           // so far off a lighter one will do
 
 type Mat = (vs: string, fs: string, extra?: Partial<THREE.ShaderMaterialParameters>) => THREE.ShaderMaterial;
@@ -195,13 +196,13 @@ void main() {
   // it looks back over the crowd, for their friends to find them, and turns a little as they dance
   float a = (gR.w - 0.5) * 1.6 + 0.35 * sin(6.2831853 * (uGlow.w / 16.0 + gQ.z)), c = cos(a), s = sin(a);
   vec3 P = vec3(position.x * c + position.z * s, position.y, position.z * c - position.x * s), N = vec3(normal.x * c + normal.z * s, normal.y, normal.z * c - normal.x * s);
-  float far = 1.0 - smoothstep(50.0, 61.0, gDist);              // far off they come up out of the crowd, and never all at once
+  float far = 1.0 - smoothstep(36.0, 46.0, gDist);              // far off they come up out of the crowd, and never all at once
   vec3 F = toField(P * far + onPole(${TOTEM_POLE}));
   vec2 rt = vec2(-gFwd.y, gFwd.x);
   vN = vec3(rt.x * N.x - gFwd.x * N.z, N.y, rt.y * N.x - gFwd.y * N.z);
   vF = F;
   vW = toWorld(F);
-  vE = mix(uBandA, uBandB, 0.5 + 0.5 * sin(6.2831853 * uGlow.w * 0.125 + gR.x * 9.0)) * (0.42 + 0.24 * gBob) * uFair;
+  vE = mix(uBandA, uBandB, 0.5 + 0.5 * sin(6.2831853 * uGlow.w * 0.125 + gR.x * 9.0)) * (0.75 + 0.4 * gBob) * uFair;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }
 `;
@@ -226,7 +227,7 @@ void main() {
   float ppm = uPx / z, core = 0.013, R = max(core * ppm, 0.8), seen = min(1.0, core * core * ppm * ppm / (R * R));
   // light runs up the string, a wave every two beats
   float w = 0.5 + 0.5 * cos(6.2831853 * (aAlong * 2.0 - uGlow.w * 0.5 + gR.y));
-  vCol = mix(uBandA, uBandB, step(0.5, fract(aAlong * ${(STRING / 2).toFixed(1)}))) * (0.5 + 2.6 * w * w) * max(seen, 0.12) * exp(-z * 0.012) * 2.2 * uFair * (1.0 - smoothstep(50.0, 61.0, gDist));
+  vCol = mix(uBandA, uBandB, step(0.5, fract(aAlong * ${(STRING / 2).toFixed(1)}))) * (0.5 + 2.6 * w * w) * max(seen, 0.12) * exp(-z * 0.012) * 2.2 * uFair * (1.0 - smoothstep(34.0, 44.0, gDist));
   mv.xy += vP * R * 3.4 / uPx * -mv.z;
   gl_Position = projectionMatrix * mv;
   vP *= 3.4;
@@ -269,11 +270,11 @@ export class Totems {
 
   /** Those within reach, ahead of the camera more than behind it. */
   place(c: THREE.Vector3, fwd: THREE.Vector3, walk: THREE.Vector2): void {
-    const G = this.grid, x0 = Math.floor((c.x + fwd.x * 30 - walk.x) / this.cell), z0 = Math.floor((c.z + fwd.z * 30 - walk.y) / this.cell);
+    const G = this.grid, x0 = Math.floor((c.x + fwd.x * 16 - walk.x) / this.cell), z0 = Math.floor((c.z + fwd.z * 16 - walk.y) / this.cell);
     if (x0 !== G.x || z0 !== G.y) {
       G.x = x0; G.y = z0;
       this.there.length = 0;
-      const n = Math.ceil(46 / this.cell);
+      const n = Math.ceil(40 / this.cell);
       for (let z = -n; z <= n; z++) for (let x = -n; x <= n; x++) {
         const h = placeHash(x0 + x, z0 + z), b = Math.floor(h / PEOPLE) % BEARERS;
         if (b === 1 || b === 2) this.there.push(x, z, Math.floor(h / (PEOPLE * BEARERS)) % THINGS);
