@@ -715,6 +715,29 @@ for (const name of Object.keys(BODIES)) {
     }
   });
 }
+/** Hints with a thing that turns a step on every beat. */
+for (const name of ['Fractal Pyramid', 'Dancing Cubes']) test('the hint of ' + name + ': what turns a step on every beat, a hot cue from any part of a beat into any other: it neither snaps back nor leaps on, and steps on the beat again', async function () {
+  await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
+  U.uRes.value.set(W, H);
+  for (const later of [0.05, 0.3, 0.45, 0.85]) for (const by of [15.7, -7.6, 8.45, 0.35, -0.3]) {
+    const m = mixing(name, 'coming', 120), say = ', a cue by ' + by + ' beats, ' + later + ' into a beat';
+    m.p.run(beatsOf(GROW + 6, 120)); m.p.run(beatsOf(4 + later, 120), m.each);
+    const plain: { [name: string]: number } = {}, n = m.stills.length, step = function (i: number, b: Body): number { return moved(m.stills[i - 1].get(b.name), b); };
+    for (let i = 1; i < n; i++) m.stills[i].forEach(function (b) { plain[b.name] = Math.max(plain[b.name] || 0, step(i, b)); });
+    m.p.set(2, { ms: m.p.on[2].ms + by * 60000 / TRACK.bpm });
+    const rests: { [name: string]: number } = {}, turns: { [name: string]: number } = {};
+    m.p.run(beatsOf(6, 120), function () {
+      m.each();
+      const i = m.stills.length - 1, o = m.p.hints.now!.frame.own;
+      m.stills[i].forEach(function (b) {
+        const s = step(i, b);
+        assert.ok(s <= 1.25 * plain[b.name] + 1.5, b.name + ' goes ' + s.toFixed(1) + ' pixels in one frame, in plain play ' + plain[b.name].toFixed(1) + ' at the most' + say);
+        if (i > n + 90) { const to = o.beatPhase > 0.75 ? rests : o.beatPhase < 0.4 ? turns : null; if (to) to[b.name] = Math.max(to[b.name] || 0, s); }
+      });
+    });
+    for (const k of Object.keys(turns)) if (/crystal|cube/.test(k)) assert.ok(turns[k] > 3 * rests[k], k + ' turns as a beat begins (' + turns[k].toFixed(1) + ' pixels a frame) and rests before the next (' + rests[k].toFixed(1) + ')' + say);
+  }
+});
 test('the hint of Machine: its ring and its panels stand where its track is, whichever fraction of a beat it came in on', function () {
   const h = hintOf('Machine'), ring = materials(h).filter(function (m) { return m.uniforms.uRing; })[0].uniforms.uRing, got: number[][] = [];
   for (const from of [8, 8.13, 8.5, 8.97, 9.4, 11.99]) {

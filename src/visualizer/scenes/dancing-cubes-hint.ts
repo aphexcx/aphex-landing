@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, Inset, landing, PARTS, Travel } from './hint-parts';
+import { clamp01, Inset, landing, PARTS, Steps, Travel } from './hint-parts';
 
 type Uni = Record<string, THREE.IUniform>;
 /** The eye looks from this far: there a unit is a height of the picture. */
@@ -135,6 +135,7 @@ export class DancingCubesHint implements Hint {
   private glow = 0;
   private fresh = true;
   private travel = new Travel();
+  private steps = SMALL.map(function () { return new Steps(); });   // the quarter turns of each small cube
   private size: THREE.Vector2;
   private q = new THREE.Quaternion(); private q2 = new THREE.Quaternion(); private e = new THREE.Euler(); private axis = new THREE.Vector3();
 
@@ -156,7 +157,7 @@ export class DancingCubesHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.there.fill(0); this.count = this.glow = 0; this.fresh = true; this.travel.enter(); }
+  enter(): void { this.there.fill(0); this.count = this.glow = 0; this.fresh = true; this.travel.enter(); for (const s of this.steps) s.enter(); }
 
   update(h: HintFrame): void {
     this.travel.go(h);
@@ -173,7 +174,8 @@ export class DancingCubesHint implements Hint {
       const big = this.there[i] * left;
       c.mesh.visible = big > 0.01;
       // a quarter turn on the beat: this half of them on the even ones, that half on the odd ones, each always round its own axis
-      const mine = (beat + i) % 2 === 0, x1 = clamp01(o.beatPhase * 1.5), done = mine ? x1 * x1 * (3 - 2 * x1) : 1, up = mine ? 4 * x1 * (1 - x1) * 0.010 : 0, turns = Math.floor((beat + i) / 2) % 4 + done;
+      const mine = (beat + i) % 2 === 0, come = this.steps[i].go(Math.floor((beat + i) / 2) + (mine ? clamp01(o.beatPhase * 1.5) : 1), 1.8 * h.dt * o.bpm / 60);
+      const x1 = come % 1, up = 4 * x1 * (1 - x1) * 0.010, turns = Math.floor(come) % 4 + x1 * x1 * (3 - 2 * x1);
       this.axis.set(i % 3 === 0 ? 1 : 0, i % 3 === 1 ? 1 : 0, i % 3 === 2 ? 1 : 0);
       this.q.setFromEuler(this.e.set(0.55 + own * 0.5 + 0.10 * Math.sin(t * 0.31 + own * 20), 0.6 + own * 0.9 + 0.12 * Math.sin(t * 0.23 + own * 9), 0.3 * own)).multiply(this.q2.setFromAxisAngle(this.axis, turns * Math.PI / 2));
       c.uTurn.value.set(this.q.x, this.q.y, this.q.z, this.q.w);
