@@ -54,8 +54,10 @@ vec3 around(vec3 p, vec3 n, vec3 day) {
 float through(vec2 g, float fine) {
   if (uSunAt.z < 0.002) return 0.0;                                       // (no sun, no work)
   float open = openAt(g, 0.028); if (open <= 0.0) return 0.0;
-  float gone = step(POST, abs(g.x)) * step(g.y, BAR) * uGlass.z, m = mistAt(g);
-  vec2 w = wordAt(g);
+  // (the sun would lay the word on the sill upside down: its light falls the way the word is read, from where we stand)
+  vec4 st = strokeAt(vec2(g.x, 2.0 * WORD.y - g.y));
+  float gone = step(POST, abs(g.x)) * step(g.y, BAR) * uGlass.z, m = mistAt(g, st, handAt(g));
+  vec2 w = vec2(st.x, writtenAt(st.y));
   float word = smoothstep(0.040, -0.030, w.x) * w.y * uWord.y, halo = 0.16 * exp(-max(w.x, 0.0) * 5.0) * w.y * uWord.y;
   float small = fine > 0.0 ? mix(1.0, flecksAt(g), fine) : 1.0, ripple = 1.0 + 0.30 * (vnoise(g * vec2(1.3, 0.55) + 5.0) - 0.5) + 0.22 * (vnoise(g * vec2(3.1, 1.2) + vec2(0.7 * g.y, 0.0)) - 0.5);
   float l = mix(mix(0.44, 0.62, uGlassWarm.x), 0.16, m) * ripple * small;

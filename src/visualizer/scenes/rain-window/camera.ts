@@ -40,32 +40,37 @@ function along(way: Array<[number, Pose]>, x: number): Pose {
   }) as Pose;
 }
 
-/** The word as wide as the picture: at the first drop (the hand is under it), and at the others. */
-const WHOLE_1 = see(0, -0.12, 4.75, 0, 0.12), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
+/**
+ * The word as wide as the picture: at the first drop with the hand under it; at the second a step to the right and higher, so
+ * that the sun stands over it, not behind it, the hills and the lake are what is behind it, and the tree beside it; and at the third.
+ */
+const WHOLE_1 = see(0, -0.12, 4.95, 0, -0.16), WHOLE_2 = see(1.3, 0.35, 4.6, 0.32, 0.78), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
 /** Close behind the glass in the first groove, from its first beat to its last; and the whole window, with nothing of what stands on the sill. */
 const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)], WINDOW = see(0, 1.05, 10.6, 0, 1.02);
 /** With the finger, by how much it has written; then, by the end of the breakdown, all of the word and the hand under it. A short breakdown stays before the word. */
 const PEN: Array<[number, Pose]> = [[0, see(-2.0, 0.35, 5.2, -1.85, 0.55)], [0.3, see(-1.5, 0.2, 4.9, -1.2, 0.45)], [0.6, see(-0.2, 0.35, 5.3, 0, 0.5)], [1, see(0.35, 0.2, 6.1, 0.15, 0.25)]];
 const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.25);
-/** In a peak four places, a phrase each: in the storm before the glass (nearer each time they come round), on the fair day in the room. */
+/** In a peak four places, a phrase each: in the storm before the glass (nearer each time they come round); on the fair day by turns before the word and back in the room. */
 const STORM = [see(-0.5, 0.3, 7.6, -0.1, 0.4), see(1.9, 0.7, 8.6, 0.5, 0.6), see(-2.2, 0.1, 6.9, -0.6, 0.5), see(0.3, 1.1, 9.8, 0, 0.7)];
-const FAIR = [see(-0.6, -1.1, 14.6, -0.1, -0.45), see(-1.3, -0.6, 13.6, -0.4, 0), see(3.2, 0.4, 13.8, 0.4, -0.85), see(-0.2, -1.4, 10.5, 0, 0.5)];
+const FAIR = [see(1.2, 0.3, 8.0, 0.35, 0.75), see(-1.2, 0.7, 13.4, -0.2, -0.2), see(3.2, 0.5, 13.8, 0.4, -0.85), see(-0.9, 0.2, 9.6, 0.15, 0.6)];
 /** How far out we are (m) when nothing of the land has been seen for a while: there the way over it may end, the storm goes on (RainWindow.fly). */
 const OUT = -260;
 /** Which way we look on the flight, beats after the third drop: at the word; ahead, with the land falling away under us; up, into the clouds; ahead again. */
 const NOSE: Array<[number, Pose]> = [[1.5, WHOLE], [6.2, [0, 0, 0, 0, 0.05]], [10.4, [0, 0, 0, 0, 0.25]], [15, [0, 0, 0, 0, 0.04]]];
 
 /**
- * The reveal's way: back from the right, the cups and the pot, and further, the photograph still just beyond the picture's left
- * edge; at its moment that too, and down to it: we stand at the sill's left end and look along it, the photograph before us, then
- * the word's light on the wood, and the cups. Up again into the open day, and into the word for the drop.
+ * The reveal's way: back from the right, the cups and the pot, and further; then one long breath to the left, slowly at first,
+ * the photograph still just beyond the picture's edge; at its moment that comes in too, and on we go, down to it: we stand at the
+ * sill's left end and look along it, the photograph before us, then the word's light on the wood, and the cups. Up again into
+ * the open day, and into the word for the drop.
  */
 function revealWay(few: number): Array<[number, Pose]> {
-  const down = Math.min(1, PHOTO_AT + 2.4 * few);
+  const comes = PHOTO_AT - 0.95 * few, down = Math.min(1, PHOTO_AT + 2.4 * few);
   return [
-    [0, see(1.4, 0.5, 6.4, 1.2, 0.5)], [0.5 * TEA_AT, see(3.2, 0.1, 8.3, 2.55, -0.4)], [TEA_AT, see(5.8, -0.5, 9.7, 3.95, -1.88)], [PHOTO_AT - 0.85 * few, see(7.3, -0.3, 12.6, 5.45, -0.95)],
-    [PHOTO_AT + 0.05 * few, see(0.7, 0.9, 13.4, -0.35, -1.75)], [down, see(-4.3, 0.8, 8.4, -2.5, -3.4, 2.0)], [1.11, see(-5.1, 0.6, 8.0, -2.6, -3.6, 2.1)],
-    [1.26, see(-2.8, 0.8, 10.8, -1.5, -2.45)], [1.4, see(0, 0.1, 13.4, 0, -0.7)], [1.97, WHOLE],
+    [0, see(1.4, 0.5, 6.4, 1.2, 0.5)], [0.5 * TEA_AT, see(3.2, 0.1, 8.3, 2.55, -0.4)], [TEA_AT, see(5.8, -0.5, 9.7, 3.95, -1.88)],
+    [lerp(TEA_AT, comes, 0.42), see(6.9, -0.4, 11.7, 6.5, -1.7)], [lerp(TEA_AT, comes, 0.80), see(5.5, 0.0, 12.8, 6.6, -1.8)], [comes, see(3.0, 0.5, 13.2, 5.35, -1.9)],
+    [PHOTO_AT + 0.10 * few, see(-1.15, 0.85, 12.9, 0.45, -1.75)], [lerp(PHOTO_AT, down, 0.52), see(-3.0, 0.85, 11.0, -1.0, -2.5)], [down, see(-4.3, 0.8, 8.4, -2.5, -3.4, 2.0)], [1.11, see(-5.1, 0.6, 8.0, -2.6, -3.6, 2.1)],
+    [1.26, see(-2.8, 0.8, 10.8, -1.5, -2.45)], [1.4, see(0, 0.1, 13.4, 0, -0.7)], [1.97, WHOLE_2],
   ];
 }
 
@@ -107,7 +112,7 @@ export function poseFor(s: Readonly<Story>, variant: number, t: number, r = reve
       if (d === 1) break;
       return d === 0 ? between(WRITTEN, WHOLE_1, ease(p / 0.94)) : along([[0, see(0.8, 0.2, 7.2, 0, 0.5)], [0.35, see(0.2, -0.3, 8.4, 0, 0.5)], [0.97, WHOLE]], p);
     case 'drop':
-      return d === 1 ? between(WHOLE_1, see(0, 0.05, 5.7, 0, 0.25), ease((b - 2) / 14)) : between(WHOLE, see(0, -0.5, 5.9, 0, 0.55), ease((b - 2) / 13));
+      return d === 1 ? between(WHOLE_1, see(0, 0.05, 5.7, 0, 0.25), ease((b - 2) / 14)) : between(WHOLE_2, see(1.45, 0.35, 5.6, 0.36, 0.84), ease((b - 2) / 13));
     case 'peak':
       if (d === 1 && r > 0) break;
       return d === 1 ? nearer(STORM[v], 0.18 * p) : FAIR[v];

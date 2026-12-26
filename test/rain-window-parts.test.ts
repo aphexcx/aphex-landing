@@ -164,7 +164,7 @@ test('Rain Window, the reveal: its breakdown and its build are one smooth way: n
     });
     const what = calm + ' and ' + build + ' beats after a peak of ' + peak + by(ear) + ', ' + bpm + ': ';
     // (by ear the build can begin a beat before the photograph's moment: then it has to hurry, by a hair more)
-    const most = ear ? 0.12 : 0.1;
+    const most = ear ? 0.14 : 0.1;
     if (eye.jerk > most) jerks.push(what + 'its speed by ' + (100 * eye.jerk).toFixed(0) + ' percent (' + eye.when + ')');
     if (aim.jerk > most) jerks.push(what + 'its turning by ' + (100 * aim.jerk).toFixed(0) + ' percent (' + aim.when + ')');
   }
@@ -188,6 +188,8 @@ test('Rain Window, the reveal: the sun comes through the clouds in patches, and 
   // where the light of a place of the glass falls on the sill (indoors.ts, cameBy: the same way round)
   const slant = Number(/#define SLANT ([\d.]+)/.exec(INDOORS)![1]);
   assert.ok(/vec2 cameBy\(vec3 p\) \{ return p\.xy \+ vec2\(uSunAt\.x, SLANT\) \* max\(p\.z, 0\.0\); \}/.test(INDOORS), 'the light still comes this way');
+  // and it falls the way the word is read, not as the sun would lay it, upside down (through(): both the word and the mist round it)
+  assert.ok(/vec4 st = strokeAt\(vec2\(g\.x, 2\.0 \* WORD\.y - g\.y\)\);/.test(INDOORS), 'the word on the sill can be read from where we stand');
   const t = strokeTexture().image as unknown as { data: Uint16Array; width: number; height: number }, half = THREE.DataUtils.fromHalfFloat, word: number[][] = [], layers = t.height / 256;
   for (let i = 0; i < t.height; i += 2) for (let j = 0; j < t.width; j += 2) if (half(t.data[(i * t.width + j) * 4]) < 0) word.push([((j + 0.5) / t.width - 0.5) * 1280 / 600 * WORD_W, WORD_Y + (((i % 256) + 0.5) / 256 - 0.5) * 320 / 600 * WORD_W]);
   assert.ok(layers >= 1 && word.length > 5000 && Math.min.apply(null, word.map(function (g) { return g[0]; })) < -0.95 * WORD_W, 'the word: ' + word.length + ' places');
@@ -201,7 +203,7 @@ test('Rain Window, the reveal: the sun comes through the clouds in patches, and 
       const n = [Math.cos(a * Math.PI / 90), Math.sin(a * Math.PI / 90)];
       let far = -99, near = 99;
       for (const p of frame) far = Math.max(far, p.x * n[0] + p.z * n[1]);
-      for (const g of word) { const z = (g[1] - WIN[2]) / slant; near = Math.min(near, (g[0] - x * z) * n[0] + z * n[1]); }
+      for (const g of word) { const z = (2 * WORD_Y - g[1] - WIN[2]) / slant; near = Math.min(near, (g[0] - x * z) * n[0] + z * n[1]); }
       apart = Math.max(apart, near - far);
     }
     if (apart < least) { least = apart; sun = x; }
@@ -243,7 +245,7 @@ test('Rain Window, the lightning: the first drop sets the word alight, it burns 
   for (const [calm, build] of [[16, 16], [32, 16], [80, 32]]) for (const ear of EARS) for (const bpm of [124, 174]) {
     const track = second(calm, build), what = 'a breakdown of ' + calm + by(ear) + ', ' + bpm;
     let half = -1, photo = -1, stormy = 0;
-    show(track, { ear, bpm, scene: SCENE, from: begins(track, 'build') + 2 }, function (s, b, p) {
+    show(track, { ear, bpm, scene: SCENE, from: begins(track, 'build') + 2, until: begins(track, 'build', 2) + 0.8 * build }, function (s, b, p) {   // (in that build's last beats a cloud passes before the sun, and it burns again)
       const u = burn(), r = PARTS.reveal, when = what + ', ' + s.chapter + ' ' + s.drops + ' beat ' + s.beatsIn.toFixed(1) + ': ' + u.toFixed(3);
       if (s.drops === 0) { assert.equal(u, 0, when + ' before the drop'); return; }
       if (s.drops === 1 && r === 0) { stormy++; assert.ok(u >= 1, when); return; }

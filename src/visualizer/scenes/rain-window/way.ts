@@ -59,7 +59,7 @@ export function gathering(s: Readonly<Story>): number {
 export function longOf(s: Readonly<Story>): number { return s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40); }
 
 /** The intro's way down out of the clouds, by its share: 1 in them, 0 on the ground. */
-export function downAt(p: number): number { return 1 - ease((p - 0.12) / 0.42); }
+export function downAt(p: number): number { return 1 - ease((p - 0.08) / 0.46); }
 /** The way up into them, `b` beats after the third drop: slow as it starts, faster and faster. */
 export function climbAt(b: number): number { return Math.pow(c01((b - 3) / 8.8), 1.5); }
 
@@ -77,7 +77,7 @@ export const INTO = 280, FASTEST = 720, QUIET = 90;
 /** How fast we fly now (m/s), `per` beats to the second. In the third drop it is the flight's own speed, which comes up to the storm's; then faster and faster to the end of the peak; the outro slows down. */
 export function speedFor(s: Readonly<Story>, per: number): number {
   const p = c01(s.p);
-  if (s.chapter === 'intro') return 34 * downAt(p);
+  if (s.chapter === 'intro') return 70 * downAt(p);
   if (s.drops < FINALE) return 0;
   switch (s.chapter) {
     case 'drop': return s.drops > FINALE ? INTO : INTO * (1 - Math.exp(-1.13 * goesAt(s.beatsIn) * per / INTO));   // (1.13: we climb as well)

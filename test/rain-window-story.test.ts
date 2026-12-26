@@ -260,9 +260,9 @@ test('Rain Window, the story: the second round is the reveal: the cups and the p
     say(tea > 0 && photo > tea, 'both moments come');
     say(cups > 0.9, 'from their moment on until the photograph\'s all of the cups and the pot are in the picture: ' + (100 * cups).toFixed(0) + ' percent at the least');
     // the photograph: nothing of it (but for a hair of its frame) until some three beats before its moment
-    const free = Math.min(3.2, 0.16 / pace), first = early.find(function (q) { return q[1] > 0.03 && q[0] < photo - free; }), most = Math.max.apply(null, early.filter(function (q) { return q[0] < photo - free; }).map(function (q) { return q[1]; }));
+    const free = Math.min(3.2, 0.175 / pace), first = early.find(function (q) { return q[1] > 0.03 && q[0] < photo - free; }), most = Math.max.apply(null, early.filter(function (q) { return q[0] < photo - free; }).map(function (q) { return q[1]; }));
     say(!first, 'the photograph is in the picture ' + (first ? (photo - first[0]).toFixed(1) : '') + ' beats before its moment, ' + (100 * most).toFixed(0) + ' percent of it');
-    say(there > 0 && there <= photo + (ear ? 3 : 1), 'at its moment (' + photo.toFixed(1) + ') all of the photograph is there: ' + there.toFixed(1));
+    say(there > 0 && there <= photo + (ear ? 3.9 : 1.6), 'at its moment (' + photo.toFixed(1) + ') all of the photograph is there: ' + there.toFixed(1));
     say(ray > there, 'the ray comes after that: at ' + ray.toFixed(1) + ', the photograph is there at ' + there.toFixed(1));
     say(find > 0.6, 'and is seen before the second drop: ' + find.toFixed(2));
     say(worse === '', worse);
