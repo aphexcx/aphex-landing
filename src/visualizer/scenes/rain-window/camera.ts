@@ -45,6 +45,8 @@ function along(way: Array<[number, Pose]>, x: number): Pose {
  * that the sun stands over it, not behind it, the hills and the lake are what is behind it, and the tree beside it; and at the third.
  */
 const WHOLE_1 = see(0, -0.12, 4.95, 0, -0.16), WHOLE_2 = see(1.3, 0.35, 4.6, 0.32, 0.78), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
+/** From where we go when a cue takes us out of the room up into the storm. */
+export const BEFORE_THE_GLASS = WHOLE;
 /** Close behind the glass in the first groove, from its first beat to its last; and the whole window, with nothing of what stands on the sill. */
 const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)], WINDOW = see(0, 1.05, 10.6, 0, 1.02);
 /** With the finger, by how much it has written; then, by the end of the breakdown, all of the word and the hand under it. A short breakdown stays before the word. */
@@ -136,6 +138,8 @@ export class CameraWay {
   /** Where it is now. */
   now: Pose = [0, 0, 0, 0, 0];
 
+  /** We stand here now, whatever the way was: from here it goes on. */
+  stand(at: Pose): void { for (let i = 0; i < 5; i++) { this.pose[i] = at[i]; this.goes[i] = this.left[i] = this.leftGoes[i] = 0; } }
   /** `cut`: it stands there at once. `jump`: the story has jumped. `quick`: how fast the rest of a way runs out (a second). `free`: the pose may go as fast as it likes (the flights), and no step of it is a jump. */
   go(to: Pose, dt: number, how: { cut: boolean; jump: boolean; quick: number; free: boolean }): Pose {
     const { pose, goes, left, leftGoes, now } = this, far = !how.free && Math.hypot(to[0] - pose[0], to[1] - pose[1], to[2] - pose[2]) > 0.35;

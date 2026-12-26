@@ -154,7 +154,8 @@ test('Rain Window: drops land on the glass on the best of days too, fewer than i
   assert.ok(fair < storm / 2, fair + ' against ' + storm);
 });
 
-test('Rain Window: any chapter follows any other, whatever the round: no number breaks, and nothing jumps but at a drop', function () {
+// (every one of these is a hot cue: we stand at the new place at once, rain-window-cues.test.ts; what is a matter of light glides all the same)
+test('Rain Window: any chapter follows any other, whatever the round: no number breaks, no light jumps but at a drop, and once we are there the camera does not either', function () {
   const p = new Player(), KEYS: Array<keyof Look> = ['day', 'rain', 'sun', 'ray', 'mist', 'soft', 'ink', 'blaze', 'cloud', 'shaft', 'open', 'find', 'aloft', 'whirl', 'wide'];
   for (const from of CHAPTERS) for (const to of CHAPTERS) for (const [d0, d1] of [[0, 0], [0, 3], [3, 0], [1, 2], [2, 3], [3, 3]]) {
     if (from === to && d0 === d1) continue;
@@ -167,9 +168,9 @@ test('Rain Window: any chapter follows any other, whatever the round: no number 
       assert.deepEqual(broken(p.scene), [], what);
       p.scene.camera.getWorldDirection(aim);
       if (to !== 'drop' || i > 0) {
-        for (const k of KEYS) assert.ok(Math.abs(look[k] - was[k]) < 0.075, what + ': ' + k + ' goes from ' + was[k].toFixed(3) + ' to ' + look[k].toFixed(3) + ' in frame ' + i);
-        assert.ok(cam.distanceTo(inside(p.scene).at) < (to === 'drop' ? 1.1 : 0.45), what + ': the camera, frame ' + i + ': ' + cam.distanceTo(inside(p.scene).at).toFixed(2));
-        assert.ok(aim.angleTo(aim0) < 0.05, what + ': where it looks, frame ' + i + ': ' + aim.angleTo(aim0).toFixed(3));
+        for (const k of KEYS) if (i > 0 || !['aloft', 'whirl', 'wide'].includes(k)) assert.ok(Math.abs(look[k] - was[k]) < 0.075, what + ': ' + k + ' goes from ' + was[k].toFixed(3) + ' to ' + look[k].toFixed(3) + ' in frame ' + i);
+        if (i > 0) assert.ok(cam.distanceTo(inside(p.scene).at) < (to === 'drop' ? 1.1 : 0.45), what + ': the camera, frame ' + i + ': ' + cam.distanceTo(inside(p.scene).at).toFixed(2));
+        if (i > 0) assert.ok(aim.angleTo(aim0) < 0.05, what + ': where it looks, frame ' + i + ': ' + aim.angleTo(aim0).toFixed(3));
       }
       Object.assign(was, look); cam.copy(inside(p.scene).at); aim0.copy(aim);
     }
@@ -413,7 +414,7 @@ test('Rain Window: the same chapter of another round is no loop of this one: a c
     cued.step(told('drop', 0, 16, 3)); came.step(told('drop', 0, 16, 3));
     for (let i = 0; i < 6; i++) { const s = told('drop', 0.05 * (i + 1), 16, 3); cued.step(s); came.step(s); }
     assert.ok(inside(cued.scene).shards.visible && inside(cued.scene).broke < 0.3, 'after ' + into + ' beats of the second drop: it breaks');
-    assert.ok(v4(cued.scene, 'uBolt').w > 0.3, 'after ' + into + ' beats: in a flash: ' + v4(cued.scene, 'uBolt').w.toFixed(2));
+    assert.ok(v4(cued.scene, 'uBolt').w > (into < 4 ? 0.25 : 0.5), 'after ' + into + ' beats: in a flash: ' + v4(cued.scene, 'uBolt').w.toFixed(2));
     const a = inside(cued.scene).uCloudWord.value, b = inside(came.scene).uCloudWord.value;
     assert.ok(a.w > 0.8 * b.w && Math.abs(a.z - b.z) < 0.02, 'after ' + into + ' beats: the word lands as big: ' + a.w.toFixed(2) + ' of ' + b.w.toFixed(2));
   }
@@ -845,9 +846,9 @@ test('Rain Window: while the third drop is ahead no crack heals, not on a cue ba
   for (const into of [2, 6, 12]) {
     const q = new Player(150);
     q.play('peak', 8, 2, { into: 20, len: 56, dropAhead: 60 });
-    const from = inside(q.scene).at.z; let last = from, first = 0;
-    q.play('drop', 1.5, 3, { into, len: 16, each: function () { const z = inside(q.scene).at.z; first = Math.max(first, last - z); last = z; } });
-    assert.ok(first < 2.5, into + ' beats in: it does not stand outside in one frame: ' + first.toFixed(1));
+    let last = 0, first = 0, at = 0;
+    q.play('drop', 1.5, 3, { into, len: 16, each: function () { const z = inside(q.scene).at.z; if (at++ === 0) assert.ok(z > 3, into + ' beats in: we stand before the glass: ' + z.toFixed(1)); else first = Math.max(first, last - z); last = z; } });
+    assert.ok(first < 2.5, into + ' beats in: and are not outside in one frame: ' + first.toFixed(1));
     assert.ok(inside(q.scene).shards.visible && inside(q.scene).broke < 1.5 * 0.4 + 0.02, 'and the pieces fly: ' + inside(q.scene).broke.toFixed(2));
   }
 });

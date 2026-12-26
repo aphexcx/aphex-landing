@@ -151,7 +151,8 @@ const RISE = 0.07;
 
 export class Lens implements Part {
   private uGlare = { value: new THREE.Vector3() };
-  private up = 1;            // how far the flash has come up
+  private up = 1;            // how far the flash has come up, and how much of it there is
+  private much = 1;
   private sun: THREE.Mesh;
   private light = target(16, 16);
   private lensPass: THREE.Scene;
@@ -164,15 +165,16 @@ export class Lens implements Part {
     this.sun = full(mat(kit, OVER_VS, OVER_FS, Object.assign({ uView: { value: view }, uLight: { value: this.light.texture } }, glass), DAZZLED), 21);
     this.room = [this.sun];
   }
-  enter(): void { this.up = 1; this.uGlare.value.set(0, 0, 0); }
+  enter(): void { this.up = this.much = 1; this.uGlare.value.set(0, 0, 0); }
   /**
-   * The flash, `b` beats after the drop that is the sun's (a large number: none). `begins`: with this frame it does; `there`: and we
-   * have jumped into it, so it is there at once. Returns how much brighter the sun itself is by it, 0 to 1.
+   * The flash, `b` beats after the drop that is the sun's (a large number: none). `begins`: with this frame it does, and so much of
+   * it (1: all; 0: it does not begin); `there`: and we have jumped into it, so it is there at once. Returns how much brighter the
+   * sun itself is by it, 0 to 1.
    */
-  flash(b: number, begins: boolean, there: boolean, dt: number): number {
-    this.up = begins ? (there ? 1 : 0) : this.up;
+  flash(b: number, begins: number, there: boolean, dt: number): number {
+    if (begins > 0) { this.up = there ? 1 : 0; this.much = begins; }
     this.up = Math.min(1, this.up + dt / RISE);
-    const [blind, slow] = glareAt(b), up = b < 16 ? ease(this.up) : 0;
+    const [blind, slow] = glareAt(b), up = b < 16 ? ease(this.up) * this.much : 0;
     this.uGlare.value.x = up * blind; this.uGlare.value.y = up * slow;
     return up * slow;
   }

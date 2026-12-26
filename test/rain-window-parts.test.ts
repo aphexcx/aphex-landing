@@ -9,6 +9,7 @@ import { initEnv } from '../src/visualizer/scenes/kit';
 import { afterglow, FINALE, fracture, Look, lookFor, RainWindow, Strike } from '../src/visualizer/scenes/rain-window';
 import { WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
 import { INDOORS } from '../src/visualizer/scenes/rain-window/indoors';
+import { HELD } from '../src/visualizer/scenes/rain-window/flashes';
 import { glareAt } from '../src/visualizer/scenes/rain-window/lens';
 import { pieceGeometry } from '../src/visualizer/scenes/rain-window/pieces';
 import { PHOTO_AT, speedFor } from '../src/visualizer/scenes/rain-window/way';
@@ -67,8 +68,9 @@ test('Rain Window, the lens: out of its build the second drop\'s flash is up wit
   for (const [chapter, drops] of [['peak', 1], ['groove', 0], ['peak', 3], ['breakdown', 1]] as Array<[Part[0], number]>) {
     const p = show([['groove', 1]], { scene: SCENE, until: 0.1 }, function () { /* the first frame */ });
     p.play(chapter, 4, drops, { into: 20, len: 64, dropAhead: drops < 3 ? 60 : null });
+    const lit = PARTS.struck < 1.5;                      // (the storm lit the sky a moment before the cue: then it is held back, Flashes)
     p.play('drop', 0.01, 2, { len: 16 });
-    assert.ok(G.x > 0.95 && G.y > 0.95, 'from the ' + chapter + ' after drop ' + drops + ': ' + G.x.toFixed(2));
+    assert.ok(lit ? Math.abs(G.x - HELD) < 0.02 : G.x > 0.95 && G.y > 0.95, 'from the ' + chapter + ' after drop ' + drops + ': ' + G.x.toFixed(2));
   }
   assert.ok(blind.length >= 12);
 });
@@ -85,7 +87,7 @@ test('Rain Window, the lens: no glare at the first drop and the third, the layer
   assert.ok(storms > 8000 && sunny > 2000, storms + ' frames of storm, ' + sunny + ' with the sun in the lens');
   // cued out of the glare itself into another drop
   for (const drops of [1, FINALE]) {
-    const p = show([['drop', 1]], { scene: SCENE, until: 0.01 }, function () { /* the first frame */ });
+    const p = show([['groove', 1]], { scene: SCENE, until: 0.01 }, function () { /* the first frame */ });
     p.play('drop', 1, 2, { len: 16 });
     assert.ok(G.y > 0.3, 'in the glare: ' + G.y.toFixed(2));
     p.play('drop', 0.01, drops, { len: 16 });
@@ -259,7 +261,7 @@ test('Rain Window, the lightning: the first drop sets the word alight, it burns 
   }
 });
 
-test('Rain Window, the lightning: the first drop and the third come in a strike of their own on the hit, whatever struck 0.3 seconds before: the storm, a build, an answer to the synth', function () {
+test('Rain Window, the lightning: the first drop and the third come in a strike of their own on the hit, whatever struck 0.3 seconds before: the storm, a build, an answer to the synth; only where a cue brings us there so soon after a strike the sky is not lit whole again', function () {
   const FROM: Array<[number, string, Chapter, number, boolean]> = [
     [1, 'the storm', 'intro', 0, false], [1, 'the storm', 'groove', 0, false], [1, 'a build', 'build', 0, false], [1, 'an answer to the synth', 'breakdown', 0, true],
     [3, 'the storm', 'peak', 1, false], [3, 'a build', 'build', 2, false], [3, 'an answer to the synth', 'breakdown', 0, true],
@@ -285,7 +287,8 @@ test('Rain Window, the lightning: the first drop and the third come in a strike 
       if (w > top) { assert.ok(at === i - 1, what + ': a second flash in frame ' + i); top = w; at = i; } else assert.ok(w <= last + 1e-9, what + ': it comes up again in frame ' + i);
       last = w;
     }
-    assert.ok(at < 5 && top > 1 && top > light, what + ': up in ' + (at + 1) + ' frames to ' + top.toFixed(2));
+    // (by the decks this is a hot cue, 50 beats and more before the drop: rain-window-cues.test.ts)
+    assert.ok(at < 5 && (ear || sung ? top > 1 && top > light : top > 0.25 && top < 0.5), what + ': up in ' + (at + 1) + ' frames to ' + top.toFixed(2));
   }
 });
 
