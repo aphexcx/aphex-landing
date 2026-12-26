@@ -185,6 +185,36 @@ class TrackLoaderTest {
         assertEquals(listOf(0, 1, 6), sent.indices.filter { sent[it] == null }, "without data: at each load only")
     }
 
+    /** Every order of these in which the deck says that it holds `a`, and then `b`. */
+    private fun orders(left: List<String>): List<List<String>> =
+        if (left.isEmpty()) listOf(emptyList())
+        else left.filter { it != "holds b" || "holds a" !in left }.flatMap { next -> orders(left - next).map { listOf(next) + it } }
+
+    @Test
+    fun `he changes his mind, and in whatever order the answers come the deck has the whole of the track it holds, and nothing of the other`() {
+        val wrong = mutableListOf<String>()
+        for (order in orders(listOf("holds a", "holds b", "found a", "found b"))) for (late in listOf("nothing", "beats", "phrases", "wave", "vocal")) {
+            frames.clear(); loads.clear()
+            val answer = CountDownLatch(1)
+            val loader = loader(object : Deck() { // of the first track one question is answered only when the deck holds the second
+                fun <T> about(part: String, track: String, it: T): T { if (part == late && track == "a") answer.await(5, TimeUnit.SECONDS); return it }
+                override fun beats(track: String) = about("beats", track, super.beats(track))
+                override fun phrases(track: String) = about("phrases", track, super.phrases(track))
+                override fun wave(track: String) = about("wave", track, super.wave(track))
+                override fun vocal(track: String) = about("vocal", track, super.vocal(track))
+            })
+            for (event in order) { val ref = event.takeLast(1); if (event.startsWith("holds")) loader.holds(1, ref) else loader.deck(1, track(ref)) }
+            repeat(3) { loader.holds(1, "b") }
+            answer.countDown()
+            ended()
+            val b = frames.dropWhile { it.ref != "b" }
+            val parts = b.map { frame -> frame.analysis?.let { listOfNotNull(it.beats, it.phrases, it.wave, it.vocal).size } }
+            if (parts != listOf(null, 1, 2, 3, 4) || b.any { it.ref != "b" } || frames.any { it.analysis != null && it.analysis.title != "Title ${it.ref}" })
+                wrong += "$order, late: $late, sent: ${frames.map { it.ref + if (it.analysis == null) " without data" else " with data" }}"
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
     @Test
     fun `a track taken out before beat-link found it has its data when it is loaded again, and another stick's its own`() {
         val loader = loader()
