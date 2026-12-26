@@ -117,7 +117,7 @@ function coverStepped(a: Word, b: Word, hit: boolean): string {
   return Object.keys(q.all).filter(function (k) { return Math.abs(q.all[k] - p.all[k]) > STEP; }).map(function (k) { return k + ' ' + p.all[k].toFixed(3) + ' to ' + q.all[k].toFixed(3); }).join(', ');
 }
 /** The track on a deck, the page's story of it, frame by frame into the scene. `cue`: at a beat, to a beat, ONE hot cue. `loop`: at a beat the four before it are held, for so many turns. */
-function deck(c: Case, a: ReturnType<typeof madeUp>, from: number, until: number, cue: [number, number] | null, each: (s: Story, beat: number, since: number) => boolean | void, loop: [number, number] | null = null): void {
+function deck(c: Case, a: ReturnType<typeof madeUp>, from: number, until: number, cue: [number, number] | null, each: (s: Story, beat: number, since: number) => boolean | void, loop: [number, number] | null = null, tell: ((s: Story, t: number) => Story) | null = null): void {
   const r = new Rig({}, [c.name]), d = new Cdj(1, false), at = function (b: number): number { return FIRST + b * BEAT; }, now = function (): number { return (d.ms - FIRST) / BEAT; };
   (r.director.cur.scene as unknown as { story: unknown }).story = (c.scene as unknown as { story: unknown }).story;
   d.load(a, 0.05, at(from), true); d.onAir = d.master = true; r.cdjs.push(d);
@@ -126,7 +126,7 @@ function deck(c: Case, a: ReturnType<typeof madeUp>, from: number, until: number
   let since = NaN, until1 = Infinity, over = false;
   r.each = function () {
     if (!r.lead) return;
-    const f = r.director.cur.frame as Frame;
+    const f = tell ? Object.assign({}, r.director.cur.frame, { story: tell(r.director.cur.frame.story as Story, r.t) }) : r.director.cur.frame as Frame;
     c.scene.update(f);
     if (since >= 0) since++;
     if (each(f.story as Story, now(), since)) over = true;
@@ -234,5 +234,41 @@ CASES.forEach(function (c, i) {
       row(m.chapter + ', beats ' + m.from + ' to ' + m.to + ', a loop on its way in', ch.from + m.from - 8, 8 * 4 + 11 + m.back - m.from + 8, null, [ch.from + m.from - 1, 8], false);
     }
     assert.deepEqual(wrong.slice(0, 14), [], wrong.length + ' wrong');
+  });
+
+  test(c.name + ', the word: no moment hangs on a length that changes: chapters of 300 beats by the microphone, which never knows how long one is, and ONE short hot cue of eight beats back, before, in and after each moment: nothing pops', function () {
+    const { a, map } = tracks[i], all = chaptersOf(map), wrong: string[] = [];
+    // by ear: the chapter goes on, `p` creeps up, and nobody says how much is left (story.ts)
+    for (const m of new Set(c.moments.map(function (x) { return x.chapter; }))) {
+      if (m.startsWith('drop')) continue;
+      const [chapter, round] = m.split(' ');
+      let was: Word | null = null, begun = NaN, times = 0, gone = false, frames = 0;
+      deck(c, a, 20, 20 + 300, null, function (s) {
+        const w = c.word(), went = was ? coverStepped(was, w, false) : '';
+        // (by ear a phrase's new view can come while the word is still behind Chillwave Planet's planet: that lets go of it in some six frames)
+        if (went || (was && stepped(was, w, CUED))) wrong.push('by ear, ' + m + ' beat ' + s.beatsIn.toFixed(2) + ': covered ' + was!.gone.toFixed(2) + ' to ' + w.gone.toFixed(2) + ' ' + went);
+        if (w.gone > 0.5 && !gone) times++;
+        gone = w.gone > 0.5 || (gone && w.gone > 0.12);
+        was = w; frames++;
+      }, null, function (s, t) {
+        if (Number.isNaN(begun)) begun = t;
+        const b = (t - begun) * BPM / 60;
+        return Object.assign({}, s, { chapter, drops: Number(round), beatsIn: b, beatsLeft: null, toDrop: null, p: 1 - Math.exp(-b / 90), source: 'microphone' });
+      });
+      if (frames < 4000 || times < (chapter === 'breakdown' ? 0 : 3)) wrong.push('by ear, ' + m + ': it went ' + times + ' times in ' + frames + ' frames');
+    }
+    for (const m of c.moments) {
+      const from = all.find(function (x) { return x.name === m.chapter; })!.from;
+      for (const at of [m.from - 2, (m.from + m.to) / 2, (m.to + m.back) / 2, m.back - 1]) {
+        let was: Word | null = null;
+        if (at < 8.1) continue;
+        deck(c, a, from + at - 4, from + at + 16, [from + at, from + at - 8], function (s, _b, since) {
+          const w = c.word(), hit = s.chapter === 'drop' && s.beatsIn < 1.2, went = was && since > 0 ? coverStepped(was, w, hit) : '';
+          if (went || (was && since > (c.cuts ? 8 : 0) && !hit && stepped(was, w, CUED))) wrong.push(m.chapter + ', eight beats back from ' + at.toFixed(1) + ', frame ' + since + ': covered ' + was!.gone.toFixed(2) + ' to ' + w.gone.toFixed(2) + ' ' + went);
+          was = w;
+        });
+      }
+    }
+    assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
   });
 });
