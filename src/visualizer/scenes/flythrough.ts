@@ -26,6 +26,7 @@ import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { logoGeometry } from '../logo';
 import { Base, persp } from './kit';
+import { Stock } from '../stock';
 
 const GATE = 8;         // every 8th gate of light carries the logo: one every two bars
 const LOGO_AT = 4;      // a neon logo stands beside the road on beat 4 of those 8
@@ -49,7 +50,7 @@ const SPAN = 1088;      // the city repeats after this many world units: 17 rows
 const BLOCK = 64;
 export const RUN_WRAP = 4 * SPAN; // every stream's own span divides a quarter of this
 const PATH_N = 256, PATH_Z0 = 40, PATH_DZ = 4; // the road's path ahead, as the shaders read it: one texel every 4 units
-const CLOUD_LO = 215, CLOUD_HI = 330; // the cloud deck
+export const CLOUD_LO = 215, CLOUD_HI = 330; // the cloud deck
 const TITAN_D = 320;    // how far off the great gate stands
 const ROOFS = 9;
 const STREAKS = 340;
@@ -58,6 +59,9 @@ const SPARKS = 700;
 const MOTES = 420;
 const BURSTS = 6, BURST_N = 150;
 const RIVALS = 5, RIV_N = 40;
+const RIV_W = 4.4, RIV_H = 5.2;    // the glow behind a car: half its width, its height
+const WHEEL_R = 0.845;            // a car's wheels
+const RIV_COL = [1.0, 0.25, 1.5, 0.8, 1.9];   // the cars' colours (0..3 round the palette)
 const BEAMS = 9;
 
 function clamp(x: number, a: number, b: number): number { return x < a ? a : x > b ? b : x; }
@@ -67,6 +71,8 @@ function smooth(a: number, b: number, x: number): number {
 }
 function mix(a: number, b: number, k: number): number { return a + (b - a) * k; }
 function mod(a: number, n: number): number { return ((a % n) + n) % n; }
+/** An angle, brought into -pi to pi. */
+function wrapped(a: number): number { return a - 2 * Math.PI * Math.round(a / (2 * Math.PI)); }
 function hash(n: number): number { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 function num(x: unknown, or: number): number { return typeof x === 'number' && isFinite(x) ? x : or; }
 
@@ -774,7 +780,8 @@ void main() {
     float grain = hash21(floor(vec2(vU * 15.0, mod(vS, 272.0) * 8.0)));
     float puddle = texture(uN3, vec3(vU / 34.0, 0.2, vS / 68.0)).r;
     col = (uColC * 0.016 + uColB * 0.008) * (0.7 + 0.7 * grain * near);
-    col += mix(uColA, uColB, 0.6) * step(0.988, grain) * near * 0.07 * (0.4 + uBeat);
+    vec2 gc = vec2(vU * 15.0, mod(vS, 272.0) * 8.0), gp = fract(gc) - 0.5;
+    col += mix(uColA, uColB, 0.6) * step(0.988, grain) * exp(-dot(gp, gp) * 22.0) * near * 0.16 * (0.4 + uBeat);
     // the lines: two along each edge, dashes between the lanes, a stud of light at every 8.5 units
     float ed = line(edge - 0.6, 0.17) + line(edge - 1.25, 0.05) * 0.5;
     float dsh = smoothstep(0.42, 0.46, fract(vS / 17.0)) * (1.0 - smoothstep(0.96, 1.0, fract(vS / 17.0)));
@@ -1082,8 +1089,27 @@ void main() {
 }`;
 
 // ---------------------------------------------------------------------------
-// The city: blocks of dark glass with lit windows, neon on some of their edges, screens and bright crowns on others; they
-// rise out of the haze far ahead and pass at the camera's speed. The roofs the road lands on are of the same kind.
+// The city: real facades (live/flythrough/, two pictures each), neon on some of their edges, screens and bright crowns on
+// others; they rise out of the haze far ahead and pass at the camera's speed. The roofs the road lands on are of the same kind.
+/**
+ * The facades: the file's name; how many floors and bays its picture holds; how high a floor is (world units); how deep the
+ * rooms lie behind the glass; the share of their light that comes past the frames (what a far one is worth); how light its
+ * plain wall is.
+ */
+export const FACADES: ReadonlyArray<readonly [string, number, number, number, number, number, number]> = [
+  ['007', 24, 48, 3.3, 0.7, 0.98, 0.03],     // glass from floor to ceiling, offices
+  ['009', 16, 32, 3.6, 0.9, 0.98, 0.03],     // the same, larger: people at the windows
+  ['012', 32, 32, 3.0, 0.8, 0.74, 0.30],     // pale piers, brick between the floors
+  ['016', 32, 32, 3.0, 0.8, 0.73, 0.10],     // dark brick, whole floors lit
+  ['017', 12, 12, 3.6, 0.9, 0.71, 0.30],     // concrete piers, wide windows
+];
+/** A column of that table as numbers of the shader. */
+function facadeCol(from: number): string {
+  const n = FACADES.length;
+  return 'vec3[' + n + '](' + FACADES.map(function (f) {
+    return 'vec3(' + f.slice(from, from + 3).map(function (x) { return Number(x).toFixed(2); }).join(', ') + ')';
+  }).join(', ') + ')';
+}
 export const TOWER_VS = WORLD + /* glsl */ `
 uniform float uMirror, uOpen, uGap;
 attribute vec4 aT;    // x from the road's middle, z phase (0..1), width, depth
@@ -1095,7 +1121,13 @@ varying vec3 vW;
 varying float vSeed;
 varying float vKind;
 flat varying float vOn;   // its lights, one per slab
+flat varying float vFac;  // which facade it has
 void main() {
+  // glass and people beside the road, framed towers behind them
+  float pick = fract(aU.y * 41.37 + aU.w * 0.013);
+  vFac = aU.z > 4.5 ? (pick < 0.5 ? 4.0 : 3.0)
+    : abs(aT.x) < 95.0 ? (pick < 0.4 ? 1.0 : pick < 0.68 ? 0.0 : 4.0)
+    : (pick < 0.32 ? 2.0 : pick < 0.64 ? 3.0 : pick < 0.84 ? 0.0 : 4.0);
   float span = ${SPAN.toFixed(1)};
   float z = 64.0 - mod(aT.y * span - uRun, span);   // toward the camera, as the gates
   float up = smoothstep(-1010.0, -800.0, z);        // they rise out of the haze far ahead
@@ -1119,6 +1151,18 @@ void main() {
 
 const TOWER_FS = WORLD_FS + /* glsl */ `
 uniform float uMirror;
+uniform sampler2D ${FACADES.map(function (_, i) { return 'uRooms' + i + ', uWall' + i; }).join(', ')};
+const vec3 FAC[${FACADES.length}] = ${facadeCol(1)};   // floors, bays, a floor's height
+const vec3 FAD[${FACADES.length}] = ${facadeCol(4)};   // the rooms' depth, what comes past the frames, the plain wall
+flat varying float vFac;
+// The rooms' light at r (three groups of rooms) and the wall at p, of facade k. (The steps are the caller's: which picture is
+// read differs from tower to tower.)
+void facade(int k, vec2 r, vec2 p, vec2 dx, vec2 dy, out vec3 rooms, out vec3 wall) {
+  ${FACADES.map(function (_, i) {
+    return (i ? 'else ' : '') + (i < FACADES.length - 1 ? 'if (k == ' + i + ') ' : '')
+      + '{ rooms = textureGrad(uRooms' + i + ', r, dx, dy).rgb; wall = textureGrad(uWall' + i + ', p, dx, dy).rgb; }';
+  }).join('\n  ')}
+}
 varying vec3 vL;
 varying vec3 vSize;
 varying vec3 vN;
@@ -1140,23 +1184,44 @@ void main() {
   float y = vL.y;
   float inner = side * step(0.0, -vN.x * sign(vW.x));   // the face toward the road
   float L = uCity * vOn;
-  // Dark glass: a faint sheen of the glow behind it
-  vec3 col = uColC * 0.012 + mix(uColB, uColC, 0.5) * pow(1.0 - clamp(-dot(V, vN), 0.0, 1.0), 3.0) * 0.05 * (0.3 + 0.7 * uCity);
   vec3 trim = mix(palCol(1.0 + vSeed * 1.2), vec3(1.0), 0.15);
-  // Windows: single ones, and whole floors still at work; far off they run together into a glow
-  vec2 wc = vec2(u / 1.9 + 0.5, y / 3.0);
-  vec2 id = floor(wc), f = abs(fract(wc) - 0.5);
-  float fw = max(fwidth(wc.x), fwidth(wc.y));
-  float r = hash21(id + vec2(vSeed * 91.0, vSeed * 37.0 + side * 17.0));
-  float density = 0.06 + 0.2 * fract(vSeed * 7.3);
-  float work = step(0.86, hash11(id.y * 1.7 + vSeed * 53.0 + side * 3.0));
-  float litw = max(step(1.0 - density, r), work * step(0.3, r));
-  float pane = (1.0 - smoothstep(0.24, 0.32 + fw, f.x)) * (1.0 - smoothstep(0.18, 0.28 + fw, f.y));
-  float win = mix(litw * pane, density * 0.42, smoothstep(0.35, 1.0, fw));
-  win *= (1.0 - top) * step(abs(u), hw - 0.9) * step(y, vSize.y - 1.6);
-  float warm = hash21(id * 1.31 + vSeed * 11.0);
-  vec3 wcol = (warm > 0.85 ? uColC * 1.5 + uColB * 0.2 : mix(uColB, uColA, 0.35 + 0.6 * warm)) * (0.3 + 0.75 * warm * warm);
-  col += wcol * win * L * (0.75 + 0.6 * uHigh * step(0.7, r)) * mix(0.42, 1.0, smoothstep(70.0, 260.0, dist));
+  // Its facade. The bays stand whole on the wall, a plain pier at each corner and a parapet on top; each tower has the picture
+  // shifted by whole floors and bays, and again at every repeat of it, so that the same people do not stand twice
+  int fac = int(vFac + 0.5);
+  vec3 F = FAC[fac], D = FAD[fac];
+  float tile = F.x * F.z, bay = tile / F.y;
+  float wide = max(floor((2.0 * hw - 1.4) / bay), 1.0) * bay * 0.5;
+  float up = y / F.z + floor(hash21(vec2(vSeed * 91.0, 3.0 + side * 17.0)) * F.x);
+  float across = (u + wide) / bay + floor(hash21(vec2(vSeed * 37.0 + side * 5.0, floor(up / F.x))) * F.y);
+  vec2 at = vec2(across / F.y, -up / F.x);                 // (the pictures run down)
+  vec2 face = vec2(u, -y) / tile, dx = dFdx(face), dy = dFdy(face);
+  float ndv = clamp(-dot(V, vN), 0.0, 1.0);
+  // the rooms lie behind the glass: we see further into them along the way we look
+  vec2 into = vec2(mix(V.x, V.z, side), -V.y) / max(ndv, 0.12) * D.x;
+  into = clamp(into, vec2(-2.4, -0.7), vec2(2.4, 0.7)) / tile;
+  vec3 rooms, wall;
+  facade(fac, at + into, at, dx, dy, rooms, wall);
+  float solid = 1.0 - (1.0 - top) * step(abs(u), wide) * step(y, vSize.y - 1.6);
+  float fine = 1.0 - smoothstep(0.35, 1.2, max(length(dx), length(dy)) * F.y);   // far off its bays run together
+  float glass = wall.g * (1.0 - solid);
+  float alb = mix(wall.r * wall.r, D.z, solid);
+  // Each group of rooms has a colour of the palette, each tower more of one than of another; one group trembles with the highs
+  vec3 lean = 0.55 + 0.9 * fract(vSeed * vec3(17.3, 29.7, 53.1));
+  vec3 lit = mix(uColB, uColA, 0.85) * rooms.r * lean.x + mix(uColB, uColA, 0.4) * rooms.g * lean.y
+    + (uColC * 1.5 + uColB * 0.2) * rooms.b * lean.z * (0.8 + 0.6 * uHigh);
+  lit *= mix(D.y * (1.0 - solid), glass, fine);
+  // Dark walls, and glass that mirrors the glow of the sky and the road's end, every pane a little otherwise
+  vec3 col = uColC * 0.008 + mix(uColB, uColC, 0.5) * pow(1.0 - ndv, 3.0) * 0.03 * (0.3 + 0.7 * uCity);
+  float tilt = (hash21(floor(vec2(across * 2.0, up)) + vSeed * 13.0) - 0.5) * 0.09 * fine;
+  vec3 mir = reflect(V, nrm(vN + vec3((1.0 - side) * tilt, tilt * 0.6, side * tilt)));
+  col += haze(mir) * (0.06 + 0.94 * pow(1.0 - ndv, 5.0)) * glass * 0.7;
+  // The street lights its walls from below; the light at the road's end, and the kick's wave as it runs by, catch the piers' sides
+  float relief = (wall.b * 2.0 - 1.0) * fine * (1.0 - solid) * vN.x * side;
+  float wave = exp(-abs(-vW.z - uWave.x) * 0.03) * uWave.y;
+  vec3 street = mix(uColB, uColA, 0.3) * exp(-max(vW.y, 0.0) * 0.04) * (0.1 + 0.05 * wave);
+  street += mix(uColB, uColA, 0.5) * max(relief, 0.0) * (0.12 * uCore + 0.08 * wave);
+  col += alb * (street + (uColC * 0.6 + uColB * 0.4) * 0.07) * L;
+  col += lit * L * mix(0.5, 1.0, smoothstep(70.0, 260.0, dist));
   // Neon up the edges of some, and round their tops
   float neon = step(0.55, fract(vSeed * 13.7));
   float edges = line(hw - abs(u), 0.1) * neon + line(vSize.y - y, 0.13) * (1.0 - top);
@@ -1212,7 +1277,7 @@ void main() {
     float unit = step(0.72, hash21(floor(q / 5.0) + vSeed * 7.0));
     col += uColC * 0.02 * unit + trim * line(min(e.x, e.y) - 0.5, 0.14) * 0.55 * L;
   }
-  col += titanLight(vW, vN) * 0.12;
+  col += titanLight(vW, vN) * (0.05 + 0.3 * alb);
   col = mix(col, haze(V), 1.0 - exp(-dist * uFog * 1.1));
   if (uMirror > 0.5) col *= 0.5;
   gl_FragColor = vec4(safe(col), 1.0);
@@ -1396,7 +1461,9 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
 const RIVAL_FS = WORLD_FS + /* glsl */ `
-uniform float uMirror, uRiv, uIdle;
+#define RIV_W ${RIV_W.toFixed(1)}
+#define RIV_H ${RIV_H.toFixed(1)}
+uniform float uMirror, uRiv, uIdle, uAloft;
 varying vec4 vR;
 varying vec3 vW;
 varying float vV;
@@ -1406,17 +1473,16 @@ void main() {
   vec3 c = palCol(vR.z);
   vec3 col;
   if (vR.x < -0.5) {
-    // the craft from behind: two bars of light over a wide low glow, its engine beating
-    vec2 p = vec2(fract(vR.w) * 4.0 - 2.0, vR.y);
-    float tail = exp(-pow(abs(p.y + 0.12 * abs(p.x)) * 9.0, 2.0)) * smoothstep(0.2, 0.32, abs(p.x)) * (1.0 - smoothstep(0.8, 0.94, abs(p.x)));
-    vec2 h = vec2(abs(p.x), p.y);
-    float k = h.y < 0.0 ? 0.92 - 0.12 * -h.y * 2.0 : mix(0.92, 0.44, smoothstep(0.0, 0.62, h.y));
-    float body = max(line(h.x - k, 0.02) * step(-0.52, h.y) * step(h.y, 0.62), max(line(h.y - 0.62, 0.02) * step(h.x, 0.44), line(h.y + 0.52, 0.02) * step(h.x, 0.8)));
-    vec2 e = p * vec2(1.5, 2.6) + vec2(0.0, 0.35);
-    float eng = exp(-dot(e, e) * 3.0);
-    col = mix(c, vec3(1.0), 0.45) * tail * 1.15 + c * eng * (0.22 + (0.3 + 0.75 * uIdle) * uBeat);
-    col += c * body * (0.3 + 0.35 * uBeat);
-    col *= 1.0 - smoothstep(1.0, 1.2, length(p));
+    // the glow behind a car: round its two bars of light, and low between its wheels, where its engine beats
+    vec2 p = vec2((fract(vR.w) * 4.0 - 2.0) * RIV_W, (vR.y * 0.5 + 0.5) * RIV_H);
+    // (the lamps lie a little further off than this quad: their glow is moved along our line of sight onto them)
+    vec3 see = vW - cameraPosition;
+    vec2 l = p + see.xy * vec2(1.0, 1.0 - 2.0 * uMirror) * (1.04 / max(-see.z, 4.0)) * (1.0 - uAloft);
+    vec2 t = vec2(max(abs(abs(l.x) - 0.85) - 0.4, 0.0), (l.y - 2.1) * 1.6), e = vec2(p.x * 0.62, (p.y - 0.25) * 2.4);
+    col = mix(c, vec3(1.0), 0.3) * (exp(-dot(t, t) * 14.0) * 0.4 + exp(-length(t) * 3.4) * 0.14) * (1.0 + uAloft)
+      + c * exp(-dot(e, e)) * (0.14 + (0.2 + 0.4 * uIdle) * uBeat);
+    vec2 q = abs(vec2(fract(vR.w) * 4.0 - 2.0, vR.y));
+    col *= 1.0 - smoothstep(0.6, 1.0, max(q.x, q.y));
   } else {
     float along = 1.0 - vR.x;
     float e = exp(-abs(vR.y - 0.08) * 16.0) + 0.16 * (1.0 - vR.y) + 0.35 * exp(-abs(vR.y - 0.96) * 30.0);
@@ -1424,6 +1490,115 @@ void main() {
     col = mix(c, vec3(1.0), 0.2 * along) * e * along * along * (0.8 + 1.2 * pulse) * (1.0 - uIdle);
   }
   col *= uRiv * lightsOn(-vW.z) * exp(-dist * 0.0028) * (1.0 - 0.45 * uMirror) * vV;
+  gl_FragColor = vec4(safe(col), 1.0);
+}`;
+
+// The rivals' cars (live/flythrough/car.bin.gz): their paint shows what stands round them, the gates as they pass over, the
+// road's edges along their flanks, the lamps over the start line. Aloft their wheels lie flat.
+export const HUBS: ReadonlyArray<readonly [number, number, number]> = [[0, 0, 0], [-2.147, WHEEL_R, -7.535], [2.147, WHEEL_R, -7.535], [-2.166, WHEEL_R, -1.378], [2.166, WHEEL_R, -1.378]];
+export const CAR_VS = WORLD + TURN + /* glsl */ `
+uniform float uMirror, uRoll, uAloft;
+attribute vec4 aKind;   // what it is made of, and which wheel it belongs to (0: none)
+attribute vec4 aAt;     // a car: the middle of its rear end on the road, and its colour (0..3 round the palette)
+attribute vec4 aTurn;   // its heading (yaw, pitch, roll), and how much of it stands (its own exit and entrance: it sinks as the towers do)
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vW;
+varying float vX;       // how far it is from the road's middle
+varying float vV;
+flat varying float vKind;
+flat varying float vCol;
+const vec3 HUB[5] = vec3[5](${HUBS.map(function (h) { return 'vec3(' + h.map(function (x) { return x.toFixed(3); }).join(', ') + ')'; }).join(', ')});
+void main() {
+  vec3 p = position, n = normal;
+  int wheel = int(aKind.y + 0.5);
+  if (wheel > 0) {
+    vec3 h = HUB[wheel];
+    float c = cos(uRoll), s = sin(uRoll);
+    p -= h;
+    p.yz = vec2(c * p.y + s * p.z, c * p.z - s * p.y); n.yz = vec2(c * n.y + s * n.z, c * n.z - s * n.y);
+    float f = uAloft * 1.5 * sign(h.x), cf = cos(f), sf = sin(f);
+    p.xy = vec2(cf * p.x - sf * p.y, sf * p.x + cf * p.y); n.xy = vec2(cf * n.x - sf * n.y, sf * n.x + cf * n.y);
+    p += h - vec3(0.0, 0.45 * uAloft, 0.0);
+  }
+  p.y -= (1.0 - aTurn.w) * 2.7;
+  vP = p;
+  vec3 w = turn(p, aTurn.xyz) + aAt.xyz;
+  vN = turn(n, aTurn.xyz);
+  vX = w.x - pathAt(w.z).x;
+  vV = veil(w);
+  vKind = aKind.x;
+  vCol = aAt.w;
+  if (uMirror > 0.5) { w.y = -w.y; vN.y = -vN.y; }
+  vW = w;
+  gl_Position = aTurn.w < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+export const CAR_FS = WORLD_FS + /* glsl */ `
+uniform float uMirror, uRiv, uAloft;
+uniform vec4 uOver;     // the gates over us: where the next one stands, how far apart they are, how bright; the start line's lamps
+uniform float uGantry;  // where the start line stands
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vW;
+varying float vX;
+varying float vV;
+flat varying float vKind;
+flat varying float vCol;
+// What a car sees along r, blurred by b: the sky's glow, the road's edges, the frames of light over the road, lit windows
+vec3 sees(vec3 r, float b) {
+  float h = max(vP.y, 0.05);
+  vec3 o = haze(r);
+  vec3 ec = mix(uColB, uColA, 0.35);
+  if (r.y < -0.01) {
+    float x = abs(vX + r.x * h / -r.y) - (RW - 0.8);
+    o = o * 0.25 + ec * exp(-x * x / (0.12 + 3.0 * b)) * (0.5 + 0.4 * uBeat) * (0.4 + 0.6 * uLow);
+  } else {
+    // where it meets the frames' own walls and roof
+    float t = min((${PX.toFixed(1)} - sign(r.x) * vX) / max(abs(r.x), 1e-3), (${PY.toFixed(1)} - h) / max(r.y, 1e-3));
+    float z = vW.z + r.z * t, w = 0.35 + 5.0 * b;
+    float g = (fract((z - uOver.x) / uOver.y + 0.5) - 0.5) * uOver.y, l = z - uGantry;
+    o += (ec * exp(-g * g / (w * w)) * uOver.z * 1.3 + mix(uColA, vec3(1.0), 0.3) * exp(-l * l / (w * w * 9.0)) * uOver.w * 1.6) * exp(-t * 0.006);
+    // the city's rooms beside the road
+    float tc = (46.0 - sign(r.x) * vX) / max(abs(r.x), 1e-3);
+    vec2 cell = vec2((vW.z + r.z * tc - uRun) / 8.0, (h + r.y * tc) / 3.4);
+    float on = step(0.72, hash21(mod(floor(cell), 272.0))) * (1.0 - smoothstep(9.0, 15.0, cell.y));
+    vec2 e = abs(fract(cell) - 0.5);
+    o += mix(uColB, uColA, 0.5) * mix(on * (1.0 - smoothstep(0.3, 0.45, max(e.x, e.y))), 0.12, clamp(b * 4.0, 0.0, 1.0)) * 0.16 * uCity * exp(-tc * 0.01) * (1.0 - uAloft);
+  }
+  // the light at the road's end
+  float c = max(dot(r, nrm(uLight - cameraPosition)), 0.0);
+  return o + mix(uColA, vec3(1.0), 0.3) * (pow(c, mix(90.0, 14.0, clamp(b * 3.0, 0.0, 1.0))) * (0.5 + 0.7 * uCore)) * mix(1.0, 0.4, clamp(b * 3.0, 0.0, 1.0));
+}
+void main() {
+  if (vP.y < 0.0) discard;       // what has sunk into the road
+  if (uMirror > 0.5 ? vW.y > 0.0 : vW.y < -0.05) discard;
+  vec3 v = vW - cameraPosition;
+  float dist = length(v);
+  vec3 V = v / max(dist, 1e-4), N = nrm(vN);
+  float ndv = clamp(-dot(V, N), 0.0, 1.0), fr = pow(1.0 - ndv, 5.0);
+  vec3 R = reflect(V, N);
+  if (uMirror > 0.5) R.y = -R.y;                     // (the image shows what the car itself mirrors)
+  vec3 c = palCol(vCol), col;
+  float up = N.y * (uMirror > 0.5 ? -1.0 : 1.0);
+  float shade = mix(1.0, smoothstep(-0.1, 1.3, vP.y), 0.75 * smoothstep(0.3, -0.5, up));   // dark underneath
+  float on = uRiv * lightsOn(-vW.z);
+  if (vKind < 0.5) col = sees(R, 0.0) * (0.05 + 0.95 * fr) + sees(R, 0.09) * c * (0.3 + 0.35 * c) + c * c * 0.018 * (0.6 + 0.4 * up);
+  else if (vKind < 1.5) col = sees(R, 0.02) * (0.05 + 0.95 * fr) + uColC * 0.004;
+  else if (vKind < 2.5) col = sees(R, 0.2) * (0.02 + 0.3 * fr);
+  else if (vKind < 3.5) col = sees(R, 0.0) * (0.09 + 0.91 * fr);
+  else if (vKind < 4.5) col = mix(c, vec3(1.0), 0.45) * (2.6 + 2.0 * uAloft) * on;
+  else if (vKind < 5.5) col = c * (0.9 + 1.6 * uAloft) * on;
+  else if (vKind < 6.5) col = sees(R, 0.3) * (0.03 + 0.12 * fr);
+  else if (vKind < 7.5) {
+    float face = smoothstep(0.35, 0.95, abs(N.x) + uAloft);
+    col = sees(R, 0.04) * vec3(0.7) + c * on * (0.012 + face * (0.02 + 0.06 * uBeat) + 1.4 * uAloft);
+  }
+  else col = mix(uColA, vec3(1.0), 0.5) * 2.0 * on;
+  if (vKind < 3.5 || vKind > 5.5) col *= shade * (0.35 + 0.65 * uRiv);
+  col += gateLight(vW.z) * max(up, 0.0) * c * 0.05;
+  col += titanLight(vW, N) * (0.03 + 0.1 * c);
+  col = mix(haze(V), col, exp(-dist * 0.0022) * vV);
+  if (uMirror > 0.5) col *= 0.55;
   gl_FragColor = vec4(safe(col), 1.0);
 }`;
 
@@ -1719,11 +1894,16 @@ export class Flythrough extends Base {
   private beamU = { uBeams: { value: 0 } };
   private shredU = { uShred: { value: 0 }, uGoing: { value: new THREE.Vector2(0, 0) } };
   private lastY = 0;         // the camera's height last frame, for the slope it climbs or dives at
-  private rivU = { uRiv: { value: 0 }, uIdle: { value: 0 } };
+  private rivU = { uRiv: { value: 0 }, uIdle: { value: 0 }, uAloft: { value: 0 } };
+  private carU = { uRoll: { value: 0 }, uOver: { value: new THREE.Vector4(0, 36, 0, 0) }, uGantry: { value: -40 } };
   private titanU: Uni;
   private fireU: Uni;
   private lineU: Uni;
   private flashU = { uFlashK: { value: 0 }, uFlashAt: { value: new THREE.Vector2() } };
+
+  private stock = new Stock('flythrough');
+  /** The pictures of the facades (live/flythrough/). */
+  load(): Promise<void> { return this.stock.load(); }
 
   private path = new Float32Array(PATH_N * 4);
   private fOff: THREE.InstancedBufferAttribute;
@@ -1738,6 +1918,9 @@ export class Flythrough extends Base {
   private roofT: THREE.InstancedBufferAttribute;
   private roofU: THREE.InstancedBufferAttribute;
   private rivPos: THREE.BufferAttribute;
+  private carAt: THREE.InstancedBufferAttribute;
+  private carTurn: THREE.InstancedBufferAttribute;
+  private aloftYaw = new Float64Array(RIVALS).fill(NaN);   // how far round from the road's way each car would fly
   private gates: THREE.Mesh[] = [];
   private gateU: Uni[] = [];
   private floor: THREE.Mesh;
@@ -1942,6 +2125,11 @@ export class Flythrough extends Base {
       g.instanceCount = n;
       return g;
     };
+    const facades: Uni = {};
+    FACADES.forEach((f, i) => {
+      facades['uRooms' + i] = { value: this.stock.picture(f[0] + '-light.webp', { repeat: true, colour: true }) };
+      facades['uWall' + i] = { value: this.stock.picture(f[0] + '-wall.webp', { repeat: true }) };
+    });
     const ta: number[] = [], tb: number[] = [];
     const rows = SPAN / BLOCK;
     for (let r = 0; r < rows; r++) for (let c = 0; c < 18; c++) {
@@ -1959,11 +2147,11 @@ export class Flythrough extends Base {
     }
     for (let i = 0; i < 3; i++) { for (const x of [-190, 190]) { ta.push(x, [3, 8, 14][i] / rows, 380, 13); tb.push(4.5, 0.2 + 0.3 * i, 4, 31 + 6 * i); } }   // bridges across, over the gates, in two halves
     twice(boxes(new THREE.InstancedBufferAttribute(new Float32Array(ta), 4), new THREE.InstancedBufferAttribute(new Float32Array(tb), 4), ta.length / 4),
-      TOWER_VS, TOWER_FS, {}, 0, -5, {});
+      TOWER_VS, TOWER_FS, facades, 0, -5, {});
     this.roofT = inst(ROOFS, 4);
     this.roofU = inst(ROOFS, 4);
     this.roofs = add(new THREE.Mesh(boxes(this.roofT, this.roofU, ROOFS), new THREE.ShaderMaterial({
-      uniforms: shared({ uMirror: { value: 0 }, uOpen: { value: 0 } }), vertexShader: TOWER_VS, fragmentShader: TOWER_FS,
+      uniforms: shared(facades, { uMirror: { value: 0 }, uOpen: { value: 0 } }), vertexShader: TOWER_VS, fragmentShader: TOWER_FS,
     })), 0);
 
     // The road: a slab of 242 rows (its left side, its top, its right side), and the tunnels over it
@@ -1998,7 +2186,7 @@ export class Flythrough extends Base {
     const vn = RIVALS * (RIV_N * 2 + 4);
     const rr: number[] = [], ri: number[] = [];
     for (let i = 0; i < RIVALS; i++) {
-      const at = i * (RIV_N * 2 + 4), colr = [1.0, 0.25, 1.5, 0.8, 1.9][i], sd = i + 0.5;
+      const at = i * (RIV_N * 2 + 4), colr = RIV_COL[i], sd = i + 0.5;
       for (let k = 0; k < RIV_N; k++) {
         rr.push(k / (RIV_N - 1), 0, colr, sd, k / (RIV_N - 1), 1, colr, sd);
         if (k + 1 < RIV_N) ri.push(at + k * 2, at + k * 2 + 1, at + k * 2 + 2, at + k * 2 + 1, at + k * 2 + 3, at + k * 2 + 2);
@@ -2014,6 +2202,16 @@ export class Flythrough extends Base {
     vg.setAttribute('aR', new THREE.Float32BufferAttribute(rr, 4));
     vg.setIndex(ri);
     twice(vg, RIVAL_VS, RIVAL_FS, this.rivU, 6, -4, Object.assign({ side: THREE.DoubleSide }, glow));
+    const cg = new THREE.InstancedBufferGeometry();
+    this.stock.model('car.bin.gz', function (p) {
+      p.into(cg, 'car');
+      cg.setAttribute('aKind', new THREE.BufferAttribute(p.numbers('car.m') as Uint8Array, 4));
+    });
+    cg.setAttribute('aAt', this.carAt = inst(RIVALS, 4));
+    cg.setAttribute('aTurn', this.carTurn = inst(RIVALS, 4));
+    for (let i = 0; i < RIVALS; i++) this.carAt.setW(i, RIV_COL[i]);
+    cg.instanceCount = RIVALS;
+    twice(cg, CAR_VS, CAR_FS, Object.assign({}, this.rivU, this.carU), 0, -5, {});
 
     // Speed lines
     const sg = new THREE.InstancedBufferGeometry();
@@ -2103,6 +2301,7 @@ export class Flythrough extends Base {
     this.barrel = 0;
     Object.assign(this.titanAt, { z: 1e4, w: 0, k: 0, cut: false, gone: false });
     this.slotK.fill(-1e9);
+    this.aloftYaw.fill(NaN);
     this.resetIgn();   // nothing an earlier entrance left (one cut short as the show left the screen) reaches this one
   }
 
@@ -2274,6 +2473,8 @@ export class Flythrough extends Base {
       Object.assign(this.was, S);
       this.gone = 0;
       this.over = changed ? INTO[ch] : 4;
+      // (a short breakdown: up over the clouds by its middle)
+      if (changed && ch === 'breakdown') this.over = clamp(0.5 * (inside + num(st.beatsLeft, Infinity)), 4, this.over);
       if (changed && this.chapter === 'intro') this.lineAt += this.run;   // the line stays where it is on the road
     } else {
       this.gone += step;
@@ -2698,7 +2899,7 @@ export class Flythrough extends Base {
         const kr = (nb + i) * 4;
         const z0 = zOf(kr - 0.28), z1 = zOf(kr + LEAP_A);
         const dp = z0 - z1;
-        ta[i * 4] = xOf(kr + 0.3) - this.pathXAt((z0 + z1) / 2);
+        ta[i * 4] = xOf(kr + 0.3) - this.pathAt((z0 + z1) / 2, 0);
         ta[i * 4 + 1] = mod(64 - (z0 + z1) / 2 + run, SPAN) / SPAN;
         ta[i * 4 + 2] = 70 + 34 * hash(kr * 0.9 + 2); ta[i * 4 + 3] = dp;
         // (it stands under the road: what the shader takes off its height far ahead does not matter there)
@@ -2736,7 +2937,12 @@ export class Flythrough extends Base {
     // ---- The rivals ----
     this.rivU.uRiv.value = S.rivals * (1 - 0.8 * gather);
     this.rivU.uIdle.value = 1 - S.go;
-    this.placeRivals(this.flow, SP, at, S);
+    const cu = this.carU;
+    cu.uRoll.value = mod(this.run / WHEEL_R, Math.PI * 2);
+    this.rivU.uAloft.value = smooth(0.3, 0.9, S.fly);
+    cu.uOver.value.set(zOf(k0), SP, S.gates * (1 - S.lift) * (0.45 + 0.2 * kin), lineOn ? S.line * lOn * this.lamps / 5 : 0);
+    cu.uGantry.value = lineZ;
+    this.placeRivals(this.flow, SP, at, S, Lt, Lw);
 
     // ---- Lines of speed, dust, lanterns, fireworks, searchlights ----
     this.streakU.uCamXY.value.set(cam.position.x, cy);
@@ -2771,14 +2977,10 @@ export class Flythrough extends Base {
     this.floor.position.set(0, 0, -740);
   }
 
-  /** The road's middle at z, as the shaders read it. */
-  private pathXAt(z: number): number {
+  /** The road at z, as the shaders read it: its middle (0: x, 1: y), and how it banks (3). */
+  private pathAt(z: number, what: 0 | 1 | 3): number {
     const f = clamp((PATH_Z0 - z) / PATH_DZ, 0, PATH_N - 1.01), i = Math.floor(f);
-    return mix(this.path[i * 4], this.path[i * 4 + 4], f - i);
-  }
-  private pathYAt(z: number): number {
-    const f = clamp((PATH_Z0 - z) / PATH_DZ, 0, PATH_N - 1.01), i = Math.floor(f);
-    return mix(this.path[i * 4 + 1], this.path[i * 4 + 5], f - i);
+    return mix(this.path[i * 4 + what], this.path[i * 4 + 4 + what], f - i);
   }
 
   /** Sparks from a point of the world. */
@@ -2788,7 +2990,7 @@ export class Flythrough extends Base {
   }
 
   /** The rivals' places and their ribbons, on the beats played (`flow`): a loop does not throw them back. */
-  private placeRivals(flow: number, SP: number, at: number, S: Look): void {
+  private placeRivals(flow: number, SP: number, at: number, S: Look, Lt: THREE.Vector4, Lw: THREE.Vector2): void {
     const pos = this.rivPos.array as Float32Array;
     const reach = mix(6, 110, S.go);
     for (let i = 0; i < RIVALS; i++) {
@@ -2797,35 +2999,41 @@ export class Flythrough extends Base {
       const grid = [-6.2, 6.2, -6.2, 6.2, -6.2][i], gridZ = [14, 29, 44, 59, 74][i];
       const latAt = (b: number): number => clamp(lane + 5.5 * Math.sin(b * 0.23 + i * 2.1) + 2 * Math.sin(b * 0.61 + i), -11, 11);
       const ahead = mix(gridZ, 62 + 36 * i + 34 * Math.sin(flow * 0.09 + i * 1.7), S.go);
-      for (let k = 0; k <= RIV_N; k++) {
-        const s = k < RIV_N ? k / (RIV_N - 1) : 0;      // the last one is the craft itself
-        const back = s * reach;
-        const z = -ahead + back;
-        const b = flow - back / Math.max(SP, 10);       // where it was when it passed here
-        let x = this.pathXAt(z) + mix(grid, latAt(b), S.go);
-        let y = this.pathYAt(z) + 0.25;
-        if (S.fly > 0.001) {
-          // aloft: wide slow circles among the lanterns
-          const t = at * 0.16 + i * 1.26 - s * 0.55;
-          const R = 60 + 26 * i;
-          const fx = R * Math.sin(t) * 1.4, fz = -190 - R * 0.9 * Math.cos(t), fy = S.floatY - 24 + 9 * i + 14 * Math.sin(t * 1.7 + i);
-          x = mix(x, fx, S.fly); y = mix(y, fy, S.fly);
-          const zz = mix(z, fz, S.fly);
-          this.rivRow(pos, at0, k, x, y, zz, mix(1.5, 0.9, S.fly));
-        } else this.rivRow(pos, at0, k, x, y, z, 1.5);
+      // on the road, `back` behind its place: where it was when it passed there
+      const roadX = (back: number): number => this.pathAt(back - ahead, 0) + mix(grid, latAt(flow - back / Math.max(SP, 10)), S.go);
+      const roadY = (back: number): number => this.pathAt(back - ahead, 1) + mix(grid, latAt(flow - back / Math.max(SP, 10)), S.go) * this.pathAt(back - ahead, 3);
+      // aloft: wide slow circles among the lanterns
+      const R = 60 + 26 * i, turn = at * 0.16 + i * 1.26;
+      for (let k = 0; k < RIV_N; k++) {
+        const s = k / (RIV_N - 1);
+        const back = s * reach, t = turn - s * 0.55;
+        this.rivRow(pos, at0, k, mix(roadX(back), R * Math.sin(t) * 1.4, S.fly),
+          mix(roadY(back) + 0.25, S.floatY - 24 + 9 * i + 14 * Math.sin(t * 1.7 + i), S.fly),
+          mix(back - ahead, -190 - R * 0.9 * Math.cos(t), S.fly), mix(1.5, 0.9, S.fly));
       }
+      // The car: its rear where the ribbon begins, its nose the way the road goes (or along its circle). On springs: a leap's
+      // edge does not kick it round in a frame, and it is lifted so that its nose stays over the road
+      const yaw = Math.atan2(roadX(2) - roadX(-12), 14), slope = (roadY(-23) - roadY(11)) / 34, pitch = Math.atan(slope);
+      const lift = Math.max(0, roadY(-9) - roadY(0) - 9 * slope) * (1 - S.fly);
+      const vx = 1.4 * R * Math.cos(turn), vy = 23.8 * Math.cos(turn * 1.7 + i), vz = 0.9 * R * Math.sin(turn);
+      // (how far round from the road's way: followed without a jump, so that it turns back the way it came)
+      const off = Math.atan2(-vx, -vz) - yaw, was = S.fly > 0 && isFinite(this.aloftYaw[i]) ? this.aloftYaw[i] : 0;
+      const round = this.aloftYaw[i] = was + wrapped(off - was);
+      const cx = pos[at0], cy = pos[at0 + 1] - 0.2 + lift, cz = pos[at0 + 2], way = wrapped(yaw + S.fly * round), c = Math.cos(way), n = Math.sin(way);
+      // the glow behind it, a quad that turns with it
+      for (let q = 0; q < 4; q++) {
+        const o = at0 + RIV_N * 6 + q * 3, side = q === 1 || q === 2 ? RIV_W : -RIV_W;
+        pos[o] = cx + c * side + n * 0.25; pos[o + 1] = cy + (q > 1 ? RIV_H : 0); pos[o + 2] = cz - n * side + c * 0.25;
+      }
+      this.carAt.setXYZ(i, cx, cy, cz);
+      this.carTurn.setXYZW(i, way, mix(pitch, Math.atan2(vy, Math.hypot(vx, vz)), S.fly), Math.atan(this.pathAt(-ahead, 3)) * (1 - S.fly),
+        litBase(Lt, Lw, -cz) * smooth(0.01, 0.05, S.rivals));
     }
-    this.rivPos.needsUpdate = true;
+    this.rivPos.needsUpdate = this.carAt.needsUpdate = this.carTurn.needsUpdate = true;
   }
   private rivRow(pos: Float32Array, at: number, k: number, x: number, y: number, z: number, h: number): void {
-    if (k < RIV_N) {
-      const o = at + k * 6;
-      pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
-      pos[o + 3] = x; pos[o + 4] = y + h; pos[o + 5] = z;
-      return;
-    }
-    const o = at + RIV_N * 6, w = 2.6;
-    const cs = [-w, -1.1, w, -1.1, w, 1.5, -w, 1.5];
-    for (let q = 0; q < 4; q++) { pos[o + q * 3] = x + cs[q * 2]; pos[o + q * 3 + 1] = y + 0.9 + cs[q * 2 + 1]; pos[o + q * 3 + 2] = z + 0.2; }
+    const o = at + k * 6;
+    pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
+    pos[o + 3] = x; pos[o + 4] = y + h; pos[o + 5] = z;
   }
 }
