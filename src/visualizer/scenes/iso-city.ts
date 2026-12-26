@@ -23,6 +23,7 @@ import { AudioFrame } from '../audio';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { logoGeometry } from '../logo';
 import { Chapter } from '../story';
+import { IsoCityHint } from './iso-city-hint';
 import { journey, pageRenderer } from './kit';
 import { Stock } from '../stock';
 
@@ -923,17 +924,23 @@ void main() {
   vec3 col = lit(alb, n, vW, sun, 0.9) + uSunCol * gloss(n, vW, 36.0) * 0.35 * (0.3 + 0.7 * sun) + glow;
   gl_FragColor = vec4(finish(col, vW), 1.0);
 }`;
-/** The plane: it flies its rounds over the roofs, its propellers turning on the beat. */
-const PLANE_VS = SHARED + TOY + /* glsl */ `
-uniform mat4 uPlane;
-void main() {
-  vec3 b = position, n = normal, ax = vec3(0.0, 0.2955, 0.9553); // the engines lean back a little
+/** The plane's two propellers at this beat: a point of it and its normal. */
+const PROPELLERS = /* glsl */ `
+void propellers(inout vec3 b, inout vec3 n, float beats) {
+  vec3 ax = vec3(0.0, 0.2955, 0.9553); // the engines lean back a little
   if (abs(b.x) > 0.14 && b.y > 0.15 && dot(b, ax) > 0.085) {
     vec3 hub = b.x < 0.0 ? vec3(-0.198, 0.237, 0.031) : vec3(0.211, 0.229, 0.031), q = b - hub;
-    float a = uClock * TAU * (b.x < 0.0 ? 2.0 : -2.0), c = cos(a), s = sin(a);
+    float a = beats * 6.2831853 * (b.x < 0.0 ? 2.0 : -2.0), c = cos(a), s = sin(a);
     b = hub + q * c + cross(ax, q) * s + ax * dot(ax, q) * (1.0 - c);
     n = n * c + cross(ax, n) * s + ax * dot(ax, n) * (1.0 - c);
   }
+}
+`;
+/** The plane: it flies its rounds over the roofs, its propellers turning on the beat. */
+const PLANE_VS = SHARED + TOY + PROPELLERS + /* glsl */ `
+uniform mat4 uPlane;
+void main() {
+  vec3 b = position, n = normal; propellers(b, n, uClock);
   vec4 w = uPlane * vec4(b, 1.0);
   vUv = uv; vL = position; vN = mat3(uPlane) * n; vSeed = 0.1; vAlong = 2.5; vW = w.xyz; vSh = uSunMat * vec4(w.xyz, 1.0);
   gl_Position = projectionMatrix * viewMatrix * w;
@@ -1487,6 +1494,8 @@ export class IsoCity implements Scene {
   private fall: THREE.Mesh;
   /** What it is made of: scanned toys, photographed wood, enamel, sandpaper, felt and a table (live/iso-city/CREDITS.md). */
   private stock = new Stock('iso-city');
+  /** Over another scene: a corner of the toy city (iso-city-hint.ts), of the same toys and people. */
+  hint: IsoCityHint;
   /** Everybody who dances, a list for each of the eight figures, ten numbers a dancer (iLot, iMan, iWho); which of them are on which roof; and those the picture shows. */
   readonly dancers: Float32Array[] = [];
   readonly floors: Array<{ r: Roof; from: number[]; to: number[] }> = [];
@@ -1571,6 +1580,14 @@ export class IsoCity implements Scene {
 
     // the toys: each kind one mesh, drawn as often as it is there, and once more for its shadow
     const rnd = seeded(7), models: Array<[THREE.InstancedBufferGeometry, string]> = [];
+    // some of them, and the people, once more for the scene's hint: the same buffers in a shape of their own (the GPU holds them once)
+    const kept: { [name: string]: THREE.BufferGeometry } = {}, people = Array.from({ length: FIGURES }, function () { return new THREE.BufferGeometry(); });
+    for (const k of ['engine', 'wagonA', 'wagonB', 'plane']) kept[k] = new THREE.BufferGeometry();
+    const same = function (to: THREE.BufferGeometry, from: THREE.InstancedBufferGeometry): void {
+      Object.keys(from.attributes).forEach(function (k) { const a = from.attributes[k]; if (!(a instanceof THREE.InstancedBufferAttribute || (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute)) to.setAttribute(k, a); });
+      to.setIndex(from.index);
+    };
+    this.hint = new IsoCityHint({ toys: kept, people, uToys: uniforms.uToys, uGrain: uniforms.uGrain, figure: FIGURE, propellers: PROPELLERS });
     const toy = function (name: keyof typeof TOYS, vs: string, attr: string, at: number[], define = ''): void {
       const g = new THREE.InstancedBufferGeometry(), q = TOYS[name];
       if (attr) g.setAttribute(attr, new THREE.InstancedBufferAttribute(new Float32Array(at), 4));
@@ -1604,6 +1621,7 @@ export class IsoCity implements Scene {
           g.setAttribute('aN' + i, new THREE.BufferAttribute(p.numbers('m' + k + '.n' + i) as Int8Array, 4, true));
         }
         g.setIndex(new THREE.BufferAttribute(p.numbers('m' + k + '.i') as Uint16Array, 1));
+        same(people[k], g);
       });
     };
     const folk: number[][] = Array.from({ length: FIGURES }, function () { return []; });
@@ -1664,7 +1682,7 @@ export class IsoCity implements Scene {
     for (let k = 0; k < 14; k++) boats[k % 3 ? 'boat' : 'guard'].push(2, k * CITY / 14 + rnd(), 0, rnd());
     [train, boats].forEach(function (q) { Object.keys(q).forEach(function (k) { toy(k as keyof typeof TOYS, RUN_VS, 'iRun', q[k]); }); });
     toy('plane', PLANE_VS, '', [], '#define PLANE\n');
-    stock.model('toys.bin.gz', function (p) { models.forEach(function (m) { p.into(m[0], m[1]); }); });
+    stock.model('toys.bin.gz', function (p) { models.forEach(function (m) { p.into(m[0], m[1]); if (kept[m[1]]) same(kept[m[1]], m[0]); }); });
 
     // the logo, lying flat over the city
     const letters = logoGeometry({ depth: 0.62, bevel: 0.04 });
