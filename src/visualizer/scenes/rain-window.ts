@@ -641,7 +641,8 @@ export class RainWindow extends Base {
     const storm = !this.whole;                          // (up in it on the frame before)
     this.whole = !finale;
     for (const k of LOOKS) if (k !== 'crack' && k !== 'shut' && k !== 'parts' && k !== 'scud') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
-    if (cued && !through_) { if (!storm || !finale) L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; }   // (up there or down here is a place too; from one part of the storm to another the cloud we are in stays round us, and we go on out of it)
+    const moved = cued && !(storm && finale);           // (from one part of the storm to another we fly on: the cloud we are in stays round us and we go on out of it, the word grows and our pace rises over a second)
+    if (moved && !through_) { L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; }   // (up there or down here is a place too)
     if (storm && finale && !cut) L.aloft = Math.max(rose - 0.25 * beats, Math.min(rose + 0.25 * beats, L.aloft));   // (a cue out of the climb: through its cloud in beats, too)
     this.covering(story, want, first || (cut && finale !== storm) || (cued && finale !== storm), beats);
     if (first) this.wet = c01(L.rain * 3);              // it has rained since long before we looked
@@ -689,7 +690,7 @@ export class RainWindow extends Base {
     W.uCamF.value.setFromMatrixColumn(cam.matrixWorld, 2).negate();
     const th = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
     W.uTan.value.set(th * cam.aspect, th);
-    this.fly(story, a, cut || cued, bang, dt);
+    this.fly(story, a, cut || moved, bang, dt);
     W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, stands ? 1 : 0);
     this.glass.uBroke.value = this.broke;
     this.glass.shards.visible = !stands && this.broke < 3.6;

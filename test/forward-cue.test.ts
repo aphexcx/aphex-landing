@@ -4,7 +4,7 @@
 // as real ones. Every frame after it is looked at: nothing that covers the word, and nothing of the word, moves further in
 // a frame than it may; and as the track simply plays through the same moment it has to keep to the same limits. (A thing
 // glides to its new state: it is never set there. What is not seen may be anywhere: a number counts as much as it is shown.)
-// What stays: a drop cuts, and Rain Window cuts to where we stand after a cue; there the clouds that cover the word are asked, not its place.
+// What stays: a drop cuts, and at Rain Window's window a cue is a cut to where we stand then: there the cloud before the word is asked, not its place.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -65,7 +65,7 @@ const ROWS: Row[] = [
     const bank = s.sky.uBank.value, scud = s.sky.uScud.value, W = s.sky.uCloudWord.value, storm = s.whole === false;
     const lies = scud.z * c01((scud.y + 0.65 - Math.abs(scud.x)) / 0.5), closed = c01(0.5 + (2.3 * Math.pow(bank.x, 1.5) - 0.55) / 0.3) * (1 - c01(0.5 + (2.7 * bank.y - 0.6) / 0.5));
     return { gone: storm ? closed : scud.z * c01(0.5 + (0.85 * scud.y - Math.abs(W.x - scud.x)) / 0.1), parts: {
-      'the low cloud, where it is': [scud.x, 0.03, storm ? 0 : lies], 'the low cloud, how much of it': [storm ? 0 : lies, 0.08], 'the bank, how far it is shut': [bank.x, 0.05], 'the bank, how far it opens': [bank.y, 0.05, bank.x], 'the towers before the word': [storm ? bank.z : 0, 0.05],
+      'the low cloud, where it is': [scud.x, 0.03, storm ? 0 : lies], 'the low cloud, how much of it': [storm ? 0 : lies, 0.08], 'the bank, how far it is shut': [bank.x, 0.05], 'the bank, how far it opens': [bank.y, 0.05, bank.x], 'the towers before the word': [storm ? bank.z : 0, 0.05], 'the word, how wide it is up there': [storm ? W.z / s.w.uTan.value.x : 0, 0.02],
     } };
   } },
   { name: 'Chillwave Planet', moments: [['loud', 'groove 0', 67, 83, 92], ['calm', 'breakdown 0', 31, 47, 58], ['calm', 'breakdown 0', 85, 100, 114], ['loud', 'peak 1', 36, 51, 60]], see: function (s) {
@@ -247,17 +247,21 @@ for (const row of ROWS) test(row.name + ': after ONE hot cue forward by 6, 8 or 
       was = now;
     });
     if (!((first < 0.5 || all) && there > 0.5)) wrong.push(chapter + ': the word is not there at beat ' + before + ' (' + first.toFixed(2) + ' of it gone), or not gone at ' + inside + ' (' + there.toFixed(2) + ')');
+    let other = 0;
     for (const at of [before, inside, late]) for (const by of [6, 8, 16]) {
-      let last: Seen | null = null, frames = 0, gone = 0, told = 0;
+      let last: Seen | null = null, first: Seen | null = null, frames = 0, gone = 0, told = 0;
       play(row, m, at, by, 7, function (now, ch, b, after) {
-        if (!after) gone = now.gone;
+        if (!after) { gone = now.gone; first = now; }
         else if (ch !== chapter) { last = null; return; }   // (cued past its end: that is another table's)
         else { frames++; if (last) for (const x of steps(last, now)) if (told++ < 2) wrong.push(chapter + ', cued from ' + at + ' to ' + (at + by) + ', at beat ' + b.toFixed(2) + ': ' + x); }
         last = now;
       });
       if (at === inside && !(gone > 0.5)) wrong.push(chapter + ', beat ' + at + ': the word is not gone as the cue comes: ' + gone.toFixed(2));
       if (frames > 60) cues++;
+      if (first && last && steps(first, last).length) other++;
     }
+    // (a row that could not see it is no row: from before a cue to some beats after it something has moved further than it may in a frame)
+    if (!(other >= 2)) wrong.push(chapter + ' from beat ' + before + ': after ' + other + ' of its cues only is anything where the table sees it another than before');
   }
   assert.deepEqual(wrong.slice(0, 14), [], wrong.length + ' in ' + cues + ' cues');
   assert.ok(cues >= 4 * row.moments.length, cues + ' cues inside its chapters');
