@@ -142,7 +142,7 @@ void main() {
 const WEBB_FS = /* glsl */ `
 uniform vec3 uColA, uColB, uColC;
 uniform vec2 uRes;
-uniform sampler2D uFine;
+uniform sampler2D uFine, uNight;
 uniform vec4 uRoute, uLad, uFall;
 uniform float uFoc;
 varying vec3 vP, vO;
@@ -188,8 +188,12 @@ void main() {
   vec3 seen = ladderIn(vP, r, 0.012 + turn * 1.6) + nebulaAt(r, max(turn, 1.0 / (uRes.y * uFoc))) * 1.6 + above * (0.03 + 0.25 * smoothstep(0.6, 1.0, r.z));
   vec3 c;
   if (vKind == 0) { // the mirror: gold, and all the light round it in it
-    vec3 gold = mix(vec3(1.0, 0.68, 0.26), neon(mix(uColA, vec3(1.0, 0.68, 0.26), 0.5)), 0.45);
-    c = gold * (seen * 1.35 + (soft + lamp * 0.30 * uLad.x) * (0.55 + 0.35 * smoothstep(-0.6, 0.9, r.z))) * (0.55 + 0.45 * vLit) + edge * lamp * 0.25;
+    vec3 gold = mix(vec3(1.0, 0.68, 0.26), neon(mix(uColA, vec3(1.0, 0.68, 0.26), 0.5)), 0.34);
+    // the sky in it, and far below the light we fell towards: bright on one side, dark on the other, each of its panes a little its own
+    vec2 u = vec2(r.x + 0.3 * r.y, -r.z) * 0.42 + vec2(0.5, 0.42);
+    vec3 sky = texture2D(uNight, u, 1.0).rgb;
+    seen += sky * sky * 5.0 * mix(vec3(1.0), above, 0.4) + lamp * 1.1 * exp(-5.0 * dot(r - vec3(-0.35, 0.45, -0.82), r - vec3(-0.35, 0.45, -0.82)));
+    c = gold * (seen * 1.35 + (soft * 0.55 + lamp * 0.06 * uLad.x) * (0.30 + 0.80 * smoothstep(-0.5, 0.9, r.z + 0.5 * r.x))) * (0.55 + 0.45 * vLit) + edge * lamp * 0.25;
   } else if (vKind == 1) c = vec3(0.86, 0.88, 0.95) * (soft * 0.62 + seen * 0.85 * lit) + edge * lamp * 0.18 * lit;
   else if (vKind == 2) c = mix(vec3(0.86, 0.62, 0.72), neon(uColC), 0.35) * (soft * 0.55 + seen * 0.55 * lit) + edge * lamp * 0.15 * lit;
   else if (vKind == 3) c = vec3(0.10) * soft + (0.05 + 0.5 * edge) * seen * lit;

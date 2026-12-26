@@ -1171,7 +1171,8 @@ class ZoomThrough extends ShaderScene {
   };
   private stock = new Stock('zoom-through');
   private night = new Stock('night'); // (the night sky is every scene's)
-  private webb = new Webb(this.stock, { uFine: this.u.uFine, uRoute: this.u.uRoute, uLad: this.u.uLad, uFall: this.u.uFall, uFoc: this.u.uFoc });
+  private uNight = { value: this.night.picture('milkyway.webp', { colour: true }) };
+  private webb = new Webb(this.stock, { uFine: this.u.uFine, uRoute: this.u.uRoute, uLad: this.u.uLad, uFall: this.u.uFall, uFoc: this.u.uFoc, uNight: this.uNight });
   /** The telescope: how far through its breakdown it is, which breakdown that is, and on which side it hangs. */
   private hung = 0;
   private round = 0;
@@ -1248,7 +1249,7 @@ class ZoomThrough extends ShaderScene {
   constructor() {
     super('Zoom Through', 'peak', 1.0, FRAG);
     this.u.uFine.value = fineSdf();
-    Object.assign(this.material.uniforms, this.u, this.webb.uniforms, { uNight: { value: this.night.picture('milkyway.webp', { colour: true }) } });
+    Object.assign(this.material.uniforms, this.u, this.webb.uniforms, { uNight: this.uNight });
   }
 
   load(): Promise<void> {

@@ -695,9 +695,9 @@ vec3 steed(vec3 pos, vec3 rd, vec3 n, float deep){
     // polished chrome under an open sky: bright where it looks up, a hard line of light at the horizon, dark below it
     vec3 pale = mix(film(th), vec3(1), .45);
     vec3 sky = pale*(.62*smoothstep(.10, .95, r.z) + .50*smoothstep(-.02, .05, r.z)*exp(-max(r.z - .05, 0.)*7.));
-    vec3 col = (metal(rd, n, th, c)*.9 + sky*1.35)*(.22 + .78*open*open);
+    vec3 col = (metal(rd, n, th, c) + sky*1.9)*(.20 + .80*open*open);
     // the light behind them runs along their edges, and lightning flares in it
-    col += disp(mix(aphexColB, aphexColA, .35 + .65*n.z*n.z))*(.04 + .60*pow(edge, 3.))*open*(1. + 1.6*lmBolt.y + .5*aphexBeat*aphexInt);
+    col += disp(mix(aphexColB, aphexColA, .35 + .65*n.z*n.z))*(.05 + .85*pow(edge, 2.6))*open*(1. + 1.6*lmBolt.y + .5*aphexBeat*aphexInt);
     return col;
 }
 // where a ray from the metal meets a horse: a walk along it over the picture of them, by how far off things are
