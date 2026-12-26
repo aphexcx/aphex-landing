@@ -46,12 +46,12 @@ type Internals = {
   dist: number; lastVis: number; seg: { L: number; v: number }; passBeats: number; landBeats: number; mode: string; rate: number; free: number;
   burst: { t: number; x: number; y: number; z: number; run: number }; run: number; path: Float32Array; barrel: number;
   sparkU: { uBurstT: U1<number>; uBurstPos: U1<THREE.Vector3>; uSparkY: U1<number>; uSparkV: U1<number> }; sparks: THREE.Points; floor: THREE.Mesh; flash: THREE.Mesh;
-  flashU: { uFlashK: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uSun: U1<THREE.Vector3> };
+  flashU: { uFlashK: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uSun: U1<THREE.Vector3>; uBank: U1<THREE.Vector2> };
   gates: THREE.Mesh[]; gateU: Solid[]; titan: THREE.Mesh[]; titanU: Solid; titanAt: { z: number; w: number; k: number };
   fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; fRot: THREE.InstancedBufferAttribute;
   rOff: THREE.InstancedBufferAttribute; rInfo: THREE.InstancedBufferAttribute; rRot: THREE.InstancedBufferAttribute;
   flInfo: THREE.InstancedBufferAttribute; roofT: THREE.InstancedBufferAttribute; roofU: THREE.InstancedBufferAttribute; rivPos: THREE.BufferAttribute;
-  carAt: THREE.InstancedBufferAttribute; carTurn: THREE.InstancedBufferAttribute; carSolid: THREE.InstancedBufferAttribute;
+  carAt: THREE.InstancedBufferAttribute; carTurn: THREE.InstancedBufferAttribute;
   u: { uLights: U1<THREE.Vector4>; uLitW: U1<THREE.Vector2>; uOpen: U1<number>; uGap: U1<number>; uRun: U1<number>; uTitan: U1<THREE.Vector4> };
 };
 function inner(s: Flythrough): Internals { return s as unknown as Internals; }
@@ -553,39 +553,6 @@ test('Flythrough: the cars stand on the road with their noses the way they go, i
     }
   });
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
-});
-
-test('Flythrough: no car hides the far logo: where one stands before its letters it is seen through', function () {
-  const bad: string[] = [];
-  let before = 0;
-  const s = new Flythrough();
-  s.enter();
-  s.resize(1920, 1080);
-  const v = new THREE.Vector3();
-  const chapters: Chapter[] = ['groove', 'peak', 'outro'];
-  tell(s, 145, chapters.map(function (ch) { return { ch, beats: 96, drops: DROPS[ch] }; }), function (x) {
-    const I = inner(s), D = I.bgU.uDest.value, L = (s as unknown as { u: { uLight: { value: THREE.Vector3 } } }).u.uLight.value, eye = s.camera.position;
-    if (D.y < 0.9 || I.barrel > 0) return;
-    // the logo on the screen at the road's end: its foot's middle, and its own two axes (the camera rolls)
-    const at = function (side: number, up: number): THREE.Vector3 { return new THREE.Vector3(L.x + side * D.x * 900, eye.y + up * 0.43 * D.x * 900, -900).project(s.camera); };
-    const o = at(0, 0), ax = at(1, 0).sub(o), ay = at(0, 1).sub(o), det = ax.x * ay.y - ax.y * ay.x;
-    for (let i = 0; i < I.carAt.count; i++) {
-      if (I.carTurn.getW(i) < 0.5) continue;
-      v.set(I.carAt.getX(i), I.carAt.getY(i) + 2.4, I.carAt.getZ(i)).project(s.camera);      // the car's roof
-      v.sub(o);
-      const across = (v.x * ay.y - v.y * ay.x) / det, up = (ax.x * v.y - ax.y * v.x) / det;      // -1 to 1 over the word, 0 to 1 up it
-      if (Math.abs(across) > 1 || up < 0.2 || up > 0.95) continue;
-      before++;
-      if (I.carSolid.getX(i) > 0.35) bad.push(x.ch + ' ' + x.inside.toFixed(2) + ': car ' + i + ' stands before the logo, ' + I.carSolid.getX(i).toFixed(2) + ' solid');
-    }
-  });
-  assert.ok(before > 50, 'cars do come before the logo in these chapters: ' + before);
-  const g = new Flythrough();
-  g.enter();
-  tell(g, 145, [{ ch: 'intro', beats: 32 }], function (x) {
-    for (let i = 0; i < inner(g).carSolid.count; i++) if (inner(g).carSolid.getX(i) !== 1) bad.push('intro ' + x.inside.toFixed(2) + ': car ' + i + ' on the grid is only ' + inner(g).carSolid.getX(i).toFixed(2) + ' solid');
-  });
-  assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
 });
 
 test('Flythrough: the car in its file stands on its wheels, its rear at 0 and its nose ahead, and its wheels turn about their own hubs', function () {

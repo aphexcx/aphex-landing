@@ -1,0 +1,115 @@
+// Flythrough on the decks (long-track.ts: the bridge's messages, Decks, the Director): the far logo goes behind the scene's
+// own things from time to time and comes back: behind the wall of a bent tunnel, into the clouds of a long breakdown, behind
+// a bank of cloud at dawn. It is wholly gone at moments, there for most of the track, and neither goes nor comes in one
+// frame, in a track that plays and after ONE hot cue. How much of it is seen is worked out here as the shaders draw it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { Flythrough, bankAt, sunk } from '../src/visualizer/scenes/flythrough';
+import { STORY_AT_REST, Story } from '../src/visualizer/story';
+import { TrackAnalysis } from '../src/visualizer/story/map';
+import { chapters, play, track } from './long-track';
+
+type U1<T> = { value: T };
+type Inner = { path: Float32Array; u: { uLight: U1<THREE.Vector3> }; shellU: { uTunnel: U1<number> }; bgU: { uDest: U1<THREE.Vector4>; uBank: U1<THREE.Vector2> } };
+const Z0 = 40, DZ = 4, WALL = 25.2, ROOF = 18.2;   // the road's path (a texel every 4 units, from 40 behind us on), half a tunnel's width and its height
+
+/** How much of the far logo is seen, 0 to 1: at 25 places across it and 9 up. A look goes behind a tunnel where it meets its wall, its roof or its road. */
+function seen(s: Flythrough): number {
+  const I = s as unknown as Inner, d = I.bgU.uDest.value, L = I.u.uLight.value, eye = s.camera.position, bank = I.bgU.uBank.value, under = (1 - I.shellU.uTunnel.value) * 24;
+  let n = 0;
+  for (let k = 0; k < 25; k++) for (let row = 0; row < 9; row++) {
+    const across = (k / 12 - 1) * d.x, up = 0.02 + row * 0.05, slope = (L.x - eye.x) / 900 + across;
+    let open = 1, was: boolean | null = null;
+    if (I.shellU.uTunnel.value > 0.01) for (let i = 11; i < 200 && open; i++) {
+      const z = i * DZ - Z0;
+      if (I.path[i * 4 + 2] < 0.5) { was = null; continue; }
+      const y = eye.y + up * d.x * z - I.path[i * 4 + 1] + under, within = Math.abs(eye.x + slope * z - I.path[i * 4]) < WALL && y < ROOF && y > 0;
+      if (was !== null && within !== was) open = 0;
+      was = within;
+    }
+    // (bankOf(): at half a slope from its middle it is as high as the letters)
+    const q = Math.min(1, Math.max(0, (0.75 - Math.abs(across - bank.x)) / 0.3));
+    n += open * (1 - bank.y * q * q * (3 - 2 * q));
+  }
+  return n / 225 * d.y;
+}
+
+interface Seen { ch: string; b: number; beat: number; see: number; roof: number }
+/** The word through the track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. */
+function through(a: TrackAnalysis, from: number, to: number, cue: [number, number] | null = null): Seen[] {
+  const s = new Flythrough(), out: Seen[] = [];
+  play(s, 'flythrough', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s), roof: s.camera.position.y - ROOF + (1 - (s as unknown as Inner).shellU.uTunnel.value) * 24 }); });
+  return out;
+}
+/** Where more than a letter and a half of it goes or comes in one frame (a drop is a cut; and where a breakdown or its end takes
+ *  the camera up or down through a tunnel's roof, the whole view changes, as it did when the word shone through all). */
+function jumps(run: Seen[], most = 0.25): string[] {
+  const bad: string[] = [];
+  for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && run[i - 1].ch !== 'drop' && run[i].roof * run[i - 1].roof > 0 && Math.abs(run[i].see - run[i - 1].see) > most) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
+  return bad;
+}
+/** From beat a to beat b of the track: the least and the most of it that was seen. */
+function range(run: Seen[], a: number, b: number): [number, number] {
+  const v = run.filter(function (x) { return x.beat >= a && x.beat < b; }).map(function (x) { return x.see; });
+  assert.ok(v.length > 10, 'seen between ' + a + ' and ' + b);
+  return [Math.min.apply(null, v), Math.max.apply(null, v)];
+}
+
+const A = track('a long one', [['intro', 32], ['groove', 64], ['breakdown', 96], ['build', 32], ['drop', 64], ['breakdown', 32], ['build', 32], ['drop', 64], ['outro', 48]]);
+const CH = chapters(A), first = function (ch: string): { from: number; to: number } { return CH.filter(function (c) { return c.ch === ch; })[0]; };
+
+test('Flythrough, on the decks: the track of these tests has the chapters they name', function () {
+  assert.deepEqual(CH.map(function (c) { return c.ch + ' ' + (c.to - c.from); }), ['intro 32', 'groove 64', 'breakdown 96', 'build 32', 'drop 16', 'peak 48', 'breakdown 32', 'build 32', 'drop 16', 'peak 48', 'outro 48']);
+});
+
+test('Flythrough, on the decks: a tunnel\'s wall goes before the far logo, and it comes back where the tunnel opens', function () {
+  const g = first('groove'), run = through(A, g.from - 4, g.to);
+  assert.ok(range(run, g.from + 15, g.from + 21)[0] < 0.08, 'in the first tunnel it is gone: ' + range(run, g.from + 15, g.from + 21));
+  assert.ok(range(run, g.from + 44, g.from + 52)[0] < 0.08, 'and in the long one: ' + range(run, g.from + 44, g.from + 52));
+  assert.ok(range(run, g.from + 23, g.from + 26)[1] > 0.95 && range(run, g.from + 59, g.from + 63)[1] > 0.95, 'after each it is there again, whole');
+  assert.deepEqual(jumps(run), []);
+});
+test('Flythrough, on the decks: a long breakdown sinks into the clouds, nothing is left of the far logo, and it comes back as we come out', function () {
+  const b = first('breakdown'), run = through(A, b.from - 4, b.to);
+  assert.ok(range(run, b.from + 40, b.from + 48)[1] < 0.01, 'gone: ' + range(run, b.from + 40, b.from + 48));
+  assert.ok(range(run, b.from + 58, b.to - 2)[0] > 0.8, 'and back: ' + range(run, b.from + 58, b.to - 2));
+  assert.deepEqual(jumps(run), []);
+});
+test('Flythrough, on the decks: at dawn a bank of cloud drifts over the far logo, and on', function () {
+  const o = first('outro'), run = through(A, o.from, o.to - 1);
+  assert.ok(range(run, o.from + 12, o.from + 17)[0] < 0.1, 'behind it: ' + range(run, o.from + 12, o.from + 17));
+  assert.ok(range(run, o.from + 23, o.to - 2)[0] > 0.95, 'and out again to the end: ' + range(run, o.from + 23, o.to - 2));
+  assert.deepEqual(jumps(run), []);
+});
+test('Flythrough, on the decks: the far logo is there for most of the track', function () {
+  const run = through(A, 0, A.beats.length - 2).filter(function (x) { return x.ch !== 'drop'; });   // (there the great gate is the logo)
+  const there = run.filter(function (x) { return x.see > 0.5; }).length / run.length, gone = run.filter(function (x) { return x.see < 0.05; }).length / run.length;
+  assert.ok(there > 0.6 && gone > 0.05 && gone < 0.35, (100 * there).toFixed(0) + '% there, ' + (100 * gone).toFixed(0) + '% gone');
+});
+
+const B = first('breakdown'), G = first('groove'), O = first('outro'), P = first('peak'), D = first('drop');
+const CUES: Array<[string, number, number]> = [
+  ['out of the clouds back to the breakdown\'s first beat', B.from + 44, B.from], ['out of the clouds onto the drop', B.from + 44, D.from], ['out of the clouds back into the groove', B.from + 44, G.from],
+  ['out of a tunnel onto the breakdown', G.from + 18, B.from], ['out of a tunnel back to the groove\'s first beat', G.from + 48, G.from], ['from a peak back into the groove', P.from + 20, G.from],
+  ['from under the bank of cloud back to the outro\'s first beat', O.from + 14, O.from], ['from under the bank of cloud back to the track\'s first beat', O.from + 14, 0], ['from the groove onto the outro', G.from + 30, O.from],
+];
+for (const [what, at, to] of CUES) test('Flythrough, on the decks: a cue ' + what + ': the far logo neither goes nor comes in one frame', function () {
+  assert.deepEqual(jumps(through(A, at - 10, to + 24, [at, to])), []);
+});
+
+/** The story `b` beats into a chapter of `len` beats (null: nobody knows). */
+function tale(chapter: Story['chapter'], b: number, len: number | null): Story {
+  return Object.assign({}, STORY_AT_REST, { chapter, beatsIn: b, p: len ? b / len : 0.5, beatsLeft: len === null ? null : len - b });
+}
+test('Flythrough: a breakdown sinks into the clouds only where it is up again a phrase before its end, whatever its length', function () {
+  for (let len = 8; len <= 400; len += 4) for (let b = 0; b <= len; b += 0.5) {
+    const k = sunk(tale('breakdown', b, len));
+    assert.ok(k >= 0 && k <= 1);
+    if (b <= 32 || b > len - 16) assert.equal(k, 0, 'a breakdown of ' + len + ' beats, at ' + b);
+    if (b > len - 4) assert.equal(bankAt(tale('outro', b, len)), -1, 'an outro of ' + len + ' beats, at ' + b);
+  }
+  assert.equal(sunk(tale('breakdown', 44, 100)), 1);
+  assert.equal(sunk(tale('breakdown', 44, null)), 1, 'nor does the microphone keep it up');
+  for (const c of ['groove', 'build', 'peak'] as const) assert.equal(sunk(tale(c, 44, 100)), 0);
+});
