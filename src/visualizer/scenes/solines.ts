@@ -1043,9 +1043,10 @@ export function chapterLook(chapter: Chapter, at: At): Look {
     } as Partial<Look>);
   }
   if (chapter === 'groove') {
-    const [giant, crest] = swellOf(at), low = clamp01(giant / 5);
+    // (from its top we see all of the sea's lines at once: they are dimmer then, or every kick would light half the picture)
+    const [giant, crest] = swellOf(at), low = clamp01(giant / 5), high = low * smooth((14 - crest) / 12) * (1 - smooth((-crest - 14) / 22));
     return Object.assign(L, v, { sunY: lerp(0.09, 0.20, p), sunR: lerp(0.235, 0.28, p), glassY: lerp(0.12, 0.21, p), a: lerp(0.46, 0.84, p), dusk: lerp(0.85, 1.1, p), clouds: lerp(1, 0.6, p),
-      giant, crest, eye: lerp(v.eye as number, 1.6, low), lip: lerp(0.7, 0.04 + 1.1 * smooth((crest - 7) / 9), low) });   // (the sun shines through it until we are on its top)
+      giant, crest, line: 1 - 0.55 * high, eye: lerp(v.eye as number, 1.6, low), lip: lerp(0.7, 0.04 + 1.1 * smooth((crest - 7) / 9), low) });   // (the sun shines through it until we are on its top)
   }
   if (chapter === 'breakdown') {
     // its way hangs on p, so a long one arrives somewhere: low before one far curtain; the lights come over us; and at the
