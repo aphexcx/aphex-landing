@@ -4,8 +4,12 @@
 // follow any other; its own exit and entrance work from all of them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import * as THREE from 'three';
-import { Look, LogoTunnel, lookOf, tunnel, whaleGeometry } from '../src/visualizer/scenes/logo-tunnel';
+import { Look, LogoTunnel, lookOf, tunnel } from '../src/visualizer/scenes/logo-tunnel';
+import { Packed } from '../src/visualizer/stock';
 import { AT_REST, Frame, Moment, Scene } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
@@ -66,9 +70,9 @@ for (const [name, over] of ROWS) {
 }
 
 /** A scene with enter()'s random picks pinned, so two of them draw the same frames alike. */
-function pinned(): LogoTunnel {
+function pinned(lot = 0.6): LogoTunnel {
   const random = Math.random;
-  Math.random = function () { return 0.6; };
+  Math.random = function () { return lot; };
   try {
     const s = new LogoTunnel();
     s.enter();
@@ -375,9 +379,14 @@ test('Logo Tunnel: the walls end ahead of us and fly past, and begin ahead of us
   }
 });
 
+interface Swims { mesh: { visible: boolean }; pose: THREE.Matrix4; glow: THREE.Vector4 }
+/** The things of the deep: what swims, where the ship lies (x, z ahead, her ground's height, her side) and how she stands. */
+function deepOf(s: LogoTunnel): { whales: Swims[]; mantas: Swims[]; wreck: THREE.Vector4; ship: THREE.Matrix4; bottom: Array<{ visible: boolean }>; floor(x: number, z: number, way: number, depth: number): number; clear(x: number, y: number, z: number, way: number, depth: number): number; lay(ahead: number, side: number, way: number, depth: number): void } {
+  return (s as unknown as { deep: ReturnType<typeof deepOf> }).deep;
+}
 /** How many whales show in this frame. */
 function whalesOf(s: LogoTunnel): number {
-  return (s as unknown as { whales: Array<{ mesh: { visible: boolean } }> }).whales.filter(function (w) { return w.mesh.visible; }).length;
+  return deepOf(s).whales.filter(function (w) { return w.mesh.visible; }).length;
 }
 test('Logo Tunnel: whales swim by in the breakdown and fly with us after the drop, and there are more the second time', function () {
   const count = function (c: Chapter, drops: number, beats = 48): number {
@@ -431,13 +440,162 @@ test('Logo Tunnel: every uniform its shaders declare is given, and is of the typ
   assert.ok(seen > 100, 'uniforms seen: ' + seen);
 });
 
-test('Logo Tunnel: a whale is one unit long, the same on both sides, and finite', function () {
-  const g = whaleGeometry(), p = g.getAttribute('position'), n = g.getAttribute('normal');
-  g.computeBoundingBox();
-  const b = g.boundingBox!;
-  assert.ok(b.max.z > 0.49 && b.max.z < 0.52 && b.min.z < -0.5 && b.min.z > -0.75, 'from ' + b.min.z + ' to ' + b.max.z);
-  assert.ok(Math.abs(b.max.x + b.min.x) < 1e-6);
-  for (let i = 0; i < p.count; i++) assert.ok(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i) + n.getX(i) + n.getY(i) + n.getZ(i)));
+/** A packed model of the scene's, as the page reads it. */
+function packed(file: string): Packed {
+  const raw = zlib.gunzipSync(fs.readFileSync(path.join(__dirname, '..', '..', 'live', 'logo-tunnel', file)));
+  return new Packed(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+}
+test('Logo Tunnel: the whale is one unit long, the manta one unit wide, both even enough, finite, and every face looks outward', function () {
+  for (const [name, axis] of [['whale', 2], ['manta', 0]] as Array<[string, number]>) {
+    const p = packed('beasts.bin.gz'), g = p.into(new THREE.BufferGeometry(), name), q = g.getAttribute('position'), n = g.getAttribute('normal'), part = p.numbers(name + '.a');
+    g.computeBoundingBox();
+    const b = g.boundingBox!, lo = b.min.toArray(), hi = b.max.toArray();
+    assert.ok(Math.abs(hi[axis] - lo[axis] - 1) < 0.01 && Math.abs(hi[axis] + lo[axis]) < 0.03, name + ' from ' + lo[axis] + ' to ' + hi[axis]);
+    assert.ok(Math.abs(hi[0] + lo[0]) < 0.04, name + ': its two sides reach ' + lo[0] + ' and ' + hi[0]);
+    assert.equal(part.length, q.count * 4);
+    for (let i = 0; i < q.count; i++) assert.ok(Number.isFinite(q.getX(i) + q.getY(i) + q.getZ(i)) && Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) > 0.9);
+    const v = [0, 1, 2].map(function () { return new THREE.Vector3(); }), ix = g.index!;
+    let volume = 0;
+    for (let i = 0; i < ix.count; i += 3) { v.forEach(function (w, k) { w.fromBufferAttribute(q, ix.getX(i + k)); }); volume += v[0].dot(v[1].cross(v[2])) / 6; }
+    assert.ok(volume > 0.005, name + ': ' + volume);
+  }
+});
+
+/** The points of the ship, thinned out. */
+function shipPoints(): THREE.Vector3[] {
+  const p = packed('ship.bin.gz'), out: THREE.Vector3[] = [];
+  for (const part of ['hull', 'rigging', 'sails']) { const a = p.places(part + '.p'); for (let i = 0; i < a.length; i += 3 * 23) out.push(new THREE.Vector3(a[i], a[i + 1], a[i + 2])); }
+  return out;
+}
+/** Plays a groove of 16 beats and then a breakdown (or comes on in it, or is cued into it, at beat `from`), a frame every `step` beats. */
+function sink(o: { beats: number; from?: number; fresh?: boolean; mic?: boolean; step?: number }, see: (s: LogoTunnel, beat: number, depth: number) => void): void {
+  const s = pinned(), step = o.step || 0.125, from = o.from || 0;
+  const play = function (at0: number, story: Story): void { s.update(at(138, at0, step * 60 / 138, { story })); };
+  if (!o.fresh) for (let b = 0; b < 16; b += step) play(b, told('groove', b, 16));
+  for (let b = from; b < o.beats; b += step) {
+    const story = told('breakdown', b, o.beats);
+    if (o.mic) Object.assign(story, { source: 'microphone', beatsLeft: null, toDrop: null, p: 1 - Math.exp(-b / 40) });
+    play(16 + b - from, story);
+    see(s, b, ownUniforms(s).uDepth[0]);
+  }
+}
+const SINKS: Array<[string, Parameters<typeof sink>[0]]> = [
+  ['a breakdown of 128 beats', { beats: 128 }], ['of 64', { beats: 64 }], ['of 32', { beats: 32 }], ['of 256', { beats: 256 }], ['of a length nobody knew, and very long', { beats: 400, mic: true, step: 0.25 }],
+  ['cued into its middle', { beats: 128, from: 60 }], ['the scene comes on in its middle', { beats: 128, from: 50, fresh: true }], ['heard by the microphone', { beats: 96, mic: true }],
+];
+for (const [name, o] of SINKS) test('Logo Tunnel, the ship, ' + name + ': we pass her while we are down there, and she never jumps while the ground is in sight', function () {
+  let passed = NaN, side = 0, was = NaN, wasDepth = 0, deepest = 0;
+  sink(o, function (s, beat, depth) {
+    const d = deepOf(s), ahead = d.wreck.y;
+    assert.equal(d.bottom.every(function (m) { return m.visible === depth > 0.03; }), true, 'beat ' + beat);
+    if (depth > 0.03 && wasDepth > 0.03) {
+      assert.ok(was - ahead > -1e-3 && was - ahead < 1.5 || was < -69 && ahead > 180, 'beat ' + beat + ': from ' + was.toFixed(1) + ' to ' + ahead.toFixed(1));
+      if (was > 0 && ahead <= 0 && Number.isNaN(passed)) { passed = beat; side = d.wreck.w; }
+    }
+    deepest = Math.max(deepest, depth); was = depth > 0.03 ? ahead : NaN; wasDepth = depth;
+  });
+  assert.ok(deepest > 0.8, 'we were down there: ' + deepest);
+  // (where nobody knows how long it is, after two phrases of 32 or so)
+  const due = o.mic ? 66 : 0.88 * o.beats;
+  assert.ok(Math.abs(passed - due) < 4 && side === 1, 'abreast at beat ' + passed + ' and not ' + due + ', on side ' + side);
+});
+
+test('Logo Tunnel, the ship: she never comes through the glass, on either side of our way, however high we are over the ground', function () {
+  const points = shipPoints(), s = pinned(), d = deepOf(s) as unknown as { lay(ahead: number, side: number, way: number, depth: number): void; ship: THREE.Matrix4 }, v = new THREE.Vector3();
+  for (const side of [1, -1]) for (const depth of [0.45, 0.7, 1]) for (let ahead = -24; ahead <= 60; ahead += 7) for (const way of [0, 41, 77]) {
+    d.lay(ahead, side, way, depth);
+    let near = Infinity;
+    for (const p of points) { v.copy(p).applyMatrix4(d.ship); if (v.z > -2 && v.z < 70) near = Math.min(near, Math.hypot(v.x, v.y)); }
+    assert.ok(near > 4.3, 'side ' + side + ', depth ' + depth + ', ahead ' + ahead + ': ' + near.toFixed(1) + ' from our way');
+  }
+});
+
+test('Logo Tunnel: down at the seabed no whale swims through the ground, nor through the ship', function () {
+  sink({ beats: 128, step: 0.5 }, function (s, beat, depth) {
+    if (depth < 0.1) return;
+    const d = deepOf(s), way = ownUniforms(s).uDist[0];
+    for (const w of d.whales) if (w.mesh.visible) {
+      const m = w.pose.elements, size = Math.hypot(m[8], m[9], m[10]);
+      const over = m[13] - d.floor(m[12], m[14], way, depth), dx = (m[12] - d.wreck.x) / 17, dz = (m[14] - d.wreck.y) / 28;
+      assert.ok(w.glow.x < 0.05 || over > 18 || Math.hypot(dx, dz) > 0.75, 'beat ' + beat + ': a whale in her at ' + [m[12], m[13], m[14]].map(Math.round) + ', she lies at ' + [d.wreck.x, d.wreck.y].map(Math.round));
+      assert.ok(m[13] - d.floor(m[12], m[14], way, depth) > size * 0.1, 'beat ' + beat + ': ' + (m[13] - d.floor(m[12], m[14], way, depth)).toFixed(1) + ' over it');
+    }
+  });
+});
+
+test('Logo Tunnel, class: what a body\'s place is taken from has no step in it: the ground under it, and how far it is from the ship', function () {
+  // across our way and along it, over the hills and over the ship\'s mound, in small steps
+  const d = deepOf(pinned()), STEP = 0.02, worst = { ground: 0, clear: 0 };
+  let where = '';
+  const walk = function (at0: (k: number) => [number, number], n: number, way: number, depth: number): void {
+    let was: number[] | null = null;
+    for (let i = 0; i <= n; i++) {
+      const [x, z] = at0(i * STEP), now = [d.floor(x, z, way, depth), d.clear(x, 4 - 12 * depth, z, way, depth)];
+      if (was) {
+        const g = Math.abs(now[0] - was[0]) / STEP;
+        if (g > worst.ground) { worst.ground = g; where = 'x ' + x.toFixed(2) + ', z ' + z.toFixed(2) + ', way ' + way; }
+        worst.clear = Math.max(worst.clear, Math.abs(now[1] - was[1]) / STEP);
+      }
+      was = now;
+    }
+  };
+  for (const side of [1, -1]) for (const depth of [0.3, 1]) for (const way of [0, 37, 81, 4090]) {
+    d.lay(24, side, way, depth);
+    for (const z of [-4, 6, 13, 24, 40]) walk(function (k) { return [k - 30, z]; }, 60 / STEP, way, depth);
+    for (const x of [-20, -8, 0, 8, 20]) walk(function (k) { return [x, k - 5]; }, 60 / STEP, way, depth);
+  }
+  assert.ok(worst.ground < 6, 'the ground rises by ' + worst.ground.toFixed(1) + ' a unit at ' + where);
+  assert.ok(worst.clear < 1, 'and how much of a whale shows there by ' + worst.clear.toFixed(2) + ' a unit');
+});
+
+/** A track that simply plays, at 60 frames a second; `lot`: the dice as the scene comes on (0.6: its way begins at segment 96). */
+const PLAYS: Array<{ bpm: number; lot: number; view: number | null; chapters: Array<[Chapter, number]> }> = [
+  { bpm: 120, lot: 0.6, view: 7, chapters: [['intro', 16], ['groove', 64], ['breakdown', 64]] },
+  { bpm: 145, lot: 0.6, view: null, chapters: [['groove', 16], ['breakdown', 128], ['build', 32]] },
+  { bpm: 145, lot: 0.13, view: null, chapters: [['groove', 32], ['breakdown', 128], ['build', 32]] },
+  { bpm: 138, lot: 0.31, view: null, chapters: [['groove', 32], ['breakdown', 96], ['build', 32]] },
+  { bpm: 128, lot: 0.87, view: null, chapters: [['groove', 16], ['breakdown', 64], ['groove', 16], ['breakdown', 64]] },
+  { bpm: 140, lot: 0.45, view: null, chapters: [['build', 32], ['drop', 16], ['peak', 64], ['outro', 32]] },
+];
+for (const p of PLAYS) test('Logo Tunnel, a track that simply plays (' + p.bpm + ' BPM, ' + p.chapters.map(function (c) { return c[0] + ' ' + c[1]; }).join(', ') + ', dice ' + p.lot + '): no whale and no manta jumps on the screen', function () {
+  // (how much more or less a body moved than in the frame before, in pixels at its distance: swimming is smooth, a jump is not)
+  const s = pinned(p.lot), dt = 1 / 60, per = dt * p.bpm / 60, was = new Map<Swims, { p: THREE.Vector3; v: THREE.Vector3 | null }>();
+  let from = 0, c = 0, seen = 0, worst = 0, where = '';
+  for (let beat = 0; ; beat += per) {
+    if (beat >= from + p.chapters[c][1]) { from += p.chapters[c++][1]; if (c === p.chapters.length) break; }
+    s.update(at(p.bpm, beat, dt, { story: told(p.chapters[c][0], beat - from, p.chapters[c][1]), variant: p.view === null ? Math.floor(beat / 16) : p.view }));
+    const u = ownUniforms(s), R = u.uCamRot, cam = u.uCamPos, d = deepOf(s);
+    d.whales.concat(d.mantas).forEach(function (w, i) {
+      const m = w.pose.elements, ahead = (m[12] - cam[0]) * R[6] + (m[13] - cam[1]) * R[7] + (m[14] - cam[2]) * R[8];
+      if (!w.mesh.visible || w.glow.x < 0.02 || ahead < 2) { was.delete(w); return; }
+      const place = new THREE.Vector3(m[12], m[13], m[14]), old = was.get(w), go = old ? place.clone().sub(old.p) : null;
+      if (go && old!.v) {
+        const jump = go.distanceTo(old!.v) * 1080 / (2 * u.uTanHalf[0] * ahead);
+        seen++;
+        if (jump > worst) { worst = jump; where = (i < d.whales.length ? 'whale ' + i : 'manta ' + (i - d.whales.length)) + ' in the ' + p.chapters[c][0] + ', ' + (beat * 60 / p.bpm).toFixed(3) + ' s'; }
+      }
+      was.set(w, { p: place, v: go });
+    });
+  }
+  assert.ok(seen > 1000, 'seen in ' + seen + ' frames');
+  assert.ok(worst < 3, 'a jump of ' + worst.toFixed(1) + ' pixels: ' + where);
+});
+
+test('Logo Tunnel: mantas fly over us in the breakdown and beside us, left and right, in the build, and nowhere else', function () {
+  const seen = function (c: Chapter, beats: number): { over: number; left: number; right: number } {
+    const s = pinned(), out = { over: 0, left: 0, right: 0 };
+    for (let beat = 0; beat < beats; beat += 0.25) {
+      s.update(at(138, beat, 0.25 * 60 / 138, { story: told(c, beat, beats) }));
+      const now = deepOf(s).mantas.filter(function (w) { return w.mesh.visible && w.glow.x > 0.5; }).map(function (w) { return w.pose.elements; });
+      out.over = Math.max(out.over, now.filter(function (m) { return m[13] > 5; }).length);
+      out.left = Math.max(out.left, now.filter(function (m) { return m[12] < -4; }).length); out.right = Math.max(out.right, now.filter(function (m) { return m[12] > 4; }).length);
+    }
+    return out;
+  };
+  assert.equal(seen('breakdown', 128).over, 5);
+  const build = seen('build', 64);
+  assert.ok(build.left >= 2 && build.right >= 2, JSON.stringify(build));
+  for (const c of ['intro', 'groove', 'drop', 'peak', 'outro'] as Chapter[]) assert.deepEqual(seen(c, 64), { over: 0, left: 0, right: 0 }, c);
 });
 
 test('Logo Tunnel: no whale is ever seen end-on, in any chapter', function () {
@@ -447,7 +605,7 @@ test('Logo Tunnel: no whale is ever seen end-on, in any chapter', function () {
     for (let beat = 0; beat < 240; beat += 0.5) {
       s.update(at(138, beat, 0.5 * 60 / 138, { story: told(c, beat, 200, { drops: 2, toDrop: null }), variant: Math.floor(beat / 16) }));
       const cam = ownUniforms(s).uCamPos;
-      for (const w of (s as unknown as { whales: Array<{ mesh: { visible: boolean }; pose: THREE.Matrix4; glow: THREE.Vector4 }> }).whales) {
+      for (const w of deepOf(s).whales) {
         if (!w.mesh.visible || w.glow.x < 0.12) continue;
         shown++;
         const m = w.pose.elements, len = Math.hypot(m[8], m[9], m[10]), d = [m[12] - cam[0], m[13] - cam[1], m[14] - cam[2]], far = Math.hypot(d[0], d[1], d[2]);
@@ -547,7 +705,12 @@ test('Logo Tunnel, fault: every pattern along the way repeats where the counters
   for (const m of src.match(/\buDist\) \* \([\d.]+ \/ 256\.0\)/g) || []) whole(4096 * parseFloat(m.split('(')[1]) / 256, m);
   const units = src.match(/uDist \/ [\d.]+/g) || [];
   for (const m of units) whole(4096 / parseFloat(m.slice(8)), m);
-  assert.ok(seen >= 8, 'patterns seen: ' + seen);
+  // (the web of light repeats every 256 / 9 units, the hills every 128, the sand every 32: each place that reads one, by its scale)
+  for (const m of src.match(/\bweb\(q \* [\d.]+/g) || []) whole(4096 * parseFloat(m.slice(8)) * 9 / 256, m);
+  for (const m of src.match(/uDist\)\) \* [\d.]+, 0\.0\)/g) || []) whole(4096 * parseFloat(m.slice(9)) * 9 / 256, m);
+  for (const m of src.match(/\bq \/ [\d.]+/g) || []) whole(4096 / parseFloat(m.slice(4)), m);
+  assert.deepEqual(src.match(/uDist \* [\d.]+/g), null, 'a scale of its own on the way: say it where this test sees it');
+  assert.ok(seen >= 12, 'patterns seen: ' + seen);
   // and the counters themselves step by whole wraps, a move that runs the way back in it too
   const s = pinned();
   let last: Record<string, number[]> | null = null;
@@ -609,6 +772,8 @@ test('Logo Tunnel, fault: brought back without enter(), it shows what a fresh on
       back.update(f()); fresh.update(f());
       assert.deepEqual(ownUniforms(back), ownUniforms(fresh), c + ' frame ' + i);
       assert.equal(whalesOf(back), whalesOf(fresh));
+      const placed = function (s: LogoTunnel): unknown { const d = deepOf(s); return [d.mantas.map(function (w) { return w.mesh.visible ? w.pose.elements.map(function (x) { return Math.round(x * 1e6); }) : null; }), d.bottom[0].visible ? [Math.round(d.wreck.x * 1e3), Math.round(d.wreck.y * 1e3)] : null]; };
+      assert.deepEqual(placed(back), placed(fresh), c + ' frame ' + i + ': the mantas and the ship');
     }
   }
 });
@@ -649,7 +814,7 @@ function offRib(z: number): number { return Math.abs(z / 2 - Math.round(z / 2));
 function offGate(z: number): number { return Math.abs(z / 2 - 4 * Math.round(z / 8)); }
 /** The beats of the phrase count on which a leaping whale stands level, at the top of its leap, as it is seen. */
 function tops(s: LogoTunnel, last: Map<number, number>, count: number, out: number[]): void {
-  (s as unknown as { whales: Array<{ mesh: { visible: boolean }; pose: THREE.Matrix4; glow: THREE.Vector4 }> }).whales.forEach(function (w, i) {
+  deepOf(s).whales.forEach(function (w, i) {
     if (i < 7 || i > 13) return;                              // the seven that leap
     const up = w.pose.elements[9], was = last.get(i);
     if (w.mesh.visible && w.glow.x > 0.2 && was !== undefined && was * up < 0) out.push(count - 1 / FINE * Math.abs(up) / (Math.abs(up) + Math.abs(was)));
@@ -776,7 +941,7 @@ test('Logo Tunnel, on the music\'s time: no lamp and no whale comes or goes in o
       s.update(at(bpm, beat, dt, { story: on ? told(b, beat - cut, 32, { drops: 1 }) : told(a, beat - cut + 24, 24.5, { drops: 0 }) }));
       const u = ownUniforms(s);
       const now = DEPTHS.map(function (z) { return lamps(u, z); }).concat(
-        (s as unknown as { whales: Array<{ mesh: { visible: boolean }; glow: THREE.Vector4 }> }).whales.map(function (w) { return w.mesh.visible ? w.glow.x : 0; }));
+        deepOf(s).whales.concat(deepOf(s).mantas).map(function (w) { return w.mesh.visible ? w.glow.x : 0; }));
       if (last && !(b === 'drop' && on && beat < cut + 0.6)) for (let i = 0; i < now.length; i++) {
         const lamp = i < DEPTHS.length, step = Math.abs(now[i] - last[i]);
         assert.ok(step < (lamp ? 0.3 : 0.17), (lamp ? 'the lamps ' + DEPTHS[i] + ' ahead' : 'whale ' + (i - DEPTHS.length)) + ' step by ' + step.toFixed(2)

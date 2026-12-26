@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import {
   COLS, COUNT_BEATS, COUNT_FROM, DOT_COL, DOT_ROW, ENEMY1, FIG, FONT_CHONK, FONT_STD, FUR_SAG, FurMotion, GEOM, GROWN, ICON_W, RESP_DT, RESP_N,
   ROWS, ROW_PITCH, Sign, SignPixels, THANKS, WAY, WORDS, countAt, divesIn, dotPosition, figureFor, glyphColumn, glyphDot, intoDot,
-  logoDots, mouldPerson, placeIn, signHue, textWidth, totemPose, wayFor, wideDot, yearSaid,
+  logoDots, placeIn, signHue, textWidth, totemPose, wayFor, wideDot, yearSaid,
 } from '../src/visualizer/scenes/sign';
 import { AT_REST, Colors, Frame, Moment, PALETTES, updateShared } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, STORY_AT_REST, Story } from '../src/visualizer/story';
@@ -562,14 +562,16 @@ test('Sign: a lamp, a bubble, a flake or a puff that shows nothing (behind us, o
   const s = new Sign(), seen: Record<string, boolean> = {};
   s.scene.traverse(function (o) {
     const m = (o as THREE.Mesh).material as THREE.ShaderMaterial, g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
-    if (!(m instanceof THREE.ShaderMaterial) || !g || !g.isInstancedBufferGeometry || g.getAttribute('position').count !== 4) return;
+    if (!(m instanceof THREE.ShaderMaterial) || !g || !g.isInstancedBufferGeometry) return;
+    const quad = g.getAttribute('position');
+    if (!quad || (quad.count !== 4 && !g.getAttribute('aAlong'))) return;       // (a person, a totem: not in before its file is)
     const vs = m.vertexShader;
-    const kind = /bandLight\(gBase/.test(vs) ? 'lamps' : /uMany/.test(vs) ? 'bubbles' : /uConf;/.test(vs) && /rise/.test(vs) ? 'smoke' : m.defines && 'CANNON' in m.defines ? 'cannons' : 'confetti';
+    const kind = /aAlong;/.test(vs) ? 'strings' : /aBulb;/.test(vs) ? 'bulbs' : /bandLight\(gBase/.test(vs) ? 'lamps' : /uMany/.test(vs) ? 'bubbles' : /uConf;/.test(vs) && /rise/.test(vs) ? 'smoke' : m.defines && 'CANNON' in m.defines ? 'cannons' : 'confetti';
     const out = /vec4\(2\.0, 2\.0, 2\.0, 1\.0\)/.test(vs);
-    const when = { lamps: /if \(z < 0\.5\) return;/, bubbles: /gl_Position = vFade < 0\.003 \? vec4\(2\.0/, smoke: /if \(vAl > 0\.003\) gl_Position/, cannons: /if \(vFade <= 0\.002\) return;/, confetti: /if \(vFade <= 0\.002\) return;/ }[kind];
+    const when = { strings: /if \(z < 3\.0\) return;/, bulbs: /if \(z < 4\.0 \|\| F\.y < 1\.8\) return;/, lamps: /if \(z < 0\.5\) return;/, bubbles: /gl_Position = vFade < 0\.003 \? vec4\(2\.0/, smoke: /if \(vAl > 0\.003\) gl_Position/, cannons: /if \(vFade <= 0\.002\) return;/, confetti: /if \(vFade <= 0\.002\) return;/ }[kind];
     seen[kind] = out && when.test(vs);
   });
-  assert.deepEqual(seen, { lamps: true, bubbles: true, confetti: true, cannons: true, smoke: true });
+  assert.deepEqual(seen, { strings: true, bulbs: true, lamps: true, bubbles: true, confetti: true, cannons: true, smoke: true });
 });
 
 /** One frame at 126 BPM: the music's beat, the beat in the bar's place, the page's time, and a story. */
@@ -1057,21 +1059,6 @@ test('Sign: chapters of two beats, one after the other, and a two-beat build aft
       assert.ok(fld.w >= 1 && fld.w <= GROWN[3] + 1e-9 && L.x >= 0 && L.x <= 0.86 && L.y >= 0 && L.y <= 1.5, c + ': ' + [fld.w, L.x, L.y].join(', '));
     }
   }
-});
-
-test('Sign: the people are modelled the right way out (every face of every part looks outwards), whole, and each set lighter than the one before', function () {
-  const counts: number[] = [];
-  for (const level of [0, 1, 2]) {
-    const m = mouldPerson(level);
-    counts.push(m.idx.length / 3);
-    assert.ok(m.pos.every(isFinite) && m.nor.every(isFinite), 'finite');
-    assert.equal(m.pos.length, m.nor.length);
-    assert.equal(m.part.length * 3, m.pos.length);
-    assert.ok(m.idx.every(function (i) { return i >= 0 && i < m.part.length; }));
-    // a normal is a unit vector: the light on them is computed from it
-    for (let i = 0; i < m.nor.length; i += 3) assert.ok(Math.abs(Math.hypot(m.nor[i], m.nor[i + 1], m.nor[i + 2]) - 1) < 1e-6);
-  }
-  assert.ok(counts[0] > counts[1] * 3 && counts[1] > counts[2] * 4 && counts[2] < 80, counts.join(', ') + ' triangles');
 });
 
 test('Sign: the dots stand as on the real sign: 60 a metre along a strip, the rows 20 mm apart (10 mm strips, 10 mm between)', function () {
