@@ -14,7 +14,7 @@ const LONG = 0.60, CALF = 0.22;
 /** Half the part of the screen the two are drawn in. */
 const WIDE = 0.53, HIGH = 0.19;
 /** Beats for the whole way from beyond one edge to beyond the other; as it leaves she is this much quicker; beats until she comes back. */
-const WAY = 104, AWAY = 2.2, REST = 6;
+const WAY = 104, AWAY = 1.3, REST = 6;
 /** Beats a hoop takes past us. */
 const PASS = 2.5;
 
@@ -128,7 +128,7 @@ export class LogoTunnelHint implements Hint {
 
   update(h: HintFrame): void {
     const o = h.own, beats = h.dt * o.bpm / 60, wide = 0.5 * this.size.x / Math.max(1, this.size.y), out = wide + 0.5 * LONG + 0.03;
-    if (this.fresh) { this.x = h.dt <= 0 ? 0 : h.side === 'leaving' ? -0.35 * wide : -out; this.fresh = false; }
+    if (this.fresh) { this.x = h.dt <= 0 ? 0 : h.side === 'leaving' ? 0.42 * wide : -out; this.fresh = false; }   // (as it leaves she is past the middle already: a word may stand high)
 
     // she swims along the upper edge, over whatever stands in the middle, and comes back the other way
     this.x += this.way * beats * 2 * out / WAY * (h.side === 'leaving' ? AWAY : 1);
