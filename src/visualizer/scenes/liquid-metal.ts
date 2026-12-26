@@ -1407,14 +1407,14 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   }
 
   /** The picture this frame: the chapter's own, reached from the last one's over some beats. */
-  function glide(s: Story, variant: number, db: number, fresh: boolean, bars: number): boolean {
+  function glide(s: Story, variant: number, db: number, fresh: boolean, bars: number, cued: boolean): boolean {
     const back = s.beatsIn < lastIn - 0.01; // the deck went back (a loop, a roll, a cue) inside its chapter
     // once the great drop is on its way it does not go back up with a loop: it hangs where it is, and rises only slowly
     fallen = fresh || s.chapter !== 'build' ? 0 : Math.max(fallOf(s), fallen - db / 32);
     const want = poseOf(s, variant, fallen, bars);
     const turned = fresh || s.chapter !== lastChapter || (s.chapter === 'drop' && back && s.beatsIn < 1);
-    if (turned || back || want.shot !== lastShot) {
-      leftOf = fresh ? 0 : turned || want.shot !== lastShot ? GLIDE[s.chapter] : Math.min(1, GLIDE[s.chapter]);
+    if (turned || back || cued || want.shot !== lastShot) { // (a cue forward too: the bars are other ones, and the look goes by them)
+      leftOf = fresh ? 0 : turned || want.shot !== lastShot ? GLIDE[s.chapter] : Math.min(cued ? 4 : 1, GLIDE[s.chapter]);
       leftBeats = leftOf;
       KEYS.forEach(function (k) { was[k] = shown[k]; });
       was.yaw = want.pose.yaw + Math.atan2(Math.sin(was.yaw - want.pose.yaw), Math.cos(was.yaw - want.pose.yaw)); // the short way round
@@ -1486,7 +1486,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       if (next || f.variant !== lastVariant) stormy = stormLook(f.variant, Math.floor((from16 + 2) / 16) % 2 !== 0);
       else if (stormy === 2 && ((from16 % 16) + 16) % 16 >= 11) stormy = stormLook(f.variant + 1, true);
       lastVariant = f.variant;
-      const turned = glide(s, s.chapter === 'peak' ? stormy : f.variant, db, entered, bars);
+      const turned = glide(s, s.chapter === 'peak' ? stormy : f.variant, db, entered, bars, cued);
       const o = shown, b = Math.max(0, s.beatsIn), t = f.t;
       pushes = 0; beads = 0;
 
@@ -1667,6 +1667,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       // One that is on its way goes on when a cue moves the count; the next one comes with the next phrase line.
       const y16 = count - 16 * Math.floor(count / 16), slid = Math.abs(((y16 - waveAge - db + 24) % 16) - 8) > 0.5, calm = 8.8;
       waveAge = entered || !slid || o.sea < 0.002 || (waveAge > calm && (y16 > calm || y16 < 0.3)) ? y16 : waveAge + db;
+      if (cued) waveBig = false; // (whatever phrase the cue leads to: only a wave that sets out there goes over the letters)
       const n16 = a.beatIndex - (s.source === 'decks' ? 16 : 0), strikes = ((n16 % 32) + 32) % 32 < 16; // (the phrases that lightning opens)
       if (entered || o.sea < 0.002 || waveAge < 0.3 || (waveAge > calm && under === 0)) { waveOf = Math.floor(count / 16); waveBig = waveAge < 1 && !strikes && s.beatsIn >= 12; } // (only one that sets out now; and none at the storm's very beginning: the drop has only just brought them up)
       if (slid) waveBig = false; // (after a cue it is out of its phrase: it rolls on, but sinks, and the letters stand)

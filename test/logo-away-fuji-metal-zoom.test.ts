@@ -49,9 +49,14 @@ const ROWS: Row[] = [
   { name: 'Liquid Metal',
     make: function () {
       const s = liquidMetal(), u = s.uniforms as Uniforms, desc = (s as unknown as { desc: ShadertoyDesc }).desc;
+      let drops: number[][] = [];
       return { update: function (f) { desc.onFrame!(f, s); }, see: function () {
         const a = v4(u, 'lmLetA'), b = v4(u, 'lmLetB'), h = 0.4 * a.x;
-        return { over: Math.min(1, Math.max(0, (a.z + h / 2) / h)), lit: b.w, line: v4(u, 'lmOut').y, wave: 3 * v4(u, 'lmWave').y };
+        // (the drops that fall by themselves go by the same bars: one in sight that is somewhere else, or gone, a frame later)
+        const now = [0, 1].map(function (i) { return (u.lmFall.value as THREE.Vector4[])[i].toArray(); });
+        const cut = drops.some(function (d, i) { const n = now[i]; return d[3] > 0.006 && d[2] > -1 && d[2] < 2.6 && (n[0] !== d[0] || n[1] !== d[1] || n[3] < 0.6 * d[3] || Math.abs(n[2] - d[2]) > 0.2); });
+        drops = now;
+        return { over: Math.min(1, Math.max(0, (a.z + h / 2) / h)), lit: b.w, line: v4(u, 'lmOut').y, wave: 3 * v4(u, 'lmWave').y, cut: cut ? 1 : 0 };
       } };
     },
     there: function (s) { return Math.min(s.over, s.lit / 0.9); } }, // (0.9: as bright as they are in a breakdown)
@@ -96,7 +101,7 @@ for (const row of ROWS) {
         const label = (at < 0 ? 'played on' : 'cued from beat ' + at + ' to ' + to) + ', ' + now + ' at beat ' + beat.toFixed(2);
         // (a drop is one hit, and the word is its light: there it may come at once, also when the DJ cues back onto it)
         const hits = now === 'drop' && (chapter !== 'drop' || MAP.chapters.some(function (c) { return c.chapter === 'drop' && beat >= c.fromBeat && beat < c.fromBeat + 1.5; }));
-        if (was && !hits) for (const k of Object.keys(s)) if (Math.abs(s[k] - was[k]) > 0.14 && told++ < 2) bad.push(label + ': ' + k + ' goes from ' + was[k].toFixed(2) + ' to ' + s[k].toFixed(2));
+        if (was && !hits) for (const k of Object.keys(s)) if (k !== 'cut' && Math.abs(s[k] - was[k]) > 0.14 && told++ < 2) bad.push(label + ': ' + k + ' goes from ' + was[k].toFixed(2) + ' to ' + s[k].toFixed(2));
         if (at < 0 && row.there(s) < 0.1) away.push(now);
         was = s; chapter = now;
       });
@@ -205,5 +210,39 @@ for (const row of ROWS) {
       }
     }
     assert.deepEqual(bad.slice(0, 10), [], bad.length + ' in all');
+  });
+}
+
+for (const row of ROWS) {
+  test(row.name + ': after a cue by 8 or 16 beats forward, or 16 back, from inside what hides the word, everything goes over to its new state in beats, and the word goes only where it goes in plain play', function () {
+    const bad: string[] = [];
+    for (const [name, on, moments] of [['peak', PEAK, [18, 22, 26, 36, 40, 44, 50, 56]], ['breakdown', CALM, [66, 72, 76, 80, 84, 92, 100]], ['build', CALM, [8, 12, 16]]] as Array<[string, typeof PEAK, number[]]>) {
+      const c = on.chapters.find(function (q) { return q.chapter === name && (name === 'build' || q.toBeat - q.fromBeat > 128); })!;
+      const run = function (from: number, beats: number, at: number, to: number, each: (s: Seen, b: number, after: boolean) => void): void {
+        let last = NaN, after = false;
+        decked(row, on.track, c.fromBeat + from, beats, at < 0 ? -1 : c.fromBeat + at, c.fromBeat + to, function (s, now, beat) {
+          if (at >= 0 && last === last && Math.abs(beat - last) > 1) after = true;
+          last = beat;
+          if (now === name) each(s, beat - c.fromBeat, after);
+        });
+      };
+      // the beats on which it is away when the track only plays (it may go two beats sooner: a cue back can find it only half there again)
+      const gone: boolean[] = [];
+      run(-5, Math.min(125, c.toBeat - c.fromBeat + 4), -1, 0, function (s, b) { if (row.there(s) < 0.5) gone[Math.floor(b)] = true; });
+      for (const b of moments) for (const step of [8, 16, -16]) {
+        if (b + step > c.toBeat - c.fromBeat - 2 || b + step < 0) continue;
+        let was: Seen | null = null, cued = false;
+        const label = row.name + ', ' + name + ', cued from beat ' + b + ' to ' + (b + step) + ', at ';
+        run(Math.max(-5, b - 26), Math.min(b + 5, 26) + 34, b, b + step, function (s, at, after) {
+          if (was) {
+            for (const k of Object.keys(s)) if (Math.abs(s[k] - was[k]) > 0.14) bad.push(label + at.toFixed(2) + ': ' + k + ' goes from ' + was[k].toFixed(2) + ' to ' + s[k].toFixed(2));
+            if (after && row.there(s) < 0.5 && row.there(was) >= 0.5 && ![-1, 0, 1, 2].some(function (d) { return gone[Math.floor(at) + d]; })) bad.push(label + at.toFixed(2) + ': the word goes, and in plain play it stays');
+          }
+          was = s; cued = cued || after;
+        });
+        assert.ok(cued, label + 'the cue was not seen');
+      }
+    }
+    assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
   });
 }

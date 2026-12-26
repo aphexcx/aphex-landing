@@ -1163,7 +1163,7 @@ test('horses: none jumps from one frame to the next, at any tempo, when the stor
 function horseOnScreen(s: ReturnType<typeof liquidMetal>, u: Snap, i: number): number[] {
   const h = s.herd.horses[i], p = { x: 0, y: 0 }, cp = Math.cos(u.lmCam[0]), sp = Math.sin(u.lmCam[0]), cy = Math.cos(u.lmCam[1]), sy = Math.sin(u.lmCam[1]);
   s.herd.spot(i, p);
-  const x = p.x - sy * u.lmCam[2] * sp - u.lmCamB[0], y = p.y + cy * u.lmCam[2] * sp - u.lmCam[3], z = h.base + h.size * (-0.85 + 0.95 * outOf(h)) - u.lmCam[2] * cp - u.lmCamB[1];
+  const x = p.x - sy * u.lmCam[2] * sp - u.lmCamB[0], y = p.y + cy * u.lmCam[2] * sp - u.lmCam[3], z = h.base + h.size * (-0.85 + (0.95 - h.low) * outOf(h)) - u.lmCam[2] * cp - u.lmCamB[1];
   const across = x * cy + y * sy, into = y * cy - x * sy, far = into * sp - z * cp, up = into * cp + z * sp;
   return [across / far / 0.6 * 1080, up / far / 0.6 * 1080, h.size / far / 0.6 * 1080];
 }
@@ -1205,7 +1205,7 @@ test('horses: played by a deck, on and through one hot cue, none jumps in the pi
   });
   assert.ok(seen > 3000, 'horses seen: ' + seen);
   assert.ok(dips > 0, 'the letters never went down');
-  assert.ok(worst < 60, 'the most one moves in a frame: ' + worst.toFixed(0) + ' pixels, ' + where);
+  assert.ok(worst < 45, 'the most one moves in a frame: ' + worst.toFixed(0) + ' pixels, ' + where);
 });
 test('horses: whichever look the storm begins with, a herd rides in on every second phrase of it, in a look that shows them whole, and every look comes', function () {
   [0, 16, 32, 48].forEach(function (from) { [false, true].forEach(function (mic) {

@@ -1432,7 +1432,7 @@ class ZoomThrough extends ShaderScene {
     if (anew) { this.nth = now; this.nthSoon = soon; }
     this.nth = Math.max(this.nth, now);
     this.nthSoon = Math.max(this.nthSoon, soon);
-    return next && this.nth >= 2 && this.nth % 2 === 0;
+    return next && this.nth >= 2 && this.nth % 2 === 0 && inn % 16 < 1; // (a cue over the line does not begin it late)
   }
 
   /**
