@@ -14,12 +14,12 @@ type Uni = Record<string, THREE.IUniform>;
 /** The eye looks from this far: there a unit is a height of the picture. */
 const FAR = 5;
 /** The block: half its size, its place from the lower right corner, and how much of it the body fills. */
-const HALF = 0.132, BLOCK_X = -0.195, BLOCK_Y = 0.200, FILLS = 0.84;
+const HALF = 0.150, BLOCK_X = -0.225, BLOCK_Y = 0.235, FILLS = 0.84;
 /** The parts of the screen: the block's with the cubes beside it, and the upper left corner's. */
 const RIGHT = { w: 0.50, h: 0.72 }, LEFT = { w: 0.40, h: 0.34 };
 /** The small cubes: at the right (1) or in the upper left corner (-1), their place from that corner of the picture, half their size, ice or glossy, a number of their own. */
 const SMALL: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
-  [1, -0.070, 0.440, 0.032, 0, 0.13], [-1, 0.095, -0.090, 0.044, 0, 0.41], [-1, 0.215, -0.060, 0.022, 1, 0.77], [-1, 0.065, -0.215, 0.020, 0, 0.29],
+  [1, -0.075, 0.500, 0.034, 0, 0.13], [-1, 0.095, -0.090, 0.044, 0, 0.41], [-1, 0.215, -0.060, 0.022, 1, 0.77], [-1, 0.065, -0.215, 0.020, 0, 0.29],
 ];
 
 const CUBE_VS = PARTS + /* glsl */ `
