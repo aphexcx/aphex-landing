@@ -73,7 +73,7 @@ import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Chapter, Story } from '../story';
 import { Stock } from '../stock';
 import { Base } from './kit';
-import { BEARERS, NIGHT, PEOPLE, Rows, TOTEM_POLE, Totems, Wheel, askPeople, realPeopleVS } from './sign-real';
+import { BEARERS, Fineness, NIGHT, PEOPLE, Rows, TOTEM_POLE, Totems, Wheel, askPeople, realPeopleVS } from './sign-real';
 
 /** What the sign says, in this order, one per phrase. Afik adds lines here when he wants more. */
 export const WORDS: string[] = [
@@ -644,7 +644,8 @@ export const STAGE_X = -18;
 const STAGE_Z = -70;
 const N_LASER = 7;    // lines a laser sheet; two sheets
 const CELL = 0.62;    // one person every so many metres, each way
-const CLOSE = 5.2;    // so far from us the people are drawn at their finest
+const CLOSE = 4.4;    // so far from us the people are drawn at their finest,
+const SOME = 10;      // so far off finely,
 const ROWS_FAR = 16.5; // and so far off they are real
 const FAR_CROWD = 86; // people are drawn this far out; past it the dome draws their lights
 
@@ -757,7 +758,7 @@ void main() {
   vec3 night = texture2D(uNight, vec2(0.5 + 0.5 * nv.x, 0.5 - 0.5 * nv.y)).rgb;
   float nk = uStars * step(0.05, nq.z) * sdown(0.55, 1.0, abs(nv.x)) * sdown(0.35, 1.0, abs(nv.y)) * smoothstep(0.0, 0.2, el);
   night = night * night * 1.5 + night * 0.12;                   // (deeper: its dust lanes, its stars)
-  col += mix(night, luma(night) * uNightCol, 0.45) * nk * 0.6;
+  night = mix(night, luma(night) * uNightCol, 0.45) * nk * 0.6;
 
   float own = 1.0 - uGlow.z;            // the stage of the hand-held sign: gone once the sign is the stage
   // ---- the stage, 70 m off: its screen with the logo, light towers, the deck, who plays on it ----
@@ -817,7 +818,10 @@ void main() {
     float cloud = exp(-(1.0 - sa) * 9.0) * (0.35 + 0.65 * haze(rd * 90.0 + vec3(uStage.w * 0.4, 0.0, 0.0)));
     st += uWashCol * cloud * 0.55 * (0.85 + 0.15 * uStage.x) * sdown(0.12, 0.55, rd.y);
     col += st * own * uMisc.z;
+    // the stage stands before the stars
+    night *= 1.0 - 0.85 * own * sdown(20.4, 21.4, h.y) * sdown(22.4, 23.4, abs(pw.x));
   }
+  col += night;
 
   // ---- the ground, dark under the crowd; past the last people drawn, their lights run on to the horizon ----
   float gT = 1e9;
@@ -948,8 +952,10 @@ void person() {
 }
 
 // an arm (side -1 the left, 1 the right): shoulder, elbow, wrist in the person's own frame (right, up, back)
-// a bearer's pole at height y, in their own frame: it leans as they sway, and they pump it on the beat
-vec3 onPole(float y) { return vec3(0.25 + y * 0.05 * sin(6.2831853 * uGlow.w * 0.125 + gR.y * 6.0), y + uDance.z * 0.9 * (gBob - 0.5), -0.24); }
+// a bearer's pole at height y, in their own frame: it leans as they sway, and they pump it on the beat; close to us they
+// take it down before we are among them (nothing on a pole is drawn within 7 m)
+float poleUp() { return smoothstep(7.0, 10.0, gDist); }
+vec3 onPole(float y) { return vec3(0.25 + y * 0.05 * sin(6.2831853 * uGlow.w * 0.125 + gR.y * 6.0), y + uDance.z * 0.9 * (gBob - 0.5) - 3.2 * (1.0 - poleUp()), -0.24); }
 vec3 gS, gE, gW, gPole;       // (gPole: the side its elbow points to)
 float gUp;
 void arm(float side) {
@@ -968,7 +974,7 @@ void arm(float side) {
   up += vec3(0.0, 0.1, -0.12) * uDance.z * (gBob - 0.5) * 2.0;
   vec3 low = gS + vec3(side * 0.07, -0.48, -0.1);
   gW = mix(low, up, gUp) + vec3(0.0, 0.0, -0.22 * sin(3.14159265 * gUp));
-  if (gBear > 0.5 && side > 0.0) { gUp = 0.6; gW = onPole(1.52); }
+  if (gBear > 0.5 && side > 0.0) { float k = poleUp(); gUp = mix(gUp, 0.6, k); gW = mix(gW, onPole(1.52), k); }
   if (aOff.z > 0.5) {
     vec3 g = (side > 0.0 ? uGrip0 : uGrip1) - gBase;
     vec2 rt = vec2(-gFwd.y, gFwd.x);
@@ -1152,7 +1158,7 @@ void main() {
   float tone = 2.0 * pow(vL.w > 1.5 && vL.w < 2.5 ? hair.r : wear.r, 2.2);
   if (vL.w < 2.5) alb *= tone;
   // the nearest stand darker, against the light
-  alb *= 1.0 - 0.45 * (1.0 - smoothstep(1.5, 6.0, length(vF - uCamF)));
+  alb *= 1.0 - 0.35 * (1.0 - smoothstep(1.5, 6.0, length(vF - uCamF)));
   if (vL.w < 0.5) {
     // the cloth's own folds
     N = bumped(N, (wear.gb - 0.5) * 1.8 * nearBy, px, py, qx, qy);
@@ -1191,6 +1197,15 @@ void main() {
 #endif
   // a ball, a flag: thin, the stage's light comes through them
   if (vL.w > 2.5 && vL.w < 4.5) col += alb * (uStageCol * 0.2 * (0.6 + 0.4 * st) + uFogCol * 0.5);
+#if !defined(REAL) && !defined(THING)
+  if (vL.w > 2.5 && vL.w < 3.5) {
+    // a ball is thin vinyl full of air: darker where one looks through more of it, its seams welded, a shine of the stage and of the sky on it
+    float seam = smoothstep(0.0, 0.012, abs(fract(vQ.x * 6.0 + 0.5) - 0.5) / 6.0 * sin(3.14159265 * vQ.y)), puff = 0.5 + 0.5 * N.y;
+    col *= (0.42 + 0.58 * puff) * (0.8 + 0.2 * seam) * (1.0 - 0.35 * fres);
+    vec3 R = reflect(-V, N);
+    col += uStageCol * (1.6 * pow(max(dot(R, normalize(uStageW + vec3(0.0, 0.35, 0.0))), 0.0), 60.0) + 0.25 * pow(max(dot(R, uStageW), 0.0), 6.0)) + (uFogCol * 1.2 + uStageCol * 0.12) * fres * fres;
+  }
+#endif
   // the sign's light: from the nearest stretch of the bar, out of the face on this side
   vec3 ba = uBarB - uBarA;
   float s = clamp(dot(vW - uBarA, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
@@ -2395,6 +2410,7 @@ export class Sign extends Base {
     uNight: { value: null as THREE.Texture | null },
     uNightCol: { value: new THREE.Color() },
     uWheel: { value: 0 },
+    uFair: { value: 1 },
     uMany: { value: 0 },
     uBoxO: { value: new THREE.Vector3(-3.6, 1.9, -3.4) },
     uBoxS: { value: new THREE.Vector3(7.0, 4.2, 6.4) },
@@ -2596,7 +2612,7 @@ export class Sign extends Base {
 
     // ---- the crowd: three sets of the same people by distance, and their lamps ----
     const wear = { uWear: { value: this.stock.picture('people.webp') }, uHair: { value: this.stock.picture('hair.webp') } };
-    const real = (lod: 'near' | 'mid', n: number, near: number, far: number, ahead: number): void => {
+    const real = (lod: Fineness, n: number, near: number, far: number, ahead: number): void => {
       const rows = new Rows(lod, n, new THREE.Vector4(0, 0, near, far), CELL, lod === 'near', function (own) {
         const m = mat(realPeopleVS(FIELD_GLSL, PEOPLE_GLSL), PEOPLE_FS, { defines: { REAL: '' }, side: THREE.DoubleSide, alphaToCoverage: true });
         m.uniforms = Object.assign({}, m.uniforms, wear, own);
@@ -2606,8 +2622,9 @@ export class Sign extends Base {
       this.rows.push(rows);
       this.crowd.push({ grid: rows.grid, ahead });
     };
-    real('near', 9, 0, CLOSE, 2.2);
-    real('mid', 24, CLOSE, ROWS_FAR, 6.5);
+    real('near', 8, 0, CLOSE, 1.9);
+    real('mid', 17, CLOSE, SOME, 4.2);
+    real('far', 24, SOME, ROWS_FAR, 6.5);
     askPeople(this.stock, this.rows);
     this.addCrowd(mat(PEOPLE_VS, PEOPLE_FS, { side: THREE.DoubleSide }), mouldHeld().geometry(places(24)), 0, ROWS_FAR, 6.5);
     this.addCrowd(mat(PEOPLE_VS, PEOPLE_FS, { side: THREE.DoubleSide }), mouldPerson().geometry(places(80)), ROWS_FAR, FAR_CROWD, 42);
@@ -3745,6 +3762,7 @@ export class Sign extends Base {
     lumCap(this.tc.copy(C.b).lerp(C.c, 0.35), 0.3, u.uBandB.value);
     lumCap(this.tc.setRGB(1, 1, 1).lerp(C.b, 0.6), 1, u.uNightCol.value);
     u.uWheel.value = fin(f.travel) * 0.01;        // the wheel turns as the music travels
+    u.uFair.value = 1 - 0.9 * this.dark;          // the fairground's lamps hold their breath with the sign
     u.uSkyCol.value.setRGB(0.0015, 0.002, 0.005).lerp(u.uHazeCol.value, 0.05 * M.stars);
     u.uStageW.value.set(mix(STAGE_X / 70, 0, big), 0.18, -1).normalize();
     // while a figure plays and the word is off the bar, the stage's logo carries the name

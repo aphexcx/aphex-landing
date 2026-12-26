@@ -1,7 +1,7 @@
 // What is real in the Sign's festival (files under live/sign, each credited there): the people of the rows round us, the
 // totems that others hold up, the big wheel, and where the photographed sky (live/night) hangs.
 //
-// Twelve people (MakeHuman bodies with hair and clothes) in two finenesses. Who stands in a place of the crowd's grid
+// Twelve people (MakeHuman bodies with hair and clothes) in three finenesses. Who stands in a place of the crowd's grid
 // comes from the place alone, as for the rest of the crowd (sign.ts, PEOPLE_GLSL), and so does which of the twelve they
 // are: that is decided here, on the processor, so each of the twelve is drawn only where they stand, and only where the
 // camera can see them. They were modelled with straight arms out to their sides, thumbs up; the vertex shader bends
@@ -95,6 +95,7 @@ export function placeHash(x: number, z: number): number {
 /** Which of the twelve stands in a place (a whole number each way): from the place alone. */
 export function whoStands(x: number, z: number): number { return placeHash(x, z) % PEOPLE; }
 
+export type Fineness = 'near' | 'mid' | 'far';
 /** One fineness of the twelve: who of them is drawn where, this frame. */
 export class Rows {
   readonly meshes: THREE.Mesh[] = [];
@@ -106,7 +107,7 @@ export class Rows {
   private ball = new THREE.Sphere();
 
   /** `n`: places each way from the middle one; `grid`: that place, and from and to what distance (m) they are drawn. */
-  constructor(private lod: 'near' | 'mid', private n: number, readonly grid: THREE.Vector4, private cell: number, private carrier: boolean,
+  constructor(private lod: Fineness, private n: number, readonly grid: THREE.Vector4, private cell: number, private carrier: boolean,
     material: (own: { [name: string]: THREE.IUniform }) => THREE.ShaderMaterial) {
     const cap = Math.ceil((2 * n + 1) * (2 * n + 1) / PEOPLE * 2) + 8;
     for (let i = 0; i < PEOPLE; i++) {
@@ -173,12 +174,14 @@ const THINGS = 8;                 // a rubber duck, a garden gnome, a horse's he
 const TALL = [0.62, 0.80, 0.72, 0.66, 0.74, 0.62, 0.52, 0.58];
 const STRING = 46;                // lamps on a string: up the pole, then round the thing
 const TOTEMS_FAR = 62;            // metres
+const TOTEMS_FINE = 18;           // so far off a lighter one will do
 
 type Mat = (vs: string, fs: string, extra?: Partial<THREE.ShaderMaterialParameters>) => THREE.ShaderMaterial;
 
 const thingVS = (field: string, people: string): string => /* glsl */ `
 ${field}
 ${people}
+uniform float uFair;       // the fairground's lamps: 1, and next to nothing in the held breath before a drop
 varying vec3 vN, vF, vW;
 varying vec4 vC;
 varying vec3 vE;
@@ -192,12 +195,13 @@ void main() {
   // it looks back over the crowd, for their friends to find them, and turns a little as they dance
   float a = (gR.w - 0.5) * 1.6 + 0.35 * sin(6.2831853 * (uGlow.w / 16.0 + gQ.z)), c = cos(a), s = sin(a);
   vec3 P = vec3(position.x * c + position.z * s, position.y, position.z * c - position.x * s), N = vec3(normal.x * c + normal.z * s, normal.y, normal.z * c - normal.x * s);
-  vec3 F = toField(P + onPole(${TOTEM_POLE}));
+  float far = 1.0 - smoothstep(50.0, 61.0, gDist);              // far off they come up out of the crowd, and never all at once
+  vec3 F = toField(P * far + onPole(${TOTEM_POLE}));
   vec2 rt = vec2(-gFwd.y, gFwd.x);
   vN = vec3(rt.x * N.x - gFwd.x * N.z, N.y, rt.y * N.x - gFwd.y * N.z);
   vF = F;
   vW = toWorld(F);
-  vE = mix(uBandA, uBandB, 0.5 + 0.5 * sin(6.2831853 * uGlow.w * 0.125 + gR.x * 9.0)) * (0.42 + 0.24 * gBob);
+  vE = mix(uBandA, uBandB, 0.5 + 0.5 * sin(6.2831853 * uGlow.w * 0.125 + gR.x * 9.0)) * (0.42 + 0.24 * gBob) * uFair;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }
 `;
@@ -205,7 +209,7 @@ const stringVS = (field: string, people: string): string => /* glsl */ `
 ${field}
 ${people}
 attribute float aAlong;    // how far along the string this lamp is
-uniform float uPx, uTall;
+uniform float uPx, uTall, uFair;
 varying vec3 vCol;
 varying vec2 vP;
 void main() {
@@ -222,7 +226,7 @@ void main() {
   float ppm = uPx / z, core = 0.013, R = max(core * ppm, 0.8), seen = min(1.0, core * core * ppm * ppm / (R * R));
   // light runs up the string, a wave every two beats
   float w = 0.5 + 0.5 * cos(6.2831853 * (aAlong * 2.0 - uGlow.w * 0.5 + gR.y));
-  vCol = mix(uBandA, uBandB, step(0.5, fract(aAlong * ${(STRING / 2).toFixed(1)}))) * (0.5 + 2.6 * w * w) * max(seen, 0.12) * exp(-z * 0.012) * 2.2;
+  vCol = mix(uBandA, uBandB, step(0.5, fract(aAlong * ${(STRING / 2).toFixed(1)}))) * (0.5 + 2.6 * w * w) * max(seen, 0.12) * exp(-z * 0.012) * 2.2 * uFair * (1.0 - smoothstep(50.0, 61.0, gDist));
   mv.xy += vP * R * 3.4 / uPx * -mv.z;
   gl_Position = projectionMatrix * mv;
   vP *= 3.4;
@@ -235,11 +239,12 @@ export class Totems {
   private off: THREE.InstancedBufferAttribute[] = [];
   private geo: THREE.InstancedBufferGeometry[][] = [];
   private grid = new THREE.Vector4(1e9, 0, 0, TOTEMS_FAR);
+  private there: number[] = [];      // who bears a totem round the middle place: its x, z and which thing
 
   constructor(stock: Stock, private cell: number, field: string, people: string, fs: string, lampFS: string, mat: Mat) {
     const pictures = { uThing: { value: stock.picture('totems.webp', { colour: true }) }, uThingN: { value: stock.picture('totems-n.webp') } };
-    for (let i = 0; i < THINGS; i++) {
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3), g = new THREE.InstancedBufferGeometry(), l = new THREE.InstancedBufferGeometry();
+    for (let n = 0; n < 2 * THINGS; n++) {               // (fine ones, then the light ones)
+      const i = n % THINGS, a = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3), g = new THREE.InstancedBufferGeometry(), l = new THREE.InstancedBufferGeometry();
       a.setUsage(THREE.DynamicDrawUsage);
       const own = { uGrid: { value: this.grid }, uTall: { value: TALL[i] } };
       const m = mat(thingVS(field, people), fs, { defines: { THING: '' } });
@@ -259,20 +264,25 @@ export class Totems {
       string.renderOrder = 4;
       this.off.push(a); this.geo.push([g, l]); this.meshes.push(thing, string);
     }
-    stock.model('totems.bin.gz', (p) => { this.geo.forEach(function (g, i) { p.into(g[0], 't' + i); }); });
+    stock.model('totems.bin.gz', (p) => { this.geo.forEach(function (g, i) { p.into(g[0], (i < THINGS ? 't' : 'f') + i % THINGS); }); });
   }
 
   /** Those within reach, ahead of the camera more than behind it. */
   place(c: THREE.Vector3, fwd: THREE.Vector3, walk: THREE.Vector2): void {
     const G = this.grid, x0 = Math.floor((c.x + fwd.x * 30 - walk.x) / this.cell), z0 = Math.floor((c.z + fwd.z * 30 - walk.y) / this.cell);
-    if (x0 === G.x && z0 === G.y) return;
-    G.x = x0; G.y = z0;
-    const n = Math.ceil(46 / this.cell);
+    if (x0 !== G.x || z0 !== G.y) {
+      G.x = x0; G.y = z0;
+      this.there.length = 0;
+      const n = Math.ceil(46 / this.cell);
+      for (let z = -n; z <= n; z++) for (let x = -n; x <= n; x++) {
+        const h = placeHash(x0 + x, z0 + z), b = Math.floor(h / PEOPLE) % BEARERS;
+        if (b === 1 || b === 2) this.there.push(x, z, Math.floor(h / (PEOPLE * BEARERS)) % THINGS);
+      }
+    }
     for (const g of this.geo) g[0].instanceCount = 0;
-    for (let z = -n; z <= n; z++) for (let x = -n; x <= n; x++) {
-      const h = placeHash(x0 + x, z0 + z), b = Math.floor(h / PEOPLE) % BEARERS;
-      if (b < 1 || b > 2) continue;
-      const i = Math.floor(h / (PEOPLE * BEARERS)) % THINGS, g = this.geo[i], a = this.off[i], k = g[0].instanceCount;
+    for (let q = 0; q < this.there.length; q += 3) {
+      const x = this.there[q], z = this.there[q + 1], px = (x0 + x + 0.5) * this.cell + walk.x - c.x, pz = (z0 + z + 0.5) * this.cell + walk.y - c.z;
+      const i = this.there[q + 2] + (px * px + pz * pz + c.y * c.y > TOTEMS_FINE * TOTEMS_FINE ? THINGS : 0), g = this.geo[i], a = this.off[i], k = g[0].instanceCount;
       if (k >= a.count) continue;
       a.setXYZ(k, x, z, 0);
       g[0].instanceCount = k + 1;
@@ -287,7 +297,7 @@ export class Totems {
 const HUB = 'vec3(64.0, 25.0, -118.0)';
 const RIM = 21;                   // its rim's radius (m)
 const WHEEL_GLSL = /* glsl */ `
-uniform float uWheel;             // how far it has turned (radians)
+uniform float uWheel, uFair;      // how far it has turned (radians); its lamps' light
 // a point of the wheel (from its hub, its face towards z) in the field; h: a cabin's pin (x, y), and 0 what stands, 1 what turns, 2 what hangs
 vec3 swung(vec3 p) { const float c = 0.9780, s = 0.2085; return vec3(p.x * c + p.z * s, p.y, p.z * c - p.x * s); }
 vec2 turned(vec2 p) { float c = cos(uWheel), s = sin(uWheel); return vec2(p.x * c - p.y * s, p.y * c + p.x * s); }
@@ -330,10 +340,10 @@ void main() {
   if (dot(N, V) < 0.0) N = -N;
   vec3 L = vec3(-18.0, 12.0, -70.0) - vF;
   L = L / max(length(L), 1e-3);
-  float r = length(vH.xy) / ${RIM.toFixed(1)}, a = atan(vH.y, vH.x) / 6.2831853;
+  float r = length(vH.xy) / ${RIM.toFixed(1)}, a = atan(vH.y, vH.x + 1e-4) / 6.2831853;
   vec3 col = uFogCol * 0.7 + uStageCol * (0.10 + 0.55 * max(dot(N, L), 0.0));        // painted steel in the stage's light and the haze
   if (vH.z > 1.5) col = col * 0.8 + mix(uStripCol, uLogoCol, step(0.5, fract(a * 9.0 + 0.25))) * 0.10 * (0.5 + 0.5 * N.y);
-  else if (vH.z > 0.5) col += uStripCol * (0.03 + 0.20 * lampsAt(r, a));             // and of its own lamps
+  else if (vH.z > 0.5) col += uStripCol * (0.03 + 0.20 * lampsAt(r, a)) * uFair;             // and of its own lamps
   col = mix(col, uFogCol * 0.42, 1.0 - exp(-d * uSignL.w));
   gl_FragColor = vec4(col, 1.0);
 }
@@ -360,7 +370,7 @@ void main() {
   if (aBulb.w < 0.5) vCol = mix(uStripCol, uLogoCol, step(0.5, mod(spoke, 2.0))) * (0.10 + 1.15 * w);
   else if (aBulb.w < 1.5) vCol = uLogoCol * (0.45 + 0.75 * w);
   else vCol = vec3(1.0, 0.86, 0.66) * 0.30;
-  vCol *= max(seen, 0.25) * exp(-z * 0.002);
+  vCol *= max(seen, 0.25) * exp(-z * 0.002) * uFair;
   mv.xy += vP * R * 3.2 / uPx * -mv.z;
   gl_Position = projectionMatrix * mv;
   vP *= 3.2;
