@@ -30,6 +30,7 @@ import { Colors, Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
 import { Chapter, Story, STORY_AT_REST } from '../story';
 import { Deep } from './logo-tunnel/deep';
+import { LogoTunnelHint } from './logo-tunnel/hint';
 import { TO_CLIP, WORLD } from './logo-tunnel/world';
 
 const SEG = 2.0;      // tunnel segment length (world units)
@@ -1443,6 +1444,7 @@ export class LogoTunnel implements Scene {
     uSchoolB: { value: new THREE.Vector4(-9, -3, 30, 0) },
   };
   private stock = new Stock('logo-tunnel');
+  hint: LogoTunnelHint;
   private deep: Deep;
   private wake: Wake;
   // the look on screen: on its way from the one that was there when the chapter changed to the story's own
@@ -1517,6 +1519,7 @@ export class LogoTunnel implements Scene {
     add(quad, new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD_VERT, fragmentShader: HEAD + OUTSIDE_FRAG, depthTest: false, depthWrite: false }), 0);
     // The deep: the ship and the ground, and what swims (solid, so near ones hide far ones)
     this.deep = new Deep(this.scene, uniforms, this.stock, POD.length + ESCORT.length + CROSS.length, FLIGHT.length, textures().hill);
+    this.hint = new LogoTunnelHint(this.deep.whale.shape, this.deep.whale.hide);
     const additive = { transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false };
     add(swarm([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], [0, 1, 2, 0, 2, 3], MOTES, 777),
       new THREE.ShaderMaterial(Object.assign({ uniforms, vertexShader: HEAD + MOTE_VERT, fragmentShader: MOTE_FRAG }, additive)), 2);
