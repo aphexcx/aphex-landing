@@ -31,6 +31,8 @@ vec3 iso(vec3 w) { return AX * w.x + AY * w.y + AZ * w.z; }
 `;
 const LIGHT = /* glsl */ `
 varying vec3 vN, vW;
+/** How brightly its lamps may burn: over a dark scene they are not the brightest thing on the wall. */
+float burn() { return mix(0.40, 1.0, smoothstep(0.01, 0.20, lum(min(behind(vec2(0.5), 7.0), 1.0)))); }
 /** What the show behind it throws on a painted thing: from the middle of the picture, and from above; a little of its own over a dark one. */
 vec3 shone(vec3 paint, vec3 n, float gloss) {
   vec3 room = min(behind(vec2(0.5), 7.0), 1.5), show = min(behind(vec2(0.5, 0.45), 5.0), 2.5), key = room * 0.6 + show * 0.5 + 0.44 * mix(vec3(1.0), hue(uHintA) * 2.0, 0.35);
@@ -47,22 +49,22 @@ uniform sampler2D uGrain;       // the grain of maple
 uniform vec4 uMen[${MEN.length}];   // where each dancer stands, how much of it there is, how high it is in its hop
 varying vec3 vL; flat varying int vTop;
 void main() {
-  vec3 n = unit(vN), B = hue(uHintB), A = hue(uHintA), C = hue(uHintC), col; float px = 1.5 / (uHintRes.y * ${ROOF.toFixed(3)}), beat = floor(uHintBeats), on = exp(-2.2 * uHintPhase);
+  vec3 n = unit(vN), B = hue(uHintB), A = hue(uHintA), C = hue(uHintC), col; float px = 1.5 / (uHintRes.y * ${ROOF.toFixed(3)}), beat = floor(uHintBeats), on = exp(-2.2 * uHintPhase), lamps = burn();
   if (vTop == 1) {   // the dance floor: panes that change on every beat, a rail of neon round them
     vec2 q = vL.xz * 3.0 / 0.86 + 0.5, id = floor(q), f = abs(fract(q) - 0.5); float h = hash21(id + 3.0 * mod(beat, 16.0)), was = hash21(id + 3.0 * mod(beat + 15.0, 16.0)), e = max(abs(vL.x), abs(vL.z));
     float pane = smoothstep(0.46, 0.40 - px, max(f.x, f.y)), lit = max(step(0.55, h), step(0.55, was) * (1.0 - smoothstep(0.0, 0.25, uHintPhase))) * (0.45 + 0.75 * on);
     vec3 tint = hash21(id + 9.0) < 0.45 ? B : hash21(id + 9.0) < 0.75 ? C : A;
-    col = shone(vec3(0.045, 0.045, 0.060), n, 0.0) + tint * pane * (0.10 + 1.35 * lit);
+    col = shone(vec3(0.045, 0.045, 0.060), n, 0.0) + tint * pane * (0.10 + 1.35 * lit) * lamps;
     float dark = 1.0; for (int i = 0; i < ${MEN.length}; i++) dark *= 1.0 - 0.75 * uMen[i].z * smoothstep(0.17 + 0.10 * uMen[i].w, 0.05, length(vL.xz - uMen[i].xy));
     col *= dark;
     col = mix(col, shone(vec3(0.10, 0.10, 0.13), n, 0.1), smoothstep(0.87, 0.87 + px, e));
-    col += (B * 2.3 + 0.08) * smoothstep(0.035 + px, 0.022, abs(e - 0.935)) * (0.70 + 0.45 * uHintBeat);
+    col += (B * 2.3 + 0.08) * smoothstep(0.035 + px, 0.022, abs(e - 0.935)) * (0.70 + 0.45 * uHintBeat) * lamps;
   } else {           // the walls: painted wood with windows, some of them lit
     vec2 q = vec2((vTop == 2 ? vL.z : vL.x) * 4.0, vL.y * 9.0), id = floor(q), f = fract(q); float grain = texture2D(uGrain, q * vec2(0.05, 0.11)).r * 2.0;
     vec3 paint = mix(vec3(0.16, 0.17, 0.22), C * 0.7, 0.45) * grain;
     float pane = smoothstep(0.16, 0.20, f.x) * smoothstep(0.84, 0.80, f.x) * smoothstep(0.24, 0.30, f.y) * smoothstep(0.80, 0.74, f.y), h = hash21(id + (vTop == 2 ? 17.0 : 5.0));
-    col = shone(mix(paint, vec3(0.03, 0.04, 0.06), pane), n, 0.05) + pane * step(0.45, h) * mix(vec3(0.95, 0.60, 0.28), B * 2.4, step(0.8, h)) * (0.35 + 0.5 * h);
-    col += B * (0.75 + 0.45 * uHintBeat) * (1.7 * smoothstep(0.955, 0.965, vL.y) + 0.35 * exp(-(1.0 - vL.y) * 14.0));   // (the rail's light runs down them)
+    col = shone(mix(paint, vec3(0.03, 0.04, 0.06), pane), n, 0.05) + pane * step(0.45, h) * mix(vec3(0.95, 0.60, 0.28), B * 2.4, step(0.8, h)) * (0.35 + 0.5 * h) * lamps;
+    col += B * (0.75 + 0.45 * uHintBeat) * lamps * (1.7 * smoothstep(0.955, 0.965, vL.y) + 0.35 * exp(-(1.0 - vL.y) * 14.0));   // (the rail's light runs down them)
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -122,7 +124,7 @@ const MAN_FS = ISO + LIGHT + /* glsl */ `
 varying vec3 vC;
 void main() {
   // (at a figure's very edge the colour its corners hand over can fall under nothing: one such pixel darkens the picture about it)
-  vec3 n = unit(vN), cloth = max(vC, 0.0), floor_ = mix(hue(uHintB), hue(uHintA), 0.4) * (0.55 + 0.75 * exp(-3.0 * uHintPhase));
+  vec3 n = unit(vN), cloth = max(vC, 0.0), floor_ = mix(hue(uHintB), hue(uHintA), 0.4) * (0.55 + 0.75 * exp(-3.0 * uHintPhase)) * burn();
   gl_FragColor = vec4(shone(cloth * 1.5 + 0.02, n, 0.06) + (cloth * 1.3 + 0.05) * floor_ * (0.75 - 0.55 * n.y), 1.0);   // (the floor lights them from below)
 }`;
 
