@@ -1657,7 +1657,7 @@ interface Now {
   db: number; de: number; dt: number; t: number;
   inten: number; pulse: number; high: number;
   /** The music's beat since its last downbeat (a drop begins it anew); and the scene's own count, on that beat and bar, which a loop on the deck does not take back. */
-  beat: number; run: number; since: number; phase: number; bar: number; variant: number;
+  beat: number; run: number; since: number; phase: number; bar: number; variant: number; stand: number;
   fresh: boolean; bang: boolean;
   /** How far it has fallen into the light of its own exit or entrance. */
   fk: number;
@@ -1746,6 +1746,8 @@ export class Chamber implements Scene {
   /** How far the chapter has come (a loop on the deck does not take it back), and the beats into it. */
   private p = 0;
   private into = 0;
+  private ahead = 0;     // how many phrases the show's count of them is ahead of the chapter's own
+  private cued = false;  // the chapter's place has jumped (a hot cue, or a loop longer than LOOP_BEATS): `ahead` stays what it was before that
   private run = 0;
   private straight = 99;
   private since = 99;
@@ -1986,6 +1988,12 @@ export class Chamber implements Scene {
     // one bang. A longer way back is a jump, and the story follows it
     const back = fresh || bang || c !== this.lastChapter ? Infinity : this.into - intoNow, held = back < LOOP_BEATS;
     this.into = held ? Math.max(this.into, intoNow) : intoNow;
+    // The show's count of the phrases runs on through a hot cue. After one inside a chapter its places to stand go by the
+    // chapter's own beats, as they come where it simply plays
+    const at = Math.floor(this.into / 16), inn = this.into - 16 * at;
+    if (back === Infinity) this.cued = false; else if (back >= LOOP_BEATS || -back - de > 2) this.cued = true;
+    if (!this.cued && (back === Infinity || (inn > 2 && inn < 14))) this.ahead = variant - at;   // (round a line the two may turn some frames apart)
+    const stand = this.cued ? this.ahead + at : variant;
     this.p = held ? Math.max(this.p, pNow) : pNow;
     const p = this.p, into = this.into;
 
@@ -2002,7 +2010,7 @@ export class Chamber implements Scene {
     if (fresh || c === 'drop') { this.here = want; this.pass = 0; }
     if (want !== this.here) {
       if (this.pass === 0 && want) { // it stands ready as it comes into sight
-        Object.assign(this.look, hallLook(c, p, variant, t, into, long));
+        Object.assign(this.look, hallLook(c, p, stand, t, into, long));
         this.aisle = this.look.aisle > 0.5 ? 1 : 0; this.through = 0;
       }
       this.pass += de / (c === 'breakdown' ? 8 : c === 'intro' ? 2 : 4);
@@ -2030,7 +2038,7 @@ export class Chamber implements Scene {
     u.uLampStep.value = mod(beat, 4);
     u.uSweep.value = -2.2 + bar * 4.4;
 
-    const n: Now = { c, p, into, long, drops, toDrop: s.toDrop, db, de, dt, t, inten, pulse, high: num(a.high, 0), beat, run, since: this.since, phase, bar, variant, fresh, bang, fk,
+    const n: Now = { c, p, into, long, drops, toDrop: s.toDrop, db, de, dt, t, inten, pulse, high: num(a.high, 0), beat, run, since: this.since, phase, bar, variant, stand, fresh, bang, fk,
       share: hallShare };
     this.colours(f, n);
     this.moveCorridor(n);
@@ -2170,7 +2178,7 @@ export class Chamber implements Scene {
     // ---- Its camera, its logo and its lights glide from chapter to chapter; the drop takes them at once ----
     const snap = n.fresh || n.bang;
     if (inHall(c) || n.fresh) {
-      const to = hallLook(c, p, n.variant, t, n.into, n.long), k = snap ? 1 : ease(c === 'outro' ? 0.22 : c === 'peak' ? 0.5 : 0.6, de);
+      const to = hallLook(c, p, n.stand, t, n.into, n.long), k = snap ? 1 : ease(c === 'outro' ? 0.22 : c === 'peak' ? 0.5 : 0.6, de);
       for (const key of LOOK_KEYS) L[key] += (to[key] - L[key]) * k;
     }
     // On the peak's beat it passes half a bay; elsewhere it drifts

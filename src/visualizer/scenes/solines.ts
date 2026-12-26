@@ -1389,6 +1389,7 @@ export class Solines implements Scene {
   private inn = 0;
   /** The great wave on the sea is the groove's own. */
   private swell = false;
+  private sought = false;  // a hot cue has taken us on inside this chapter
   private snap = true;
   /** How far we have come over the water, in bundles of lines; and the one with the intro's first line. */
   private way = 0;
@@ -1505,6 +1506,7 @@ export class Solines implements Scene {
     }
     // how far through it: a loop of a few beats does not take the picture back, a jump far back does
     const inn = Math.max(0, finite(s.beatsIn, 0)), p = clamp01(finite(s.p, 0));
+    if (begins) this.sought = false; else if (inn > this.deep + beats + 2) this.sought = true;
     if (inn < this.deep - 8.5) { this.high = p; this.deep = inn; }
     this.high = Math.max(this.high, p); this.deep = Math.max(this.deep, inn);
     this.p += (this.high - this.p) * (1 - Math.exp(-beats * 1.5));        // an estimate may step: the picture does not
@@ -1520,13 +1522,19 @@ export class Solines implements Scene {
     if (first || s.chapter === 'drop') this.swell = false;
     else if (s.chapter === 'groove' && !begins) {
       this.swell = true;
-      if (was.giant > 0.01 && (Math.abs(to.crest - was.crest) > 6 || was.giant - to.giant > 0.05 + 4 * beats)) { to.giant = Math.max(0, was.giant - 4 * beats); to.crest = was.crest; }
-      else to.giant = Math.min(to.giant, was.giant + 4 * beats);
+      if (was.giant > 0.01 && (Math.abs(to.crest - was.crest) > 0.1 + 8 * beats || was.giant - to.giant > 0.05 + 2.5 * beats)) { to.giant = Math.max(0, was.giant - 2.5 * beats); to.crest = was.crest; }
+      else to.giant = Math.min(to.giant, was.giant + 2.5 * beats);
     } else if (this.swell) {
       const way = to.crest - had.crest;
       if (had.giant > 0.01 && to.giant < 0.01) to.crest = had.crest;
       else if (Math.abs(way) > 0.5) to.crest = had.crest + Math.max(-25 * beats, Math.min(25 * beats, way));
       else this.swell = false;
+    }
+    // The build's wave after a cue on into it: it comes over some beats, until it is where the build has it
+    else if (this.sought && s.chapter === 'build') {
+      const high = was.giant + Math.max(-4 * beats, Math.min(4 * beats, to.giant - was.giant)), far = was.crest + Math.max(-12 * beats, Math.min(12 * beats, to.crest - was.crest));
+      this.sought = high !== to.giant || far !== to.crest || this.high - this.p > 0.005;   // (its progress is still on its way there, too)
+      to.giant = high; to.crest = far;
     }
     // (a new view of the same chapter eases by itself: the numbers aimed at follow the chapter's softly)
     const c = this.cur, aim = this.aim, e = smooth(this.shift);

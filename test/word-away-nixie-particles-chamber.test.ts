@@ -160,21 +160,24 @@ function backToItsStart(make: () => Seen, c: Chapter, nth: number, at: number, b
   assert.ok(out.length > beats * 20 && out[0].b < 1 && Math.abs(out[out.length - 1].b - beats) < 1, c + ' again from its first beat: ' + out.length + ' frames, beat ' + out[0].b.toFixed(1) + ' to ' + out[out.length - 1].b.toFixed(1));
   return out;
 }
-/** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going), onto the first beat of each and into each of those places: the word goes and comes over frames there too. */
-function cues(make: () => Seen, most: number, also: Array<[Chapter, number, number]>, word = false): void { // word: of the whole word (a pillar that whips by at the peak's pace covers a letter in two frames)
+/** Beats a show plays before such a cue: what covers the word closes in eight. */
+const LEAD = 10;
+/** One hot cue from the middle of each chapter, and from the places `also` names (in the midst of the word's going, with at most so much of it there still), onto the first beat of each and into each of those places: the word goes and comes over frames there too. */
+function cues(make: () => Seen, most: number, also: Array<[c: Chapter, nth: number, beat: number, there: number]>, word = false): void { // word: of the whole word (a pillar that whips by at the peak's pace covers a letter in two frames)
   const CH: Array<[Chapter, number]> = [['groove', 0], ['breakdown', 0], ['build', 0], ['drop', 0], ['peak', 0], ['breakdown', 1], ['peak', 1], ['outro', 0]];
-  const from1 = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, line(c, n).long / 2]; }).concat(also);
-  const onto = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, 0]; }).concat(also);
+  const from1 = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, line(c, n).long / 2]; }).concat(also.map(function (x): [Chapter, number, number] { return [x[0], x[1], x[2]]; }));
+  const onto = CH.map(function ([c, n]): [Chapter, number, number] { return [c, n, 0]; }).concat(also.map(function (x): [Chapter, number, number] { return [x[0], x[1], x[2]]; }));
   for (const [from, n, at] of from1) for (const [to, m, into] of onto) {
     if (to === 'drop' || (from === to && n === m && at === into)) continue;
-    const booth = new Booth(make(), line(from, n).from + at - 4);
-    let was: number[] = [], since = -1;
+    const booth = new Booth(make(), line(from, n).from + at - LEAD);
+    let was: number[] = [], since = -1, there = 1;
     const look = function (f: Frame, letters: number[]): void {
       const l = word ? [letters.reduce(function (s, x) { return s + x; }, 0) / letters.length] : letters;
       if (was.length && f.story.chapter !== 'drop') l.forEach(function (v, i) { assert.ok(Math.abs(v - was[i]) < most, booth.seen.name + ', cue from beat ' + at + ' of ' + from + ' ' + n + ' to beat ' + into + ' of ' + to + ' ' + m + ': letter ' + i + ' goes from ' + was[i].toFixed(2) + ' to ' + v.toFixed(2) + ' in one frame, ' + since + ' frames after it'); });
       was = l; if (since >= 0) since++;
     };
-    booth.play(4, look);
+    booth.play(LEAD, function (f, letters) { there = letters.reduce(function (s, x) { return s + x; }, 0) / letters.length; look(f, letters); });
+    for (const x of also) if (x[0] === from && x[1] === n && x[2] === at) assert.ok(there <= x[3], booth.seen.name + ', beat ' + at + ' of ' + from + ' ' + n + ': ' + (100 * there).toFixed(0) + '% of the word is there as the cue comes');
     booth.deck.ms = msOf(line(to, m).from + into); since = 0;
     booth.play(9, look);
   }
@@ -199,7 +202,7 @@ test('Nixie: whatever the length of a peak, the word is back before it ends, and
   }
   assert.ok(went > 1000, 'it goes: ' + went);
 });
-test('Nixie: after a hot cue the word goes and comes over frames', function () { cues(nixieSeen, 0.2, [['peak', 0, 47], ['peak', 0, 54], ['peak', 0, 108], ['peak', 1, 24], ['peak', 1, 29]]); });
+test('Nixie: after a hot cue the word goes and comes over frames', function () { cues(nixieSeen, 0.2, [['peak', 0, 47, 0.1], ['peak', 0, 54, 0], ['peak', 0, 108, 0], ['peak', 1, 24, 0], ['peak', 1, 29, 0.5]]); });
 
 test('Particles: in a groove the letters go into a small wheel of sparks for a phrase, and are back before the next', function () {
   asks('the groove', through(particlesSeen, 'groove', 0), [[42.5, 48], [106.5, 112]], [[8, 34], [54, 98], [118, 127]]);
@@ -207,7 +210,7 @@ test('Particles: in a groove the letters go into a small wheel of sparks for a p
 test('Particles: in the peak the phoenix closes its wings before the word and throws them open on a phrase line; later the word goes up into a wheel of fire and is wound out of it', function () {
   for (const nth of [0, 1]) asks('peak ' + nth, through(particlesSeen, 'peak', nth), [[58.5, 64], [103.5, 112], [186.5, 192]], [[1, 52], [68, 96], [118, 180], [196, 223]]);
 });
-test('Particles: after a hot cue the word goes and comes over frames', function () { cues(particlesSeen, 0.2, [['groove', 0, 45], ['peak', 0, 55], ['peak', 0, 62], ['peak', 0, 101], ['peak', 0, 108]]); });
+test('Particles: after a hot cue the word goes and comes over frames', function () { cues(particlesSeen, 0.2, [['groove', 0, 45, 0], ['peak', 0, 57, 0.7], ['peak', 0, 62, 0], ['peak', 0, 101, 0.4], ['peak', 0, 108, 0]]); });
 
 test('Chamber: in a groove steam comes before the word and tears open again; in a long breakdown we turn to the windows, and later float up the side aisle', function () {
   asks('the groove', through(chamberSeen, 'groove', 0), [[45, 53.5], [109, 117.5]], [[4, 36], [60, 100], [124, 127]]);
@@ -245,7 +248,21 @@ test('Chamber: in the outro the word goes out with the windows for a while, amon
   assert.ok(l.every(function (x) { return x[0] > 18 && x[0] < 62 || x[1] > 0.55; }), 'lit');
   l.forEach(function (x, i) { if (i) assert.ok(Math.abs(x[1] - l[i - 1][1]) < 0.03, 'in one frame from ' + l[i - 1][1].toFixed(2) + ' to ' + x[1].toFixed(2)); });
 });
-test('Chamber: after a hot cue the word goes and comes over frames', function () { cues(chamberSeen, 0.3, [['groove', 0, 50], ['breakdown', 0, 53], ['breakdown', 0, 120]], true); });
+test('Chamber: after a hot cue the word goes and comes over frames', function () { cues(chamberSeen, 0.3, [['groove', 0, 50, 0], ['breakdown', 0, 53, 0], ['breakdown', 0, 120, 0.1]], true); });
+
+test('Chamber: after one hot cue inside a peak its places to stand come on the chapter\'s own beats, down in the crowd with heads before the letters on the same ones as ever', function () {
+  const at = line('peak'), crowd = function (from: number, cue: [number, number] | null, to: number): string {
+    const b = new Booth(chamberSeen(), at.from + from), on: number[] = [], see = function (f: Frame): void { if (f.story.chapter === 'peak' && (hall as unknown as { look: { y: number } }).look.y < 4) on.push(Math.floor(f.story.beatsIn / 4) * 4); };
+    b.play((cue ? cue[0] : to) - from, cue ? function () { /* */ } : see);
+    if (cue) { b.deck.ms = msOf(at.from + cue[1]); b.play(1, function () { /* */ }); b.play(to - cue[1] - 1, see); }
+    return Array.from(new Set(on)).filter(function (x) { return x >= 8; }).join(' ');
+  };
+  const plain = crowd(-10, null, 96);
+  assert.ok(plain.split(' ').length >= 3, 'in plain play: ' + plain);
+  for (const cue of [[88, 0.02], [70, 0.02], [24, 0.02], [40, 4]] as Array<[number, number]>) assert.equal(crowd(-10, cue, 96), plain, 'cued from beat ' + cue[0] + ' to ' + Math.floor(cue[1]));
+  // (cued on so many beats, and the first beat on which we are down there after it: from beat 1 we had not come down yet)
+  for (const [from, to, first] of [[6, 14, 12], [6, 12, 12], [6, 22, 64], [1, 17, 64]]) assert.equal(crowd(-10, [from, to], 96), plain.split(' ').filter(function (x) { return Number(x) >= first; }).join(' '), 'cued on from beat ' + from + ' to ' + to);
+});
 
 // A moment that comes round in a long chapter begins where the track's own count says, whatever cue came before
 test('after a cue from inside a long chapter back to its own first beat the word goes and comes on the same beats of the track as ever', function () {

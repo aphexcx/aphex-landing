@@ -3007,7 +3007,7 @@ export class Flythrough extends Base {
     // ---- Tunnels ----
     // they rise out of the ground with a groove and sink into it as it ends; no roof is seen that comes near the camera on its way
     const risen = this.shellU.uTunnel.value = smooth(0, 1, S.tunnel) * (1 - smooth(0, 0.14, S.fly)), roof = this.pathAt(0, 1) + PY + 1.2 - 24 * (1 - risen) - cy;
-    const seen = dug * smooth(1, 7.4, roof), shell = this.shellU.uShell.value = this.shell = first ? seen : Math.min(seen, this.shell + step / 1.5);   // (it gathers over a beat and a half at least)
+    const seen = dug * smooth(1, 7.4, roof), shell = this.shellU.uShell.value = this.shell = first ? seen : Math.max(0, Math.min(seen, this.shell + (T.fly > 0.5 ? -step / 0.5 : step / 1.5)));   // (it gathers over a beat and a half at least; and from the beat on which we leave the road it goes in half a beat, before its roof comes near)
     this.shells.forEach((m, i) => { m.visible = risen > 0.01 && shell > 0.004 && (i === 0 || mirrored); });
 
     // ---- The roofs under the leaping road ----
