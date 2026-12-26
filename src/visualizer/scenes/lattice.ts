@@ -1085,8 +1085,7 @@ export class Lattice implements Scene {
         w[K.PHI] = 0.75 + b * 0.024; w[K.EL] = 0.40 - 0.18 * p + 0.05 * Math.sin(b * 0.045); w[K.R] = 152 - 50 * ss(0.15, 1, p) - 8 * again;
         w[K.HW] = 13 - 7.5 * w[K.SHUT]; w[K.CHX] = 13; w[K.CHY] = 8; w[K.CHL] = 34; w[K.LAMPS] = 0.10 + 0.75 * p; w[K.SUNH] = -0.32 + 0.26 * p;
         w[K.LX] = 5 * Math.sin(b * 0.031); w[K.LY] = 2 * Math.sin(b * 0.053); w[K.ROLL] = 0.07 * Math.sin(b * 0.027); w[K.FOC] = 1.12;
-        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = 0.012; w[K.HEART] = 0.25 + 0.2 * p + w[K.SHUT] * (0.55 + 0.25 * Math.sin(b * Math.PI / 8)); w[K.CORE] = 0.85 - 0.6 * w[K.SHUT];   // (shut, its heart is a glow that breathes)
-        w[K.DUST] = 0.35; w[K.SHIPS] = 0.7; w[K.DRIVE] = 0.35;
+        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = 0.012; w[K.HEART] = 0.25 + 0.2 * p; w[K.CORE] = 0.85 - 0.6 * w[K.SHUT]; w[K.DUST] = 0.35; w[K.SHIPS] = 0.7; w[K.DRIVE] = 0.35;
         break;
       case 'build': {
         // on round it from where the orbit is, once and a bit, faster and faster, down to the axis, and in at the mouth
@@ -1325,6 +1324,8 @@ export class Lattice implements Scene {
     u.uDay.value = 1 - 0.85 * v[K.CALL];
     u.uPulse.value.set((0.7 + 1.5 * m.inten) * hush * (1 - 0.75 * v[K.LB]), v[K.RUNS]);
     u.uGlow.value.set((0.06 + 0.09 * m.kick) * (1 - 0.8 * v[K.SPACE]) * (1 - 0.6 * v[K.LX_]) * hush, (0.10 + 0.32 * m.kick) * hush * (1 - 0.7 * v[K.OUT]), v[K.HEART] * hush * left * (0.7 + 0.3 * m.kick), 0.23);
+    // shut, the crystal's heart is a glow that breathes: once we are outside (on the way out every gap we pass would flash it at us)
+    u.uGlow.value.z += v[K.SHUT] * v[K.LB] * ss(0.8, 1, v[K.OUT]) * (0.55 + 0.25 * Math.sin(this.aloft * Math.PI / 8)) * hush * left;
     u.uDust.value.set(this.scroll * CZ % 60, v[K.DUST] * (0.5 + 0.6 * m.kick), 1);
     u.uEcho.value = 0.26 + 0.12 * m.kick;
     u.uBang.value = T.chapter === 'drop' ? 1.2 * Math.exp(-b * 4) : 0;

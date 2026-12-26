@@ -564,7 +564,7 @@ void main() {
     float rung = smoothstep(0.10 - py, 0.10 + py, abs(fract(up * 3.0) - 0.5)) * smoothstep(0.08, 0.08 + ps, side) * abs(N.z);
     float at = clamp(vWP.x / 14.0, -1.0, 1.0), own = own1(floor(vWP.x * 0.5 + 0.5));
     float band = at < 0.0 ? mix(uMeter.y, uMeter.x, -at) : mix(uMeter.y, uMeter.z, at);
-    float level = vLift * clamp(0.2 + (0.5 + 0.45 * own) * band + 0.22 * own * uMeter.w, 0.0, 0.97);
+    float level = vLift * clamp(0.16 + (0.28 + 0.44 * own) * band + 0.2 * uMeter.w * (0.4 + 0.6 * own), 0.0, 0.97);
     col += uShockCol * on * (max(edge, top * rim) * 0.8 + rung * (1.0 - smoothstep(level - 0.3, level + 0.3, up)) * mix(0.32, 0.18, up / vLift) + 0.04 * (1.0 - top));
   }
   gl_FragColor = vec4(fogged(col, dist), 1.0);
