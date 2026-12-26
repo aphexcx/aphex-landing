@@ -106,7 +106,7 @@ float topAt(vec2 x, vec2 c) {
 /** (Their sides are no walls: they lean out and in. So slowly that all that lies round a place leans as it does) */
 vec2 leanAt(vec3 w) { return (textureLod(uPuffs, w * 0.10 + 0.7, 2.0).b - 0.5) * vec2(4.5, -4.5); }
 /** How deep in the cloud a place is (under 0: outside, about so far). fine: 0 its heaps only, 1 the heads on them, 2 all of it. */
-float roof;
+float roof, billow;
 float deepAt(vec3 w, vec2 c, vec2 lean, float lod, int fine, out float crease) {
   crease = 0.5;
   float swell = (textureLod(uPuffs, w * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 1.9, x = 0.50 * (topAt(w.xz + lean, c + lean) - w.y) + swell;
@@ -116,7 +116,7 @@ float deepAt(vec3 w, vec2 c, vec2 lean, float lod, int fine, out float crease) {
   }
   if (fine < 1 || x < -0.40) return x;
   float b = textureLod(uPuffs, w * 0.83 + 0.31, max(lod - 0.3, 0.0)).r;
-  x += (b - 0.62) * 0.75; crease = b;
+  x += (b - 0.62) * 0.75; crease = billow = b;
   if (fine < 2 || x < -0.12) return x;
   float d = textureLod(uPuffs, w * 2.7 + 0.17, lod + 1.4).g;
   crease = mix(b, d, 0.45);
@@ -188,7 +188,7 @@ void main() {
   float halo = exp(-2.2 * length(max(abs(u) - vec2(0.85, 0.15), 0.0)));
   vec3 col = vec3(0.0); float far = 0.0, there = -1.0, word = uCloudWord.w * smoothstep(0.42, 0.50, uAloft.x);
   // under the deck there is nothing but it: from where its heaps hang
-  float under = uDeck.x - 1.1;
+  float under = uDeck.x - 1.3;
   if (under > 0.0) t = max(t, under / max(d.y, 1e-3));
   apart = smoothstep(-0.4, 1.0, outline(vec3(0.0)));
   vec3 shone = vec3(0.0); bool known = false;
@@ -213,11 +213,12 @@ void main() {
     float lod = log2(max(t * 0.14, 1.0)), out_ = outline(p), x = -9.0, thick = 0.0; bool mass = false;
     bool decks = uDeck.w > 0.0 && p.y < uDeck.y + 1.0;     // (in the deck, not in the cloud in our way)
     vec3 m = decks ? w : w + uMoved.xyz;
-    if (out_ > -1.0) { gap = uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 3.0, at + 1.0, t); x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.40 + 0.18 * abs(uPace.y), skin) * max(uBody.z, uDeck.w); }   // (the faster we go the deeper is its edge: we are never out of its haze in one frame)
+    if (out_ > -1.3) { gap = uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 3.0, at + 1.0, t); x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.40 + 0.18 * abs(uPace.y), skin) * max(uBody.z, uDeck.w); }   // (the faster we go the deeper is its edge: we are never out of its haze in one frame)
     vec2 lean = vec2(0.0);
-    if (out_ < 0.0 && p.y > uDeck.y) {               // (the towers stand on the deck; and none stands in the cloud we go through)
-      float c2; lean = leanAt(w);
-      float y = deepAt(w, p.xz, lean, lod, 2, c2) - 1.6 * exp(-t * t * 1.6) * uAloft.x - mix(3.0, 0.75, uHeads) * clear * (2.0 - 1.7 * c2) * smoothstep(at + 1.2, at - 0.4, t);   // (what is right before us opens, and round the word they are bitten back, not cut. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
+    if (out_ < 0.5 && p.y > uDeck.y - 0.6) {               // (the towers stand on the deck; and none stands in the cloud we go through)
+      float c2; lean = leanAt(w); billow = 0.6;
+      float y = deepAt(w, p.xz, lean, lod, 2, c2);
+      y -= 1.6 * exp(-t * t * 1.6) * uAloft.x + mix(3.0, 0.75, uHeads) * clear * (2.0 - 1.7 * billow) * smoothstep(at + 1.2, at - 0.4, t);   // (what is right before us opens, and round the word they are bitten back, not cut. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
       if (y > x) { x = y; crease = c2; mass = false; }
     }
     float seen = decks ? uDeck.z * smoothstep(15.0, 8.0, t) : 1.0;   // (far off the deck goes into the light over the horizon)
