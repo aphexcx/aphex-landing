@@ -705,7 +705,7 @@ void main() {
   if (uSoul > 0.003) {
     float d = h - mix(-1.0, SUMMIT + 0.5, uSoul), wide = vP.x / mix(11.0, 3.0, uSoul);
     float glow = (exp(-d * d * 0.16) + 0.45 * step(d, 0.0) * exp(d * 0.16)) * exp(-wide * wide) * smoothstep(-4.0, 4.0, vP.z) * smoothstep(0.0, 0.1, uSoul);
-    col += (uMidc * 2.2 + white(uPale, 0.4) * 0.5) * glow * (0.10 + 1.5 * smoothstep(0.10, 0.42, vein)) * (0.75 + 0.45 * uBeat);
+    col += (uMidc * 2.2 + white(uPale, 0.4) * 0.5) * glow * (0.10 + 1.1 * smoothstep(0.10, 0.42, vein)) * mix(0.16, 1.0, smoothstep(0.0, 8.0, h)) * (0.75 + 0.45 * uBeat);
   }
   // ---- the rivers ----
   if (uLava.y > 0.003) {
@@ -1011,8 +1011,8 @@ float dens(vec3 p) {
   // a column out of the crater, that widens as it climbs; then what it has carried up rolls out to both sides
   float up = 3.6 * smoothstep(0.0, 0.5, g), out1 = smoothstep(0.25, 1.0, g), x = p.x - 1.6 * o * o;
   float stem = (1.0 - smoothstep(0.3, 1.5, length(vec2(x, 0.8 * (p.z - 1.7))) / (0.34 + 0.36 * h))) * fall(up, up - 1.6, h) * smoothstep(-1.9, -1.2, p.y) * (1.0 - 0.8 * o);
-  vec2 R = vec2(mix(0.8, 8.2, out1), mix(0.7, 2.6, out1));
-  float cap = 1.0 - smoothstep(mix(0.35, 0.68, out1), 1.2, length(vec2(x, p.y - mix(0.9, -0.05, out1) - 1.7 * o) / R)), body = max(stem * 1.1, cap * smoothstep(0.22, 0.45, g)) * walls;
+  vec2 R = vec2(mix(0.8, 7.9, out1), mix(0.7, 2.25, out1));
+  float cap = 1.0 - smoothstep(mix(0.35, 0.68, out1), 1.2, length(vec2(x, p.y - mix(0.9, -0.30, out1) - 1.7 * o) / R)), body = max(stem * 1.1, cap * smoothstep(0.22, 0.45, g)) * walls;
   if (body < 0.01) return 0.0;
   float b = bil(q) * 0.60 + bil(q * 2.0 + vec3(0.3, -uSmother.z, 0.0)) * 0.27 + bil(q * 5.0 + vec3(0.1, -uSmother.z * 2.0, 0.7)) * 0.16;
   b = 0.52 + (b - 0.52) * (1.0 + 1.8 * o); // (as it lifts off it tears open: holes, no thinning veil)
