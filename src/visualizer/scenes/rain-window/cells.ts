@@ -261,7 +261,7 @@ export class Cells implements Part {
   /** A bolt from one tower to another: a broken line, its arms, and the light it has in the clouds at both its ends. */
   private strike(o: Sees): void {
     const n = ++this.count, h = function (k: number): number { return hash(n * 1.91 + k * 4.7); }, intro = o.story.chapter === 'intro';
-    // (in the flight behind the word and over it, so that it crosses no letter)
+    // (in the flight further off than the word: where they meet the letters stand before it)
     const z = (intro ? 4.6 : 7.2) + 2.8 * h(1), long = (0.30 + 0.20 * h(2)) * z, side = h(3) < 0.5 ? -1 : 1, x = side * z * (0.15 + 0.32 * h(4)), y = z * (intro ? 0.10 + 0.12 * h(5) : 0.25 + 0.08 * h(5)), tilt = (h(6) - 0.45) * 0.5;
     const a = [-long * side, -long * tilt, 0.5 * long * (h(7) - 0.5)], b = [long * side, long * tilt, -0.5 * long * (h(7) - 0.5)];
     const from = this.segs.getAttribute('aFrom') as THREE.InstancedBufferAttribute, to = this.segs.getAttribute('aTo') as THREE.InstancedBufferAttribute, how = this.segs.getAttribute('aHow') as THREE.InstancedBufferAttribute;
