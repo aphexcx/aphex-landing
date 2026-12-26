@@ -190,7 +190,8 @@ void main() {
   float under = uDeck.x - 1.1;
   if (under > 0.0) t = d.y > 0.02 ? max(t, under / d.y) : 99.0;
   apart = smoothstep(-0.4, 1.0, outline(vec3(0.0)));
-  float side = 0.07 + 0.26 * smoothstep(-0.75, 0.55, dot(d, normalize(vec3(-0.55, 0.80, -0.10))));   // (the air in there is lighter where the light comes from)
+  // (the air in there is lighter where the light comes from, and lighter and lighter before we are out: that is no flash then)
+  float side = (0.07 + 0.26 * smoothstep(-0.75, 0.55, dot(d, normalize(vec3(-0.55, 0.80, -0.10))))) * (1.0 + 0.8 * smoothstep(4.0, 0.3, uBody.y) * step(0.002, uBody.z));
   for (int i = 0; i < 120; i++) {
     if (t > 17.0 || T < 0.02) break;
     if (there < 0.0 && t > at - deep) there = T;
@@ -207,7 +208,7 @@ void main() {
     }
     float lod = log2(max(t * 0.14, 1.0)), out_ = outline(p), x = -9.0, thick = 0.0; bool mass = false;
     vec3 m = w + uMoved.xyz;
-    if (out_ > -1.4) { gap = uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 3.0, at + 1.0, t); x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.45, skin) * max(uBody.z, uDeck.w); }
+    if (out_ > -1.4) { gap = uHollow * (1.0 - uDeck.w) * clear * smoothstep(at + 3.0, at + 1.0, t); x = massAt(m, out_, t, lod, crease); mass = true; thick = smoothstep(-0.05, 0.40 + 0.18 * abs(uPace.y), skin) * max(uBody.z, uDeck.w); }   // (the faster we go the deeper is its edge: we are never out of its haze in one frame)
     vec2 lean = vec2(0.0);
     if (out_ < 0.3 && p.y > uDeck.y - 0.4) {               // (the towers stand on the deck; and none stands in the cloud we go through)
       float c2; lean = leanAt(w);
@@ -227,8 +228,8 @@ void main() {
       float low = uDeck.w * exp(-1.1 * max(p.y - uDeck.x, 0.0)), od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.28 * shadeOf(m + wk * 0.32, p + key * 0.32) + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
       float lit_ = (0.85 * exp(-od * 5.0) + 0.15 * exp(-od * 0.8)) * lets * well;
       float heads = 0.10 + 1.55 * crease * crease;
-      c = (sun * 0.74 * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + (low > 0.01 ? uHaze * low * (0.10 + 0.75 * (1.0 - shadeOf(m - vec3(0.0, 0.24, 0.06), p - vec3(0.0, 0.24, 0.06)))) * heads : vec3(0.0));   // (what lights the deck's underside comes from the open horizon)
-      c = mix(air, c, 0.30 + 0.70 * smoothstep(0.10, 1.1, t));         // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
+      c = (sun * 0.66 * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + (low > 0.01 ? uHaze * low * (0.10 + 0.75 * (1.0 - shadeOf(m - vec3(0.0, 0.24, 0.06), p - vec3(0.0, 0.24, 0.06)))) * heads : vec3(0.0));   // (what lights the deck's underside comes from the open horizon)
+      c = mix(air, c, 0.25 + 0.75 * smoothstep(0.10, 1.8, t));         // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
     } else {
       go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
       // the light that gets here: through the heads right before it, and past the towers further off
@@ -426,7 +427,7 @@ vec3 airAt(vec2 q, vec4 c) {
   // (the lightning is in there: its glow, and the cloud it comes out of, lit through)
   vec2 off = (q - uFlick.xy) * vec2(1.0, 1.4) / (1.4 * uFlick.w); float near = uBolt.w > 0.002 ? strikeAt(q) : 0.0;
   far += boltC(0.45 + 0.45 * min(near, 1.0)) * (0.06 + 1.8 * deck * deck) * (0.10 + 2.2 * heads) * (uBolt.w * (0.70 * near + 0.05) + uFlick.z * 0.9 * exp(-dot(off, off)));
-  float near_ = smoothstep(6.0, 1.5, textureLod(uCloudsFar, vUv, 0.0).r);   // (how much of what is seen here is close by)
+  float near_ = smoothstep(9.0, 1.0, textureLod(uCloudsFar, vUv, 0.0).r);   // (how much of what is seen here is close by)
   vec3 col = c.rgb + far * c.a, gray = murk(q.y + 0.25) * 2.2 + uBolt.w * boltC(0.5) * (0.05 + 0.14 * near); float out_ = smoothstep(0.50, 0.90, uAloft.x);
   col += uColB * (0.05 + 0.03 * uKick) * exp(-dot(q, q) * 5.0);
   vec2 u = (q - uCloudWord.xy) / uCloudWord.z;
