@@ -50,7 +50,7 @@ A show can tease itself over another one (`src/visualizer/hints.ts`): a few smal
 
 The beat is the deck's own. A chapter counts once the deck has played 70 ms into it: a loop held before the drop, or a press of CUE, sets off no drop (in a roll of half a beat a late packet now and then does).
 
-The first bar of a chapter is told to its end when the leading deck goes back out of it; then the story is with the deck again. So a loop of less than a bar held over a drop flashes and bursts about once a bar, not at every turn; and a cue back that comes to the same drop again before that bar is over does not strike it again. Whatever he does with cues and faders, the leading track's drop does not strike within 0.9 seconds of the last one: a drop he comes to sooner plays without its flash, it never flashes late.
+The first bar of a chapter is told to its end when the leading deck goes back out of it; then the story is with the deck again. So a loop of less than a bar held over a drop flashes and bursts about once a bar, not at every turn; and a cue back that comes to the same drop again before that bar is over does not strike it again. Another drop he cues to does, also out of the middle of this one. Whatever he does with cues and faders, the leading track's drop does not strike within 0.9 seconds of the last one: a drop he comes to sooner plays without its flash, it never flashes late.
 
 Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `pairing.json`, `{ "<track id>": "<scene name>" }`, and `corrections.json`, a list of `{ "id": "<track id>", "starts": [{ "chapter": "drop", "bar": 65 }] }`. The page reads them as it opens. What it cannot use it leaves out, and says so on the setup screen and in the stats overlay.
 
