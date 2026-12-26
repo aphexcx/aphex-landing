@@ -10,8 +10,8 @@ import { Scene } from '../src/visualizer/scene';
 export const W = 1920, H = 1080;
 const WIDE = 0.5 * W / H;
 
-/** One thing of a hint. `whole`: how many pixels of it are in the picture; `px`: that times its opacity; `at`: some points of it, in pixels. A light may come up within a few frames; what is solid may not. `turn`: it comes in its turn, and is not always there. */
-export interface Body { name: string; whole: number; px: number; at: number[][]; light: boolean; turn?: boolean }
+/** One thing of a hint. `whole`: how many pixels of it are in the picture; `px`: that times its opacity; `at`: some points of it, in pixels. A light may come up within a few frames; what is solid may not. `turn`: it comes in its turn, and is not always there; `cut`: the share of it that the edge of its part of the screen cuts off in the picture. */
+export interface Body { name: string; whole: number; px: number; at: number[][]; light: boolean; turn?: boolean; cut?: number }
 
 /** Unpacks the scene's models from live/, as its load() does (its pictures are not asked for). */
 export async function unpack(scene: Scene): Promise<void> {
@@ -61,21 +61,31 @@ function glow(name: string, strength: number, at: number[][] = []): Body { retur
 
 interface Inset { scene: THREE.Scene; lay: THREE.Mesh; eye: THREE.Camera }
 const uniforms = function (m: THREE.Object3D): Record<string, THREE.IUniform> { return ((m as THREE.Mesh).material as THREE.ShaderMaterial).uniforms; };
-const v = new THREE.Vector3(), q = new THREE.Quaternion();
-/** A solid thing of an inset: its real corners, put where `place` says, seen by the inset's eye, as far as they are in its part of the screen. */
-function solid(name: string, inset: Inset, mesh: THREE.Object3D, place: (p: THREE.Vector3) => void, light = false): Body {
-  const lay = uniforms(inset.lay), part = lay.uPart.value as THREE.Vector4, a = (mesh as THREE.Mesh).geometry.getAttribute('position'), step = Math.max(1, Math.floor(a.count / 600)), all: P[] = [];
-  for (let i = 0; i < a.count; i += step) {
-    place(v.fromBufferAttribute(a, i)); v.sub(inset.eye.position);
+const v = new THREE.Vector3(), v2 = new THREE.Vector3(), q = new THREE.Quaternion();
+/** A solid thing of an inset, by `count` points of it that `point` puts where they stand, seen by the inset's eye, as far as they are in its part of the screen. */
+function seen(name: string, inset: Inset, mesh: THREE.Object3D, count: number, point: (i: number, p: THREE.Vector3) => void, light = false): Body {
+  const lay = uniforms(inset.lay), part = lay.uPart.value as THREE.Vector4, all: P[] = [];
+  for (let i = 0; i < count; i++) {
+    point(i, v); v.sub(inset.eye.position);
     if (v.z > -0.1) continue;
     v.applyMatrix4(inset.eye.projectionMatrix);
     all.push(px(part.x + part.z * (v.x * 0.5 + 0.5), part.y + part.w * (v.y * 0.5 + 0.5)));
   }
   const [x0, y0] = px(part.x, part.y), [x1, y1] = px(part.x + part.z, part.y + part.w), drawn = mesh.visible ? lay.uSeen.value as number : 0;
   const whole = all.length > 2 ? area(all, Math.max(x0, 0), Math.max(y0, 0), Math.min(x1, W), Math.min(y1, H)) : 0;
-  return { name, whole, px: drawn * whole, at: [0, 0.31, 0.62, 0.93].map(function (k) { return all[Math.floor(k * all.length)] || [NaN, NaN]; }), light };
+  const cut = all.filter(function (p) { return p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H && (p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1); }).length / Math.max(1, all.length);
+  return { name, whole, px: drawn * whole, at: [0, 0.31, 0.62, 0.93].map(function (k) { return all[Math.floor(k * all.length)] || [NaN, NaN]; }), light, cut: light || drawn < 0.02 ? 0 : cut };
 }
+/** The same by its real corners, put where `place` says. */
+function solid(name: string, inset: Inset, mesh: THREE.Object3D, place: (p: THREE.Vector3) => void, light = false): Body {
+  const a = (mesh as THREE.Mesh).geometry.getAttribute('position'), step = Math.max(1, Math.floor(a.count / 600));
+  return seen(name, inset, mesh, Math.ceil(a.count / step), function (i, p) { place(p.fromBufferAttribute(a, i * step)); }, light);
+}
+/** Where the scene graph has put a thing. */
+const posed = function (o: THREE.Object3D) { return function (p: THREE.Vector3): void { p.applyMatrix4(o.matrixWorld); }; };
 const smooth = function (a: number, b: number, x: number): number { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** Where a hint's own quad stands on the screen: how far from the side, how high, as its vertex shader has it. */
+const placed = function (m: THREE.Object3D): number[] { const at = /uHintRes\.x \/ uHintRes\.y [+-] ([\d.]+), ([\d.]+)/.exec(((m as THREE.Mesh).material as THREE.ShaderMaterial).vertexShader)!; return [Number(at[1]), Number(at[2])]; };
 /** A car as FLYTHROUGH's and NEON ECHO's shaders stand it: turned about its own origin, then put at uCar. */
 const parked = function (car: THREE.Vector4) { return function (p: THREE.Vector3): void { const c = Math.cos(car.w), s = Math.sin(car.w); p.set(c * p.x + s * p.z + car.x, p.y + car.y, c * p.z - s * p.x + car.z); }; };
 const street = function (car: THREE.Vector4, w: number, z: number, d: number) { return function (p: THREE.Vector3): void { p.set(car.x + p.x * w, 0, car.z + z + p.y * d); }; };
@@ -91,6 +101,34 @@ const metalAt = function (x: number, q: number, up: number): P { onMetal(v.set(x
 const inCity = function (p: THREE.Vector3, from: THREE.Vector3): void { const k = Math.SQRT1_2, s = Math.sin(0.60), c = Math.cos(0.60), x = p.x, y = p.y, z = p.z; p.set(from.x + (x - z) * k, from.y - (x + z) * k * s + y * c, from.z + (x + z) * k * c + y * s); };
 /** Everything of the hint of this name, as it stands after update(); `level`: what it was told. */
 export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
+  'Fractal Pyramid': function (h) {
+    // (the ends of its belt go round as it turns)
+    return h.uAt.value.map(function (a: THREE.Vector4, i: number) {
+      const w = 0.42 * a.z * Math.cos(a.w), y = 0.5 * a.y, high = 0.9 * a.z, half = 0.21 * a.z, c = [px(0.5 * a.x - half, y), px(0.5 * a.x, y + high / 2), px(0.5 * a.x + half, y), px(0.5 * a.x, y - high / 2)], whole = area(c, 0, 0, W, H);
+      return { name: 'crystal ' + i, whole, px: whole * h.uHow.value[i].y, at: [c[1], px(0.5 * a.x + w / 2, y)], light: false };
+    });
+  },
+  'Galaxy': function (h, level) {
+    // (Voyager is seen flat on by an eye of its own: from the picture's upper right corner, in heights of it)
+    const a = h.probe.geometry.getAttribute('position'), step = Math.max(1, Math.floor(a.count / 600)), all: P[] = [];
+    for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(h.probe.matrix); all.push(px(WIDE + v.x, 0.5 + v.y)); }
+    const [x0, y0] = px(WIDE + h.eye.left, 0.5 + h.eye.bottom), whole = area(all, x0, y0, W, H);
+    const cut = all.filter(function (p) { return p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H && (p[0] < x0 || p[1] < y0); }).length / all.length;
+    return [{ name: 'Voyager', whole, px: whole * smooth(0, 0.10, level), at: [0, 0.31, 0.62, 0.93].map(function (k) { return all[Math.floor(k * all.length)]; }), light: false, cut }];
+  },
+  'Horizon': function (h, level) {
+    const e = h.uEclipse.value, k = placed(h.scene.children[0]), x = k[0] - WIDE, y = k[1] - 0.05 * e.w, on = smooth(0, 0.14, level);
+    return [disc('the sun', x, y, 0.082, on), disc('the Moon', x + e.x, y + e.y, 0.0865, on), glow('the corona', e.z * on), ...there([glow('a bead', h.uBead.value.y * on)])];
+  },
+  'Chamber': function (h, level) {
+    const k = placed(h.scene.children[0]), rose = disc('the rose', WIDE - k[0], k[1], 0.1445 * 1.07, smooth(0, 0.16, level)), a = h.uWindow.value.x;
+    rose.at = [0, 1, 2].map(function (i) { return px(WIDE - k[0] + 0.1445 * Math.cos(a + 2 * i), k[1] + 0.1445 * Math.sin(a + 2 * i)); });
+    return [rose, glow('its panes', h.uWindow.value.y / 1.2)];
+  },
+  'Particles': function (h) {
+    const b = h.uBird.value;
+    return [glow('the firebird', b.w * (1 - h.uBeats.value.y), [px(b.x, b.y)])];
+  },
   'Flythrough': function (h, level) {
     const [ground, car] = h.inset.scene.children, up = h.uDown.value, k = 0.0185, at = WIDE - 0.085;
     return [
@@ -156,6 +194,35 @@ export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
       ...h.uLaid.value.map(function (k: number, i: number) { return solid('piece ' + i, h.yard, track, function (p) { p.set(p.x * 0.040 * k, p.y * 0.006 * k + 0.10 * (1 - k) - 0.006, p.z * 0.07564 * k - (i - 2.5) * 0.155); inCity(p, yard); }); }),
       ...h.cars.map(function (c: Any, i: number) { const r = c.uRide.value; return solid('car ' + i, h.yard, c.mesh, function (p) { p.set(p.x * r.y, p.y * r.y, p.z * r.y - r.x); inCity(p, yard); }); }),
       solid('the plane', h.sky, h.sky.scene.children[0], function (p) { const x = p.x, y = p.y, z = p.z; p.set(plane[0] * x + plane[4] * y + plane[8] * z, plane[1] * x + plane[5] * y + plane[9] * z, plane[2] * x + plane[6] * y + plane[10] * z).multiplyScalar(0.360); inCity(p, h.uSky.value); }),
+    ]);
+  },
+  'Logo Tunnel': function (h, level) {
+    h.pod.scene.updateMatrixWorld(true);
+    return there([
+      ...h.swim.map(function (w: Any, i: number) {
+        // (bent as WHALE_SWIM bends them)
+        return solid(i ? 'the calf' : 'the whale', h.pod, w.mesh, function (p) { const s = 0.5 - p.z, k = w.stroke.value; p.y += (0.008 + 0.075 * s * s) * Math.sin(k - 3 * s) - 0.012 * Math.sin(k); p.applyMatrix4(w.mesh.matrixWorld); });
+      }),
+      glow('a hoop', h.uHoop.value.y / 0.6), glow('the light from above', smooth(0, 0.5, level)),
+    ]);
+  },
+  'Sign': function (h) {
+    h.corner.scene.updateMatrixWorld(true); h.crowd.scene.updateMatrixWorld(true);
+    const [face, body, coat, post] = h.sign.children, g = coat.geometry, root = g.getAttribute('aRoot'), dir = g.getAttribute('aDir'), own = g.getAttribute('aP'), swing = h.uSwing.value, step = Math.floor(root.count / 300);
+    return [
+      solid('the sign', h.corner, body, posed(body)), solid('its face', h.corner, face, posed(face)), solid('its pole', h.corner, post, posed(post)),
+      seen('its fur', h.corner, coat, 300, function (i, p) { const k = i * step, L = own.getX(k); p.fromBufferAttribute(dir, k).multiplyScalar(L).add(v2.fromBufferAttribute(root, k)); p.x += swing.x * 9 * L; p.y += swing.y * 9 * L; p.applyMatrix4(coat.matrixWorld); }),
+      ...h.totems.flatMap(function (t: Any, i: number) { const [thing, stick] = t.all.children; return [solid(i ? 'the gnome' : 'the duck', h.crowd, thing, posed(thing)), solid(i ? 'the gnome\'s stick' : 'the duck\'s stick', h.crowd, stick, posed(stick))]; }),
+    ];
+  },
+  'Cyber Fuji': function (h) {
+    for (const i of [h.place, h.branch, h.thrown]) i.scene.updateMatrixWorld(true);
+    const [wood, blossom] = h.bough.children, g = blossom.geometry, twig = g.getAttribute('position'), at = g.getAttribute('aAt'), turn = g.getAttribute('aTurn'), lake = h.uLake.value, deep = W * H * Math.max(0, lake.x + 0.5);
+    return there([
+      solid('Fuji', h.place, h.fuji, posed(h.fuji)), { name: 'the lake', whole: deep, px: deep * lake.y, at: [], light: false },
+      solid('the bough', h.branch, wood, posed(wood)),
+      seen('its blossom', h.branch, blossom, 90 * g.instanceCount, function (i, p) { const j = Math.floor(i / 90); p.fromBufferAttribute(twig, Math.floor(i % 90 * twig.count / 90)).applyQuaternion(q.set(turn.getX(j), turn.getY(j), turn.getZ(j), turn.getW(j))).multiplyScalar(at.getW(j)); p.x += at.getX(j); p.y += at.getY(j); p.z += at.getZ(j); p.applyMatrix4(blossom.matrixWorld); }),
+      solid('the stone', h.thrown, h.stone, posed(h.stone)),
     ]);
   },
   'Neon Echo': function (h, level) {

@@ -5,7 +5,7 @@
 //
 // Screen units: y -1 to 1, x as wide as the picture is. The drops live here on the CPU (DROPS of them at the most); the
 // glass of the scene itself (glass.ts, water.ts) has thousands and four passes of its own, which a hint has no time for.
-// In the middle, where the leading scene as a rule has its word, only small ones land and none runs.
+// In the middle, where the leading scene as a rule has its word, only small ones land; a large one that lands over it runs down through it.
 
 import * as THREE from 'three';
 import { hintMaterial, hintQuad } from '../../hints';
@@ -16,8 +16,6 @@ import { LEAF_AT, leafSheet, leafUniforms, SHAPES } from './leaves';
 /** Most drops there are at once, the pieces of wet track they leave, the pieces of a bolt. */
 export const DROPS = 230;
 const TRACKS = 220, SEGS = 110;
-/** No drop runs nearer to the middle than this: it would cross the word. */
-const SIDES = 0.86;
 /** Beats between two flashes of lightning, at least: it is a storm's, not the music's. */
 export const CALM = 16;
 /** No drop gets bigger. */
@@ -271,7 +269,7 @@ export class RainHint implements Hint {
       const d = this.drops[i];
       d.age += dt;
       d.r -= dt * (0.0006 + 0.012 * over * (d.v > 0 ? 0 : 1));
-      if (d.v === 0 && Math.abs(d.x) > SIDES && (d.r > d.crit || (beat && d.r > 0.034 && d.age > 1.2 && this.rnd() < 0.16 * level))) d.v = 0.04;
+      if (d.v === 0 && (d.r > d.crit || (beat && d.r > 0.034 && d.age > 1.2 && this.rnd() < 0.16 * level)) && !(Math.abs(d.x) < 0.8 && d.y > 0 && d.y < 0.7)) d.v = 0.04;
       if (d.v > 0) {
         // in fits: here the glass holds it, there it lets it go
         const hold = 0.25 + 1.5 * hash(Math.floor(d.y * 7) + d.seed), want = (0.10 + 9 * d.r) * hold;
@@ -279,7 +277,6 @@ export class RainHint implements Hint {
         const x0 = d.x, y0 = d.y;
         d.y -= d.v * dt;
         d.x += (hash(Math.floor(d.y * 9) + d.seed * 3) - 0.5) * 0.5 * d.v * dt;
-        if (Math.abs(d.x) < SIDES) d.x = SIDES * Math.sign(d.x);
         d.run += y0 - d.y;
         const mine = this.tracks.filter(function (s) { return s.x1 === x0 && s.y1 === y0; })[0];
         if (mine && mine.y0 - mine.y1 < 0.05) { mine.x1 = d.x; mine.y1 = d.y; mine.age = 0; }

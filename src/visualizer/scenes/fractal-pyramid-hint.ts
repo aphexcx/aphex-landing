@@ -10,14 +10,11 @@
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, landing, numbers, PARTS, quads } from './hint-parts';
+import { clamp01, landing, numbers, PARTS, quads, Steps, Travel } from './hint-parts';
 
-/**
- * The two that are there first (shares of half the picture), one high and one low; and the level from which on each has a
- * twin, that goes to the other corner of its side. None stays at the height of the word, which can be nearly as wide as the picture.
- */
-const FIRST = [{ x: -0.875, y: 0.54 }, { x: 0.875, y: -0.52 }];
-const PARTS_AT = 0.34;
+/** The two that are there first (shares of half the picture), how far apart a pair stands, and from which level on. */
+const FIRST = [{ x: -0.80, y: 0.24 }, { x: 0.81, y: -0.04 }];
+const APART = { x: 0.13, y: 0.72 }, PARTS_AT = 0.34;
 const N = 4;
 
 const VS = /* glsl */ `
@@ -107,6 +104,8 @@ export class FractalPyramidHint implements Hint {
   private calm = 0;            // beats until the next star
   private rnd = numbers(811);
   private fresh = true;
+  private travel = new Travel();
+  private steps = new Steps();
 
   constructor() {
     const m = new THREE.Mesh(quads(N), hintMaterial(VS, FS, { uAt: this.uAt, uHow: this.uHow }));
@@ -117,6 +116,7 @@ export class FractalPyramidHint implements Hint {
   }
 
   enter(): void {
+    this.travel.enter(); this.steps.enter();
     this.want = this.apart = 0;
     this.star = { who: 0, age: 99 };
     this.calm = 9;
@@ -128,6 +128,7 @@ export class FractalPyramidHint implements Hint {
 
   update(h: HintFrame): void {
     const o = h.own, wide = this.size.x / Math.max(1, this.size.y), beats = h.dt * o.bpm / 60;
+    this.travel.go(h);
     // one becomes two on a beat, as the hint has grown; and they fold together again as it goes
     if (this.fresh || o.onBeat) this.want = h.level >= PARTS_AT ? 1 : 0;
     this.apart = this.fresh ? this.want : this.apart + Math.max(-beats / 4, Math.min(beats / 4, this.want - this.apart));
@@ -137,12 +138,12 @@ export class FractalPyramidHint implements Hint {
     this.star.age += h.dt;
     if (o.onBar && this.calm <= 0 && h.level > 0.4) { this.star = { who: Math.floor(this.rnd() * N), age: 0 }; this.calm = 11; }
     // every beat a step round, quick, and at rest again before the next
-    const step = (Math.floor(o.beatPos) + landing(o.beatPhase * 2.2)) * Math.PI / 10;
+    const come = this.steps.go(this.travel.beat + clamp01(o.beatPhase * 2.2), 2.6 * beats), step = (Math.floor(come) + landing(come % 1)) * Math.PI / 10;
     const x = this.apart * this.apart * (3 - 2 * this.apart);
     for (let i = 0; i < N; i++) {
-      const f = FIRST[i >> 1], out = Math.sign(f.x), twin = i & 1, way = twin ? -1 : 1, y = twin ? f.y * (1 - 2.12 * x) : f.y * (1 + 0.05 * x);
+      const f = FIRST[i >> 1], out = Math.sign(f.x), twin = i & 1, way = twin ? -1 : 1;
       // (a twin that has not parted yet is not drawn: it stands in the other one)
-      this.uAt.value[i].set(f.x * wide + (twin ? out * x * 0.03 : 0), y + 0.022 * Math.sin(h.t * 0.6 + i * 2.4), twin && x <= 0 ? 0 : 0.265 * (1 - (twin ? 0.24 : 0.08) * x),
+      this.uAt.value[i].set(f.x * wide + out * x * (twin ? -0.35 : 1) * APART.x, f.y + x * way * APART.y / 2 + 0.022 * Math.sin(h.t * 0.6 + i * 2.4), twin && x <= 0 ? 0 : 0.265 * (1 - (twin ? 0.24 : 0.08) * x),
         way * step + i * 0.9 + 0.06 * Math.sin(h.t * 0.7 + i));
       this.uHow.value[i].set(0.09 * Math.sin(h.t * 0.33 + i * 1.9) + (twin ? 0.10 : -0.04) * x * out, clamp01(h.level * 4) * (twin ? clamp01(x * 6) : 1),
         i === this.star.who ? Math.sin(Math.PI * clamp01(this.star.age / 0.9)) * h.level : 0, i);

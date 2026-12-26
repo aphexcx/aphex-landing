@@ -9,11 +9,11 @@ import { Hint, HintFrame } from '../scene';
 import { clamp01, Inset, landing, PARTS, quads } from './hint-parts';
 
 /** The eye over the road, in the scene's units, and how much of the world a unit before it is as high as the picture. */
-const EYE = 5.2, LENS = 0.8;
+const EYE = 4.3, LENS = 0.8;
 /** The cruiser's middle: how far to the right (at 16:9) and ahead, and how it is turned. Its part of the screen. */
-const CAR_X = 0.590, CAR_Z = -18.0, YAW = 0.10, PART_W = 0.54, PART_H = 0.34;
+const CAR_X = 0.550, CAR_Z = -15.9, YAW = 0.10, PART_W = 0.60, PART_H = 0.38;
 /** The long tube: how far to the side, how high, and from where to where it runs. */
-const TUBE_X = 10.6, TUBE_Y = 3.4, TUBE_NEAR = 11.0, TUBE_FAR = 22.0;
+const TUBE_X = 9.05, TUBE_Y = 2.8, TUBE_NEAR = 9.8, TUBE_FAR = 20.0;
 /** The tubes that catch: the three signs, then the long one. How many beats one takes to catch. */
 const SIGNS = 3, TUBES = SIGNS + 1, CATCH = 2.5;
 /** Each sign: its place from the upper left corner, half its size. */
@@ -168,7 +168,7 @@ export class NeonEchoHint implements Hint {
   private uFrom = { value: new THREE.Vector3() }; private uTo = { value: new THREE.Vector3() }; private uSide = { value: 0 };
   private uCar = { value: new THREE.Vector4() };
   private uBrake = { value: 0 };
-  private inset = new Inset(1050, 660);
+  private inset = new Inset(1165, 740);
   private caught = new Array<number>(TUBES).fill(0);   // how far each tube has caught: 0 dead, 1 burns
   private many = 0;                                    // how many of them are to burn: it changes on a beat
   private fresh = true;

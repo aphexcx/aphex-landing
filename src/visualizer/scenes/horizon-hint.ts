@@ -6,10 +6,10 @@
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, landing, numbers, PARTS, quads } from './hint-parts';
+import { clamp01, landing, numbers, PARTS, quads, Travel } from './hint-parts';
 
-/** The sun's size and the Moon's, and how far off the Moon begins, in heights of the picture: it comes in from beyond the edge, never over a word that fills the picture. */
-const SUN = 0.076, MOON = 0.080, WAY = [-0.185, 0.004];
+/** The sun's size and the Moon's, and how far off the Moon begins, in heights of the picture. */
+const SUN = 0.082, MOON = 0.0865, WAY = [0.185, -0.085];
 /** Beats of rest between two beads, and how long one shines. */
 const REST = 14, SHINE = 3.5;
 
@@ -18,7 +18,7 @@ varying vec2 vP;
 uniform vec4 uEclipse;
 void main() {
   vP = position.xy * 0.35;
-  vec2 at = vec2(-0.5 * uHintRes.x / uHintRes.y + 0.155, 0.396 - 0.05 * uEclipse.w) + vP;
+  vec2 at = vec2(-0.5 * uHintRes.x / uHintRes.y + 0.205, 0.315 - 0.05 * uEclipse.w) + vP;
   gl_Position = uHint > 0.0 ? vec4(at.x * 2.0 * uHintRes.y / uHintRes.x, at.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const FS = PARTS + /* glsl */ `
@@ -26,7 +26,7 @@ uniform sampler2D uMoonMap, uMoonN;   // the real Moon's near side: its ground's
 uniform vec4 uEclipse;                // the Moon's middle from the sun's; how much of the sun it covers; how far the sun still has to rise
 uniform vec3 uBead;                   // where on the edge the last bead stands (an angle), how bright it is; the corona's breath
 varying vec2 vP;
-const float S = ${SUN.toFixed(3)}, M = ${MOON.toFixed(3)};
+const float S = ${SUN.toFixed(3)}, M = ${MOON.toFixed(4)};
 void main() {
   float px = 1.5 / uHintRes.y, r = length(vP), q = r / S, up = smoothstep(0.0, 0.14, uHint), total = uEclipse.z;
   float window = smoothstep(0.35, 0.21, r);
@@ -66,6 +66,7 @@ void main() {
   vec2 b = vP - uEclipse.xy - vec2(cos(uBead.x), sin(uBead.x)) * M * 0.985; float bd = length(b);
   float star = exp(-abs(b.y) * 420.0) * exp(-abs(b.x) * 13.0) + 0.5 * exp(-abs(b.x) * 420.0) * exp(-abs(b.y) * 20.0);
   light += (W + 0.5 * A) * uBead.y * (5.0 * exp(-bd * 120.0) + 0.7 * exp(-bd * 28.0) + 1.5 * star);
+  window = mix(window, 1.0, body);   // (the Moon is whole wherever it stands)
   gl_FragColor = vec4(light * window, max(solid, dark) * window) * up;
 }`;
 
@@ -76,8 +77,10 @@ export class HorizonHint implements Hint {
   private uBead = { value: new THREE.Vector3() };
   private from = 0; private to = 0;   // how far over the sun the Moon has come (0..1): at this beat, and at the next
   private calm = 0;                   // beats until the next bead
-  private bead = NaN;                 // the beat of its own track the last one broke out on
+  private bead = NaN;                 // the beat of the travel the last one broke out on
+  private travel = new Travel();
   private rnd = numbers(419);
+  private dark = 0;                   // how much of the corona there is
   private fresh = true;
 
   /** `moon`: the scene's own uMoonMap and uMoonN. */
@@ -89,25 +92,29 @@ export class HorizonHint implements Hint {
   }
 
   enter(): void {
-    this.from = this.to = 0; this.calm = 0; this.bead = NaN; this.fresh = true;
+    this.from = this.to = this.dark = 0; this.calm = 0; this.bead = NaN; this.fresh = true; this.travel.enter();
     this.rnd = numbers(419);
     this.uEclipse.value.set(WAY[0], WAY[1], 0, 1); this.uBead.value.set(0, 0, 0);
   }
 
   update(h: HintFrame): void {
     const o = h.own;
+    this.travel.go(h);
     // on every beat a step on over the sun, as far as the hint has grown: quick, and at rest again before the next
     const want = clamp01((h.level - 0.16) / 0.70);
     if (this.fresh) this.from = this.to = want;
     else if (o.onBeat) { this.from = this.to; this.to = want; }
-    this.fresh = false;
     const x = this.from + (this.to - this.from) * landing(o.beatPhase * 1.6), off = 1 - x, total = clamp01((x - 0.93) / 0.069);
-    this.uEclipse.value.set(WAY[0] * off, WAY[1] * off, total * total * (3 - 2 * total), 1 - clamp01(h.level * 3));
+    // (the corona goes within a third of a beat, not in a frame, however fast the Moon leaves)
+    const beats = h.dt * o.bpm / 60, corona = total * total * (3 - 2 * total);
+    this.dark = this.fresh ? corona : this.dark + Math.max(-3 * beats, Math.min(3 * beats, corona - this.dark));
+    this.fresh = false;
+    this.uEclipse.value.set(WAY[0] * off, WAY[1] * off, this.dark, 1 - clamp01(h.level * 3));
     // a bead breaks out on a bar line of its own track, once it is dark
-    this.calm -= h.dt * o.bpm / 60;
-    if (o.onBar && this.calm <= 0 && total >= 1) { this.bead = o.beatPos; this.calm = REST; this.uBead.value.x = 0.5 + 2.2 * this.rnd(); }
-    const age = o.beatPos - this.bead, on = age >= 0 && age < SHINE ? landing(age * 3) * (1 - clamp01((age - 0.6) / (SHINE - 0.6))) : 0;
-    this.uBead.value.y = on * on * total;
+    this.calm -= beats;
+    if (o.onBar && this.calm <= 0 && total >= 1) { this.bead = this.travel.at; this.calm = REST; this.uBead.value.x = 0.5 + 2.2 * this.rnd(); }
+    const age = this.travel.at - this.bead, on = age >= 0 && age < SHINE ? landing(age * 2.5) * (1 - clamp01((age - 0.6) / (SHINE - 0.6))) : 0;
+    this.uBead.value.y = on * on * this.dark;
     this.uBead.value.z += (Math.min(1, o.low) - this.uBead.value.z) * (1 - Math.exp(-h.dt * 5));
   }
 }

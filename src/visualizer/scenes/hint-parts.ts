@@ -53,6 +53,21 @@ export class Travel {
   }
 }
 
+/**
+ * What turns a step on every beat: how many steps it has come, the next one in part. A hot cue into another part of a beat neither
+ * snaps it back nor on: it waits where it is until its track's steps have come up to it, or goes on to them at its own pace.
+ */
+export class Steps {
+  private at = NaN;
+  enter(): void { this.at = NaN; }
+  /** `to`: where its track has it; `most`: how far it comes in this frame at the most. */
+  go(to: number, most: number): number {
+    const way = to - this.at;
+    this.at = way < 0 ? this.at : way > most ? this.at + most : to;
+    return this.at;
+  }
+}
+
 /** The colours of the show on the screen for things that glow, and the picture as polished metal shows it. */
 export const PARTS = /* glsl */ `
 /** A colour at full strength, its light held back, so that every palette glows alike. */

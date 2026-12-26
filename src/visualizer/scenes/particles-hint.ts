@@ -126,7 +126,7 @@ export class ParticlesHint implements Hint {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), leaving = h.side === 'leaving';
     // (coming the wings open out of a small fire; leaving they come apart in the wind)
     const open = landing(clamp01((h.level - 0.10) / (leaving ? 0.25 : 0.75))), apart = leaving ? 1 - clamp01((h.level - 0.08) / 0.8) : 0;
-    this.uBird.value.set(wide - 0.315 + 0.012 * Math.sin(h.t * 0.37), 0.325 + 0.012 * Math.sin(h.t * 0.53), 0.165, open);
+    this.uBird.value.set(wide - 0.323 + 0.012 * Math.sin(h.t * 0.37), 0.225 + 0.012 * Math.sin(h.t * 0.53), 0.195, open);
     const bar = ((o.bar % 64) + 64) % 64 + (o.beatInBar + o.beatPhase) / 4;
     this.uBeats.value.set(bar, apart, Math.exp(-5 * o.beatPhase) * Math.min(1, o.low), clamp01(h.level * 1.1));
   }

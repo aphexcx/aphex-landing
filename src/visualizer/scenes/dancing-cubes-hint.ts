@@ -8,18 +8,18 @@
 
 import * as THREE from 'three';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, Inset, landing, PARTS, Travel } from './hint-parts';
+import { clamp01, Inset, landing, PARTS, Steps, Travel } from './hint-parts';
 
 type Uni = Record<string, THREE.IUniform>;
 /** The eye looks from this far: there a unit is a height of the picture. */
 const FAR = 5;
 /** The block: half its size, its place from the lower right corner, and how much of it the body fills. */
-const HALF = 0.132, BLOCK_X = -0.195, BLOCK_Y = 0.200, FILLS = 0.84;
+const HALF = 0.150, BLOCK_X = -0.225, BLOCK_Y = 0.235, FILLS = 0.84;
 /** The parts of the screen: the block's with the cubes beside it, and the upper left corner's. */
 const RIGHT = { w: 0.50, h: 0.72 }, LEFT = { w: 0.40, h: 0.34 };
 /** The small cubes: at the right (1) or in the upper left corner (-1), their place from that corner of the picture, half their size, ice or glossy, a number of their own. */
 const SMALL: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
-  [1, -0.070, 0.440, 0.032, 0, 0.13], [-1, 0.095, -0.090, 0.044, 0, 0.41], [-1, 0.215, -0.060, 0.022, 1, 0.77], [-1, 0.065, -0.215, 0.020, 0, 0.29],
+  [1, -0.075, 0.500, 0.034, 0, 0.13], [-1, 0.095, -0.090, 0.044, 0, 0.41], [-1, 0.215, -0.060, 0.022, 1, 0.77], [-1, 0.065, -0.215, 0.020, 0, 0.29],
 ];
 
 const CUBE_VS = PARTS + /* glsl */ `
@@ -135,6 +135,7 @@ export class DancingCubesHint implements Hint {
   private glow = 0;
   private fresh = true;
   private travel = new Travel();
+  private steps = SMALL.map(function () { return new Steps(); });   // the quarter turns of each small cube
   private size: THREE.Vector2;
   private q = new THREE.Quaternion(); private q2 = new THREE.Quaternion(); private e = new THREE.Euler(); private axis = new THREE.Vector3();
 
@@ -156,7 +157,7 @@ export class DancingCubesHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.there.fill(0); this.count = this.glow = 0; this.fresh = true; this.travel.enter(); }
+  enter(): void { this.there.fill(0); this.count = this.glow = 0; this.fresh = true; this.travel.enter(); for (const s of this.steps) s.enter(); }
 
   update(h: HintFrame): void {
     this.travel.go(h);
@@ -173,7 +174,8 @@ export class DancingCubesHint implements Hint {
       const big = this.there[i] * left;
       c.mesh.visible = big > 0.01;
       // a quarter turn on the beat: this half of them on the even ones, that half on the odd ones, each always round its own axis
-      const mine = (beat + i) % 2 === 0, x1 = clamp01(o.beatPhase * 1.5), done = mine ? x1 * x1 * (3 - 2 * x1) : 1, up = mine ? 4 * x1 * (1 - x1) * 0.010 : 0, turns = Math.floor((beat + i) / 2) % 4 + done;
+      const mine = (beat + i) % 2 === 0, come = this.steps[i].go(Math.floor((beat + i) / 2) + (mine ? clamp01(o.beatPhase * 1.5) : 1), 1.8 * h.dt * o.bpm / 60);
+      const x1 = come % 1, up = 4 * x1 * (1 - x1) * 0.010, turns = Math.floor(come) % 4 + x1 * x1 * (3 - 2 * x1);
       this.axis.set(i % 3 === 0 ? 1 : 0, i % 3 === 1 ? 1 : 0, i % 3 === 2 ? 1 : 0);
       this.q.setFromEuler(this.e.set(0.55 + own * 0.5 + 0.10 * Math.sin(t * 0.31 + own * 20), 0.6 + own * 0.9 + 0.12 * Math.sin(t * 0.23 + own * 9), 0.3 * own)).multiply(this.q2.setFromAxisAngle(this.axis, turns * Math.PI / 2));
       c.uTurn.value.set(this.q.x, this.q.y, this.q.z, this.q.w);
