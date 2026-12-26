@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { Frame, Moves, OwnStory, ShaderScene } from '../scene';
 import { Chapter, Story } from '../story';
+import { ShaderlampHint } from './shaderlamp-hint';
 import { ease, journey, mod } from './kit';
 
 /** One full lap of the torus, in beats of the plain groove (a power of two, so the travel wrap is seamless). */
@@ -989,6 +990,8 @@ export class Shaderlamp extends ShaderScene {
   };
   /** It tells its own story, and its drop's bang is its own. */
   story: OwnStory = { drop: 'own' };
+  /** What it teases itself with over another scene. */
+  hint = new ShaderlampHint();
 
   private uCamPos = { value: new THREE.Vector3(0, 0, 1) };
   private uCamRot = { value: new THREE.Matrix3() };
