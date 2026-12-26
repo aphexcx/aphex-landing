@@ -1586,6 +1586,8 @@ const MOON_BOW = 0.07;
 const BOULDERS = [[-0.36, 5.2, 0.16, 0.40, 0.3, 0.35, 0.7], [0.46, 4.6, 0.24, 0.46, 0.6, 0.10, 0.4], [0.86, 5.4, 0.34, 0.52, 0.2, 0.30, 0.6], [0.60, 6.6, 0.44, 0.62, 0.8, 0.45, 0.2], [-0.44, 6.0, 0.52, 0.44, 0.5, 0.20, 0.8], [0.74, 4.4, 0.62, 0.36, 0.4, 0.50, 0.5]];
 /** Voyager's way past us, in beats: how long it takes, how far into a breakdown it comes and how much of that must be left, and how often in a long one. */
 const PASS = 76, PASS_AT = 10, PASS_LEFT = 44, PASS_EVERY = 128;
+/** How far on its way the first of it comes into the picture, at the earliest. */
+const PASS_SEEN = 3;
 /** Its size, and where on it the record of gold is (and which way that looks). */
 const PROBE = 0.21, RECORD_AT = [0.97, 0, 0], RECORD_N = [1, 0, 0];
 /** How many beats the camera takes into each chapter. */
@@ -1626,6 +1628,8 @@ export class Galaxy implements Scene {
   private probe: THREE.Mesh;
   /** How far Voyager is on its way past us, in beats; below 0: it is not there. */
   private passed = -1;
+  /** How many beats it is behind the place the breakdown has it at: what a cue on has left out. */
+  private late = 0;
   private parts: { [k: string]: THREE.Object3D } = {};
   /**
    * What is soft all over (the sky, the first cloud, the gas, the letters' rays) is drawn at half the picture's size
@@ -2417,11 +2421,17 @@ export class Galaxy implements Scene {
    */
   private fly(f: Frame, dB: number, first: boolean, pos: number): void {
     const s = f.story, u = this.u, left = s.beatsLeft === null || s.beatsLeft === undefined ? Infinity : num(s.beatsLeft, 0);
-    // where this beat of the breakdown has it; after a cue on, it makes up for the beats left out within two bars
-    const due = Math.max(this.inn, num(s.beatsIn, 0)) % PASS_EVERY - PASS_AT, calm = s.chapter === 'breakdown';
-    if (first || this.lv.moon <= 0.003 || this.passed >= PASS) this.passed = -1;
-    else if (this.passed >= 0) this.passed = Math.min(PASS, this.passed + dB + (calm ? Math.max(0, due - this.passed - dB) * (1 - Math.exp(-dB / 2)) : 0));
-    if (this.passed < 0 && this.lv.moon > 0.003 && calm && due >= 0 && due < 40 && left > PASS_LEFT) this.passed = 0;
+    const due = Math.max(this.inn, num(s.beatsIn, 0)) % PASS_EVERY - PASS_AT, calm = s.chapter === 'breakdown', time = calm && due >= 0 && due < 40 && left > PASS_LEFT;
+    // After a cue on it is behind. While nothing of it is in the picture yet it turns back when there is no time for it any more;
+    // else it hurries, but only where it is far enough off: never faster across the picture than it comes in
+    if (calm) this.late = Math.max(0, due - this.passed);
+    if (first || this.lv.moon <= 0.003 || this.passed >= PASS || (this.passed < PASS_SEEN && calm && !time)) this.passed = -1;
+    else if (this.passed >= 0) {
+      const more = Math.min(this.late, 3.5 * dB * smooth(8, 26, this.passed));
+      this.late -= more;
+      this.passed = Math.min(PASS, this.passed + dB + more);
+    }
+    if (this.passed < 0 && this.lv.moon > 0.003 && time && this.glideIn > 0.8) this.passed = 0; // (not while we are still coming down to the moon)
     if (this.passed < 0) return;
     const q = this.passed / PASS, r = 1 - q, r4 = r * r * r * r, come = r4 * r4 * r * r;
     const ang = 0.40 + 0.72 * r4 + 0.3 * come, far = 3.2 + 2 * q + 46 * Math.pow(q, 7) + 6 * come, el = -0.07 + 0.11 * q;
