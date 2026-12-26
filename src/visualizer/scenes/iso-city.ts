@@ -34,7 +34,7 @@ const RAIL_AT = [25, 45], RAIL_Y = 0.95; // the avenues the monorail runs over (
 const CANAL = 40;                 // the canal takes this street, along z
 
 /** What an instance is made of (iSty.x). */
-const K = { GRID: 0, GLASS: 1, RIBBON: 2, FINS: 3, OLD: 4, METAL: 5, TRACK: 5.3, LEAF: 6, LAMP: 7, SCREEN: 8, CRANE: 9, WHEEL: 10 };
+const K = { GRID: 0, GLASS: 1, RIBBON: 2, FINS: 3, OLD: 4, METAL: 5, TRACK: 5.3, CLOTH: 6, LAMP: 7, SCREEN: 8, CRANE: 9, WHEEL: 10 };
 
 export interface Building {
   x: number; z: number;     // its middle, in the tile
@@ -326,14 +326,14 @@ export function planCity(): Plan {
       found(x0 + 2, z0 + 3.4, 0.3, 0.1);
       for (let n = 0; n < 6; n++) { // the fair's stalls
         box(-1.6 + n * 0.62, 0.05, 0.2, 0.16, 0, 0, 1, 0, K.OLD, { seed: rnd() });
-        box(-1.6 + n * 0.62, 0.05, 0.23, 0.19, 1, 0, 1, 0.13, K.LEAF, { taper: 0.1, seed: rnd() });
+        box(-1.6 + n * 0.62, 0.05, 0.23, 0.19, 1, 0, 1, 0.13, K.CLOTH, { taper: 0.1, seed: rnd() });
       }
       for (let n = 0; n < 7; n++) tree(-1.8 + n * 0.6, -3.1, 0.9 + rnd() * 0.4);
     } else if (what === 'stage') {
       ground = 2;
       stage(x0 + 2, z0 + 2);
       found(x0 + 2, z0 + 3.8, 0.3, 0.05);
-      for (let n = 0; n < 7; n++) box(-1.65 + n * 0.55, 0, 0.17, 0.12, 0, 0, 1, 0, n % 2 ? K.LEAF : K.OLD, { seed: rnd() });
+      for (let n = 0; n < 7; n++) box(-1.65 + n * 0.55, 0, 0.17, 0.12, 0, 0, 1, 0, n % 2 ? K.CLOTH : K.OLD, { seed: rnd() });
     } else if (what === 'square') {
       ground = 2;
       found(x0 + 2, z0 + 2, 1.7, 0.2);
@@ -641,9 +641,10 @@ void main() {
     }
   } else if (kind > 6.5) { // a lamp on a mast
     alb = vec3(0.05); glow = mix(vec3(1.0, 0.1, 0.05), uHb, 0.35) * (0.4 + 2.6 * exp(-fract((uBars + floor(seed * 4.0)) * 0.25) * 5.0)) * (0.3 + night);
-  } else if (kind > 5.5) { // leaves
-    alb = mix(vec3(0.07, 0.16, 0.07), uHc * 0.2 + 0.03, 0.55) * (0.7 + 0.8 * fract(seed * 5.0));
-    glow = uHb * party * 0.08 * beat;
+  } else if (kind > 5.5) { // the stalls' striped cloth
+    float along = (vDim.x > vDim.y ? vL.x : vL.z) * 11.0 + 0.5, fa = max(fwidth(along), 1e-3), band = span(fract(along), 0.25, 0.75, fa);
+    alb = mix(vec3(0.5, 0.47, 0.42), fract(seed * 5.0) < 0.5 ? uHb * 0.42 + 0.02 : uHc * 0.4 + 0.05, band) * mix(1.0, felt, 0.7);
+    glow = alb * (0.12 * night + 0.25 * party);
   } else if (kind > 5.1) { // the railway: a wooden track with two grooves
     float across = vDim.x < vDim.y ? vL.x : vL.z, fa = max(fwidth(across), 1e-4);
     alb = bareWood * 1.1 * (roof ? 1.0 - 0.65 * sdown(0.014, 0.014 + fa, abs(abs(across) - 0.085)) : 0.75);
@@ -1768,7 +1769,7 @@ export class IsoCity implements Scene {
     const D = ch === 'drop', lamp = this.lamp, soon = D ? 1e3 : 6;
     lamp.face = g(lamp.face, D ? 0.45 : ch === 'peak' ? 0.22 : 0.06, soon); lamp.hit = g(lamp.hit, D ? 0.4 : ch === 'peak' ? 0.2 * int : 0, soon);
     lamp.scrim = g(lamp.scrim, D ? 0.72 : down ? 0.4 : 0.6, soon); lamp.pool = g(lamp.pool, D ? 2 : 1, soon);
-    lamp.heat = g(lamp.heat, ch === 'build' ? Math.max(0.15, p) : 0, soon); this.split = g(this.split, D ? lerp(1, 0.3, ease((s.beatsIn - 1) / 2)) : lerp(1, 0.3, L.night), soon); // the page's colour split tears a night of small lit windows into colours: less of it, but for the drop's first beat
+    lamp.heat = g(lamp.heat, ch === 'build' ? Math.max(0.15, p) : 0, soon); this.split = g(this.split, D ? lerp(1, 0.3, ease((s.beatsIn - 1) / 2)) : lerp(0.5, 0.3, L.night), soon); // the page's colour split tears a night of small lit windows, and a day of small toys, into colours: less of it, but for the drop's first beat
     lamp.street = g(lamp.street, D ? 0.15 + 0.85 * ease((s.beatsIn - 1) / 5) : 1, soon);
 
     // ---- The camera: the city slides under it from sight to sight; a phrase turns it ----

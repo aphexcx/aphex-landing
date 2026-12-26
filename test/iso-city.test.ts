@@ -351,7 +351,7 @@ test('Iso City: letters that fill the picture stay under the page\'s bloom, and 
     last = now;
   };
   let beat = play(s, 'groove', 0, 6, { each: smooth });
-  assert.ok(s.u.uCap.value > 3 && s.split > 0.9, 'the day is as it was');
+  assert.ok(s.u.uCap.value > 3 && s.split > 0.45 && s.split < 0.55, 'by day the small toys are not torn into colours either: split ' + s.split);
   beat = play(s, 'build', beat, 16, { each: smooth });
   assert.ok(s.u.uCap.value > 3 && s.split < 0.5, 'the night of the build: split ' + s.split);
   beat = play(s, 'drop', beat, 16, { each: function (at, f) {
