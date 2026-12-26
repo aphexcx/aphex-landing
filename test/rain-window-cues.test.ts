@@ -56,9 +56,9 @@ interface Place { chapter: Chapter; from: number; len: number; drops: number }
 const PLACES: Place[] = (function () { let b = 0, d = 0; return TRACK.map(function (q) { if (q[0] === 'drop') d++; const p = { chapter: q[0], from: b, len: q[1], drops: d }; b += q[1]; return p; }); })();
 const name = function (p: Place): string { return p.chapter + ' ' + p.drops; };
 
-/** A flash of the whole sky: the storm's light (uBolt.w) or the sun in the lens comes up, and gets further than this. */
-const FULL = 0.5;
-interface Lit { sec: number; beat: number; own: boolean }
+/** The storm's light (uBolt.w) or the sun in the lens comes up: SEEN, a flash one sees, a drop's that is held back too; FULL, one of the whole sky. */
+const SEEN = 0.2, FULL = 0.5;
+interface Lit { sec: number; beat: number; own: boolean; top: number }
 class Sky {
   all: Lit[] = [];
   private was = [0, 0]; private low = [0, 0]; private counted = [false, false]; private sec = 0; private beat = 0;
@@ -66,15 +66,18 @@ class Sky {
     this.sec += dt; this.beat += dt * bpm / 60;
     [v4(SCENE, 'uBolt').w, GLARE.value.x].forEach((v, k) => {
       if (v < this.was[k] - 1e-9) { this.counted[k] = false; this.low[k] = v; }
-      else if (v > FULL && !this.counted[k] && v > this.low[k] + 0.05) { this.counted[k] = true; this.all.push({ sec: this.sec, beat: this.beat, own: s.chapter === 'drop' && s.beatsIn < 1 }); }
+      else if (v > SEEN && v > this.low[k] + 0.05) {
+        if (!this.counted[k]) { this.counted[k] = true; this.all.push({ sec: this.sec, beat: this.beat, own: s.chapter === 'drop' && s.beatsIn < 1, top: v }); }
+        const l = this.all[this.all.length - 1]; l.top = Math.max(l.top, v);
+      }
       this.was[k] = v;
     });
   }
-  /** What is wrong with them: two within a second and a half; a third in sixteen beats that is not a drop's own. */
+  /** What is wrong with them: two whole ones within a second and a half; a third in sixteen beats, held back or not, that is not a drop's own. */
   wrong(): string {
     const { all } = this, how: string[] = [];
     all.forEach(function (h, i) {
-      if (i && h.sec - all[i - 1].sec < 1.45) how.push('two within ' + (h.sec - all[i - 1].sec).toFixed(2) + ' s');
+      if (i && h.sec - all[i - 1].sec < 1.45 && Math.min(h.top, all[i - 1].top) > FULL) how.push('two within ' + (h.sec - all[i - 1].sec).toFixed(2) + ' s');
       if (i > 1 && !h.own && h.beat - all[i - 2].beat < 15.5) how.push('three within ' + (h.beat - all[i - 2].beat).toFixed(1) + ' beats, the last the storm\'s own');
     });
     return how.join(', ');

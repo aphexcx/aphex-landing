@@ -20,7 +20,8 @@ export class Flashes {
   }
   /**
    * A drop's own flash: it always comes, and the storm waits after it. How much of it there is: all; but where a hot cue has just
-   * brought us here (nobody could know, and what has struck has struck) and the sky was lit a moment ago, HELD.
+   * brought us here (nobody could know, and what has struck has struck) and the sky was lit a moment ago, HELD. That one is seen
+   * as well, so it counts like any other.
    */
-  drop(cued: boolean): number { if (cued && this.sec[0] < APART) return HELD; this.lit(); return 1; }
+  drop(cued: boolean): number { const much = cued && this.sec[0] < APART ? HELD : 1; this.lit(); return much; }
 }
