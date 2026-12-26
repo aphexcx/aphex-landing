@@ -9,6 +9,7 @@ import { CyberFuji } from '../src/visualizer/scenes/cyber-fuji';
 import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
 import { ShadertoyDesc } from '../src/visualizer/scenes/shadertoy-kit';
 import { infiniteZoom } from '../src/visualizer/scenes/zoom-through';
+import { StoryClock } from '../src/visualizer/story';
 import { buildMap, TrackAnalysis } from '../src/visualizer/story/map';
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 import { madeUp } from './made-up-tracks';
@@ -149,5 +150,60 @@ for (const row of ROWS) {
         assert.ok(told.beats.length === 1 && Math.abs(told.beats[0] - plain[0]) < 1.5, label);
       }
     }
+  });
+}
+
+/** The ear alone, no decks: its own clock tells the chapters and guesses how far each one is. 100 beats of groove, a breakdown of 200 with a
+ *  build in it that was none, a build whose strength comes in jumps, a drop, and a peak until the clock ends it. */
+function heard(row: Row, each: (s: Seen, chapter: string, beat: number) => void): void {
+  const s = row.make(), clock = new StoryClock(), bpm = 138, DROPS = 332, colors = { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
+  let was = -1;
+  for (let i = 0; i * bpm / 3600 < 500; i++) {
+    const beat = i * bpm / 3600, calm = beat >= 100 && beat < DROPS, bi = Math.floor(beat), from = beat >= DROPS ? DROPS : 0, n = bi - from, ph = beat - bi, on = bi !== was;
+    const build = beat >= 220 && beat < 226 ? 0.3 : beat >= 300 && calm ? [0.1, 0.35, 0.4, 0.95][Math.floor((beat - 300) / 8)] : 0;
+    const audio = { time: beat * 60 / bpm, dt: 1 / 60, bpm, beatPos: beat, beatPhase: ph, beatIndex: n, beatInBar: n % 4, barPhase: (n % 4 + ph) / 4, beat: Math.exp(-ph * 5), kick: calm ? 0 : Math.exp(-ph * 8),
+      bass: calm ? 0.1 : 0.6, mid: 0.5, high: 0.5, level: 0.5, intensity: calm ? 0.12 : 1, dropFlash: 0, micState: 'live', hasSignal: true, locked: true, confidence: 1, breakdown: calm, build,
+      onBeat: on, onKick: on && !calm, onBar: on && n % 4 === 0, onPhrase: on && n % 16 === 0, onDrop: on && bi === DROPS, onBreakdown: on && bi === 100, onFalseReturn: false } as unknown as Frame['audio'];
+    was = bi;
+    const story = clock.update(audio);
+    s.update(Object.assign({ audio, t: audio.time, beats: beat, travel: beat, dt: 1 / 60, colors, variant: Math.floor(beat / 16), story }, AT_REST) as Frame);
+    each(s.see(), story.chapter, beat);
+  }
+}
+for (const row of ROWS) {
+  test(row.name + ': nothing switches where a chapter turns out longer than it seemed: from the microphone, and after a cue of eight beats back', function () {
+    const bad: string[] = [], away: { [chapter: string]: number } = {}, whole: { [chapter: string]: number } = {}, long: { [chapter: string]: number } = {};
+    const watch = function (label: string): (s: Seen, now: string, beat: number) => void {
+      let was: Seen | null = null, chapter = '';
+      return function (s, now, beat) {
+        const hits = now === 'drop' && chapter !== 'drop';
+        if (was && !hits) for (const k of Object.keys(s)) if (Math.abs(s[k] - was[k]) > 0.14) bad.push(label + ', ' + now + ' at beat ' + beat.toFixed(2) + ': ' + k + ' goes from ' + was[k].toFixed(2) + ' to ' + s[k].toFixed(2));
+        was = s; chapter = now;
+      };
+    };
+    const ear = watch('the ear');
+    heard(row, function (s, now, beat) {
+      ear(s, now, beat);
+      long[now] = (long[now] || 0) + 1;
+      if (row.there(s) < 0.1) away[now] = (away[now] || 0) + 1;
+      if (row.there(s) > 0.95) whole[now] = (whole[now] || 0) + 1;
+    });
+    assert.ok(long.breakdown > 180 * 26 && long.peak > 100 * 26 && long.build > 20 * 26, 'the ear told: ' + JSON.stringify(long));
+    for (const c of row.name === 'Zoom Through' ? ['peak'] : ['breakdown', 'peak']) assert.ok(away[c] > 26 && whole[c] > 26, c + ' from the ear: away in ' + away[c] + ' frames, whole in ' + whole[c]);
+    for (const [name, on, moments] of [['peak', PEAK, [16, 33, 39, 44, 50, 58]], ['breakdown', CALM, [30, 49, 66, 74, 84, 100]]] as Array<[string, typeof PEAK, number[]]>) {
+      const c = on.chapters.find(function (q) { return q.chapter === name && q.toBeat - q.fromBeat > 128; })!;
+      for (const b of moments) {
+        const at = c.fromBeat + b, see = watch('a deck, cued from beat ' + b + ' of the ' + name + ' to ' + (b - 8));
+        let cued = false, last = NaN, most = 0;
+        decked(row, on.track, at - 12, 88, at, at - 8, function (s, now, beat) {
+          see(s, now, beat);
+          if (last === last && beat < last - 1) cued = true;
+          last = beat;
+          if (cued) most = Math.max(most, row.there(s));
+        });
+        if (!cued || most < 0.95) bad.push(name + ', cued from beat ' + b + ' to ' + (b - 8) + ': the word is not whole again in the 75 beats after it, ' + most.toFixed(2));
+      }
+    }
+    assert.deepEqual(bad.slice(0, 10), [], bad.length + ' in all');
   });
 }
