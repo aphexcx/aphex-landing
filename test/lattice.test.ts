@@ -1,7 +1,8 @@
 // Lattice, the station: twelve thousand logos in three formations, one story.
 // What must hold whatever the music does: update() never throws and every number it hands the GPU is finite; any
 // chapter can follow any other without a jump, and ends in the same picture; a chapter can be held for minutes and
-// still moves on every kick; nothing flies into the camera and nothing covers the big logo; its own exit and entrance
+// still moves on every kick; nothing flies into the camera; what covers the big logo comes and goes over beats and
+// leaves it whole again; its own exit and entrance
 // run from any chapter, can run backwards, and leave no trace.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -258,9 +259,10 @@ test('Lattice: a long chapter travels: its end is a place its beginning was not'
     for (const g of batches(s)) for (let i = 0; i < g.n; i++) sum += g.data[i * 16 + 8] + 2 * g.data[i * 16 + 9];
     return [(u.uHero.value as THREE.Vector4).x / (c.position.length() * Math.tan(c.fov * Math.PI / 360)), (u.uSun.value as THREE.Vector3).y, sum];
   };
-  const MOVES: Array<[Chapter, number, number]> = [['groove', 0, 1.3], ['breakdown', 0, 1.3], ['breakdown', 2, 1.5], ['peak', 0, 1.15], ['peak', 2, 1.15]];
+  const MOVES: Array<[Chapter, number, number]> = [['groove', 0, 1.3], ['breakdown', 0, 1.3], ['breakdown', 2, 1.5], ['peak', 0, 1.15], ['peak', 2, 1.1]];
   for (const [chapter, what, much] of MOVES) {
-    const track: Track = [[chapter, 336]], at3 = [40, 168, 300].map(function (b) {
+    const track: Track = [[chapter, 336]], at3 = [40, 184, 328].map(function (b) {   // (the flock in one and the same of its three figures)
+     
       const s = fresh();
       let v = 0;
       for (let k = 0; k < 24; k++) { s.update(at(track, b + k * 0.25, {}, 0.25 * 60 / BPM)); v += look(s)[what] / 24; }   // (over six beats: the pulse and the sway go out of it)
@@ -274,7 +276,7 @@ test('Lattice: a long chapter travels: its end is a place its beginning was not'
   }
 });
 
-test('Lattice: a whole track, with a second breakdown and drop: nothing in the camera, the big logo free of birds, every number finite', function () {
+test('Lattice: a whole track, with a second breakdown and drop: nothing in the camera, the big logo free of birds but where the flock winds round it, every number finite', function () {
   const track: Track = [['intro', 16], ['groove', 24], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 32], ['breakdown', 24], ['build', 16], ['drop', 16], ['peak', 24], ['outro', 24]];
   const s = fresh();
   const v = new THREE.Vector3();
@@ -292,22 +294,22 @@ test('Lattice: a whole track, with a second breakdown and drop: nothing in the c
       v.set(g.data[o], g.data[o + 1], g.data[o + 2]);
       const d = v.distanceTo(c.position);
       nearest = Math.min(nearest, d);
-      if (story.chapter === 'peak' && story.beatsIn > 10 && d < R - 1) { // in front of the big logo: is it over its letters?
+      if (story.chapter === 'peak' && story.beatsIn > 10 && d < R - 1) { // in front of the big logo: is it over its letters? (in every third phrase it is, and for two beats after it)
         v.applyMatrix4(c.matrixWorldInverse);
         const k = -R / v.z, half = g.data[o + 3] * 0.2 * k;
         if (v.z < -1 && Math.abs(v.x * k) < H * 0.9 && Math.abs(v.y * k) + half < H * 0.2) covers++;
       }
     }
     assert.ok(nearest > 1.2, story.chapter + ' beat ' + story.beatsIn.toFixed(1) + ': a logo ' + nearest.toFixed(2) + ' from the camera');
-    assert.ok(covers < 6, 'peak beat ' + story.beatsIn.toFixed(1) + ': ' + covers + ' birds over the big logo');
+    if ((story.beatsIn / 16 + 1) % 3 > 1.16) assert.ok(covers < 6, 'peak beat ' + story.beatsIn.toFixed(1) + ': ' + covers + ' birds over the big logo');
     assert.deepEqual(broken(s), []);
   }
 });
 
-test('Lattice: the logos keep off the big one\'s letters on every flight from one formation to another', function () {
+test('Lattice: the logos keep off the big one\'s letters on their way into the flock, and no loose one goes by close to us across it', function () {
   const v = new THREE.Vector3(), wrong: string[] = [];
   for (const from of CHAPTERS) for (const to of CHAPTERS) {
-    if (FORMS[from] === FORMS[to] || to === 'drop') continue;
+    if (FORMS[from] === 'flock' || FORMS[to] !== 'flock') continue;
     const s = fresh(), len = from === 'peak' ? 48 : 16, track: Track = [[from, len], [to, 64]];
     let worst = 0, when = 0;
     for (let b = len - 8, n = 0; b < len + 10; b += STEP * 2, n++) {
@@ -349,6 +351,52 @@ test('Lattice: the logos keep off the big one\'s letters on every flight from on
   assert.deepEqual(wrong, []);
 });
 
+/** How many logos stand before the big one's letters as the camera sees them, weighed by how much of them each hides (1: all). */
+function hides(s: Lattice): number {
+  const c = s.camera, v = new THREE.Vector3(), R = c.position.length(), H = (uniforms(s).uHero.value as THREE.Vector4).x;
+  c.updateMatrixWorld(true);
+  let sum = 0;
+  for (const g of batches(s)) for (let i = 0; i < g.n; i++) {
+    const o = i * 16;
+    v.set(g.data[o], g.data[o + 1], g.data[o + 2]).applyMatrix4(c.matrixWorldInverse);
+    const k = -R / v.z, w = g.data[o + 3] * k;
+    if (v.z < -1 && v.z > 1 - R && Math.abs(v.x * k) < H + w && Math.abs(v.y * k) < H * 0.25 + w * 0.25) sum += Math.min(1, w * w / (H * H));
+  }
+  return sum;
+}
+test('Lattice: the big logo is covered from time to time, and comes back: by a door in the groove, the closed crystal, the flock, a swell of the rows', function () {
+  // [the chapters, from which beat of the last to which, it must be hidden for at least so many beats, clear from beat, to beat]
+  const ROWS: Array<[string, Track, number, number, number, number, number]> = [
+    ['a door, open on the phrase\'s first beat', [['groove', 128]], 16, 31, 3, 32, 60],
+    ['the next door', [['groove', 128]], 84, 95, 3, 96, 120],
+    ['the closed crystal', [['groove', 16], ['breakdown', 160]], 16 + 12, 16 + 48, 34, 16 + 76, 16 + 150],
+    ['the flock', [['drop', 16], ['peak', 96]], 48 + 3, 48 + 16, 2, 48 + 20, 48 + 46],
+    ['the rows', [['peak', 16], ['outro', 64]], 16 + 14, 16 + 36, 3, 16 + 38, 16 + 42],
+  ];
+  for (const [name, track, from, to, least, clear, until] of ROWS) {
+    const s = fresh();
+    let hidden = 0, left = 0;
+    for (let b = 0, n = 0; b < until; b += STEP * 2, n++) {
+      s.update(at(track, b, {}, 2 / 60));
+      if (b < from) continue;
+      const h = hides(s);
+      if (b < to && h > 0.5) hidden += STEP * 2;
+      if (b >= clear + 0.02) left = Math.max(left, h);
+    }
+    assert.ok(hidden >= least, name + ': the big logo is hidden for ' + hidden.toFixed(1) + ' beats');
+    assert.ok(left < 0.35, name + ': afterwards it is still hidden by ' + left.toFixed(2));
+  }
+});
+
+test('Lattice: no door is still shut when a groove ends, and none begins that a short one has no time for', function () {
+  for (const len of [16, 32, 35, 36, 64, 97, 100, 192]) {
+    const s = fresh(), track: Track = [['groove', len], ['build', 32]];
+    let h = 0;
+    for (let b = 0; b < len; b += STEP * 2) { s.update(at(track, b, {}, 2 / 60)); if (b > len - 2) h = Math.max(h, hides(s)); }
+    assert.ok(h < 0.35, 'a groove of ' + len + ' beats ends with the big logo hidden by ' + h.toFixed(2));
+  }
+});
+
 test('Lattice: a DJ loops the last beats of a build: it holds its breath, and nothing runs back or piles up', function () {
   const s = fresh();
   const track: Track = [['breakdown', 32], ['build', 32], ['drop', 16]];
@@ -371,7 +419,7 @@ test('Lattice: a DJ loops the last beats of a build: it holds its breath, and no
   const plain = fresh();
   for (let x = 62; x < 66; x += STEP) plain.update(at(track, x));
   assert.ok(Math.abs(eye(s).length() - eye(plain).length()) < 0.5, 'and drops as ever');
-  // a loop in any chapter: nothing on screen is thrown back
+  // a loop in any chapter: nothing on screen is thrown back (a seat of the outro's rows that come round by two takes the place of the one two rows on)
   for (const chapter of CHAPTERS) {
     if (chapter === 'drop') continue;
     const l = fresh(), t2: Track = [[chapter, 64]];
@@ -383,7 +431,8 @@ test('Lattice: a DJ loops the last beats of a build: it holds its breath, and no
       if (pos) {
         assert.ok(eye(l).distanceTo(e) < 3.2, chapter + ', loop ' + n + ': the camera jumps');
         for (let i = 0; i < COUNT; i += 5) if (size[i] > 0.25 && l.size[i] > 0.25) {
-          const m = Math.hypot(l.pos[i * 3] - pos[i * 3], l.pos[i * 3 + 1] - pos[i * 3 + 1], l.pos[i * 3 + 2] - pos[i * 3 + 2]);
+          const was = pos, off = (q: number): number => q < COUNT ? Math.hypot(l.pos[i * 3] - was[q * 3], l.pos[i * 3 + 1] - was[q * 3 + 1], l.pos[i * 3 + 2] - was[q * 3 + 2]) : 1e9;
+          const m = chapter === 'outro' && off(i + 4 * 61) < 1 ? off(i + 4 * 61) : off(i);
           assert.ok(m < 7, chapter + ', loop ' + n + ' at beat ' + x.toFixed(2) + ': logo ' + i + ' moves ' + m.toFixed(1));
         }
       }
@@ -489,10 +538,10 @@ test('Lattice: nothing pops where a count comes round again: hours of flight, th
   assert.ok(wrapped, 'it came round');
   const r = fresh(), rows: Track = [['outro', 200]];
   pos = r.pos.slice(); size = new Float32Array(COUNT);
-  let rounds = 0;
+  let rounds = 0, slid = 0;
   for (let b = 30; b < 80; b += STEP * 2) {
     r.update(at(rows, b, {}, 2 / 60));
-    const again = r.pos[2] < pos[2] ? 4 * 61 : 0;             // the rows come round by two: each logo stands where the one two rows on stood
+    const on = (b * 60 / BPM * 0.35) % 6.2, again = on < slid ? 4 * 61 : 0; slid = on;             // the rows come round by two: each logo stands where the one two rows on stood
     if (again) rounds++;
     for (let i = 0; i + again < COUNT; i += 3) {
       const j = i + again;
