@@ -1,6 +1,6 @@
 // The glass and all that is on it: the rain that lands and runs (Water, water.ts, on the CPU), the mist and what wipes it away
-// (the film), the word a finger writes in it (writing.ts), the cracks, the pieces (pieces.ts); and the light that comes through it into
-// the room.
+// (the film), the word a finger writes in it (writing.ts), the hand laid under it (hand.ts), the cracks, the pieces (pieces.ts); and the
+// light that comes through it into the room.
 //
 // All water is one field: a height, and which way it falls off, added up over every drop, so that drops that touch run
 // together as water does. The few hundred that live (Water) are drawn into it each frame; the thousands of fine ones come
@@ -12,7 +12,8 @@
 // the glass and that light smeared away from the sun (the shafts).
 
 import * as THREE from 'three';
-import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, SHEET, target, TAU, WIN } from './contract';
+import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, RAY, SHEET, target, TAU, WIN } from './contract';
+import { HAND, HAND_LEDGES, handTexture } from './hand';
 import { CRACK_FS, CRACK_VS, crackGeometry, fracture, pieceGeometry, PIECE_FS, PIECE_VS, SHARD_FS, SHARD_VS } from './pieces';
 import { fineDrops, Water } from './water';
 import { letterStep, MORE, strokeTexture } from './writing';
@@ -139,23 +140,52 @@ const FADE_FS = 'uniform float uKeep; void main() { gl_FragColor = vec4(0.0, 0.0
 // What the glass and the light through it share: where the word is, where the wood is, how misted the glass is
 export const GLASS = /* glsl */ `
 #define GLASS_TILE ${TILE.toFixed(3)}
-uniform sampler2D uFilm, uStroke, uGlassDrops, uGlassWhose;   // (whose: the number of the drop at each place of the tile)
+uniform sampler2D uFilm, uStroke, uHandMap, uGlassDrops, uGlassWhose;   // (whose: the number of the drop at each place of the tile)
 uniform vec4 uGlassWet;    // how many of the fine drops stand on the glass (0..1), the sheet of water that runs down in the hardest rain, how the fine ones come and go
 uniform vec4 uGlass;  // mist, out of focus, casements open, a breath on it (a voice)
 uniform vec4 uWord;   // how much is written, how clear, how much it blazes, its swell
+uniform float uBurn;  // how much the word is a light of its own
+uniform vec2 uSkin;        // the hand under the word: how far its warmth has come through the mist, how far the mist has closed over it again (0..1 both)
 uniform vec4 uGlassWarm;   // how warm the sun has made the glass (0..1), where it shines on it first (x, y), how old the word is (0..1)
-/** What the finger did here (writing.ts): the distance to its strokes' edge (glass units), when it came by, its lines, how far across. */
+/** How much of it is written here, by when the finger comes past. */
+float writtenAt(float when) { return smoothstep(0.0, 0.006, uWord.x - when); }
+/**
+ * What the finger did here (writing.ts): the distance to the edge of what it has written by now (glass units, under 0 in it), when it came by,
+ * its lines (0..1; more: a seam); and the distance to the whole word's edge, written or not. Of two strokes that cross the later one lies on top: it
+ * wipes over the other's lines, and along its edge it leaves a seam of what it has pushed aside.
+ */
 vec4 strokeAt(vec2 g) {
   vec2 p = (g - WORD.xy) / WORD.z;
   if (abs(p.x) > 1.06 || abs(p.y) > 0.266) return vec4(1.0, 1.0, 0.0, 1.0);
-  return texture2D(uStroke, vec2(p.x * ${(600 / (1200 + 2 * MORE[0])).toFixed(5)} + 0.5, p.y * ${(600 / (300 + 2 * MORE[1])).toFixed(5)} + 0.5)) * vec4(WORD.z / 600.0, 1.0, 1.0, 1.0);
+  p = vec2(p.x * ${(600 / (1200 + 2 * MORE[0])).toFixed(5)} + 0.5, p.y * ${(300 / (300 + 2 * MORE[1])).toFixed(5)} + 0.25);
+  vec3 a = texture2D(uStroke, p).xyz * vec3(WORD.z / 600.0, 1.0, 1.0), b = texture2D(uStroke, p + vec2(0.0, 0.5)).xyz * vec3(WORD.z / 600.0, 1.0, 1.0);
+  float all_ = min(a.x, b.x);
+  if (a.y > b.y) { vec3 c = a; a = b; b = c; }                                         // (b: the later one)
+  float wa = writtenAt(a.y), wb = writtenAt(b.y), in_ = smoothstep(0.005, -0.005, b.x) * wb;
+  if (wa <= 0.0) a.x = 1.0;
+  if (wb <= 0.0) b.x = 1.0;
+  float seam = a.x < 0.0 && b.x < 0.03 ? exp(-sq((b.x - 0.003) / 0.008)) * wb * smoothstep(-0.004, -0.030, a.x) * smoothstep(0.0, 0.65, vnoise(g * 26.0)) : 0.0;
+  return vec4(min(a.x, b.x), b.x < max(a.x, 0.0) ? b.y : a.y, max(mix(b.x < a.x ? b.z : a.z, b.z, in_), 1.7 * seam), all_);
 }
-/** How much of it is written here, by when the finger comes past. */
-float writtenAt(float when) { return smoothstep(0.0, 0.006, uWord.x - when); }
-/** The letters by turns, with the lamps: what the last stabs of the synth have lit of this one. */
+/**
+ * The hand (hand.ts): how far the edge of its skin is (glass units, under 0 in it), how clear it has made the glass here by now (0..1), across its
+ * skin's lines (cm), how much of its water is there. Its warmth comes through at the fingertips and the heel first, each piece from its middle
+ * outwards; the mist takes it back from its edges, in patches.
+ */
+vec4 handAt(vec2 g) {
+  vec2 p = (g - vec2(${HAND[0].toFixed(3)}, ${HAND[1].toFixed(3)})) / vec2(${(2 * HAND[2]).toFixed(3)}, ${(2 * HAND[3]).toFixed(3)});
+  if (uSkin.x <= 0.0 || max(abs(p.x), abs(p.y)) > 0.499) return vec4(1.0, 0.0, 0.0, 0.0);
+  vec4 h = texture2D(uHandMap, p + 0.5);
+  if (h.x > 0.08) return vec4(h.x, 0.0, 0.0, 0.0);                                      // (off the skin and its water: no more work)
+  float bead = vnoise(g * 47.0 + 9.0), lump = vnoise(g * 8.0 + 60.0), d = h.x + 0.010 * (bead - 0.5) + 0.006 * (vnoise(g * 110.0) - 0.5);
+  float come = smoothstep(0.0, 0.14, 1.32 * uSkin.x - h.y - 0.17 * bead);
+  float back = smoothstep(0.0, 0.16, 1.60 * uSkin.y - 0.62 * smoothstep(0.0, -0.09, h.x) - 0.55 * lump - 0.22 * bead);
+  return vec4(d, smoothstep(0.004, -0.006, d) * h.z * come * (1.0 - back), h.w, smoothstep(0.55, 1.0, uSkin.x) * (1.0 - 0.9 * back));
+}
+/** The letters by turns, with the lamps: which third of them this one is (0, 1, 2), and what the last stabs of the synth have lit of it. */
+float turnOf(vec2 g) { float x = (g.x - WORD.x) / WORD.z; return mod(${letterStep()}, 3.0); }
 float letterLit(vec2 g) {
-  float x = (g.x - WORD.x) / WORD.z, k = ${letterStep()};
-  k = mod(k, 3.0);
+  float k = turnOf(g);
   return k < 0.5 ? uStab.x : k < 1.5 ? uStab.y : uStab.z;
 }
 /** The word's edge: under 0 in it, and how much of it is written here (x: distance in glass units, y: 0..1). */
@@ -169,20 +199,22 @@ float paneAt(vec2 g) {
 float clearAt(vec2 g) { return texture2D(uFilm, g / SHEET * 0.5 + 0.5).r; }
 /** How much of the mist the film has taken here: a track mists over from its edges, unevenly, until only beads of clear glass are left of it. */
 float wipedAt(vec2 g) { float c = clearAt(g); return c < 0.1 ? 0.0 : smoothstep(0.17, 0.38, c - 0.16 * vnoise(g * 9.0) * (1.0 - c) - 0.06 * vnoise(g * 47.0) - 0.05) * smoothstep(0.05, 0.50, c); }
-/** How misted it is here, 0 clear glass to 1 white: in patches, thicker low down, along the cold wood and most of all in its corners; wiped by the drops; burnt away by the sun. */
-float mistAt(vec2 g) {
+/** How misted it is here, 0 clear glass to 1 white: in patches, thicker low down, along the cold wood and most of all in its corners; wiped by the drops; burnt away by the sun. st, hand: strokeAt() and handAt() here. */
+float mistAt(vec2 g, vec4 st, vec4 hand) {
   float c = wipedAt(g), side = step(POST, abs(g.x));
   vec2 wood = max(vec2(min(abs(abs(g.x) - POST), WIN.y - abs(g.x)), min(abs(g.y - BAR), g.y - WIN.z)), 0.0), by = exp(-wood * 1.25);
   float cold = by.x + by.y - 0.55 * by.x * by.y, low = smoothstep(2.8, -4.2, g.y);
   float lies = 0.50 * vnoise(g * 0.62 + 3.0) + 0.30 * vnoise(vec2(g.x * 1.9 + 0.6 * g.y, 1.5 * g.y - 0.5 * g.x) + 11.0) + 0.20 * vnoise(g * vec2(8.3, 1.1) + 29.0);   // (the last: where water ran long ago)
-  float round_ = 0.13 * exp(-pow(length((g - WORD.xy) / vec2(3.7, 1.55)), 4.0)) + 0.34 * smoothstep(0.145, 0.0, strokeAt(g).x);   // a breath of it stays round the word, most of it close to the strokes
+  float round_ = 0.13 * exp(-pow(length((g - WORD.xy) / vec2(3.7, 1.55)), 4.0)) + 0.34 * smoothstep(0.145, 0.0, st.w);   // a breath of it stays round the word, most of it close to the strokes
+  if (hand.x < 0.30) round_ = max(round_, 1.05 * smoothstep(0.30, 0.0, hand.x + 0.16 * vnoise(g * 3.1 + 80.0)) * smoothstep(0.0, 0.5, uSkin.x) * (1.0 - 0.75 * uSkin.y));   // and a warm skin steams the cold glass round it, and in its hollow
   float m = uGlass.x * (0.22 + 0.86 * lies + 0.18 * low + 0.42 * cold) + uGlass.w * exp(-dot(g - WORD.xy, g - WORD.xy) * 0.08);
   // from where the sun shines through outwards, in patches, the edges last
   float gone = smoothstep(0.0, 0.40, uGlassWarm.x * 1.70 - 0.085 * length(g - uGlassWarm.yz) - 0.55 * lies - 0.35 * cold);
   m *= 1.0 - 0.96 * gone;
   m = max(m, round_ * (0.75 + 0.5 * lies) * smoothstep(0.0, 0.15, uGlass.x));
-  return (1.0 - exp(-3.2 * pow(max(m, 0.0), 1.5))) * (1.0 - 0.88 * c) * (1.0 - side * uGlass.z);
+  return (1.0 - exp(-3.2 * pow(max(m, 0.0), 1.5))) * (1.0 - 0.88 * c) * (1.0 - side * uGlass.z) * (1.0 - 0.95 * hand.y);
 }
+float mistAt(vec2 g) { return mistAt(g, strokeAt(g), handAt(g)); }
 /** How many of the fine drops stand here (0..1 of them): on clear glass as the rain has thrown them, in the mist in clusters, where it has grown together. */
 float standAt(vec2 g) {
   float a = vnoise(g * 0.85 + 5.0), b = vnoise(vec2(g.x * 2.1 + g.y, 1.7 * g.y - 0.8 * g.x) + 31.0);
@@ -362,6 +394,8 @@ vec3 inDrop(vec2 q, vec3 at, float lod, vec2 g, vec2 sun, float shines) {
   float asp = uRes.x / uRes.y, wide = 0.014, foot = exp2(lod) * 0.5 / uRes.y, off = length((at.xy - sun) * vec2(asp, 1.0));
   float w2 = wide * wide + foot * foot;
   c += uSunC * uSunAt.z * shines * at.z * 22.0 * min(1.0, 0.0010 / w2) * exp(-off * off / w2 * 0.8);
+  // (a strike is a spark in every one of them, drawn out along its line)
+  if (uBolt.w > 0.01) { vec2 o = (at.xy - toScreen(uBolt.xy)) * vec2(asp, 0.45); c += boltC(0.7) * uBolt.w * at.z * 7.0 * min(1.0, 0.0010 / w2) * exp(-dot(o, o) / w2 * 0.8); }
   // the room behind us: dark, but for the fire
   vec3 n = vec3(q * 0.78, 0.0), L = unit(uFireAt - vec3(g, 0.0)), h = unit(L + unit(uEye - vec3(g, 0.0)));
   float f = smoothstep(0.17, 0.04, length(n.xy - h.xy)), b = smoothstep(0.30, 0.0, length(q + h.xy * 1.75)), small = smoothstep(5.2, 3.2, lod);   // (in the smallest ones too fine to see)
@@ -372,7 +406,7 @@ vec2 sheetAt(vec2 g, float much) {
   vec2 e = vec2(0.012, 0.0), p = g + vec2(0.10 * sin(g.y * 1.7 + 0.4 * uAir.z), 0.0);
   #define RUNS(q) (vnoise(vec2((q).x * 2.6, (q).y * 0.42 + uAir.z * 1.7)) + 0.42 * vnoise(vec2((q).x * 5.7 + 3.0, (q).y * 0.8 + uAir.z * 2.9)) + 0.06 * vnoise(vec2((q).x * 13.0, (q).y * 1.5 + uAir.z * 4.6)))
   float h = RUNS(p);
-  return vec2(h - RUNS(p + e.xy), h - RUNS(p + e.yx)) / e.x * 0.0038 * much;
+  return vec2(0.45 * (h - RUNS(p + e.xy)), h - RUNS(p + e.yx)) / e.x * 0.0038 * much;       // (more to the side, and it draws what is behind it out into level lines)
 }
 void main() {
   vec2 scr = gl_FragCoord.xy / uRes, px = 1.0 / uRes;
@@ -384,9 +418,9 @@ void main() {
   float glass = uLens > 0.0 ? uLens : 1.0 - step(POST, abs(g.x)) * uGlass.z;       // (an open casement has turned away, water and all)
 
   // ---- What the finger, the drops and the sun have left of the mist
-  vec4 st = strokeAt(g);
+  vec4 st = strokeAt(g), hd = uLens > 0.0 ? vec4(1.0, 0.0, 0.0, 0.0) : handAt(g);
   st.x += 0.007 * (vnoise(g * 55.0) - 0.5);                                              // (its edge is made of beads)
-  float c = wipedAt(uLens > 0.0 ? (scr * 2.0 - 1.0) * vec2(asp, 1.0) * 3.9 / vec2(1.0, 0.92) : g), written = writtenAt(st.y) * step(uLens, 0.0), m = uLens > 0.0 ? 0.0 : mistAt(g);
+  float c = wipedAt(uLens > 0.0 ? (scr * 2.0 - 1.0) * vec2(asp, 1.0) * 3.9 / vec2(1.0, 0.92) : g), written = writtenAt(st.y) * step(uLens, 0.0), m = uLens > 0.0 ? 0.0 : mistAt(g, st, hd);
   float crept = uGlassWarm.w * 0.020 * vnoise(g * 9.0) * (1.0 - 0.6 * uGlassWarm.x);           // the older the word, the further the mist has crept in
   float stroke = smoothstep(0.007, -0.007, st.x + crept) * written, word = stroke * uWord.y;
 
@@ -395,10 +429,15 @@ void main() {
   float own = texture2D(uGlassWhose, g / GLASS_TILE).r, age = fract(own + uGlassWet.z);
   float misty = smoothstep(0.02, 0.35, uGlass.x) * written * uWord.y * (1.0 - 0.75 * uGlassWarm.x);
   // the finger pushes the water aside: it stands along the stroke in a bank of drops, the most of it below, the wettest where it has just been
-  vec2 lie = vec2(dFdx(st.x), dFdy(st.x));
-  float below = max(-lie.y / max(length(lie), 1e-6), 0.0), just = exp(-max(uWord.x - st.y, 0.0) * 22.0);
-  float ridge = smoothstep(-0.006, 0.008, st.x) * smoothstep(0.062, 0.030, st.x) * misty;
-  float many = standAt(g) * (1.0 - 0.9 * c) * (1.0 - 0.65 * word) * (1.0 - 0.6 * uGlassWet.y) + 0.45 * ridge + 0.35 * just * stroke;
+  // (the hand's skin has pushed less of it, and what there is has sunk to the lower edge of every piece)
+  bool byHand = hd.x < st.x;
+  float edge = byHand ? hd.x : st.x;
+  vec2 lie = vec2(dFdx(edge), dFdy(edge));
+  float below = max(-lie.y / max(length(lie), 1e-6), 0.0), just = byHand ? 0.0 : exp(-max(uWord.x - st.y, 0.0) * 22.0);
+  if (byHand) misty = smoothstep(0.02, 0.35, uGlass.x) * hd.w * (0.45 + 0.55 * below);
+  float ridge = smoothstep(-0.006, 0.008, edge) * (byHand ? smoothstep(0.050, 0.014, edge) : smoothstep(0.062, 0.030, edge)) * misty;
+  float pooled = byHand ? smoothstep(-0.10, -0.01, edge) * smoothstep(0.004, -0.004, edge) * below * hd.w : 0.0;      // inside it too, above that edge
+  float many = standAt(g) * (1.0 - 0.9 * c) * (1.0 - 0.65 * word) * (1.0 - 0.75 * hd.y) * (1.0 - 0.6 * uGlassWet.y) + 0.45 * ridge + 0.35 * just * stroke + 0.22 * pooled;
   float here = smoothstep(0.0, 0.006, age) * sqrt(smoothstep(0.0, 0.22, many - age));
   here = max(here, (0.35 + 0.5 * fract(own * 3.1)) * step(fract(own * 7.13), 0.42) * c);       // what a running drop left standing in its way
   float free = 1.0 - smoothstep(0.4 * EDGE, 1.1 * EDGE, live.x);                                 // (under a living drop there are none: it has taken them in)
@@ -456,8 +495,10 @@ void main() {
     float m0 = m;
     // near a drop there is less of it: the drop has drunk it up. Where the finger went only its lines are left
     m *= 1.0 - 0.80 * smoothstep(0.01, EDGE, f.x);
-    float left_ = 0.04 + 0.50 * sq(st.z) * (0.25 + 0.75 * smoothstep(-0.09, 0.0, st.x));
+    float left_ = 0.04 + 0.50 * sq(min(st.z, 1.0)) * (0.25 + 0.75 * smoothstep(-0.09, 0.0, st.x)) + 0.65 * max(st.z - 1.0, 0.0);
     m *= mix(1.0, left_, word);
+    // the skin leaves a film, in the fine lines of the hand, where they are wide enough to be seen
+    if (hd.y > 0.0) m = max(m, hd.y * (0.075 + 0.055 * sin(hd.z * 44.0 + 2.0 * vnoise(g * 30.0)) * smoothstep(140.0, 300.0, per) + 0.09 * vnoise(g * 13.0 + 3.0)));
     // a track is wet along its edges: there the water stands up, bright on the side the light comes from, dark on the other
     float raw = c > 0.01 ? clearAt(g) : 0.0, brim = c * smoothstep(0.80, 0.36, raw), lean = dot(slope, vec2(0.75, -0.66)) / max(length(slope), 0.05);
     // its beads are too small to be seen one by one: what is seen is a grain like satin's, as fine as the picture can show it
@@ -480,13 +521,26 @@ void main() {
     col += col * brim * (0.45 * lean + 0.05) * mix(0.35, 1.0, smoothstep(0.3, 0.8, uGlass.x)) * smoothstep(0.15, 0.75, 0.6 * vnoise(g * 23.0) + 0.6 * vnoise(g * vec2(7.0, 3.1) + 13.0));   // (here and there, not all along)
 
     // ---- The word: the light comes through it
-    float rubbed = 0.80 + 0.42 * st.z;                   // thinner and thicker in lines, as a fingertip leaves it
+    float rubbed = 0.80 + 0.42 * min(st.z, 1.0);                   // thinner and thicker in lines, as a fingertip leaves it
     float blaze = uWord.z + 1.1 * letterLit(g);
     vec3 bright = (clear_ * (mix(1.25, 1.08, uSky.x) + 0.8 * blaze) + uGlow * blaze * (0.12 + 0.80 * lum(clear_)) * uWord.w) * rubbed;
-    col = mix(col, mix(bright, fog, 0.8 * left_), word);
+    // THE STORM'S WORD: no sun stands behind it there. The first drop's strike has set it alight, and it burns in the palette's light:
+    // light that is led in the skin of water as in a sheet of glass and comes out where that ends, along the letters' edges and the
+    // finger's lines. Between them we look through it, the clearest glass there is, at the storm and at the bolt. It swells with the
+    // beat, a third of the letters by turns takes the kick, as the lamps over there do, the fire flares in their edges, and a strike
+    // makes it blaze (RainWindow: uBurn)
+    if (uBurn > 0.0 && word > 0.0) {
+      float in_ = clamp(-(st.x + crept) / 0.105, 0.0, 1.0), own = uBurn * uWord.w * (1.0 + 0.12 * uKick * uInt * step(0.4, fract((turnOf(g) + floor(uBar * 4.0)) * 0.5)));
+      float skin = (0.17 + 0.88 * exp(-in_ * 4.0) + 0.22 * sq(st.z)) * rubbed;
+      vec3 lit_ = clear_ * 1.20 + mix(uGlow, vec3(1.0), 0.45 * exp(-in_ * 7.0)) * own * skin + fireOn(vec3(g, 0.0), vec3(-0.5, -0.2, 0.84)) * 0.45 * exp(-in_ * 5.0);
+      bright = mix(bright, lit_, min(uBurn, 1.0));
+    }
+    // (by day the eye that looks at it sees the rest darker, most of all close to it: so it stands clear of the sun's road on the lake)
+    if (uBurn > 0.0) col *= 1.0 - 0.50 * min(uBurn, 1.0) * uSky.x * uWord.y * exp(-max(st.x, 0.0) * 6.0);
+    col = mix(col, mix(bright, fog, 0.8 * left_ * (1.0 - 0.7 * min(uBurn, 1.0))), word);
 
     // and round it the water stands up in a low wall: bright on its under side, dark on the upper one, as a drop is
-    float s_ = clamp((st.x - 0.010) / 0.010, -3.0, 3.0), wall = exp(-s_ * s_) * misty * (0.35 + 0.9 * vnoise(g * 7.0 + 20.0));
+    float s_ = clamp((edge - 0.010) / 0.010, -3.0, 3.0), wall = exp(-s_ * s_) * misty * (0.35 + 0.9 * vnoise(g * 7.0 + 20.0));
     col *= 1.0 - wall * (0.16 + 0.75 * s_ * lie.y / max(length(lie), 1e-6));
 
     // ---- The water over all of it
@@ -511,9 +565,10 @@ void main() {
 }`;
 // The shafts, laid over the room
 const SHAFT_FS = /* glsl */ `
+#define RAY vec3(${RAY.map(function (x) { return x.toFixed(3); }).join(', ')})
 uniform sampler2D uShafts;
 uniform float uShaft, uFind;
-uniform vec4 uBeam;    // the one ray: from (the sun), to (the picture), on the screen
+uniform vec4 uBeam;    // the one ray: where in the room it falls (the picture), and how wide it is
 varying vec2 vUv;
 /** Specks of dust that hang in the air so far before us: each turns and shines in its own time. */
 float motes(vec3 d, float far, float seed) {
@@ -530,20 +585,25 @@ void main() {
   vec2 e = 0.75 / vec2(textureSize(uShafts, 0));
   float s = 0.25 * (texture2D(uShafts, scr + e).r + texture2D(uShafts, scr - e).r + texture2D(uShafts, scr + vec2(e.x, -e.y)).r + texture2D(uShafts, scr + vec2(-e.x, e.y)).r);
   float dust = 0.7 + 0.6 * fbm(scr * vec2(5.0, 3.0) + vec2(uAir.z * 0.03, -uAir.z * 0.02));
-  vec3 d = ray(scr);
+  vec3 d = ray(scr); float beam = 0.0;
   if (uFind > 0.0) {
-    vec2 asp = vec2(uRes.x / uRes.y, 1.0), a = uBeam.xy * asp, u = uBeam.zw * asp - a, p = scr * asp - a;
-    float l = max(length(u), 1e-3), x = dot(p, u) / (l * l), off = (p.x * u.y - p.y * u.x) / l, wide = mix(0.014, 0.115, clamp(x, 0.0, 1.2)), side = off / wide;
-    // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
-    float strands = 0.55 + 0.9 * vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.11)) * (0.6 + 0.8 * vnoise(vec2(side * 5.3, 3.0 + uAir.z * 0.17)));
-    float air = 0.45 + 1.1 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * l * 5.0 - uAir.z * 0.035));
-    // it comes into the room, over the sill and down to the picture, and lets go only where it lies on it: the print stays clear
-    s += uFind * 1.45 * exp(-side * side * 1.7) * strands * air * smoothstep(0.0, 0.10, x) * smoothstep(1.03, 0.74, x);
+    // it stands in the room, from the glass down to the picture: how far off its middle we look past it, and how far up it (0 the picture, 1 the glass)
+    vec3 v = unit(d), b = unit(RAY), o = uEye - uBeam.xyz, n = cross(v, b);
+    float sn = max(length(n), 0.05), side = dot(o, n) / (sn * uBeam.w), x = (dot(b, o) - dot(v, b) * dot(v, o)) / (sn * sn) * -b.z / uBeam.z;
+    if (abs(side) < 1.7 && x > 0.0 && x < 2.6) {
+      // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
+      float wide_ = vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.07)), fine = vnoise(vec2(side * 6.3, 3.0 + uAir.z * 0.11)), thread = vnoise(vec2(side * 17.0, 9.0 + uAir.z * 0.15));
+      float strands = 0.40 + 1.2 * smoothstep(0.18, 0.80, wide_) * (0.35 + 0.65 * smoothstep(0.20, 0.72, fine)) * (0.7 + 0.6 * thread);
+      float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = min((2.6 - x) / 1.8, 1.0);
+      // it lets go only where it lies on the picture (the print stays clear), and is lost in the light it comes from
+      beam = uFind * exp(-1.3 * pow(abs(side), 3.0)) * strands * air * smoothstep(0.0, 0.24, x) * up * up;
+    }
   }
   // and the dust itself: specks that drift through the light, seen only in it
   s *= dust;
   if (s * uShaft > 0.004) s += min(s, 0.8) * (8.0 * motes(d, 3.2, 5.0) + 5.5 * motes(d, 5.5, 23.0));
-  gl_FragColor = vec4(mix(uSunC, uGlow, 0.35) * s * uShaft * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
+  if (beam > 0.02) beam += min(beam, 0.8) * 6.0 * (motes(d, 7.4, 61.0) + motes(d, 6.1, 17.0));
+  gl_FragColor = vec4((mix(uSunC, uGlow, 0.35) * s * uShaft + mix(uSunC, vec3(lum(uSunC)), 0.14) * beam * 0.24) * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
 }`;
 /** Uniforms the glass shares with what stands in the room (the sun through it lies on the sill): goes with the GLASS shader text. */
 export interface GlassUniforms { [name: string]: THREE.IUniform; uGlass: { value: THREE.Vector4 }; uWord: { value: THREE.Vector4 }; uGlassWarm: { value: THREE.Vector4 }; uGlassWet: { value: THREE.Vector4 } }
@@ -569,12 +629,16 @@ function tile(size: number): THREE.WebGLRenderTarget {
 export class Glass implements Part {
   water = new Water();
   /** For the room's shaders. */
-  uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) },
+  uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uHandMap: { value: handTexture() as THREE.Texture }, uSkin: { value: new THREE.Vector2() }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) }, uBurn: { value: 0 },
     uGlassDrops: { value: null as THREE.Texture | null }, uGlassWhose: { value: null as THREE.Texture | null }, uGlassWet: { value: new THREE.Vector4() } };
-  /** Where the sun is on the screen; the one ray (from the sun to the picture on the sill, on the screen) and how much of it is there. */
+  /** Where the sun is on the screen; the one ray (where in the room it falls, how wide it is) and how much of it is there. */
   uCentre = { value: new THREE.Vector2(0.5, 0.6) };
   uBeam = { value: new THREE.Vector4() };
   uFind = { value: 0 };
+  /** The hand on the glass under the word: how much of it is there (0..1; the scene says so). */
+  uHand = { value: 0 };
+  private pressed = 0;        // the most of it there has been, and how many beats until its water lets go again
+  private weep = 0; private wept = 0;
   uShaft = { value: 0 };
   uBroke = { value: 99 };     // seconds since the window broke
   uLens = { value: 0 };
@@ -610,14 +674,17 @@ export class Glass implements Part {
   private dropGeo = quads(1500, { aDrop: 4, aHow: 4 });
   private wipeGeo = quads(8192, { aSeg: 4, aHow: 2 });
   private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private uLamps: THREE.IUniform;
   cracks: THREE.Mesh;
   shards: THREE.Mesh;
+  private shafts: THREE.Mesh;
   room: THREE.Object3D[];
   passes: THREE.Object3D[];
 
   /** `view`: the picture outside; `camera`: the room's. */
   constructor(kit: Kit, view: THREE.Texture, private camera: THREE.Camera) {
     const g = this.uniforms, uView = { value: view };
+    this.uLamps = kit.shared.uLamps;
     g.uFilm.value = this.film.texture; g.uGlassDrops.value = this.fine.texture; g.uGlassWhose.value = this.whose.texture;
     this.dropPass = alone(mesh(this.dropGeo, mat(kit, DROP_VS, DROP_FS, { uShake: this.uShake, uLens: this.uLens }, ADD)));
     // the fine rain, and the mist's own beads
@@ -646,7 +713,7 @@ export class Glass implements Part {
     const pane = full(mat(kit, FULL_VS, GLASS + PANE_FS, Object.assign({ uView, uBeads: { value: this.drops.texture }, uMisty: { value: this.misty.texture }, uSoft: { value: this.soft.texture }, uLampsSoft: { value: this.lamps.texture },
       uHazy: { value: this.hazy.texture }, uBroken_: { value: this.broken.texture }, uThrough: this.uThrough, uLens: this.uLens }, g), PLAIN), -10);
     this.shards = mesh(pieces.flying, mat(kit, SHARD_VS, GLASS + FIELD + SHARD_FS, Object.assign({ uView, uBroke: this.uBroke }, g), Object.assign({ depthWrite: false }, OVER)), 9);
-    const shafts = full(mat(kit, FULL_VS, SHAFT_FS, { uShafts: { value: this.rays[2].texture }, uShaft: this.uShaft, uFind: this.uFind, uBeam: this.uBeam }, ADD), 20);
+    const shafts = this.shafts = full(mat(kit, FULL_VS, SHAFT_FS, { uShafts: { value: this.rays[2].texture }, uShaft: this.uShaft, uFind: this.uFind, uBeam: this.uBeam }, ADD), 20);
     this.room = [pane, this.cracks, this.shards, shafts];
     this.passes = [this.dropPass, this.finePass, this.whosePass, this.mistyPass, this.brokenPass, this.filmPass, this.softPass, this.lampsPass, this.hazyPass, this.sourcePass as THREE.Object3D].concat(this.smears);
   }
@@ -660,7 +727,7 @@ export class Glass implements Part {
   }
   /** The renderer has lost what was drawn: the tiles are laid out again. */
   again(): void { this.laidOut = false; this.fresh = true; }
-  enter(): void { this.water.begin(4711); this.fresh = true; this.warm = this.old = this.gust = 0; this.uniforms.uGlassWet.value.set(-1, 0, 0, 0); }
+  enter(): void { this.water.begin(4711); this.fresh = true; this.warm = this.old = this.gust = this.uHand.value = this.pressed = 0; this.uniforms.uGlassWet.value.set(-1, 0, 0, 0); }
 
   /** What the water did in this frame goes into the buffers; and what sun, rain and time do to the glass. */
   update(n: Now): void {
@@ -681,10 +748,19 @@ export class Glass implements Part {
     this.uKeep.value = this.fresh ? 0 : Math.exp(-n.dt / MIST_BACK);
     this.fresh = false;
 
-    // the sun warms the glass within half a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
-    const L = n.look, sun = n.story.drops > 0 && !n.finale ? c01((L.sun - 0.36) / 0.25) : 0;
+    // the hand comes with its warmth, and goes as the mist closes over it: from its edges, not back the way it came
+    const hand = this.uHand.value;
+    this.pressed = hand > 0 ? Math.max(this.pressed, hand) : 0;
+    this.uniforms.uSkin.value.set(this.pressed, this.pressed > 0 ? c01(-0.42 * Math.log(hand / this.pressed)) : 0);
+    // once it is there its water gathers, and now and then a drop of it runs, the first ones from the heel
+    w.hand = hand > 0;
+    if (hand < 0.75) this.weep = this.wept = 0;
+    else if (n.f.audio.onBeat && --this.weep <= 0) { this.weep = this.wept < 1 ? 2 : 7; w.gather(HAND_LEDGES[this.wept++ % HAND_LEDGES.length]); }
+
+    // the sun warms the glass within a dozen beats of its first ray and burns the mist away; in the storm it cools again, slowly
+    const L = n.look, sun = n.story.drops > 0 && !n.finale ? c01((L.sun - 0.36) / 0.25) * c01((L.ray - 0.5) / 0.35) : 0;
     if (n.cut && sun > 0 && n.story.chapter === 'drop') { this.warm = Math.max(this.warm, 0.42); this.uniforms.uGlassWet.value.x *= 0.55; }   // the first ray strikes: at once there is a place to look through, and it grows
-    this.warm = c01(this.warm + n.beats * (sun / 6 - (1 - sun) / 26 * (1 - 0.75 * n.day)));
+    this.warm = c01(this.warm + n.beats * (sun / 12 - (1 - sun) / 26 * (1 - 0.75 * n.day)));
     this.old = L.write < 0.995 ? 0 : Math.min(1, this.old + n.dt / 60);
     // (the glass the sun stands behind, seen from the middle of the room)
     this.uniforms.uGlassWarm.value.set(this.warm, 0.4, 1.7, this.old);
@@ -694,11 +770,12 @@ export class Glass implements Part {
     this.gust *= Math.exp(-n.dt / 0.9);
     w.blow = out && this.gust > 0.03 ? this.gust : 0;
     const wet = this.uniforms.uGlassWet.value, want = out ? 0.42 * c01(L.rain) * (1 - c01(1.6 * this.gust)) : L.rain > 0.02 ? 0.22 + 0.55 * c01(L.rain) : 0.05;
-    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? (out ? 4 : 10) : out ? 0.35 : 24 - 17 * this.warm)));
+    wet.x = wet.x < 0 ? want : wet.x + (want - wet.x) * (1 - Math.exp(-n.dt / (want > wet.x ? (out ? 4 : 10) : out ? 0.35 : 24 - 17 * Math.max(this.warm, 0.9 * n.day))));   // (they dry off the sooner the finer the day)
     wet.y = c01((L.rain - 0.78) / 0.2);
     wet.z = (wet.z + n.dt * (0.002 + 0.022 * L.rain)) % 1;
   }
   draw(r: THREE.WebGLRenderer): void {
+    this.shafts.visible = this.uShaft.value > 0.002 || this.uFind.value > 0;   // (in the storm there are none)
     const pass = function (to: THREE.WebGLRenderTarget, s: THREE.Scene, cam: THREE.Camera, clear: boolean): void {
       r.setRenderTarget(to);
       if (clear) { r.setClearColor(0x000000, 0); r.clear(); }
@@ -708,8 +785,9 @@ export class Glass implements Part {
     pass(this.film, this.filmPass, this.flat, false);
     pass(this.drops, this.dropPass, this.camera, true);
     if (this.cracks.visible) pass(this.broken, this.brokenPass, this.camera, true);
-    if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); pass(this.lamps, this.lampsPass, this.flat, false); }
+    if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); if (this.uLamps.value > 0.01) pass(this.lamps, this.lampsPass, this.flat, false); }
     pass(this.hazy, this.hazyPass, this.flat, false);
+    if (!this.shafts.visible) return;
     pass(this.rays[0], this.sourcePass, this.flat, false);
     pass(this.rays[1], this.smears[0], this.flat, false);
     pass(this.rays[2], this.smears[1], this.flat, false);

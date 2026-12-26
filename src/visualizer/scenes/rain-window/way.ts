@@ -1,0 +1,94 @@
+// How far Rain Window's story is, where a chapter alone does not say it: the reveal in the second round with its two moments,
+// the clouds that gather for the third drop, the way down out of the storm in the intro and the way up into it at that drop.
+// Pure functions of the story. What they make of the weather and the light is in rain-window.ts (lookFor), of the camera in camera.ts.
+
+import { Story } from '../../story';
+import { ease } from '../kit';
+import { c01, lerp } from './contract';
+
+/** The drop that breaks the window: from it on we are up in the storm. */
+export const FINALE = 3;
+
+/**
+ * THE REVEAL, the second round: the weather clears, and one after the other what stands on the sill comes into the picture.
+ * It has a way of its own (revealFor): 0 to 1 through the breakdown after the first drop, 1 to 2 through its build. On it are
+ * two moments: the cups and the pot are in the picture; and the photograph is, and the ray of sun falls on it.
+ */
+export const TEA_AT = 0.19, PHOTO_AT = 0.744;
+
+/**
+ * Where on that way we are. Where no second drop is ahead (the decks know; by ear nobody does, and a long peak has to do) the
+ * first peak goes most of it, so that nothing is left out. `from`: how far it was as this chapter began. A build after a short
+ * breakdown by ear, or after none, and an outro straight after the drop go on from there, through both moments.
+ */
+export function revealFor(s: Readonly<Story>, from = s.chapter === 'outro' ? 1.4 : 1): number {
+  if (s.chapter === 'intro' || s.drops < 1) return 0;
+  if (s.drops > 1) return 2;
+  switch (s.chapter) {
+    case 'breakdown': return c01(s.p);
+    case 'build': return lerp(from, 2, c01(s.p));
+    case 'peak': return s.source === 'decks' ? (s.toDrop === null ? 1.4 * c01((s.p - 0.25) / 0.75) : 0) : 1.4 * c01((s.beatsIn - 56) / 72);
+    case 'outro': return lerp(from, 1.4, c01(s.p / OUTRO_WAY));
+    default: return 0;
+  }
+}
+/** The share of an outro in which it goes what is left of that way. */
+const OUTRO_WAY = 0.6;
+/**
+ * What takes a few beats on that way takes so much of it: four beats, by how fast this chapter goes along it, and in a short one
+ * no more than a fifth. By ear nobody knows how long a breakdown is, but how fast it is told is known (StoryClock.reach). A build
+ * and an outro that have the photograph still before them (`from`: revealFor) go faster.
+ */
+export function fewBeats(s: Readonly<Story>, from = 1): number {
+  const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft, late = from < PHOTO_AT;
+  const long = s.chapter === 'breakdown' ? len || 40 / (1 - PHOTO_AT) : s.chapter === 'peak' ? (len ? 0.75 * len : 72) / 1.4 : late && s.chapter === 'build' ? (len || 32) / (2 - from) : late && s.chapter === 'outro' ? (len || 32) * OUTRO_WAY / (1.4 - from) : 64;
+  return Math.min(0.2, Math.max(0.02, 4 / Math.max(1, long)));
+}
+
+/**
+ * The clouds gather again, 0 to 1, on the way to the third drop. The decks say whether one comes; by the microphone alone
+ * nobody knows, and there the breakdown after the second drop is always the way to it.
+ */
+export function gathering(s: Readonly<Story>): number {
+  if (s.drops !== FINALE - 1 || (s.source === 'decks' && s.toDrop === null)) return 0;
+  const p = c01(s.p);
+  return s.chapter === 'breakdown' ? 0.5 * ease(p) : s.chapter === 'build' ? 0.5 + 0.5 * ease(p / 0.7) : 0;
+}
+
+/** How much of a journey the first breakdown has time for: 0 a short one, 1 a long one. */
+export function longOf(s: Readonly<Story>): number { return s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40); }
+
+/** The intro's way down out of the clouds, by its share: 1 in them, 0 on the ground. (The change of show has the first beats of it.) */
+export function downAt(p: number): number { return 1 - ease((p - 0.16) / 0.41); }
+/** The way up into them, `b` beats after the third drop: slow as it starts, faster and faster. */
+export function climbAt(b: number): number { return Math.pow(c01((b - 3) / 8.8), 1.5); }
+
+/**
+ * THE FLIGHT. All of it goes by these few: the camera, the clouds, the rain, the leaves, and how much of it is a blur.
+ * How high we are (m over where we stand at the window), by how far we are up in the clouds: the way up and the way down.
+ */
+export function highAt(aloft: number): number { return 90 * Math.pow(c01(aloft), 1.6); }
+/** How far we have come `b` beats after the third drop (m): one way, from where we stand before the glass, through it after some four beats, over the shore, and on. */
+export function flownAt(b: number): number { const x = Math.max(0, b); return 0.012 * x * x + 0.00030 * Math.pow(x, 5.4); }
+/** How fast that is (m a beat): its slope. */
+export function goesAt(b: number): number { const x = Math.max(0, b); return 0.024 * x + 0.00162 * Math.pow(x, 4.4); }
+/** How fast we fly in the storm (m/s): as we come out of the cloud into it, at the end of its last peak, and in its quiet eye. */
+export const INTO = 280, FASTEST = 720, QUIET = 90;
+/** How fast we fly now (m/s), `per` beats to the second. In the third drop it is the flight's own speed, which comes up to the storm's; then faster and faster to the end of the peak; the outro slows down. */
+export function speedFor(s: Readonly<Story>, per: number): number {
+  const p = c01(s.p);
+  if (s.chapter === 'intro') return 70 * downAt(p);
+  if (s.drops < FINALE) return 0;
+  switch (s.chapter) {
+    case 'drop': return s.drops > FINALE ? INTO : INTO * (1 - Math.exp(-1.13 * goesAt(s.beatsIn) * per / INTO));   // (1.13: we climb as well)
+    case 'peak': return INTO * Math.pow(FASTEST / INTO, p);
+    case 'breakdown': return QUIET;
+    case 'build': return QUIET * Math.pow(INTO / QUIET, p);
+    case 'outro': return FASTEST * Math.pow(0.07, ease(p));
+    default: return INTO;
+  }
+}
+/** Up there one unit is a hundred metres. Which way we fly after so many of them (radians, over 0 to the right), and how much we turn on each: long bends, now this way and now that. */
+export const UNIT = 100;
+export function headingAt(way: number): number { return 0.50 * Math.sin(way * 0.045) + 0.10 * Math.sin(way * 0.13 + 0.6); }
+export function bendAt(way: number): number { return 0.0225 * Math.cos(way * 0.045) + 0.013 * Math.cos(way * 0.13 + 0.6); }
