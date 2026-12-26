@@ -691,7 +691,7 @@ test('Fractal Pyramid: over the wrap of its beat count nothing steps', function 
   // what the shaders make of it repeats every 12 beats (whose turn it is in the outro), every 4 (the rings that climb the
   // palace) and every 64 (the star behind the logo); the rest is drawn by lot anew each beat or half beat
   const src = materials(s).map(function (m) { return m.fragmentShader; }).join();
-  for (const [use, every] of [['mod(fg * 5.0 - floor(uClock), 12.0)', 12], ['fract(v * 2.5 - 0.25 * step1)', 4], ['(float(n) + 0.5 * step1) / 32.0 * TAU', 64]] as Array<[string, number]>) {
+  for (const [use, every] of [['mod(fg * 5.0 - floor(uClock), 12.0)', 12], ['fract(v * 2.5 - 0.25 * step1)', 4], ['(float(n) + 0.5 * step1 * (ring == 1u ? -1.0 : 1.0) + 0.5 * g) / 32.0 * TAU', 64]] as Array<[string, number]>) {
     assert.ok(src.indexOf(use) >= 0, 'the shader still has ' + use);
     assert.equal(960 % every, 0, use);
   }
@@ -867,4 +867,75 @@ test('Fractal Pyramid, a jump ahead inside a chapter: crystals still on their wa
     for (let i = 0; i * per < 3; i++) s.update(frame(chapter, at + to + i * per, to + i * per, { length: 64 }, false));
     assert.deepEqual(s.chain.map(function (c) { return c.form; }), [form], chapter);
   }
+});
+
+// ---- The logo lives in the picture: covered, away, and back again ------------------------------------------------
+/** How far the logo is hidden: by the crystals let in before it (or closed over it), by the gift's black glass. */
+function hidden(s: FractalPyramid): { swarm: number; gift: number } { return { swarm: 1 - s.u.uKeep.value, gift: s.u.uShut.value * Math.min(1, Math.max(0, s.look.gift)) * (1 - Math.min(1, Math.max(0, s.look.open))) }; }
+/** The whole made-up track, or `beats` from a cue onto beat `cue` after `lead` beats from `from`, played by a deck through the page's own deck code. */
+function onDeck(from: number, lead: number, cue: number | null, beats: number, each: (s: FractalPyramid, story: Story, beat: number, cued: boolean) => void): void {
+  const r = new Rig({ 'A|nobody|167': 'horizon' }), c = new Cdj(1), s = fresh();
+  r.send({ t: 'track', deck: 1, analysis: named('A') });
+  c.ms = ms(from); c.playing = c.onAir = true; r.cdjs = [c];
+  let cued = false;
+  r.each = function () {
+    const story = r.director.cur.clock.story;
+    s.update(Object.assign({ audio: r.a, t: r.t, beats: r.a.beatPos, travel: r.a.beatPos, dt: 0.017, colors, variant: Math.floor(r.a.beatIndex / 16), story }, AT_REST) as Frame);
+    if (story.source === 'decks') each(s, story, c.ms / BEAT, cued);
+  };
+  r.run(lead * BEAT / 1000);
+  if (cue !== null) { c.ms = ms(cue); cued = true; }
+  r.run(beats * BEAT / 1000);
+}
+test('Fractal Pyramid, the logo is covered or away from time to time, by the chapter\'s own beats, and is back when the table says', function () {
+  // chapter, its beats from and to, and what stands before the logo there ('none': it is clear)
+  const table: Array<[Chapter, number, number, 'swarm' | 'gift' | 'none']> = [
+    ['intro', 0.5, 3, 'gift'], ['intro', 16, 31, 'none'],                              // a dark pyramid; then its light comes on
+    ['groove', 5.5, 42.4, 'none'], ['groove', 48.7, 58.4, 'swarm'],                           // the swarm closes over it, and opens on the phrase line
+    ['breakdown', 14.5, 31, 'swarm'],                                                  // in the flower, behind its petals
+    ['build', 7, 14, 'none'], ['build', 21, 31.5, 'gift'],                              // the gift shuts on it
+    ['drop', 1.2, 15, 'none'],                                                         // and the drop opens the gift
+    ['peak', 6.5, 26.4, 'none'], ['peak', 32.7, 42.4, 'swarm'],                               // the rosette
+    ['outro', 13, 31, 'swarm'],                                                        // the last crystals drift where they like
+  ];
+  const seen = table.map(function () { return 0; }), faults: string[] = [];
+  let last: { swarm: number; gift: number; rose: number; chapter: Chapter } | null = null, back = false;
+  onDeck(0, 383, null, 0, function (s, story) {
+    const h = hidden(s), b = story.beatsIn, rose = s.u.uRose.value;
+    table.forEach(function (row, i) {
+      if (story.chapter !== row[0] || b < row[1] || b > row[2]) return;
+      seen[i]++;
+      const ok = row[3] === 'none' ? h.swarm < 0.02 && h.gift < 0.02 : h[row[3]] > 0.98;
+      if (!ok && faults.length < 8) faults.push(row[0] + ' ' + b.toFixed(1) + ': wanted ' + row[3] + ', is ' + JSON.stringify(h));
+    });
+    if (story.chapter === 'groove' && b > 63.9) back = back || h.swarm < 0.05;
+    // it comes and goes over beats: only a drop may open the gift within one
+    if (last && !(story.chapter === 'drop' && b < 1.5)) for (const k of ['swarm', 'gift', 'rose'] as const) {
+      const now = k === 'rose' ? rose : h[k], step = Math.abs(now - last[k]);
+      if (step > 0.05 && faults.length < 8) faults.push(story.chapter + ' ' + b.toFixed(2) + ': ' + k + ' stepped by ' + step.toFixed(3));
+    }
+    last = { swarm: h.swarm, gift: h.gift, rose, chapter: story.chapter };
+  });
+  assert.deepEqual(faults, []);
+  seen.forEach(function (n, i) { assert.ok(n > 20, table[i].join(' ') + ' was played: ' + n + ' frames'); });
+  assert.ok(back, 'open again on the phrase line');
+});
+
+test('Fractal Pyramid, one hot cue onto any chapter\'s first beat while the logo is covered: nothing before it comes or goes in one frame', function () {
+  const at = function (chapter: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[0].fromBeat; };
+  const covered = [at('groove') + 53.4, at('build') + 26.4, at('peak') + 40.4, at('breakdown') + 20.4], faults: string[] = [];
+  let looked = 0;
+  for (const from of covered) for (const to of CHAPTERS) {
+    let last: number[] | null = null;
+    onDeck(from - 6, 6, at(to), 9, function (s, story, beat, cued) {
+      const now = [1 - s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value, s.u.uThru.value];
+      if (cued && last && !(story.chapter === 'drop' && story.beatsIn < 1.5)) {
+        looked++;
+        now.forEach(function (v, i) { if (Math.abs(v - last![i]) > 0.08 && faults.length < 8) faults.push('from beat ' + from + ' to the ' + to + ', at its beat ' + story.beatsIn.toFixed(2) + ': ' + ['the swarm', 'the gift', 'the rosette', 'the light in the glass'][i] + ' ' + last![i].toFixed(2) + ' to ' + v.toFixed(2)); });
+      }
+      last = now;
+    });
+  }
+  assert.ok(looked > 4000);
+  assert.deepEqual(faults, []);
 });
