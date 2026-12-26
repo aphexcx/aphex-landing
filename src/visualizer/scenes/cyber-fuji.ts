@@ -1304,7 +1304,7 @@ void main() {
     vec3 v = vec3(sin(a), 0.0, cos(a)) * mix(jet ? 0.3 + 1.1 * own : 3.4 + 1.5 * own * own, 0.8 + 3.4 * aSeed.y, puff) + vec3(0.0, mix(jet ? 5.0 + 9.0 * aSeed.w : 3.2 + 3.0 * steep, 0.6 + 2.2 * aSeed.w, puff), 0.0);
     p += v * s - vec3(0.0, mix(7.0, 0.5, puff) * s * s, 0.0);
     vel = v - vec3(0.0, 14.0 * s, 0.0);
-    life = clamp(1.0 - s / mix(1.5, 1.7, puff), 0.0, 1.0) * step(-0.3, p.y);
+    life = clamp(1.0 - s / mix(1.5, 1.7, puff), 0.0, 1.0) * step(-0.3, p.y) * smoothstep(0.0, 0.14, s); // (they all start in one point: not all their light)
     size = mix(0.018 + 0.05 * own * own * own, 0.4 + 1.4 * s, puff);
     vK = vec3(mix(1.25, 0.26, puff) * life, puff * 0.16 * life, mix(0.9, 0.07, puff) * life);
   } else {
