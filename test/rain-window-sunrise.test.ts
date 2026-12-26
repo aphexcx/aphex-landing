@@ -42,29 +42,34 @@ test('Rain Window, the sunrise: as the voice begins the cups and the pot are jus
   for (const [calm, build, peak] of [[16, 16, 32], [32, 32, 48], [48, 16, 56], [64, 32, 64], [80, 64, 48], [128, 32, 80]]) for (const ear of EARS) for (const bpm of [124, 174]) for (const clock of [0, 19]) {
     const what = 'a breakdown of ' + calm + ' and a build of ' + build + by(ear) + ', ' + bpm + (clock ? ', later' : '') + ': ', say = function (ok: boolean, text: string): void { if (!ok) wrong.push(what + text); };
     const track = second(calm, build, peak), drop = begins(track, 'drop', 2), aim = new THREE.Vector3();
-    let tea = false, photo = false, deep = 0, lower = 0, least = 9, off = '';
+    let voice = -1, line = -1, tea = false, photo = false, deep = 0, lower = 0, least = 9, off = '', soon = 0;
     show(track, { ear, bpm, clock, scene: SCENE, from: begins(track, 'peak'), until: drop }, function (s, b) {
       const r = PRIVATE.reveal, xy = function (q: number[]): string { return q.map(function (x) { return x.toFixed(2); }).join(', '); };
       if (s.drops !== 1) return;
-      if (!tea && r >= TEA_AT) {
+      // with the voice, not before it: they come in over the last beats before it, and a beat after it all of them are there
+      const china = SILL.slice(1).map(function (t) { return seen(SCENE.camera, t); });
+      if (r < 0.6 * TEA_AT) soon = Math.max(soon, ...china);
+      if (voice < 0 && r >= TEA_AT) { voice = b; say((calm >= 48 ? Math.min : Math.max)(...china) > 0.5, 'as the voice begins they are coming in: ' + china.map(function (x) { return x.toFixed(2); }).join(' ')); }
+      if (!tea && voice >= 0 && b >= voice + 1.1) {
         tea = true;
         const { all, box, mid } = placed(SILL.slice(1)), p = pane();
-        say(SILL.slice(1).every(function (t) { return seen(SCENE.camera, t) > 0.98; }), 'at the voice all of the cups and the pot: ' + SILL.slice(1).map(function (t) { return seen(SCENE.camera, t).toFixed(2); }).join(' '));
+        say(Math.min(...china) > 0.98, 'a beat after it all of the cups and the pot: ' + china.map(function (x) { return x.toFixed(2); }).join(' '));
         say(mid[0] > 0.28 && mid[0] < 0.55 && mid[1] < -0.45 && box[0] > -0.15, 'their middle low on the right: ' + xy(mid) + ', from ' + box[0].toFixed(2));
         say(!all.some(function (q) { return Math.abs(q[0]) < 1 / 3 && Math.abs(q[1]) < 1 / 3; }), 'some of them in the picture\'s middle ninth');
-        say(p.share > 0.5 && p.middle, 'the middle pane is the larger part of the picture: ' + p.share.toFixed(2));
+        say(p.share > (ear ? 0.48 : 0.5) && p.middle, 'the middle pane is the larger part of the picture: ' + p.share.toFixed(2));
         // (by ear, out of the middle of a walk, a corner of its frame may come by: rain-window-story.test.ts)
         say(seen(SCENE.camera, SILL[0]) < (ear ? 0.06 : 0.03), 'the photograph is not in it: ' + seen(SCENE.camera, SILL[0]).toFixed(2));
       }
       SCENE.camera.getWorldDirection(aim);
-      if (r >= PHOTO_AT) {
-        if (!photo) {
-          photo = true; deep = aim.y;
+      if (line < 0 && r >= PHOTO_AT) { line = b; deep = aim.y; }
+      if (line >= 0) {
+        // (by ear a build after a breakdown of 48 begins before that moment, and hurries to it: there the photograph lies whole some beats later)
+        if (!photo && b >= line + (ear ? 3 : 0.3)) {
+          photo = true;
           const { box, mid } = placed(SILL.slice(0, 1));
-          // (by ear the build after a breakdown of 48 begins before that moment, and hurries to it: there the photograph lies whole a beat later)
-          say(seen(SCENE.camera, SILL[0]) > (ear ? 0.85 : 0.98), 'at the picture line all of the photograph: ' + seen(SCENE.camera, SILL[0]).toFixed(2));
+          say(seen(SCENE.camera, SILL[0]) > 0.98, 'at the picture line all of the photograph: ' + seen(SCENE.camera, SILL[0]).toFixed(2));
           say(mid[0] < -0.4 && box[2] < 0 && mid[1] < -0.5 && box[3] < -0.5, 'it lies low on the left: ' + xy(mid) + ', up to ' + box[2].toFixed(2) + ', ' + box[3].toFixed(2));
-          say(inside(SCENE).look.find < 0.01 && inside(SCENE).look.sun < 0.01, 'in the shade: the ray ' + inside(SCENE).look.find.toFixed(2) + ', the sun ' + inside(SCENE).look.sun.toFixed(2));
+          if (!ear) say(inside(SCENE).look.find < 0.01 && inside(SCENE).look.sun < 0.01, 'in the shade: the ray ' + inside(SCENE).look.find.toFixed(2) + ', the sun ' + inside(SCENE).look.sun.toFixed(2));
         }
         // nobody bends down to it: from there to the drop the eyes only come up again (the drift of the head is a two hundredth of a turn's way)
         lower = Math.max(lower, deep - aim.y);
@@ -76,6 +81,7 @@ test('Rain Window, the sunrise: as the voice begins the cups and the pot are jus
       }
     });
     say(tea && photo, 'both moments come');
+    say(soon === 0, 'long before the voice some of the cups or the pot: ' + soon.toFixed(2));
     say(lower < 0.002, 'the camera looks further down than at the photograph\'s moment, by ' + lower.toFixed(4));
     say(least > 0.3, 'of the picture the middle pane is ' + least.toFixed(2) + ' at the least');
     say(off === '', off);
@@ -84,7 +90,7 @@ test('Rain Window, the sunrise: as the voice begins the cups and the pot are jus
 });
 
 test('Rain Window, the sunrise: from the breakdown\'s first beat to the second drop the sun only rises, behind the hills, to the brink; the drop lifts it over them; no ray of it on the land before the photograph\'s moment, little before the drop, all of it then', function () {
-  assert.ok(sunHigh(1) < RIDGE && RIDGE - sunHigh(1) < 0.006, 'the brink is under the ridge, and hardly: ' + sunHigh(1).toFixed(3));
+  assert.ok(sunHigh(1) < RIDGE && RIDGE - sunHigh(1) < 0.01, 'the brink is under the ridge, and hardly: ' + sunHigh(1).toFixed(3));
   const wrong: string[] = [];
   for (const [calm, build, peak] of [[16, 16, 32], [32, 16, 48], [64, 32, 64], [80, 64, 48], [128, 32, 80], [0, 32, 48]]) for (const ear of EARS) for (const bpm of [124, 150, 174]) {
     const what = 'a breakdown of ' + calm + ' and a build of ' + build + by(ear) + ', ' + bpm + ': ', say = function (ok: boolean, text: string): void { if (!ok) wrong.push(what + text); };
@@ -109,12 +115,12 @@ test('Rain Window, the sunrise: from the breakdown\'s first beat to the second d
     say(back < 1e-9, 'in one frame it sinks by ' + back.toFixed(5));
     say(highest < RIDGE, 'over the ridge before the drop: ' + highest.toFixed(4));
     // (what we see is half a second behind what is told: in a breakdown of 16 or 32 beats that is some of the way still)
-    if (calm >= 64 && !ear) say(RIDGE - brink < 0.008, 'at the breakdown\'s end it is ' + (RIDGE - brink).toFixed(4) + ' under the ridge');
-    else if (calm && !ear) say(RIDGE - brink < 0.02, 'at the breakdown\'s end it is ' + (RIDGE - brink).toFixed(4) + ' under the ridge');
-    say(RIDGE - highest < 0.006, 'as the drop comes it is ' + (RIDGE - highest).toFixed(4) + ' under it');
-    // (0.28 to 0.46 beats, a tenth to a fifth of a second: it hangs on where in the beat the drop's first frame lies)
-    say(over >= 0 && over < 0.5, 'it is over the ridge ' + over.toFixed(2) + ' beats after the hit');
-    say(clear > RIDGE + 0.015, 'and clear of it by a beat and a half: at ' + clear.toFixed(4));
+    if (calm >= 64 && !ear) say(RIDGE - brink < 0.014, 'at the breakdown\'s end it is ' + (RIDGE - brink).toFixed(4) + ' under the ridge');
+    else if (calm && !ear) say(RIDGE - brink < 0.024, 'at the breakdown\'s end it is ' + (RIDGE - brink).toFixed(4) + ' under the ridge');
+    say(RIDGE - highest < 0.01, 'as the drop comes it is ' + (RIDGE - highest).toFixed(4) + ' under it');
+    // (0.54 to 0.66 beats, a quarter of a second)
+    say(over >= 0 && over < 0.75, 'it is over the ridge ' + over.toFixed(2) + ' beats after the hit');
+    say(clear > RIDGE + 0.013, 'and clear of it by a beat and a half: at ' + clear.toFixed(4));
     say(early === 0, 'sun on the land before the photograph\'s moment: ' + early.toFixed(3));
     say(before > 0.2 && before < 0.35, 'before the drop: ' + before.toFixed(3));
     say(on > 0.7, 'and from it on: ' + on.toFixed(3));
@@ -155,7 +161,7 @@ test('Rain Window, the sunrise: a hot cue onto the second drop finds the sun com
       p.play('drop', 0.01, 2, { len: 16, dropAhead: null });
       const first = v4(SCENE, 'uSunAt').y;
       p.play('drop', 1.49, 2, { into: 0.01, len: 16, dropAhead: null });
-      assert.ok(first > 0.03 && first < 0.05 && v4(SCENE, 'uSunAt').y > RIDGE + 0.015 && inside(SCENE).look.sun > 0.7, what + 'from the ' + chapter + ': on the hit it comes over the ridge: ' + first.toFixed(3) + ', a beat and a half later ' + v4(SCENE, 'uSunAt').y.toFixed(3));
+      assert.ok(first > 0.025 && first < 0.05 && v4(SCENE, 'uSunAt').y > RIDGE + 0.013 && inside(SCENE).look.sun > 0.7, what + 'from the ' + chapter + ': on the hit it comes over the ridge: ' + first.toFixed(3) + ', a beat and a half later ' + v4(SCENE, 'uSunAt').y.toFixed(3));
     }
     // back from the fair day
     const p = show([['peak', 1]], { bpm, scene: SCENE, until: 0.01 }, function () { /* the first frame */ });

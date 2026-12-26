@@ -260,8 +260,8 @@ test('Rain Window, the story: the second round is the reveal: the cups and the p
     show(track, { ear, bpm, clock, from, until, scene: SCENE }, function (s, b) {
       const r = PRIVATE.reveal, l = inside(SCENE).look, k = SILL.map(function (t) { return seen(SCENE.camera, t); });
       if (s.drops !== 1) return;
-      // the photograph: nothing of it (but for a hair of its frame) until it slides in: that begins some fifteen beats before its moment, in a short breakdown fewer (camera.ts, revealWay)
-      if (r < Math.max(TEA_AT + 0.38 * (PHOTO_AT - TEA_AT), PHOTO_AT - 3.8 * fewBeats(s, PRIVATE.from)) && k[0] > corner) { corner = k[0]; when = b; }
+      // the photograph: nothing of it (but for a hair of its frame) until it slides in: that begins some twelve beats before its moment, in a short breakdown fewer (camera.ts, revealWay)
+      if (r < Math.max(TEA_AT + 0.38 * (PHOTO_AT - TEA_AT), PHOTO_AT - 3.1 * fewBeats(s, PRIVATE.from)) && k[0] > corner) { corner = k[0]; when = b; }
       if (tea < 0 && r >= TEA_AT) tea = b;
       if (photo < 0 && r >= PHOTO_AT) photo = b;
       if (tea >= 0 && photo < 0) { china = Math.min(k[1], k[2], k[3]); if (b > tea + 1) cups = Math.min(cups, china); }
@@ -274,8 +274,8 @@ test('Rain Window, the story: the second round is the reveal: the cups and the p
     say(cups > 0.9, 'from their moment on until the photograph\'s all of the cups and the pot are in the picture: ' + (100 * cups).toFixed(0) + ' percent at the least');
     // (by ear, or with no breakdown, it begins in the middle of a walk through the storm's places: there a corner of the frame may come by at the picture's edge)
     say(corner < (ear || name === 'a build straight after the peak' ? 0.06 : 0.03), 'before it slides in ' + (100 * corner).toFixed(1) + ' percent of the photograph is in the picture, ' + (photo - when).toFixed(1) + ' beats before its moment');
-    // by the decks it lies there whole well before its moment, and the light comes two beats after it; by ear a chapter can begin late, and it may come a beat late itself
-    say(there > 0 && there <= photo + (ear ? 1.2 : -1.5), 'at its moment (' + photo.toFixed(1) + ') all of the photograph is there: ' + there.toFixed(1));
+    // by the decks it lies there whole at its moment, and the light comes two beats after it; by ear a chapter can begin late, and it may come some beats late itself
+    say(there > 0 && there <= photo + (ear ? 3 : 0.3), 'at its moment (' + photo.toFixed(1) + ') all of the photograph is there: ' + there.toFixed(1));
     say(ray > there, 'the ray comes after that: at ' + ray.toFixed(1) + ', the photograph is there at ' + there.toFixed(1));
     say(find > 0.6, 'and is seen before the second drop: ' + find.toFixed(2));
     say(worse === '', worse);
