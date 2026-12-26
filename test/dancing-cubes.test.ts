@@ -7,9 +7,11 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment, Scene, U } from '../src/visualizer/scene';
-import { COLS, DancingCubes, introSteps, laid, lengthOf, MOVE_LN, MOVE_R0, NE, NX, NZ, PITCH, planCubes, ROWS, setMove, softCube, STRIDE, WALL_Z } from '../src/visualizer/scenes/dancing-cubes';
+import { COLS, DancingCubes, HOLDS, introSteps, laid, lengthOf, MOVE_LN, MOVE_R0, NE, NX, NZ, PITCH, planCubes, ROWS, setMove, softCube, STRIDE, WALL_Z } from '../src/visualizer/scenes/dancing-cubes';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
+import { buildMap } from '../src/visualizer/story/map';
+import { BEAT, Cdj, ms, named, Rig } from './cdj';
 
 // ---------------------------------------------------------------------------------------------------------------
 // The shaders
@@ -46,8 +48,8 @@ function calls(src: string, name: string): string[][] {
 const UNDEFINED_USES: Array<{ name: string; bad: (args: string[]) => boolean; why: string }> = [
   { name: 'smoothstep', bad: function (a) { const x = Number(a[0].replace(/\.$/, '')), y = Number(a[1].replace(/\.$/, '')); return !isNaN(x) && !isNaN(y) && x >= y; }, why: 'edge0 >= edge1' },
   { name: 'pow', bad: function (a) { return !/^(max|abs|clamp|exp)\(/.test(a[0]) && !/^1\.0 - (fb|uPhase)$/.test(a[0]); }, why: 'its base can be negative' },
-  // what is normalized can never be zero: an interpolated normal, or a sum that keeps clear of it
-  { name: 'normalize', bad: function (a) { return !/^(vN|vM \+ wob \* 0\.9|en \+ wob \* 0\.6 \+ vec3\(1e-4\)|uSunDir - V \* 1\.0001|vec3\(vR\.x - 0\.5, 0\.6, 0\.4 - vR\.x\))$/.test(a[0]); }, why: 'its argument can be zero' },
+  // what is normalized can never be zero: an interpolated normal, or a sum that keeps clear of it (a turn of the skin is shorter than the normal it is added to: at most 0.71 and 0.11)
+  { name: 'normalize', bad: function (a) { return !/^(vN|vM \+ wob \* 0\.9 \+ lifted\(bent, f\) \* 0\.5|en \+ wob \* 0\.6 \+ vec3\(1e-4\)|uSunDir - V \* 1\.0001|vec3\(r1 - 0\.5, 0\.35 \+ r2, 0\.45 - r3\)|N \+ turn\(vQ, lifted\(bump, f\) \* 0\.35 \+ wob \* 0\.4\))$/.test(a[0]); }, why: 'its argument can be zero' },
   { name: 'isnan', bad: function () { return true; }, why: 'no guard after the fact (it blacks out whole parts on Metal)' },
 ];
 test('Dancing Cubes: no GLSL built-in is used where GLSL ES leaves its result undefined', function () {
@@ -62,7 +64,7 @@ test('Dancing Cubes: every uniform a shader declares is fed', function () {
   for (const m of materials(new DancingCubes())) for (const src of [m.vertexShader, m.fragmentShader].map(bare)) {
     const re = /uniform\s+\w+\s+([^;]+);/g;
     let d: RegExpExecArray | null;
-    while ((d = re.exec(src))) for (const n of d[1].split(',').map(function (x) { return x.trim(); })) assert.ok(n in m.uniforms, n + ' is declared and not fed');
+    while ((d = re.exec(src))) for (const n of d[1].split(',').map(function (x) { return x.trim().replace(/\[.*/, ''); })) assert.ok(n in m.uniforms, n + ' is declared and not fed');
   }
 });
 
@@ -155,8 +157,9 @@ function play(s: DancingCubes, chapter: Chapter, from: number, beats: number, o:
 function read(s: DancingCubes): Record<string, number[]> {
   const out: Record<string, number[]> = { cubes: Array.from(s.cubes), camera: s.camera.matrixWorld.toArray().concat(s.camera.projectionMatrix.toArray()) };
   for (const [k, v] of Object.entries(s.u as Record<string, { value: unknown }>)) {
-    if (k in U || k === 'uEnv' || k === 'uShadow') continue;
-    out[k] = typeof v.value === 'number' ? [v.value] : (v.value as THREE.Vector4).toArray();
+    if (k in U || k === 'uShadow' || (v.value as THREE.Texture).isTexture) continue;
+    const many = (Array.isArray(v.value) ? v.value : [v.value]) as Array<number | THREE.Vector4>;
+    out[k] = many.flatMap(function (x) { return typeof x === 'number' ? [x] : x.toArray(); });
   }
   return out;
 }
@@ -337,6 +340,165 @@ test('Dancing Cubes: nothing stands before the letters for long, whatever flies 
   }
 });
 
+// ---------------------------------------------------------------------------------------------------------------
+// What is frozen in the ice
+// ---------------------------------------------------------------------------------------------------------------
+/** The great block's place in the picture as its middle and half its width there (-1..1), the farthest corner counted. */
+function great(s: DancingCubes): { x: number; y: number; r: number; d: number } {
+  const i = P.holds[0], v = seen(s, i), h = half(s, i) * 1.25 / v.z / Math.tan(s.camera.fov * Math.PI / 360);
+  return { x: v.x, y: v.y, r: h / s.camera.aspect, d: v.z };
+}
+for (const [length, drops] of [[288, 0], [48, 1], [32, 0], [64, 2]]) test('Dancing Cubes, a breakdown of ' + length + ' beats after ' + drops + ' drops: the great block comes up beside the letters, stays, and goes by', function () {
+  const s = cubes(), from = 64;
+  let beat = play(s, drops ? 'peak' : 'groove', from, 8, { length: 32, at: 20, more: { drops } }), whole = 0, over = 0, was = NaN, worst = 0;
+  const end = beat + length;
+  play(s, 'breakdown', beat, length, { length, more: { drops }, dt: 1 / 20, each: function (b) {
+    const g = great(s), wide = s.pose.lw / 2 / s.pose.ld / Math.tan(s.camera.fov * Math.PI / 360) / s.camera.aspect;
+    if (b < 12) return; // (it is on its way there from the chapter before)
+    if (g.d > 1 && g.d < 11 && Math.abs(g.x) + g.r * 0.6 < 1 && Math.abs(g.y) < 0.8) whole += 1 / 20 * 140 / 60;
+    if (g.d > 0 && g.d < s.pose.ld && Math.abs(g.x) - g.r < wide * 0.8 && Math.abs(g.y) < 0.6) over++;
+    if (g.d > 1 && was === was) worst = Math.max(worst, Math.abs(g.x - was)); was = g.x;
+    assert.ok(g.d < 1 || g.x * (drops ? -1 : 1) > 0.2, 'it is on its own side of the letters at beat ' + b.toFixed(0) + ': ' + g.x.toFixed(2));
+  } });
+  assert.ok(whole > length * 0.3, 'most of its beast is in the picture for ' + whole.toFixed(0) + ' beats');
+  assert.equal(over, 0, 'it stands before the letters for ' + over + ' frames');
+  assert.ok(worst < 0.08, 'it goes by ' + worst.toFixed(3) + ' of the picture in one step');
+  assert.ok(end > 0);
+});
+test('Dancing Cubes: the great block does not jump when the length of a breakdown turns out to be another', function () {
+  const s = cubes(), was = new THREE.Vector3(), i = P.holds[0];
+  let beat = play(s, 'groove', 40, 4, { length: 32, at: 20 }), n = 0;
+  const each = function (): void { const now = at(s, i), d = now.distanceTo(was); if (n++) assert.ok(d < 0.3 || (n < 90), 'frame ' + n + ': it goes ' + d.toFixed(2) + ' in one frame'); was.copy(now); };
+  play(s, 'breakdown', beat, 12, { length: 32, more: { source: 'microphone', beatsLeft: null }, each }); beat += 12;
+  // the microphone says it will be longer, then much longer, then that it ends now, and the build begins too early
+  for (const [length, inn] of [[64, 12], [256, 20], [30, 28]] as Array<[number, number]>) { play(s, 'breakdown', beat, 8, { length, at: inn, more: { source: 'microphone', beatsLeft: null }, each }); beat += 8; }
+  play(s, 'breakdown', beat, 6, { length: 256, at: 30, more: { source: 'microphone', beatsLeft: null }, each }); beat += 6;
+  play(s, 'build', beat, 12, { length: 32, more: { source: 'microphone', beatsLeft: null }, each });
+});
+/**
+ * The class: two breakdowns (or two builds) are two chapters, though they share a name. The drops before them tell them
+ * apart, and with the drops the great block's side, its beast, and the blocks' size and colours: a cue from the one into the
+ * other changes these through the scene's own change, never in one frame. On the page's own deck clock (cdj.ts).
+ */
+/** Points of a picture 1920 wide a block may go in one frame (on its way from one chapter into the next one goes 48 at the most; a jump was 100 to 1200). */
+const FAST = 60;
+const TRACK = named('A'), PARTS = [['intro', 1], ['groove', 9], ['breakdown', 17], ['build', 29], ['drop', 37], ['breakdown', 53], ['build', 65], ['drop', 73], ['outro', 89]].map(function ([chapter, bar]) { return { chapter: chapter as Chapter, bar: bar as number }; });
+const TWICE = buildMap(TRACK, [{ id: TRACK.id, starts: PARTS }]).chapters;
+for (const ch of ['breakdown', 'build'] as Chapter[]) for (const [way, a, b] of [['the second back into the first', 1, 0], ['the first on into the second', 0, 1]] as Array<[string, number, number]>) {
+  test('Dancing Cubes, on the decks: a cue from ' + way + ' ' + ch + ' moves no block with something in it in one frame', function () {
+    const two = TWICE.filter(function (c) { return c.chapter === ch; });
+    assert.ok(two.length === 2 && two.every(function (c) { return c.toBeat - c.fromBeat >= (ch === 'build' ? 32 : 48); }), 'two of them, long enough: ' + JSON.stringify(TWICE.map(function (c) { return [c.chapter, c.fromBeat]; })));
+    const bad = new Map<string, string>();
+    for (const inside of ch === 'build' ? [2, 5, 9, 16] : [1, 5, 9, 12, 16, 20, 40]) for (const lands of [0, 3]) {
+      const rig = new Rig(), deck = new Cdj(1), s = cubes(), was: THREE.Vector3[] = [], seenWas: number[] = [], name = 'from beat ' + inside + ' onto beat ' + lands + ': ';
+      rig.page.setLocal({}, [{ id: TRACK.id, starts: PARTS }]);
+      rig.send({ t: 'track', deck: 1, analysis: TRACK });
+      deck.ms = ms(two[a].fromBeat + inside - Math.min(12, inside + 4)); deck.playing = deck.onAir = true;
+      rig.cdjs.push(deck);
+      let cued = false, drops = NaN, met = 0, hue: Float32Array | null = null;
+      rig.each = function () {
+        const f = rig.a, st = rig.director.cur.clock.story;
+        s.update(Object.assign({ audio: f, t: rig.t, beats: f.beatPos, travel: f.beatPos, dt: f.dt, colors, variant: 1, story: st }, AT_REST) as Frame);
+        if (cued && st.drops !== drops) met++;
+        drops = st.drops;
+        P.holds.forEach(function (i, k) {
+          const v = seen(s, i), there = v.z > 1 && half(s, i) > 0.05 ? s.u.uFrozenOn.value[k].z : 0;
+          if (cued && there > 0.05 && seenWas[k] > 0.05 && Math.min(Math.abs(v.x), Math.abs(was[k].x)) < 1.3 && Math.min(Math.abs(v.y), Math.abs(was[k].y)) < 1.3) {
+            const far = Math.hypot((v.x - was[k].x) * 960, (v.y - was[k].y) * 540);
+            if (far >= FAST && !bad.has(name + k)) bad.set(name + k, name + 'block ' + k + ' goes ' + far.toFixed(0) + ' of 1920 points in one frame, x ' + ((was[k].x + 1) * 960).toFixed(0) + ' to ' + ((v.x + 1) * 960).toFixed(0) + ', its beast ' + (100 * there).toFixed(0) + '% there');
+          }
+          was[k] = v; seenWas[k] = there;
+        });
+        const now = hues(s), n = cued && hue ? recoloured(hue, now, 0.3) : 0;
+        if (n >= 120 && !bad.has(name)) bad.set(name, name + n + ' cubes change colour at once');
+        hue = now;
+      };
+      while (deck.ms < ms(two[a].fromBeat + inside)) rig.step();
+      cued = true;
+      deck.ms = ms(two[b].fromBeat + lands);
+      rig.run(14 * BEAT / 1000);
+      assert.equal(met, 1, name + 'the story went from the one to the other once');
+      assert.equal(s.beast(), b ? 'triceratops' : 'mammoth', name + 'the other beast is in it now');
+    }
+    assert.deepEqual(Array.from(bad.values()), []);
+  });
+}
+test('Dancing Cubes: the decks take over from the microphone inside a breakdown and count other drops: no block with something in it jumps', function () {
+  for (const [heard, told] of [[0, 1], [1, 0], [0, 2]]) for (const at0 of [6, 14, 30]) {
+    const s = cubes(), was: THREE.Vector3[] = [];
+    let beat = play(s, 'breakdown', 40, at0, { length: 64, more: { drops: heard, source: 'microphone', beatsLeft: null } }), there: number[] = [];
+    const look = function (): void { P.holds.forEach(function (i, k) {
+      const v = seen(s, i), on = v.z > 1 && half(s, i) > 0.05 ? s.u.uFrozenOn.value[k].z : 0;
+      if (was[k] && on > 0.05 && there[k] > 0.05 && Math.abs(was[k].x) < 1.3 && Math.abs(was[k].y) < 1.3) { const far = Math.hypot((v.x - was[k].x) * 960, (v.y - was[k].y) * 540); assert.ok(far < FAST, heard + ' drops heard, ' + told + ' told at beat ' + at0 + ': block ' + k + ' goes ' + far.toFixed(0) + ' of 1920 points in one frame'); }
+      was[k] = v; there[k] = on;
+    }); };
+    beat = play(s, 'breakdown', beat, 0.2, { length: 64, at: at0, more: { drops: heard, source: 'microphone', beatsLeft: null }, each: look });
+    play(s, 'breakdown', beat, 12, { length: 64, at: at0 + 0.2, more: { drops: told }, each: look });
+  }
+});
+test('Dancing Cubes: what is frozen in a block is looked at through that block, whole, and only in ice', function () {
+  for (const ch of CHAPTERS) {
+    const s = cubes();
+    for (let k = 0, beat = 40; k < 12; k++) {
+      beat = play(s, ch, beat, 2, { length: 48, at: 6 + k * 3.5 });
+      P.holds.forEach(function (i, n) {
+        const on = s.u.uFrozenOn.value[n], ice = s.cubes[i * STRIDE + 10];
+        if (!(ice > 0.001)) assert.equal(on.z, 0, ch + ': something is frozen in a block that is no ice');
+        if (!on.z) return;
+        for (let c = 0; c < 8; c++) { // the corners of the box the body fills
+          const q = new THREE.Vector3((c & 1 ? 1 : -1) * 0.9, (c & 2 ? 1 : -1) * 0.62, (c & 4 ? 1 : -1) * 0.35).multiplyScalar(half(s, i));
+          const o = i * STRIDE + 4, w = q.applyQuaternion(new THREE.Quaternion(s.cubes[o], s.cubes[o + 1], s.cubes[o + 2], s.cubes[o + 3])).add(at(s, i)).applyMatrix4(s.u.uFrozenAt.value[n]);
+          assert.ok(Math.abs(w.x) < 1 && Math.abs(w.y) < 1 && Math.abs(w.z) <= 1, ch + ', block ' + n + ': a corner of what is in it is off its picture: ' + w.toArray().map(function (x) { return x.toFixed(2); }));
+        }
+      });
+    }
+  }
+  const s = cubes();
+  play(s, 'breakdown', 40, 60, { length: 120, at: 30, dt: 1 / 20 });
+  assert.equal(s.u.uFrozenOn.value.filter(function (v) { return v.z === 1; }).length, HOLDS, 'all of them are there in the middle of a breakdown');
+});
+test('Dancing Cubes: the beast in the great block is another one after the first drop, and it never changes before our eyes', function () {
+  const s = cubes(), log: string[] = [];
+  let beat = 40, was = '', there = 1;
+  for (const [ch, beats, drops] of [['breakdown', 12, 0], ['build', 8, 0], ['drop', 8, 1], ['peak', 8, 1], ['breakdown', 12, 1], ['breakdown', 12, 0]] as Array<[Chapter, number, number]>) {
+    beat = play(s, ch, beat, beats, { length: 48, at: ch === 'breakdown' ? 20 : 0, more: { drops }, each: function () {
+      const now = s.beast(), z = s.u.uFrozenOn.value[0].z;
+      if (now !== was) { if (was) assert.ok(there < 0.05 && z < 0.05, was + ' became ' + now + ' while ' + there.toFixed(2) + ' of it was to be seen'); log.push(now); }
+      was = now; there = z;
+    } });
+  }
+  assert.deepEqual(log, ['mammoth', 'triceratops', 'mammoth']);
+});
+/** How deep one block sticks in another (0: not at all): boxes, by the axis that parts them best. */
+function sunk(s: DancingCubes, i: number, j: number): number {
+  const ax = [i, j].map(function (n) { const o = n * STRIDE + 4, q = new THREE.Quaternion(s.cubes[o], s.cubes[o + 1], s.cubes[o + 2], s.cubes[o + 3]); return [0, 1, 2].map(function (k) { return new THREE.Vector3().setComponent(k, 1).applyQuaternion(q); }); });
+  const d = at(s, j).sub(at(s, i)), all = ax[0].concat(ax[1]);
+  for (const u of ax[0]) for (const v of ax[1]) { const c = new THREE.Vector3().crossVectors(u, v); if (c.lengthSq() > 1e-4) all.push(c.normalize()); }
+  let least = Infinity;
+  for (const n of all) {
+    const r = [i, j].map(function (m, k) { return half(s, m) * ax[k].reduce(function (x, u) { return x + Math.abs(u.dot(n)); }, 0); });
+    least = Math.min(least, r[0] + r[1] - Math.abs(d.dot(n)));
+  }
+  return Math.max(0, least);
+}
+for (const [length, drops] of [[288, 0], [96, 0], [48, 1], [32, 0]]) test('Dancing Cubes, a breakdown of ' + length + ' beats after ' + drops + ' drops: nothing sticks in the three blocks, hangs before what is in the great one, or comes over us like a roof', function () {
+  const s = cubes(), eye = s.camera.position;
+  let beat = 40;
+  for (let b = 0; b < length - 1; b += length / 24) {
+    beat = play(s, 'breakdown', beat, length / 24, { length, at: b, dt: 1 / 20, more: { drops } });
+    if (b < 11) continue; // (they are on their way)
+    const G = at(s, P.holds[0]), way = G.clone().sub(eye), far = way.length();
+    for (let j = 0; j < NE; j++) {
+      const h = half(s, j), k = P.holds.indexOf(j), what = length + ' beats, beat ' + (b + length / 24).toFixed(0) + ': block ' + j + ' of ' + h.toFixed(2);
+      if (h < 0.03) continue;
+      for (const i of P.holds.slice(k + 1)) if (at(s, i).distanceTo(at(s, j)) < 1.74 * (half(s, i) + h)) assert.ok(sunk(s, i, j) < 0.02, what + ' sticks ' + sunk(s, i, j).toFixed(2) + ' deep in one of the three');
+      if (k >= 0) continue;
+      if (h > 0.95) assert.ok(at(s, j).distanceTo(eye) > 5, what + ' is ' + at(s, j).distanceTo(eye).toFixed(1) + ' from the eye');
+      const d = at(s, j).sub(eye), u = d.dot(way) / far;
+      if (h > 0.12 && u > 0.5 && u < far * 0.9 && far > 2) assert.ok(d.addScaledVector(way, -u / far).length() > half(s, P.holds[0]) * 0.4 * u / far, what + ' hangs before the beast');
+    }
+  }
+});
 test('Dancing Cubes: the sky is drawn with the camera\'s own axes, in every chapter', function () {
   for (const ch of CHAPTERS) {
     const s = cubes(), sky = materials(s).filter(function (m) { return 'uCamR' in m.uniforms && m.uniforms.uFine.value === 1; })[0].uniforms;

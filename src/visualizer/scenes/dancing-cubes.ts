@@ -23,6 +23,7 @@ import { AudioFrame } from '../audio';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { LETTERS } from '../logo';
 import { Chapter, Story, STORY_AT_REST } from '../story';
+import { Stock } from '../stock';
 import { ease, pageRenderer } from './kit';
 
 const TAU = Math.PI * 2;
@@ -61,6 +62,30 @@ const KEY = 4, KEYS = NX / KEY;
 /** How far a breaking wave comes round over us, in radians: past the top, and down. */
 const LIP = 3.6;
 const BEAMS = 128, DUST = 900;
+/** How many blocks of the ice have something frozen in them: the great one (the first), and two smaller ones; a part of their picture is so wide. */
+export const HOLDS = 3;
+const PART = 1024;
+/** What the great block holds: before the first drop, and after it. */
+const BEASTS = ['mammoth', 'triceratops'];
+/** How much of its block a frozen body fills. */
+const FILLS = 0.9;
+/** The great block's way through a breakdown: how far along it, then away from the middle, up and towards us; it comes out of the deep and goes by beside us. */
+export const WAY: number[][] = [[-0.2, 9, -9, -19], [0, 7.6, -6.6, -16], [0.22, 5, -2.6, -10.6], [0.48, 4.15, -0.9, -7.9], [0.72, 4.25, 0.15, -6.8], [0.88, 4.3, 1.1, -4.6], [1, 4.4, 2.1, -1.2], [1.25, 4.7, 3.4, 4], [2, 5, 6, 10]];
+const GREAT = 1.45;
+/** A cube's corner, from its middle, in halves of its side. */
+const REACH = 1.74;
+/** No giant comes nearer to the eye than this. */
+const NEAREST = 5.5;
+/** A place on that way at q, smooth. */
+export function onTheWay(q: number, out: THREE.Vector3): THREE.Vector3 {
+  const W = WAY, x = Math.max(W[0][0], Math.min(W[W.length - 1][0], q));
+  let i = 0;
+  while (i < W.length - 2 && x > W[i + 1][0]) i++;
+  const a = W[i], b = W[i + 1], h = b[0] - a[0], u = (x - a[0]) / h, u2 = u * u, u3 = u2 * u;
+  const bend = function (j: number, k: number): number { const p = W[Math.max(0, j - 1)], n = W[Math.min(W.length - 1, j + 1)]; return (n[k] - p[k]) / (n[0] - p[0]); };
+  const at = function (k: number): number { return (2 * u3 - 3 * u2 + 1) * a[k] + (u3 - 2 * u2 + u) * h * bend(i, k) + (3 * u2 - 2 * u3) * b[k] + (u3 - u2) * h * bend(i + 1, k); };
+  return out.set(at(1), at(2), at(3));
+}
 
 export interface Plan {
   rnd: Float32Array;                      // a random number a cube, 0..1
@@ -77,6 +102,8 @@ export interface Plan {
   gx: Uint8Array; gz: Uint8Array;
   // the few giants: far off in the deep, and over the horizon of the sea
   giants: number[];
+  // the blocks of the ice that have something frozen in them
+  holds: number[];
   // the logo's cubes: column, row and layer
   voxels: Array<[number, number, number]>;
 }
@@ -116,7 +143,7 @@ export function planCubes(): Plan {
   const p: Plan = {
     rnd: f(), delay: f(), cx: f(), cy: f(), k: new Int16Array(NE), start: new Int16Array(NE), len: new Int16Array(NE), fam: new Uint8Array(NE), rank: f(),
     ang: f(), ring: f(), high: f(), ice: f(), axis: f(3), lane: new Uint8Array(NE), turn: f().fill(-1), bx: f(), by: f(),
-    sx: f(), sy: f(), hx: f(), hy: f(), hz: f(), hs: f(), gx: new Uint8Array(NE), gz: new Uint8Array(NE), giants: [], voxels: voxels(),
+    sx: f(), sy: f(), hx: f(), hy: f(), hz: f(), hs: f(), gx: new Uint8Array(NE), gz: new Uint8Array(NE), giants: [], holds: [], voxels: voxels(),
   };
   // ---- the lattice: every column the eye can see, nearest first, until the cubes run out ----
   const cells: Array<[number, number, number, number, number, number]> = [];
@@ -165,6 +192,9 @@ export function planCubes(): Plan {
     p.ice[i] = 1.3 + 1.5 * rnd(); p.ring[i] = 13 + 4 * rnd(); p.ang[i] = n * 2.4; p.high[i] = (n % 2 ? 1 : -1) * (2.5 + 3.5 * rnd()); p.lane[i] = 0;
     p.giants.push(i);
   });
+  // the first giant has the mammoth in it, two of the big ones have a fish; those go round the logo above and below it
+  p.holds = [p.giants[0]].concat(big.filter(function (i) { return p.giants.indexOf(i) < 0; }).slice(0, HOLDS - 1));
+  p.holds.slice(1).forEach(function (i, n) { p.ice[i] = 0.66 - 0.06 * n; p.ring[i] = 4.7 + 0.5 * n; p.ang[i] = 2.6 + 2.7 * n; p.high[i] = n ? -1.95 : 2; p.lane[i] = 0; });
   // ---- the wall: its bricks are cubes of the ice's middle size; laid row on row, one row to the right, the next to the left ----
   const bricks = order.filter(function (i) { return p.ice[i] > 0.09 && p.ice[i] < 0.3; }).sort(function (a, b) { return p.delay[a] - p.delay[b]; }).slice(0, ROWS * COLS);
   bricks.forEach(function (i, n) {
@@ -370,7 +400,7 @@ float web(vec2 p, float t) {
 /** Where a cube of the instances stands, in the picture, in the shadow map and in the reflections alike. */
 const PLACE = /* glsl */ `
 attribute vec4 iPos, iRot, iCol;
-attribute vec2 iSty;   // a random number; 1: one of the logo's cubes
+attribute vec2 iSty;   // a random number; 1: one of the logo's cubes, -1, -2..: a block with something frozen in it
 uniform vec3 uMove;    // its own exit and entrance: the front's progress, its soft width, the mode
 uniform vec3 uLogoPos;
 vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -398,7 +428,7 @@ const CUBE_VS = /* glsl */ `
 ${PLACE}
 varying vec3 vW, vN, vL, vM;
 flat varying vec4 vC, vQ;
-flat varying vec4 vR;   // random, half size, logo, flare
+flat varying vec4 vR;   // random, half size, logo (or what is frozen in it), flare
 void main() {
   vec2 h = sized();
   vC = iCol; vQ = iRot; vR = vec4(iSty.x, max(h.x, 1e-4), iSty.y, h.y);
@@ -409,6 +439,7 @@ void main() {
 }`;
 
 const CUBE_FS = /* glsl */ `
+#define HOLDS ${HOLDS}
 ${AIR}
 varying vec3 vW, vN, vL, vM;
 flat varying vec4 vC, vQ;
@@ -461,11 +492,10 @@ vec2 pattern(vec2 q, float r, float px) {
   return vec2((1.0 - smoothstep(w * 0.4, w * 1.4, d)) * see * min(1.0, 0.03 / w), plate * see);
 }
 
-// Ice: the eye looks into the cube, sees its far edges bent, the clouds and cracks in it, and the light behind it
 vec3 solidLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, vec3 hue, float glow, float lit) {
   // glossy: Shane's diffuse, specular and falloff in the palette, with mirrors
   vec2 q = a.x >= m1 ? p.yz : (a.y >= m1 ? p.zx : p.xy);
-  vec2 pt = pattern(q, vR.x, px) * (1.0 - vR.z);
+  vec2 pt = pattern(q, vR.x, px) * (1.0 - max(vR.z, 0.0));
   float rough = mix(0.2, 0.36, pt.y);
   // no body is so light that its edges and the letters would not stand out from it, and a pale one takes some of B, or it were grey
   float pale = dot(hue, vec3(0.3, 0.6, 0.1));
@@ -521,45 +551,101 @@ vec3 solidLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, v
   return col;
 }
 
-vec3 iceLook(vec3 V, vec3 N, vec3 p, float px, float edge, vec3 tint) {
+// ---- the ice ----
+uniform sampler2D uIce, uIceN, uCracks;  // real ice: its grains and their clouds, how its skin stands, the cracks and bubbles of a frozen lake
+uniform sampler2D uFrozen;               // what is frozen in some of the blocks, drawn from the eye, each on its own part of the picture
+uniform mat4 uFrozenAt[HOLDS];           // a place in the world, on that picture
+uniform vec4 uFrozenOn[HOLDS];           // that part's corner and size; how much of the thing is there; how many of its points one of the screen covers
+// the two ways along a face (f: which one), and a turn of the skin there
+vec2 along(vec3 q, vec3 f) { return f.x > 0.5 ? q.yz : (f.y > 0.5 ? q.zx : q.xy); }
+vec3 lifted(vec2 b, vec3 f) { return f.x > 0.5 ? vec3(0.0, b) : (f.y > 0.5 ? vec3(b.y, 0.0, b.x) : vec3(b, 0.0)); }
+// what the ray from p (in the cube's own measure) meets of the frozen thing: it is flat to the eye, in the cube's middle. The ray bends less
+// than the light's own does: else every side of the block shows a beast of its own, and one sees two heads
+vec4 frozen(vec3 p, vec3 r, vec3 d, int k, float flat0) {
+  vec3 b = mix(d, r, 0.35), q = p - b * dot(p, d) / max(dot(b, d), 0.25);
+  vec4 c = uFrozenAt[k] * vec4(vW + turn(vQ, (q - p) * vR.y), 1.0), on = uFrozenOn[k];
+  vec2 uv = c.xy / max(c.w, 1e-3) * 0.5 + 0.5, in01 = step(vec2(0.004), uv) * step(uv, vec2(0.996));
+  return textureLod(uFrozen, on.xy + clamp(uv, 0.004, 0.996) * (k == 0 ? 2.0 : 1.0) * vec2(1.0 / 3.0, 0.5), on.w + flat0) * in01.x * in01.y * on.z;
+}
+// light above the knee is held down, and never comes past the top
+vec3 hold(vec3 c, float knee, float top) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return l > knee ? c * (knee + (top - knee) * (1.0 - exp(-(l - knee) / (top - knee)))) / l : c;
+}
+// The eye looks into the block: through its skin at the grains and the cracks that hang in it at their own depths, at the white heart
+// of ice that froze from the outside in, at what is frozen there, and at the light behind it
+vec3 iceLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, vec3 tint) {
   vec4 inv = vec4(-vQ.xyz, vQ.w);
-  vec3 d = turn(inv, V);
-  vec3 wob = 0.07 * sin(p.yzx * vec3(5.0, 7.0, 6.0) + vR.x * 40.0) + 0.03 * sin(p.zxy * 17.0 + vR.x * 90.0);
-  vec3 n = normalize(vM + wob * 0.9);
+  vec3 d = turn(inv, V), f = a.x >= m1 ? vec3(1.0, 0.0, 0.0) : (a.y >= m1 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
+  float see = (1.0 - smoothstep(0.025, 0.10, px)) * step(vR.z, 0.5), r1 = fract(vR.x * 91.7), r2 = fract(vR.x * 53.3), r3 = fract(vR.x * 17.9);
+  // each block is another piece of the ice: a big one shows more of it
+  float scale = 0.20 + 0.07 * min(vR.y, 1.6), facing = max(abs(dot(V, N)), 0.08), flat0 = max(-log2(facing) - 0.4, 0.0), lod = log2(max(px * scale * 2048.0, 1.0)) + flat0;
+  vec2 own = vec2(r1, r2) * 7.0 + f.yz * 0.37;
+  vec2 bump = (textureLod(uIceN, along(p, f) * scale + own, lod).xy * 2.0 - 1.0) * see * smoothstep(0.05, 0.4, facing), bent = (textureLod(uIceN, along(p, f) * scale + own, lod + 2.0).xy * 2.0 - 1.0) * see;
+  vec3 wob = 0.05 * sin(p.yzx * vec3(5.0, 7.0, 6.0) + vR.x * 40.0) + 0.02 * sin(p.zxy * 17.0 + vR.x * 90.0);
+  vec3 n = normalize(vM + wob * 0.9 + lifted(bent, f) * 0.5);
   vec3 r = refract(d, n, 0.765);
   r += vec3(1e-4) * (1.0 - step(1e-4, abs(r)));
   vec3 tt = (sign(r) - p) / r;
   float t = max(min(tt.x, min(tt.y, tt.z)), 0.0);
-  vec3 e = clamp(p + r * t, -1.0, 1.0), en = -sign(r) * step(tt, vec3(t + 1e-4));
-  vec3 o = refract(r, normalize(en + wob * 0.6 + vec3(1e-4)), 1.307);
-  if (dot(o, o) < 0.01) o = reflect(r, en);
-  vec3 wo = turn(vQ, o);
-  vec3 through = textureLod(uEnv, wo, 1.5).rgb;
-  // its own far edges, and the near ones
-  vec3 ae = abs(e);
-  float f1 = max(ae.x, max(ae.y, ae.z)), f3 = min(ae.x, min(ae.y, ae.z)), f2 = ae.x + ae.y + ae.z - f1 - f3;
-  float farEdge = smoothstep(0.86 - px, 1.0, f2);
-  // clouds of small bubbles in its heart, a crack or two
-  vec3 c = p + r * t * 0.45;
-  float cl = 0.0; vec3 cp = c * 1.6 + vR.x * 17.0;
-  cl += 0.5 + 0.5 * sin(cp.x * 2.1 + 1.7 * sin(cp.y * 1.9 + cp.z)); cl *= 0.5 + 0.5 * sin(cp.y * 2.7 + 1.3 * sin(cp.z * 2.3 - cp.x)); cl *= 1.0 - smoothstep(0.1, 1.0, length(c));
-  float crack = 1.0 - smoothstep(0.0, 0.025 + px, abs(dot(c, normalize(vec3(vR.x - 0.5, 0.6, 0.4 - vR.x))) - 0.2 + 0.16 * sin(c.x * 4.0 + vR.x * 30.0) + 0.05 * sin(c.z * 11.0)));
-  float light = max(dot(wo, uSunDir), 0.0), l2 = light * light;
-  float into = 0.35 + 0.65 * (0.5 + 0.5 * N.y);
-  vec3 deep = exp(-t * (0.5 + 1.2 * vR.y) * (1.25 - tint / max(max(tint.r, max(tint.g, tint.b)), 0.05)));
-  vec3 col = through * deep * 1.25;
+  // where the ray leaves: near an edge the two faces run into each other, as in ice that has begun to melt
+  vec3 e = clamp(p + r * t, -1.0, 1.0), share = exp(-(tt - vec3(t)) * 9.0), en = -sign(r) * share;
+  // it goes out, or is thrown back where it falls too flat on that face; the one runs into the other
+  vec3 ne = normalize(en + wob * 0.6 + vec3(1e-4));
+  float ci = -dot(ne, r), out2 = 1.0 - 1.708 * (1.0 - ci * ci);
+  vec3 wo = turn(vQ, mix(reflect(r, ne), 1.307 * r + (1.307 * ci - sqrt(max(out2, 0.0))) * ne, smoothstep(0.0, 0.25, out2)));
+  wo /= max(length(wo), 1e-3);
+  // ---- what hangs in it ----
+  float slant = max(abs(dot(r, f)), 0.2);
+  vec3 q1 = p + r * (0.10 / slant), q2 = p + r * min(0.55 / slant, t), q3 = p + r * min(1.25 / slant, t);
+  float g1 = textureLod(uIce, along(q1, f) * scale + own, lod).r, g2 = textureLod(uIce, along(q2, f) * scale * 0.8 + own + 0.43, lod + 0.5).r;
+  float grain = mix(0.42, g1 * 0.62 + g2 * 0.38, see);
+  // (the photograph is read on a window of its own for every block, never past its rim)
+  float fine = 0.9 + 0.5 * min(vR.y, 1.5);
+  vec2 win = vec2(0.155, 0.23) * fine, c1 = win + (1.0 - 2.0 * win) * vec2(r2, r3), c2 = win + (1.0 - 2.0 * win) * vec2(r3, r1);
+  vec2 k1 = along(q1 + r * 0.12, f), k2 = along(q3, f);
+  if (r1 > 0.5) { k1 = k1.yx; k2 = -k2; }
+  float lodC = log2(max(px * win.x * 2048.0, 1.0)) + 0.6 * flat0;
+  float crack = (textureLod(uCracks, c1 + clamp(k1, -1.0, 1.0) * win, lodC).r + 0.8 * textureLod(uCracks, c2 + clamp(k2, -1.0, 1.0) * win, lodC + 0.7).r) * see;
+  // a crack that goes right through: a silver sheet, seen where the light catches it
+  vec3 nf = normalize(vec3(r1 - 0.5, 0.35 + r2, 0.45 - r3));
+  float nr = dot(nf, r), tf = ((r3 - 0.5) * 0.7 - dot(p, nf)) / (abs(nr) > 0.05 ? nr : 0.05);
+  vec3 qf = p + r * clamp(tf, 0.0, t);
+  float sheet = textureLod(uIce, qf.xz * 0.23 + own.yx, lod + 1.0).r;
+  sheet = smoothstep(0.42, 0.75, sheet) * (1.0 - smoothstep(0.55, 1.05, length(qf.xz - vec2(r2 - 0.5, r1 - 0.5)))) * step(0.0, tf) * step(tf, t) * see;
+  // the white heart
+  vec3 near = p - r * dot(p, r);
+  float heart = 1.0 - smoothstep(0.15, 0.85 + 0.25 * r3, length(near) + 0.35 * (0.5 - g2) * see);
+  // ---- the light in it ----
+  float light = max(dot(wo, uSunDir), 0.0), l2 = light * light, into = 0.35 + 0.65 * (0.5 + 0.5 * N.y);
+  float thin = 1.0 - 0.6 * smoothstep(0.5, 1.5, vR.y);
+  vec3 white = mix(tint, vec3(1.0), 0.45), deep = exp(-t * (0.5 + 1.2 * vR.y) * (1.25 - tint / max(max(tint.r, max(tint.g, tint.b)), 0.05)));
+  float seam = smoothstep(0.15, 0.9, share.x + share.y + share.z - 1.0);
+  vec3 through = textureLod(uEnv, wo, 1.5 + 1.5 * grain * see + 3.0 * seam).rgb * deep;
+  float held = vR.z < -0.5 ? 1.0 : 0.0, milk = heart * (0.30 + 0.45 * r2) * mix(1.0, 0.35, held);
+  float cloud = clamp((0.10 + 0.95 * grain * grain) * (0.6 + 0.8 * r1) * mix(0.35, 0.55 - 0.2 * held, see) + 0.55 * milk, 0.0, 0.85);
+  vec3 col = through * (1.0 - 0.75 * cloud) * 1.25;
   col += tint * 0.22 * (1.0 - smoothstep(0.03, 0.10, vR.y)) * into * uLight.x; // a crumb is all white edges
-  float thin = 1.0 - 0.75 * smoothstep(0.5, 1.5, vR.y);
-  col += tint * (0.05 + 0.10 * cl * into + 1.1 * sq(l2) + 0.22 * l2) * uLight.x * 1.3 * thin;
-  col += mix(tint, vec3(1.0), 0.45) * (0.16 * farEdge * (0.4 + l2) + 0.05 * crack * into) * uLight.x;
+  col += (tint * (0.04 + 0.30 * grain * into) + white * milk * 0.16 * into + tint * (0.55 * sq(l2) + 0.22 * l2) * (0.35 + 1.05 * grain)) * uLight.x * 1.2 * thin;
+  // however the light falls through it, it stays darker than the letters, in a palette of deep colours too
+  float word = 0.35 + 0.65 * min(dot(uTint, vec3(0.2126, 0.7152, 0.0722)) * uPale / 0.6, 1.0);
+  col = vR.z > 0.5 ? col : hold(col, 0.2 * word, 0.42 * word) * mix(1.0, 0.62 + 0.9 * grain, see);
+  col += white * (0.21 * crack * (0.35 + 0.65 * into + l2) + 0.20 * sheet * (0.3 + 1.2 * l2 + 0.5 * into) + 0.13 * seam * (0.4 + l2)) * uLight.x * word;
+  if (held > 0.5) {
+    vec4 th = frozen(p, r, d, int(-vR.z - 0.5), flat0);
+    float veil = 1.0 - 0.55 * cloud - 0.35 * min(crack, 1.0);
+    col = mix(col, col * (1.0 - th.a) + th.rgb * mix(vec3(1.0), deep, 0.35), veil);
+  }
   float net = web(vW.xz * 0.8 + vW.y * 0.3, uTime * 0.7);
-  col += mix(tint, vec3(1.0), 0.3) * net * max(N.y, 0.0) * 0.35 * uLight.x * uAir.y;
-  float fr = 0.04 + 0.96 * pow(max(1.0 - max(dot(-V, N), 0.0), 0.0), 5.0);
-  col = mix(col, textureLod(uEnv, reflect(V, N), 1.0).rgb * 1.3, fr);
-  col += mix(tint, vec3(1.0), 0.5) * edge * (0.10 + 0.25 * max(dot(N, uSunDir), 0.0)) * uLight.x;
+  col += mix(tint, vec3(1.0), 0.3) * net * max(N.y, 0.0) * 0.35 * uLight.x * uAir.y * mix(1.0, 0.5 + 0.8 * grain, see);
+  // ---- its skin ----
+  vec3 Ns = normalize(N + turn(vQ, lifted(bump, f) * 0.35 + wob * 0.4));
+  float fr = 0.04 + 0.5 * pow(max(1.0 - max(dot(-V, Ns), 0.0), 0.0), 5.0); // (it is no mirror: the letters are a soft light in its side)
+  col = mix(col, textureLod(uEnv, reflect(V, Ns), 2.5).rgb * 1.2, fr);
+  col += mix(tint, vec3(1.0), 0.5) * edge * (0.10 + 0.25 * max(dot(N, uSunDir), 0.0)) * (1.0 - 0.5 * see * (1.0 - g1)) * uLight.x;
   vec3 h = normalize(uSunDir - V * 1.0001);
-  col += mix(uColA, vec3(1.0), 0.6) * min(ggx(max(dot(N, h), 0.0), 0.16), 20.0) * max(dot(N, uSunDir), 0.0) * 0.12 * uLight.x;
-  return col;
+  col += mix(uColA, vec3(1.0), 0.6) * min(ggx(max(dot(Ns, h), 0.0), 0.16), 20.0) * max(dot(Ns, uSunDir), 0.0) * 0.12 * uLight.x;
+  return vR.z > 0.5 ? col : hold(col, 0.3 * word, 0.5 * word);
 }
 
 void main() {
@@ -572,7 +658,7 @@ void main() {
   float px = dist * uPix / vR.y;                 // a pixel, in the cube's own units (its half size is 1)
   float edge = smoothstep(0.88 - px, 0.97, m2) / (1.0 + px * 5.0);
   float fog = foggy(dist);
-  fog *= 1.0 - 0.4 * smoothstep(0.95, 1.4, vR.y);  // (the giants are bodies in the haze, not flat boards)
+  fog *= 1.0 - 0.4 * smoothstep(0.95, 1.4, vR.y) * (vR.z < -0.5 ? 1.0 : 1.0 - vC.z);  // (the giants are bodies in the haze, not flat boards; in the ice they go under in it like the rest)
   if (fog > 0.985 && vR.z < 0.5) { gl_FragColor = vec4(air(V), 1.0); return; } // the haze hides it: nothing of it is worth its light
   vec3 col;
   if (vR.z > 0.5) {
@@ -591,7 +677,7 @@ void main() {
     float nl = max(dot(N, uSunDir), 0.0);
     col += c * 0.25 * nl * uLight.x + mix(uColA, vec3(1.0), 0.6) * min(ggx(max(dot(N, h), 0.0), 0.3), 4.0) * nl * 0.3 * uLight.x;
     col += textureLod(uEnv, R, 2.0).rgb * fr * 0.8;
-    if (vC.z > 0.001) col = mix(col, iceLook(V, N, p, px, edge, uColA) + c * (0.32 + 0.3 * front), 0.75 * vC.z);
+    if (vC.z > 0.001) col = mix(col, iceLook(V, N, p, a, m1, px, edge, uColA) + c * (0.32 + 0.3 * front), 0.75 * vC.z);
     col = mix(dark, col, lit);
   } else {
     vec3 hue = pal(vC.x / 3.0);
@@ -599,7 +685,7 @@ void main() {
     col = vC.z < 0.999 ? solidLook(V, N, p, a, m1, px, edge, hue, glow, 1.0) : vec3(0.0);
     if (vC.z > 0.001) {
       vec3 tint = mix(hue, uColB, 0.45) + 0.05;
-      col = mix(col, iceLook(V, N, p, px, edge, tint) + tint * edge * glow * 0.5, vC.z);
+      col = mix(col, iceLook(V, N, p, a, m1, px, edge, tint) + tint * edge * glow * 0.5, vC.z);
     }
   }
   col = mix(col, air(V), fog * (vR.z > 0.5 ? 0.15 : 1.0)); // (the letters show through the haze)
@@ -639,6 +725,35 @@ void main() {
   col = mix(col, air(V) * 1.2 + hue * 0.05, vC.z * 0.7);
   if (vLogo > 0.5) col = uColA * 0.8 * uWall.z;
   gl_FragColor = vec4(mix(col, air(V), foggy(dist)), 1.0);
+}`;
+
+/** What is frozen in a block: a scanned body in the block's middle, lit by the light from above, by the letters, and by the light that moves in the water. */
+const FROZEN_VS = /* glsl */ `
+${PLACE.replace('attribute vec4 iPos, iRot, iCol;\nattribute vec2 iSty;', 'uniform vec4 iPos, iRot;\nuniform vec2 iSty;')}
+varying vec3 vW, vN;
+varying vec2 vUv;
+void main() {
+  vN = turn(iRot, normal); vUv = uv;
+  vW = iPos.xyz + turn(iRot, position * ${FILLS.toFixed(2)} * sized().x);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+const FROZEN_FS = /* glsl */ `
+${AIR}
+varying vec3 vW, vN;
+varying vec2 vUv;
+uniform sampler2D uSkin;
+uniform vec3 uLogoPos, uLogoZ;
+uniform vec4 uLight, uWall;
+void main() {
+  vec3 V = (vW - cameraPosition) / max(length(vW - cameraPosition), 1e-3), N = vN / max(length(vN), 1e-3), skin = texture2D(uSkin, vUv).rgb;
+  vec3 bd = uLogoPos - vW;
+  float bl = max(length(bd), 1e-3), sun = max(dot(N, uSunDir) * 0.6 + 0.4, 0.0), up = 0.5 + 0.5 * N.y, near = max(dot(N, -V), 0.0);
+  float net = web(vW.xz * 0.8 + vW.y * 0.3, uTime * 0.7);
+  vec3 white = mix(mix(uColB, uColC, 0.3), vec3(1.0), 0.72);
+  vec3 col = skin * white * (0.05 + 0.20 * up + 1.35 * sun * sun + 0.32 * near * near + 0.9 * net * max(N.y, 0.0)) * (0.7 + 1.05 * uLight.x);
+  col += skin * uColA * max(dot(N, bd / bl) * 0.7 + 0.3, 0.0) * 0.9 / (1.0 + bl * bl * 0.10) * uLight.z * 0.4;
+  col += white * pow(max(1.0 - near, 0.0), 3.0) * max(dot(V, uSunDir), 0.0) * 0.35 * uLight.x;
+  gl_FragColor = vec4(col, 1.0);
 }`;
 
 /** The shadow map keeps depths only. */
@@ -932,6 +1047,12 @@ export class DancingCubes implements Scene {
   private envCams = new THREE.CubeCamera(0.1, 60, this.envRt);
   private envScene = new THREE.Scene();
   private envFace = 0; private envWarm = false;
+  private stock = new Stock('dancing-cubes');         // the real things: live/dancing-cubes/
+  private frozenRt = new THREE.WebGLRenderTarget(3 * PART, 2 * PART, { type: THREE.HalfFloatType, depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  private frozenScene = new THREE.Scene();
+  private frozenCams = Array.from({ length: HOLDS }, function () { return new THREE.PerspectiveCamera(30, 1, 0.1, 60); });
+  private bodies: THREE.Mesh[] = [];                  // the mammoth and the triceratops, one of them in the great block; the two fishes
+  private keeps = 0; private there = 1;               // which of the two it is, and how much of it is there (it changes only when none is)
   private aspect = 16 / 9;
 
   readonly u = Object.assign({
@@ -942,6 +1063,9 @@ export class DancingCubes implements Scene {
     uLampPos: { value: new THREE.Vector3() }, uLight: { value: new THREE.Vector4(0, 1, 1, 1) }, uWall: { value: new THREE.Vector4(0, 0, 1, 1.5) },
     uPix: { value: 0.001 }, uHalo: { value: 1 }, uPale: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uStudio: { value: new THREE.Vector3(0, 1, 1) }, uWave: { value: 0 }, uEnv: { value: this.envRt.texture }, uShadow: { value: null as THREE.Texture | null }, uShadowMat: { value: new THREE.Matrix4() },
     uDust: { value: new THREE.Vector4(0, 0, 1, 1) },
+    uIce: { value: this.stock.picture('ice.webp', { repeat: true }) }, uIceN: { value: this.stock.picture('ice-n.webp', { repeat: true }) }, uCracks: { value: this.stock.picture('cracks.webp') },
+    uFrozen: { value: this.frozenRt.texture }, uFrozenAt: { value: Array.from({ length: HOLDS }, function () { return new THREE.Matrix4(); }) },
+    uFrozenOn: { value: Array.from({ length: HOLDS }, function (_, k) { return new THREE.Vector4(k ? 2 / 3 : 0, k > 1 ? 0.5 : 0, 0, 0); }) },
   }, U);
 
   constructor() {
@@ -955,6 +1079,7 @@ export class DancingCubes implements Scene {
     const sty = new Float32Array(this.N * 2);
     const rnd = seeded(7);
     for (let i = 0; i < this.N; i++) { sty[i * 2] = i < NE ? this.plan.rnd[i] : rnd(); sty[i * 2 + 1] = i < NE ? 0 : 1; }
+    this.plan.holds.forEach(function (i, k) { sty[i * 2 + 1] = -1 - k; });
     const style = new THREE.InstancedBufferAttribute(sty, 2);
     const inst = function (g0: THREE.BufferGeometry, b: THREE.InstancedInterleavedBuffer, names: string[], n: number): THREE.InstancedBufferGeometry {
       const g = new THREE.InstancedBufferGeometry();
@@ -1009,13 +1134,21 @@ export class DancingCubes implements Scene {
     add(this.envScene, this.envSky, -10);
     add(this.envScene, new THREE.Mesh(plain, mat(ENV_VS, ENV_FS, { side: THREE.DoubleSide })), 0);
     add(this.shadowScene, new THREE.Mesh(plain, mat(SHADOW_VS, SHADOW_FS, { side: THREE.DoubleSide })), 0);
+    const stock = this.stock, holds = this.plan.holds;
+    this.bodies = BEASTS.concat('boxfish', 'puffer').map(function (name, n) {
+      const g = new THREE.BufferGeometry(), i = holds[Math.max(0, n - 1)];
+      stock.model(name + '.bin.gz', function (p) { p.into(g, name); });
+      return new THREE.Mesh(g, mat(FROZEN_VS, FROZEN_FS, { side: THREE.DoubleSide }, { iPos: { value: new THREE.Vector4() }, iRot: { value: new THREE.Vector4(0, 0, 0, 1) }, iSty: { value: new THREE.Vector2(sty[i * 2], 0) }, uSkin: { value: stock.picture(name + '.webp', { colour: true }) } }));
+    });
+    for (const b of this.bodies) add(this.frozenScene, b, 0);
   }
+  load(): Promise<void> { return this.stock.load(); }
   private sky: THREE.Mesh;
   private envSky: THREE.Mesh;
   private beamGeo: THREE.InstancedBufferGeometry;
 
   /** What it draws by itself, for the page's warm-up. */
-  passScenes(): THREE.Object3D[] { return [this.shadowScene, this.envScene]; }
+  passScenes(): THREE.Object3D[] { return [this.shadowScene, this.envScene, this.frozenScene]; }
 
   enter(): void {
     this.seed = Math.floor(Math.random() * 4);
@@ -1044,8 +1177,10 @@ export class DancingCubes implements Scene {
     // the microphone does not know when a build ends, and its p has often come only two thirds of the way when the drop falls: the wall must stand by then
     const ear = s.chapter === 'build' && s.source === 'microphone' ? 1.55 : 1;
     const h = this.heard, b = Math.max(0, num(s.beatsIn, 0)), back = this.told - b, p = clamp01(s.p * ear), n = lengthOf(s, 16);
-    const held = !first && s.chapter === h.chapter && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
-    const wasP = h.p, was = h.beatsIn, jump = first || s.chapter !== h.chapter || Math.abs(back) > 1.5;
+    // two breakdowns (or builds, or peaks) are two chapters, though they share a name: the drops before them tell them apart
+    const same = s.chapter === h.chapter && num(s.drops, 0) === num(h.drops, 0), held = !first && same && back > 0 && back <= (s.chapter === 'drop' ? 8.5 : 16.5);
+    this.other = !same;
+    const wasP = h.p, was = h.beatsIn, jump = first || !same || Math.abs(back) > 1.5;
     Object.assign(h, s);
     if (!held) { // (a loop leaves the count and its lag where they are)
       if (jump) this.lag = 0;
@@ -1061,6 +1196,7 @@ export class DancingCubes implements Scene {
     return h;
   }
   private heard: Story = Object.assign({}, STORY_AT_REST);
+  private other = false;                              // the story is in another chapter than a frame ago
   private told = 0; private lag = 0;                  // the story's own count, and how far the music's beats lie from it
   private turned = 0;                                 // 1: a beat of the music begins with this frame; 2: the story begins or jumps
   private run = 0;                                    // the beats that pass in this frame while the count stands still
@@ -1074,7 +1210,7 @@ export class DancingCubes implements Scene {
     // (the director may come back to it without enter(): its clock then starts again, and so does all of it)
     const first = this.fresh || t < this.lastT, s = this.hear(f.story, first, ph, Math.floor(num(a && a.beatIndex, 0)), step), ch = s.chapter, bIn = s.beatsIn;
     this.lastT = t;
-    if (first) { this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = this.bang = this.laidTo = 0; this.changeAt = this.poseAt = -1e9; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.aside.fill(1); this.since = Infinity; }
+    if (first) { this.chapter = null; this.clock = this.flown = this.drawn = this.swell = this.rise = this.lastStep = this.aged = this.bang = this.laidTo = 0; this.changeAt = this.poseAt = -1e9; this.orbit.fill(0); this.bars.reset(); this.quarters.reset(); this.slides.reset(); this.look = -1; this.grown.fill(1); this.aside.fill(1); this.since = Infinity; }
     this.fresh = false;
     this.clock += step;
     // the beat, on the music's clock: a push that is there on the beat and gone before the next
@@ -1083,7 +1219,7 @@ export class DancingCubes implements Scene {
 
     // ---- What changed: the chapter, a jump within it, or the look (only the camera minds that one) ----
     const jumped = Math.abs(bIn - this.lastIn - step) > 1.5;
-    const changed = !first && (ch !== this.chapter || (jumped && ch === this.chapter));
+    const changed = !first && (this.other || jumped);
     const from = this.chapter;
     const turned = look !== this.look;
     if (first || changed) this.cued = bIn > 4; // a deck was cued into the middle of a chapter: it gets there at once, not at the chapter's own pace
@@ -1150,9 +1286,14 @@ export class DancingCubes implements Scene {
     if (!settled) this.runOut(T, since, changed, step);
     this.stepAside(step, ch);
     this.lastStep = step;
+    // the mammoth is in the great block until the first drop, then the triceratops: they change places while neither can be seen
+    const beast = ch === 'breakdown' || ch === 'build' ? (s.drops > 0 ? 1 : 0) : this.keeps;
+    this.there = first ? 1 : Math.max(0, Math.min(1, this.there + (beast === this.keeps ? 0.5 : -0.5) * step));
+    if (first || this.there === 0) this.keeps = beast;
     this.buffer.needsUpdate = true;
     this.shine(f, hit);
     this.paint(f, s, a, hit, int, step);
+    this.aim();
     this.passes(first);
   }
 
@@ -1267,8 +1408,8 @@ export class DancingCubes implements Scene {
     switch (s.chapter) {
       case 'intro': this.lattice(T, f, a, hit, int, ph, pos, step, introFill(s)); break;
       case 'groove': this.lattice(T, f, a, hit, int, ph, pos, step, 2); break;
-      case 'breakdown': this.ice(T, f, s, 1); break;
-      case 'build': this.ice(T, f, s, 1 - ease(clamp01(s.p) * 1.6)); this.wall(T, s, ph, hit); break;
+      case 'breakdown': this.ice(T, f, s, 1, step); break;
+      case 'build': this.ice(T, f, s, 1 - ease(clamp01(s.p) * 1.6), step); this.wall(T, s, ph, hit); break;
       case 'drop': this.burst(T, Math.max(0, num(s.beatsIn, 0)), hit, pos / 4 - Math.floor(pos / 4)); break;
       default: this.sea(T, s, a, int, pos, step); this.monoliths(T, f, s, hit, int);
     }
@@ -1338,22 +1479,107 @@ export class DancingCubes implements Scene {
     }
   }
 
-  /** The ice: every cube on its slow ring round the logo, bobbing and turning; `soft`: how much it is ice still. */
-  private ice(T: Float32Array, f: Frame, s: Story, soft: number): void {
+  /**
+   * The ice: every cube on its slow ring round the logo, bobbing and turning; `soft`: how much it is ice still.
+   * Three blocks have something frozen in them, and the others make room for those: the great one comes up out of the
+   * deep on the right of the logo (on the left the next time) and goes by beside us.
+   */
+  private ice(T: Float32Array, f: Frame, s: Story, soft: number, step: number): void {
     const p = this.plan, t = num(f.t, 0), more = s.drops > 0 ? 1.3 : 1, voice = clamp01(num(s.vocal, 0));
     const cy = -0.25, cz = 0.4 - 6.1, deep = clamp01(this.pose.deep), grow = lerp(0.62, 1.3, deep), near = lerp(1.25, 0.86, deep);
+    const H = this.holdAt, side = s.drops > 0 ? -1 : 1, n = lengthOf(s, 32), short = clamp01(1.2 - n / 160); // (a short one has it beside us sooner, and to its end)
+    const to = s.chapter === 'build' ? 1 + clamp01(s.p) * Math.min(1, n / 32) : lerp(0.1 + 0.3 * short, 1 - 0.14 * short, clamp01(s.p));
+    // (from the microphone a chapter's length is a guess, and may change: it glides to where it should be)
+    const q = this.gone = this.anew && !(this.chapter === 'breakdown' && s.chapter === 'build') ? to : this.gone + Math.max(-0.04 * step, Math.min(0.04 * step, to - this.gone)), v = onTheWay(q, this.v0);
+    H[0] = v.x * side; H[1] = v.y + 0.1 * Math.sin(t * 0.23); H[2] = v.z; H[3] = GREAT * REACH;
+    for (let k = 1; k < HOLDS; k++) {
+      const i = p.holds[k], an = p.ang[i] + this.orbit[p.lane[i]];
+      H[k * 4] = p.ring[i] * Math.cos(an); H[k * 4 + 1] = cy + p.high[i] + 0.15 * Math.sin(t * 0.27 + k * 2); H[k * 4 + 2] = cz + p.ring[i] * Math.sin(an); H[k * 4 + 3] = p.ice[i] * REACH;
+      const dx = H[k * 4] - H[0], dy = H[k * 4 + 1] - H[1], dz = H[k * 4 + 2] - H[2], room = H[3] + H[k * 4 + 3], d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
+      if (d < room) { H[k * 4] += dx * (room / d - 1); H[k * 4 + 1] += dy * (room / d - 1); H[k * 4 + 2] += dz * (room / d - 1); } // (the great one goes first)
+    }
     for (let i = 0; i < NE; i++) {
       const o = i * STRIDE, r = p.rnd[i], an = p.ang[i] + this.orbit[p.lane[i]], R = p.ring[i] * (p.ice[i] > 1 ? near : 1), sz = p.ice[i], big = sz > 1;
       const slow = sz > 0.3 ? 0.35 : 1;
       const spin = (r * 40 + t * (0.12 + 0.3 * r) * slow) * 0.5, sn = Math.sin(spin), j = i * 3;
-      T[o] = R * Math.cos(an) + 0.15 * Math.sin(t * 0.31 + r * 50);
-      T[o + 1] = cy + p.high[i] + 0.22 * Math.sin(t * (0.25 + 0.2 * r) + r * 90);
-      T[o + 2] = cz + R * Math.sin(an);
-      T[o + 3] = sz * more * (big ? 1 : sz > 0.07 ? grow : 1);
+      const half = sz * more * (big ? 1 : sz > 0.07 ? grow : 1);
+      let x = R * Math.cos(an) + 0.15 * Math.sin(t * 0.31 + r * 50), y = cy + p.high[i] + 0.22 * Math.sin(t * (0.25 + 0.2 * r) + r * 90), z = cz + R * Math.sin(an);
+      let left = 1, moved = false;
+      if (half > 0) {
+        for (let k = HOLDS * 4 - 4; k >= 0; k -= 4) { // room for the three (the great one last): it is pushed aside, or is gone where it would have to go round (it changes sides there)
+          const dx = x - H[k], dy = y - H[k + 1], dz = z - H[k + 2], room = H[k + 3] + half * REACH, d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < room * room) { const d = Math.sqrt(d2) + 1e-4, w = (room / d - 1) * soft; x += dx * w; y += dy * w; z += dz * w; left = Math.min(left, lerp(1, ease((d / room - 0.2) / 0.3), soft)); moved = true; }
+        }
+        if (half > 0.9) { const dz = z - 0.4, d = Math.sqrt(x * x + y * y + dz * dz) + 1e-4; if (d < NEAREST) { const w = NEAREST / d; x *= w; y *= w; z = 0.4 + dz * w; } } // no giant is a roof over us
+        if (half > 0.06) for (let k = 0; k < HOLDS * 4; k += 4) { // and none hangs before what is in them
+          const hx = H[k], hy = H[k + 1], hz = H[k + 2] - 0.4, hh = hx * hx + hy * hy + hz * hz, u = (x * hx + y * hy + (z - 0.4) * hz) / hh;
+          if (u <= 0.05 || u >= 1) continue;
+          const px = x - hx * u, py = y - hy * u, pz = z - 0.4 - hz * u, wide = H[k + 3] * 0.5 * u;
+          left = Math.min(left, lerp(1, ease((Math.sqrt(px * px + py * py + pz * pz) - wide - half * 0.6) / (half + 0.15)), soft));
+        }
+        if (moved) {
+          left = Math.min(left, lerp(1, this.clear(x, y, z, half), soft)); // (nor is it pushed before the letters)
+          for (let k = 0; k < HOLDS * 4; k += 4) { // between two of them it is as small as the gap
+            const dx = x - H[k], dy = y - H[k + 1], dz = z - H[k + 2], gap = Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - H[k + 3]) / (half * REACH);
+            if (gap < 1) left = Math.min(left, lerp(1, gap, soft));
+          }
+        }
+      }
+      T[o] = x; T[o + 1] = y; T[o + 2] = z; T[o + 3] = half * left;
       T[o + 4] = p.axis[j] * sn; T[o + 5] = p.axis[j + 1] * sn; T[o + 6] = p.axis[j + 2] * sn; T[o + 7] = Math.cos(spin);
       T[o + 8] = p.fam[i] + (s.drops > 0 ? 1 : 0); T[o + 9] = 0.08 + 0.5 * voice * r; T[o + 10] = soft; T[o + 11] = 1;
     }
+    for (let k = 0; k < HOLDS; k++) {
+      const i = p.holds[k], o = i * STRIDE, x = H[k * 4], y = H[k * 4 + 1], z = H[k * 4 + 2];
+      T[o] = x; T[o + 1] = y; T[o + 2] = z; T[o + 3] = H[k * 4 + 3] / REACH;
+      // a side of the great one is turned to us; its beast looks at the letters, and at us as it goes by
+      const eye = Math.atan2(-x, 0.4 - z), turned = (k ? 0 : lerp(-0.32, 0.34, ease(q))) + (k ? 0.4 : 0.06) * Math.sin(t * 0.17 + k * 1.9), yaw = (k ? k > 1 : side > 0) ? eye + Math.PI + turned : eye - turned;
+      this.q1.setFromAxisAngle(AX_Y, yaw).multiply(this.q0.setFromAxisAngle(AX_Z, 0.13 * Math.sin(t * 0.21 + k * 2) + (k ? 0 : 0.07 * side))).multiply(this.q0.setFromAxisAngle(AX_X, 0.1 * Math.sin(t * 0.16 + k)));
+      T[o + 4] = this.q1.x; T[o + 5] = this.q1.y; T[o + 6] = this.q1.z; T[o + 7] = this.q1.w;
+    }
   }
+  private gone = 0;                                   // how far the great block is on its way
+  private holdAt = new Float32Array(HOLDS * 4);       // where the blocks with something in them are, and how far others keep off
+  private q1 = new THREE.Quaternion();
+
+  /** Which beast is in the great block. */
+  beast(): string { return BEASTS[this.keeps]; }
+  /** What is frozen in the blocks is drawn from the eye, each on its own part of a picture (the ice bends that picture): how each is looked at, and how much of it is there. */
+  private aim(): void {
+    const A = this.cubes, holds = this.plan.holds, eye = this.camera.position, e = this.camera.matrixWorld.elements;
+    for (let k = 0; k < HOLDS; k++) {
+      const o = holds[k] * STRIDE, on = this.u.uFrozenOn.value[k], cam = this.frozenCams[k], half = A[o + 3], R = Math.max(1e-3, half * FILLS * 1.28);
+      const dx = A[o] - eye.x, dy = A[o + 1] - eye.y, dz = A[o + 2] - eye.z, D = Math.sqrt(dx * dx + dy * dy + dz * dz), ahead = -(dx * e[8] + dy * e[9] + dz * e[10]);
+      on.z = A[o + 10] > 0.001 && half > 0.02 && ahead > -half * 1.8 && D > R * 1.05 ? (k ? 1 : this.there) : 0;
+      if (on.z <= 0) { on.w = 0; this.u.uFrozenAt.value[k].identity(); continue; }
+      const wide = k ? PART : 2 * PART;
+      cam.position.copy(eye); cam.lookAt(A[o], A[o + 1], A[o + 2]);
+      cam.fov = 2 * Math.asin(R / D) * 180 / Math.PI; cam.near = Math.max(0.01, D - R * 1.1); cam.far = D + R * 1.1;
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+      this.u.uFrozenAt.value[k].multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      on.w = Math.max(0, Math.log2(wide * D * this.u.uPix.value / (2 * R)));
+      const m = (this.bodies[k ? k + 1 : this.keeps].material as THREE.ShaderMaterial).uniforms;
+      m.iPos.value.set(A[o], A[o + 1], A[o + 2], half); m.iRot.value.set(A[o + 4], A[o + 5], A[o + 6], A[o + 7]);
+    }
+  }
+  /** `first`: the scene comes in, or is made ready: each of the bodies is drawn once, too small to be seen, so that the card has them long before the ice comes. */
+  private freeze(r: THREE.WebGLRenderer, first: boolean): void {
+    const rt = this.frozenRt, B = this.bodies, col = r.getClearColor(this.clearWas), alpha = r.getClearAlpha();
+    r.setClearColor(0x000000, 0);
+    rt.scissorTest = true;
+    if (first) { rt.viewport.set(0, 0, PART, PART); rt.scissor.set(0, 0, PART, PART); r.setRenderTarget(rt); r.render(this.frozenScene, this.frozenCams[0]); }
+    for (let k = 0; k < HOLDS; k++) {
+      const on = this.u.uFrozenOn.value[k], x = on.x * 3 * PART, y = on.y * 2 * PART, wide = k ? PART : 2 * PART;
+      if (on.z <= 0) continue;
+      for (let n = 0; n < B.length; n++) B[n].visible = n === (k ? k + 1 : this.keeps);
+      rt.viewport.set(x, y, wide, wide); rt.scissor.set(x, y, wide, wide);
+      r.setRenderTarget(rt);
+      r.render(this.frozenScene, this.frozenCams[k]);
+    }
+    for (const b of B) b.visible = true;
+    r.setClearColor(col, alpha);
+  }
+  private clearWas = new THREE.Color();
 
   /** The wall: a brick leaves the ice, comes over its place and is set down hard; the light spurts where it lands. */
   private wall(T: Float32Array, s: Story, ph: number, hit: number): void {
@@ -1681,6 +1907,7 @@ export class DancingCubes implements Scene {
     if (!r) return;
     const was = r.getRenderTarget(), face0 = r.getActiveCubeFace();
     if (this.u.uLight.value.x > 0.01) { r.setRenderTarget(this.shadowRt); r.render(this.shadowScene, cam); }
+    this.freeze(r, first);
     // one face of the mirrors' map a frame (all six when the scene comes in)
     const cc = this.envCams;
     if (cc.coordinateSystem !== r.coordinateSystem) { cc.coordinateSystem = r.coordinateSystem; cc.updateCoordinateSystem(); }
