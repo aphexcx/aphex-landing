@@ -45,6 +45,7 @@ uniform float uPeakT;      // its PeakTemperature
 uniform float uWave;       // radius of the bar's wave through the disk
 uniform float uPalMix;     // how far the disk's blackbody colours lean to the live palette
 uniform vec3 uSignC, uSignR, uSignU, uSignN;
+uniform float uVeil, uVeilLit;  // the gas before the inscription: how far it is over it, and its light
 uniform vec4 uCrown;       // the inscription, in angles seen from the camera: middle radius, half height, half arc, Einstein radius
 uniform float uSignDs;     // camera to sign distance
 uniform float uSweep;
@@ -664,7 +665,16 @@ vec4 traceHole(vec2 fragCoord, float seed) {
   float cover = captured ? 1.0 : Result.a;
   if (signDone && uSignGlow > 0.0) {
     vec4 s = inscription(slp, lod) * uSignGlow;
-    beam *= 1.0 - 0.8 * min(1.0, s.a); // the jet goes behind the letters
+    if (uVeil > 0.0) { // a cloud of the disk's gas drifts over the letters, from their one end to the other, and off them again
+      vec3 q = vec3(slp * vec2(1.6, 4.2) + vec2(iTime * 0.05, 0.0), iTime * 0.04);
+      float w = fbm2(q), n = fbm(q * 2.3 + w * 1.4);
+      float thick = smoothstep(-0.24, 0.24, uVeil * 3.4 - 1.7 - 0.9 * slp.x - 0.9 * w - 0.35 * n) * exp(-pow(abs(slp.x) / 1.5, 4.0) - pow(abs(slp.y) / 0.55, 4.0));
+      float lane = 1.0 - min(1.0, abs(n) * 3.4);
+      s.rgb *= 1.0 - thick;
+      s.a *= 1.0 - thick;
+      vec3 g = mix(aphexColC * 0.5, mix(aphexColB, aphexColA, 0.25), clamp(0.35 + 0.9 * w, 0.0, 1.0)) * (0.07 + 0.26 * lane * lane + 0.12 * max(w, 0.0));
+      s += vec4(g * uVeilLit, 0.85) * thick;
+    }
     FinalColor.rgb += s.rgb * (1.0 - 0.8 * sA); // it glows through the disk's thin outer haze
     FinalColor.a += s.a * (1.0 - FinalColor.a) * 0.9;
   }
@@ -1194,6 +1204,18 @@ export function novaBeat(start: number, end: number): number {
   return bar - start >= 3 && end - bar >= 4 ? bar : Math.ceil(mid);
 }
 
+/** The hole takes the inscription: how far into a peak for the first time, for how many beats (to a phrase line), how often. */
+export const TAKE = { AT: 48, LONG: 32, EVERY: 96 };
+/**
+ * How far the hole has the letters, `b` beats into a peak with `left` still to come (null: nobody knows): 0 they stand,
+ * 1 they are light on its ring. It gives them back before the peak ends, so it does not begin what it cannot finish.
+ */
+export function takenAt(b: number, left: number | null): number {
+  const x = b - TAKE.EVERY * Math.floor(b / TAKE.EVERY) - TAKE.AT;
+  if (x <= 0 || x >= TAKE.LONG || (left !== null && TAKE.LONG - x > left)) return 0;
+  return ease(x / 9) * (1 - ease((x - TAKE.LONG + 7) / 7));
+}
+
 /** What a chapter asks of the picture; everything glides there. */
 interface Want extends Shot {
   tau: number;     // how fast the camera gets there (seconds)
@@ -1205,6 +1227,8 @@ interface Want extends Shot {
   rocks: number;
   crown: number;   // the inscription's light and its size against today's
   crownSize: number;
+  veil: number;    // how far a cloud of gas stands before the inscription (1: over all of it)
+  taken: number;   // how far the hole has drawn the inscription into its ring of light (1: nothing of it is left)
   jets: number;
   shafts: number;
   keep: number;
@@ -1224,7 +1248,7 @@ export class Hole {
     uDiskArg: { value: DISK_ARG }, uPeakT: { value: PEAK_T }, uWave: { value: 0 }, uPalMix: { value: 0.75 },
     uSignC: { value: new THREE.Vector3() }, uSignR: { value: new THREE.Vector3() }, uSignU: { value: new THREE.Vector3() },
     uSignN: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector4(0.24, 0.06, 1, 0.18) },
-    uSignDs: { value: 40 }, uSweep: { value: -3 }, uSignGlow: { value: 1 }, uJet: { value: 0 }, uJetLen: { value: 6 }, uLit: { value: 1 },
+    uSignDs: { value: 40 }, uSweep: { value: -3 }, uSignGlow: { value: 1 }, uVeil: { value: 0 }, uVeilLit: { value: 1 }, uJet: { value: 0 }, uJetLen: { value: 6 }, uLit: { value: 1 },
     uMass: { value: 1 }, uReach: { value: 20 }, uOuter: { value: 20 }, uStar: { value: new THREE.Vector3() },
     uNova: { value: new THREE.Vector4(1, 0, 0, 1) }, uGuest: { value: new THREE.Vector4() }, uTwin: { value: new THREE.Vector4() }, uChirp: { value: new THREE.Vector2() }, uNebula: { value: 0.5 }, uKnots: { value: 0 }, uBeatAt: { value: 0 }, uKeep: { value: 0.5 },
     uDim: { value: 1 },
@@ -1267,7 +1291,7 @@ export class Hole {
   private worldUp = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
   private want: Want = { elev: 0, roll: 0, dist: 1, fov: 1, aim: 0, aimX: 0, tau: 1, spin: 0, reach: 0, nebula: 0, dust: 0, fall: 0, rocks: 0,
-    crown: 0, crownSize: 0, jets: 0, shafts: 0, keep: 0, shake: 0, shutter: 0, hot: 0, rush: 0, bright: 0 };
+    crown: 0, crownSize: 0, veil: 0, taken: 0, jets: 0, shafts: 0, keep: 0, shake: 0, shutter: 0, hot: 0, rush: 0, bright: 0 };
 
   constructor() { this.place(0, 0, 0); this.keepOld(); }
 
@@ -1278,7 +1302,7 @@ export class Hole {
     const shot = function (x: Shot): void { w.elev = x.elev; w.roll = x.roll; w.dist = x.dist; w.fov = x.fov; w.aim = x.aim; w.aimX = x.aimX; };
     const turn = function (list: Shot[], i: number): Shot { return list[((i % list.length) + list.length) % list.length]; };
     // what most chapters share
-    w.tau = 2.6; w.spin = 0.025; w.reach = 20; w.nebula = 0.5; w.dust = 0.5; w.fall = 0.04; w.rocks = 0.12; w.crown = 0.8; w.crownSize = 0.66;
+    w.tau = 2.6; w.spin = 0.025; w.reach = 20; w.nebula = 0.5; w.dust = 0.5; w.fall = 0.04; w.rocks = 0.12; w.crown = 0.8; w.crownSize = 0.66; w.veil = 0; w.taken = 0;
     w.jets = 0; w.shafts = 0; w.keep = 0.5; w.shake = 0; w.shutter = 1.2; w.hot = 1; w.rush = 1; w.bright = 0.85;
     if (s.chapter === 'intro') {
       // the star, its end, and the young hole with the first ring of gas round it
@@ -1318,6 +1342,8 @@ export class Hole {
       const under = far * ease(1 - Math.abs(p - 0.5) / 0.3), rim = far * ease(1 - Math.abs(p - 0.75) / 0.2);
       w.tau = 3.8; w.spin = 0.030; w.keep = 0.72; w.shutter = 0.8;
       w.dust = 1.25; w.rocks = 0.55 + 0.35 * under; w.crown = 0.5; w.crownSize = 0.5; w.nebula = 0.9 - 0.35 * under; w.hot = 0.75 + 0.35 * rim; w.rush = 0.55; w.fall = 0.12 + 0.2 * rim; w.bright = 0.5;
+      // down in the disk its gas closes over the letters; they come out of it as we near the inner rim
+      w.veil = far * ease((p - 0.30) / 0.13) * (1 - ease((p - 0.60) / 0.13));
     } else if (s.chapter === 'build') {
       // round and round, faster and nearer; a star comes too close and is torn apart
       const k = p * p;
@@ -1338,12 +1364,14 @@ export class Hole {
       w.tau = 0.9; w.spin = 0.045 + 0.02 * more;
       w.reach = 22 + 2 * more; w.jets = 0.62 + 0.3 * more; w.shafts = 0.5 + 0.2 * more; w.shutter = 1.6;
       w.dust = 1.4 + 0.6 * more; w.rocks = 0.9; w.crown = 1; w.crownSize = 0.68; w.hot = 1.35 + 0.3 * more; w.rush = 1.5; w.nebula = 1; w.fall = 0.25; w.bright = 0.55;
+      w.taken = takenAt(b, s.beatsLeft);
     } else {
       // it has won: it draws everything in, and the camera with it, slower and slower, and never quite there
       const k = Math.max(1 - Math.exp(-b / 40), 0.75 * ease(p)), sw = Math.sin(b * Math.PI / 32);
       shot({ elev: lerp(0.18, 0.50, k) + 0.05 * sw, roll: lerp(0.2, 0.5, k) + 0.06 * sw, dist: 22 * Math.pow(7.2 / 22, k), fov: lerp(46, 56, k), aim: 0, aimX: 0.35 * sw });
       w.tau = 3.2; w.spin = 0.035; w.keep = 0.62;
       w.reach = lerp(20, 5.2, k); w.dust = 1.9; w.fall = lerp(0.5, 0.95, k); w.rocks = lerp(0.8, 0.45, k);
+      w.taken = ease((Math.max(k, 0.9 * p) - 0.42) / 0.40); // the letters go in before us
       w.crown = lerp(0.8, 0.3, k); w.crownSize = 0.5; w.hot = lerp(1, 0.5, k); w.rush = lerp(1, 1.4, k); w.nebula = lerp(0.8, 0.9, k); w.shutter = 1.8; w.bright = lerp(0.65, 0.42, k);
     }
     return w;
@@ -1572,7 +1600,11 @@ export class Hole {
     // where the hole stands in the picture
     const z = -u.uCamPos.value.dot(u.uCamF.value), t2 = 2 * u.uTanH.value * z;
     u.uHoleAt.value.set(0.5 - u.uCamPos.value.dot(u.uCamR.value) / t2 * U.uRes.value.y / U.uRes.value.x, 0.5 - u.uCamPos.value.dot(u.uCamU.value) / t2);
-    this.crown(G('crown', w.crown) * (1 + 0.5 * voice), G('crownSize', w.crownSize), fk);
+    const lose = s.chapter === 'peak' || s.chapter === 'breakdown' ? 0.5 : 1.2;
+    u.uVeil.value = clamp01(this.glide('veil', w.veil, dt, lose, fresh));
+    if (u.uVeil.value < 0.002) u.uVeil.value = 0;
+    u.uVeilLit.value = 0.6 + 0.4 * w.hot;
+    this.crown(G('crown', w.crown) * (1 + 0.5 * voice), G('crownSize', w.crownSize), fk, clamp01(this.glide('taken', w.taken, dt, lose, fresh)));
     if (fresh) this.keepOld();
     this.bloom = 0.08 + 0.08 * ease((u.uCamPos.value.length() - 9) / 14);
   }
@@ -1614,7 +1646,7 @@ export class Hole {
   }
 
   /** The inscription: a sign straight behind the hole as the camera sees it, square to the disk's axis. */
-  private crown(light: number, size: number, fk: number): void {
+  private crown(light: number, size: number, fk: number, taken: number): void {
     const u = this.u, dist = u.uCamPos.value.length();
     const N = u.uSignN.value.copy(u.uCamPos.value).negate().normalize();
     u.uSignC.value.copy(N).multiplyScalar(SIGN_DEPTH);
@@ -1628,10 +1660,14 @@ export class Hole {
     const mid = lerp(Math.min(1.32 * thetaE, Math.max(1.06 * thetaE, room)), 1.32 * thetaE, fk);
     u.uSignDs.value = ds;
     // Letters keep their own shape (height about 1.14 x width) with five across the arc
-    u.uCrown.value.set(mid, mid * size * 0.25, size, thetaE);
+    // Taken, they sink onto the ring, are drawn out along it until the word lies all the way round, thin and bright, and
+    // go out in its light. Given back, the same way round: the ring opens, and is the word again
+    const sink = ease(taken / 0.7), out = ease((taken - 0.12) / 0.88), arc = size * Math.pow(Math.PI / size, out);
+    u.uCrown.value.set(lerp(mid, 1.02 * thetaE, sink), mid * size * 0.25 * lerp(1, 0.16, ease((taken - 0.05) / 0.9)), arc, thetaE);
     // (from under the disk the letters are seen through its near side: more light, by where the camera stands)
     const under = ease(-u.uCamPos.value.y / dist / 0.12) * (1 - fk);
-    u.uSignGlow.value = light < 0.004 ? 0 : light * (1 + 1.4 * under);
+    const left = (1 - 0.5 * ease(taken / 0.5)) * (1 - ease((taken - 0.72) / 0.28)); // (drawn so thin it is all edge, and its edge is light: less of it)
+    u.uSignGlow.value = light * left < 0.004 ? 0 : light * left * (1 + 1.4 * under);
   }
 }
 
