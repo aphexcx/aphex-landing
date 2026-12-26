@@ -1091,7 +1091,7 @@ void main() {
     N = X * N.x + Y * N.y + Z * N.z;
   } else {
     // a flag on its pole, or the pole of a totem
-    float up = gBear > 1.5 ? (${TOTEM_POLE}) / 3.35 * (1.0 - smoothstep(36.0, 46.0, gDist)) : 0.86 + 0.3 * gR.x;     // (as the totem goes, far off, so does its pole)
+    float up = gBear > 1.5 ? (${TOTEM_POLE}) / 3.35 : 0.86 + 0.3 * gR.x;
     P = position + onPole(position.y * up) - vec3(0.0, position.y, 0.0);
     if (part == ${PART.FLAG}) {
       float k = position.x;
