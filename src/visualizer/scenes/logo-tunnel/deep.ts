@@ -21,7 +21,7 @@ uniform sampler2D uHills;   // the seabed's height, 0..1, round and smooth; it r
 uniform vec4 uWreck;        // where the ship lies (x, z), how high the ground is under her, how far she leans our way (1, -1)
 // (a normal that came out as nothing stays what it was)
 vec3 unit(vec3 v, vec3 or) { float l = dot(v, v); return l > 1e-10 ? v * inversesqrt(l) : or; }
-// The height of the hills at w (x, z). They keep clear of our way, and are flat where the ship lies.
+// The height of the hills at w (x, z). They keep clear of our way, and are flat where the ship lies. (Deep.floor is the same.)
 float hillAt(vec2 w) {
   float h = textureLod(uHills, (w + vec2(0.0, uDist)) * (2.0 / 256.0), 0.0).r * 11.6;
   h *= mix(0.70, 1.0, ss(3.0, 14.0, abs(w.x)));
@@ -479,8 +479,12 @@ export class Deep {
     const dx = (x - this.wreck.x) / 17, dz = (z - this.wreck.y) / 28, over = (y - this.floor(x, z, way, depth) - 19) / 7;
     return Math.min(1, Math.max(0, Math.sqrt(dx * dx + dz * dz) * 2.6 - 2.0, over));
   }
-  /** The ground's height at (x, z ahead), near enough to swim over it. */
-  floor(x: number, z: number, way: number, depth: number): number { return this.hills(x, z + way) * (Math.abs(x) < 8 ? 0.8 : 1) - 3.5 - (60 + (9.5 - 60) * depth); }
+  /** The ground's height at (x, z ahead): what the shaders have as groundAt (hillAt), number for number. */
+  floor(x: number, z: number, way: number, depth: number): number {
+    const k = Math.min(1, Math.max(0, (Math.abs(x) - 3) / 11)), dx = (x - this.wreck.x) / 15, dz = (z - this.wreck.y) / 25;
+    const h = this.hills(x, z + way) * (0.7 + 0.3 * k * k * (3 - 2 * k)), mound = Math.exp(-(dx * dx + dz * dz) * 1.2);
+    return h + (this.wreck.z - h) * mound - 3.5 - (60 + (9.5 - 60) * depth);
+  }
 }
 const ROCKS = 24;
 /** The ship: how far beside our way she lies, how her bow is turned toward it, and how far she leans over (radians). */

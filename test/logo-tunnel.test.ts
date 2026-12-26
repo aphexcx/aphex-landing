@@ -70,9 +70,9 @@ for (const [name, over] of ROWS) {
 }
 
 /** A scene with enter()'s random picks pinned, so two of them draw the same frames alike. */
-function pinned(): LogoTunnel {
+function pinned(lot = 0.6): LogoTunnel {
   const random = Math.random;
-  Math.random = function () { return 0.6; };
+  Math.random = function () { return lot; };
   try {
     const s = new LogoTunnel();
     s.enter();
@@ -381,7 +381,7 @@ test('Logo Tunnel: the walls end ahead of us and fly past, and begin ahead of us
 
 interface Swims { mesh: { visible: boolean }; pose: THREE.Matrix4; glow: THREE.Vector4 }
 /** The things of the deep: what swims, where the ship lies (x, z ahead, her ground's height, her side) and how she stands. */
-function deepOf(s: LogoTunnel): { whales: Swims[]; mantas: Swims[]; wreck: THREE.Vector4; ship: THREE.Matrix4; bottom: Array<{ visible: boolean }>; floor(x: number, z: number, way: number, depth: number): number } {
+function deepOf(s: LogoTunnel): { whales: Swims[]; mantas: Swims[]; wreck: THREE.Vector4; ship: THREE.Matrix4; bottom: Array<{ visible: boolean }>; floor(x: number, z: number, way: number, depth: number): number; clear(x: number, y: number, z: number, way: number, depth: number): number; lay(ahead: number, side: number, way: number, depth: number): void } {
   return (s as unknown as { deep: ReturnType<typeof deepOf> }).deep;
 }
 /** How many whales show in this frame. */
@@ -521,6 +521,64 @@ test('Logo Tunnel: down at the seabed no whale swims through the ground, nor thr
       assert.ok(m[13] - d.floor(m[12], m[14], way, depth) > size * 0.1, 'beat ' + beat + ': ' + (m[13] - d.floor(m[12], m[14], way, depth)).toFixed(1) + ' over it');
     }
   });
+});
+
+test('Logo Tunnel, class: what a body\'s place is taken from has no step in it: the ground under it, and how far it is from the ship', function () {
+  // across our way and along it, over the hills and over the ship\'s mound, in small steps
+  const d = deepOf(pinned()), STEP = 0.02, worst = { ground: 0, clear: 0 };
+  let where = '';
+  const walk = function (at0: (k: number) => [number, number], n: number, way: number, depth: number): void {
+    let was: number[] | null = null;
+    for (let i = 0; i <= n; i++) {
+      const [x, z] = at0(i * STEP), now = [d.floor(x, z, way, depth), d.clear(x, 4 - 12 * depth, z, way, depth)];
+      if (was) {
+        const g = Math.abs(now[0] - was[0]) / STEP;
+        if (g > worst.ground) { worst.ground = g; where = 'x ' + x.toFixed(2) + ', z ' + z.toFixed(2) + ', way ' + way; }
+        worst.clear = Math.max(worst.clear, Math.abs(now[1] - was[1]) / STEP);
+      }
+      was = now;
+    }
+  };
+  for (const side of [1, -1]) for (const depth of [0.3, 1]) for (const way of [0, 37, 81, 4090]) {
+    d.lay(24, side, way, depth);
+    for (const z of [-4, 6, 13, 24, 40]) walk(function (k) { return [k - 30, z]; }, 60 / STEP, way, depth);
+    for (const x of [-20, -8, 0, 8, 20]) walk(function (k) { return [x, k - 5]; }, 60 / STEP, way, depth);
+  }
+  assert.ok(worst.ground < 6, 'the ground rises by ' + worst.ground.toFixed(1) + ' a unit at ' + where);
+  assert.ok(worst.clear < 1, 'and how much of a whale shows there by ' + worst.clear.toFixed(2) + ' a unit');
+});
+
+/** A track that simply plays, at 60 frames a second; `lot`: the dice as the scene comes on (0.6: its way begins at segment 96). */
+const PLAYS: Array<{ bpm: number; lot: number; view: number | null; chapters: Array<[Chapter, number]> }> = [
+  { bpm: 120, lot: 0.6, view: 7, chapters: [['intro', 16], ['groove', 64], ['breakdown', 64]] },
+  { bpm: 145, lot: 0.6, view: null, chapters: [['groove', 16], ['breakdown', 128], ['build', 32]] },
+  { bpm: 145, lot: 0.13, view: null, chapters: [['groove', 32], ['breakdown', 128], ['build', 32]] },
+  { bpm: 138, lot: 0.31, view: null, chapters: [['groove', 32], ['breakdown', 96], ['build', 32]] },
+  { bpm: 128, lot: 0.87, view: null, chapters: [['groove', 16], ['breakdown', 64], ['groove', 16], ['breakdown', 64]] },
+  { bpm: 140, lot: 0.45, view: null, chapters: [['build', 32], ['drop', 16], ['peak', 64], ['outro', 32]] },
+];
+for (const p of PLAYS) test('Logo Tunnel, a track that simply plays (' + p.bpm + ' BPM, ' + p.chapters.map(function (c) { return c[0] + ' ' + c[1]; }).join(', ') + ', dice ' + p.lot + '): no whale and no manta jumps on the screen', function () {
+  // (how much more or less a body moved than in the frame before, in pixels at its distance: swimming is smooth, a jump is not)
+  const s = pinned(p.lot), dt = 1 / 60, per = dt * p.bpm / 60, was = new Map<Swims, { p: THREE.Vector3; v: THREE.Vector3 | null }>();
+  let from = 0, c = 0, seen = 0, worst = 0, where = '';
+  for (let beat = 0; ; beat += per) {
+    if (beat >= from + p.chapters[c][1]) { from += p.chapters[c++][1]; if (c === p.chapters.length) break; }
+    s.update(at(p.bpm, beat, dt, { story: told(p.chapters[c][0], beat - from, p.chapters[c][1]), variant: p.view === null ? Math.floor(beat / 16) : p.view }));
+    const u = ownUniforms(s), R = u.uCamRot, cam = u.uCamPos, d = deepOf(s);
+    d.whales.concat(d.mantas).forEach(function (w, i) {
+      const m = w.pose.elements, ahead = (m[12] - cam[0]) * R[6] + (m[13] - cam[1]) * R[7] + (m[14] - cam[2]) * R[8];
+      if (!w.mesh.visible || w.glow.x < 0.02 || ahead < 2) { was.delete(w); return; }
+      const place = new THREE.Vector3(m[12], m[13], m[14]), old = was.get(w), go = old ? place.clone().sub(old.p) : null;
+      if (go && old!.v) {
+        const jump = go.distanceTo(old!.v) * 1080 / (2 * u.uTanHalf[0] * ahead);
+        seen++;
+        if (jump > worst) { worst = jump; where = (i < d.whales.length ? 'whale ' + i : 'manta ' + (i - d.whales.length)) + ' in the ' + p.chapters[c][0] + ', ' + (beat * 60 / p.bpm).toFixed(3) + ' s'; }
+      }
+      was.set(w, { p: place, v: go });
+    });
+  }
+  assert.ok(seen > 1000, 'seen in ' + seen + ' frames');
+  assert.ok(worst < 3, 'a jump of ' + worst.toFixed(1) + ' pixels: ' + where);
 });
 
 test('Logo Tunnel: mantas fly over us in the breakdown and beside us, left and right, in the build, and nowhere else', function () {
