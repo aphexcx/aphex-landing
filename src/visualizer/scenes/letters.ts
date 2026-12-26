@@ -3,15 +3,18 @@
 //
 //   intro      a dark hall with a wet floor, a giant A of light at its far end. Fourteen bars lie scattered; on the
 //              beat one lifts, then another: they start to build the word
-//   groove     the word stands, small in the hall. Every kick throws a letter up; it lands as the next one flies
+//   groove     the word stands, small in the hall. Every kick throws a letter up; it lands as the next one flies. Once in
+//              eight phrases the camera goes past it and on down the hall, towards the A, and comes back to it
 //   breakdown  the bars let go and hang like slow mirrors, some as big as buildings: each has moved along the line from
 //              one point (EYE) and grown as much, so that from there, and only from there, they still are the word. The
 //              camera floats round and between them and comes back to that point
 //   build      they circle us, faster and faster; letter by letter the word locks together in sparks, A P H E
 //   drop       the X lands: the word as wide as the screen, a shock wave heaves the floor's slabs; then the word
 //              carries us down the hall and out through the A
-//   peak       the open world: giant A gates fly over us on the bar, the bars swap, spin and stack on the beat
-//   outro      the word stays up, its edges cool like hot metal, every kick sends a shiver through the bars
+//   peak       the open world: giant A gates fly over us on the bar, the bars swap, spin and stack on the beat. Before a
+//              phrase the floor's slabs rise as a wall before the word, a meter of the music, and are gone on its first beat
+//   outro      the word stays up, its edges cool like hot metal, every kick sends a shiver through the bars; once we look
+//              away from it, to the A of light over the water
 //
 // Before the first drop the story is told in the hall, after it in the open: a second breakdown hangs in the sky.
 // Where every bar is, how the stage is lit and where the camera stands are functions of the story and the music's clock

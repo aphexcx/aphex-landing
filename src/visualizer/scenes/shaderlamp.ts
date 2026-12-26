@@ -6,7 +6,8 @@
 // the tube opens: wider than its own ring, the torus closes over its hole and is one great room, like the inside of
 // a heart. Every chapter is a pose of that one body (poseOf): the tube's width, how soft its folds are, where the
 // eye and the lamp are, and which light is on. Any pose follows any other: what jumps in the target runs out
-// smoothly (the springs in update()).
+// smoothly (the springs in update()). And it has a valve, as a heart has: three leaves that close over the lamp from
+// time to time, so that it is only the light in their seams, and open on it again.
 
 import * as THREE from 'three';
 import { Frame, Moves, OwnStory, ShaderScene } from '../scene';
