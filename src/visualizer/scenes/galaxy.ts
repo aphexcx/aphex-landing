@@ -1012,7 +1012,7 @@ void main() {
   vec3 n = normalize(p);
   float px = t * uPixAng, lod = log2(max(px * texel, 1.0));
   float h0 = textureLod(uMoonTex, at / TL, lod).r, fine = 2.0 * texel;
-  vec3 g = land(at / TL, log2(max(px * fine, 1.0)));
+  vec3 g = land(at / TL, log2(max(px * fine * 0.7, 1.0)));
   // the same ground again, small: grit where the big tile has run out of detail
   vec3 f1 = land(at.yx * 6.625 / 9.0 + 0.31, log2(max(px * fine * 13.25, 1.0)));
   vec3 f2 = land(at * 31.0 / 9.0 + 0.77, log2(max(px * fine * 62.0, 1.0)));
@@ -1041,7 +1041,7 @@ void main() {
   }
   // what the sky and the lit ground around throw into the shadows: enough to read the hollows by
   vec3 back = normalize(uMoonU * 0.8 - uSunA);
-  col += uSkyCol * alb * (0.20 + 0.55 * max(dot(N, uMoonU), 0.0) + 0.95 * pow(max(dot(N, back), 0.0), 2.0)) * (0.45 + 0.55 * smoothstep(-0.12, 0.05, h0));
+  col += uSkyCol * alb * (0.15 + 0.42 * max(dot(N, uMoonU), 0.0) + 0.75 * pow(max(dot(N, back), 0.0), 2.0)) * (0.45 + 0.55 * smoothstep(-0.12, 0.05, h0));
   // cracks the collision left: light from below, along the ridges of the noise
   if (uCrack > 0.001) {
     vec2 w = at * (4.0 / 72.0) + f1.xy * 0.0009;
@@ -1102,7 +1102,7 @@ void main() {
   float rim = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0), ground = max(-dot(N, uMoonU), 0.0);
   // the hearts' light, brought round a little so that each has one lit side and one dark; the lit ground's from below
   vec3 La = unit(uSunA + V * 0.6), Lb = unit(uSunB + V * 0.45);
-  vec3 col = uSunACol * (max(dot(N, La), 0.0) * 1.9 + rim * 0.25 + ground * 0.16) + uSunBCol * (max(dot(N, Lb), 0.0) * 1.5 + rim * 0.25) + uSkyCol * 0.7;
+  vec3 col = uSunACol * (max(dot(N, La), 0.0) * 1.9 + rim * 0.25 + ground * 0.16) + uSunBCol * (max(dot(N, Lb), 0.0) * 1.5 + rim * 0.25) + uSkyCol * 1.3;
   float stone = t.z * t.z;
   gl_FragColor = vec4(col * (0.10 + 1.35 * stone), 1.0);
 }`;
@@ -1144,6 +1144,7 @@ void main() {
   vec3 env = uSunACol * (glare * 2.6 * shade + 0.45 * smoothstep(0.05, -0.4, e)) + uSunBCol * pow(max(dot(R, Lb), 0.0), 30.0) * 1.8 + uEnvBand * exp(-e * e * 14.0) * 0.55;
   float fres = 0.04 + 0.5 * pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 5.0);
   vec3 col = base * lit * (1.0 - 0.75 * metal) + env * mix(vec3(fres), base * 1.6, metal);
+  col += uSunACol * pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0) * 0.22; // the galaxy behind it draws its edges
   // the record of gold: its grooves catch the light in two fans that turn with the music, brighter on every beat
   vec2 g = (vAt - vec2(${(74 / 1280).toFixed(5)}, ${(177.5 / 1280).toFixed(5)})) * ${(1280 / 71).toFixed(3)};
   float r = length(g);
@@ -2366,7 +2367,8 @@ export class Galaxy implements Scene {
     u.uMerge.value = lv.merge; u.uBurn.value = lv.burn + 0.25 * bang;
     // the logo blazes against a darker galaxy, whose torn arms come up behind it as the drop goes on; over the moon it is quieter
     u.uDim.value = (1 - lv.blaze * (0.6 - 0.8 * smooth(0, 14, since))) * (1 - 0.36 * lv.moon * (1 - lv.rise));
-    u.uVeil.value = 0.9 * lv.veil * (1 + 0.35 * kick * int1); u.uWaveI.value = lv.waves; u.uShade.value = u.uLogoOn.value;
+    // (from the moon one looks along the tails' sheets: large flat shards, where the stars alone tell it better)
+    u.uVeil.value = 0.9 * lv.veil * (1 + 0.35 * kick * int1) * (1 - 0.9 * lv.moon); u.uWaveI.value = lv.waves; u.uShade.value = u.uLogoOn.value;
     u.uCrackCol.value.copy(this.colOth).lerp(WHITE, 0.25).multiplyScalar(1.1);
     u.uNebI.value = lv.neb * (1 + 0.25 * voice + 0.15 * more); u.uRiver.value = lv.river * (1 + 0.5 * voice);
     this.farLift.value = 0.9 + 3.6 * lv.river * lv.moon + 0.5 * voice;
@@ -2418,12 +2420,13 @@ export class Galaxy implements Scene {
     else if (this.passed >= 0) this.passed = this.passed + dB > PASS ? -1 : this.passed + dB;
     if (this.passed < 0 && this.lv.moon > 0.003 && s.chapter === 'breakdown' && in1 >= PASS_AT && in1 < PASS_AT + 40 && left > PASS_LEFT) this.passed = 0;
     if (this.passed < 0) return;
-    const q = this.passed / PASS, r = 1 - q, ang = 0.40 + 0.72 * r * r * r * r, far = 3.4 + 1.8 * q + 46 * Math.pow(q, 7), el = -0.14 + 0.17 * q;
+    const q = this.passed / PASS, r = 1 - q, ang = 0.40 + 0.72 * r * r * r * r, far = 3.4 + 1.8 * q + 46 * Math.pow(q, 7), el = -0.07 + 0.11 * q;
     const E = u.uMoonE.value, N = u.uMoonN.value, U1 = u.uMoonU.value, m = this.mat, at = this.tmp, size = PROBE * smooth(1, 0.94, q);
     at.copy(u.uMoonC.value).addScaledVector(U1, MOON_R + MOON_ALT + far * Math.sin(el)).addScaledVector(E, far * Math.cos(el) * Math.sin(ang)).addScaledVector(N, far * Math.cos(el) * Math.cos(ang));
     // its dish looks up and back over its shoulder; round that it turns
     const Z = this.tmp2.copy(U1).multiplyScalar(0.80).addScaledVector(N, -0.42).addScaledVector(E, -0.38).normalize(), X = this.tmp3.crossVectors(N, Z).normalize(), Y = this.side.crossVectors(Z, X);
-    const turn = 2.9 + this.passed * TAU / 120, c = Math.cos(turn), k = Math.sin(turn), px = X.x, py = X.y, pz = X.z;
+    // it shows us the record first, near; then its long boom swings up and away from us, never over the letters
+    const turn = 4.5 - this.passed * TAU / 110, c = Math.cos(turn), k = Math.sin(turn), px = X.x, py = X.y, pz = X.z;
     X.multiplyScalar(c).addScaledVector(Y, k); Y.multiplyScalar(c); Y.x -= k * px; Y.y -= k * py; Y.z -= k * pz;
     m.makeBasis(X, Y, Z);
     const sun = u.uSunA.value;

@@ -643,9 +643,13 @@ test('Galaxy: Voyager glides past in a breakdown that has time for it: in from t
         if (shown && was.distanceTo(seenAt) > 0.12 + 0.06 * q.far) bad.push(name + 'it jumps by ' + was.distanceTo(seenAt).toFixed(2) + ', ' + q.far.toFixed(1) + ' off');
         was.copy(seenAt);
         if (stand < 0.9 * 0.42) bad.push(name + 'it is in the ground: ' + stand.toFixed(2));
-        // the dish (0.4 from its middle) keeps clear of the letters
-        const dish = 0.4 / q.far / Math.tan(s.camera.fov * Math.PI / 360) / s.camera.aspect, l = new THREE.Vector3(1, 0, 0).applyMatrix4(g.logo.matrixWorld).project(s.camera).x;
-        if (q.x - dish < l + 0.02 && Math.abs(q.y - at.setFromMatrixPosition(g.logo.matrixWorld).project(s.camera).y) < 0.2) last = name + 'over the letters';
+        // its dish, its long boom and its two antennas keep clear of the letters (their place in its own frame: read off the model)
+        const box = new THREE.Box3(), word = g.logo.geometry.boundingBox || (g.logo.geometry.computeBoundingBox(), g.logo.geometry.boundingBox!);
+        for (const x of [word.min.x, word.max.x]) for (const y of [word.min.y, word.max.y]) box.expandByPoint(new THREE.Vector3(x, y, 0).applyMatrix4(g.logo.matrixWorld).project(s.camera));
+        for (const end of [[0.1, -12.7, 8.92], [3.87, -2.72, -2], [-3.88, -2.72, -2], [1.85, 0, 2.2], [-1.85, 0, 2.2]]) for (let k = 0.2; k <= 1; k += 0.1) {
+          const p = new THREE.Vector3(end[0], end[1], end[2]).multiplyScalar(k).applyMatrix4(g.parts.probe.matrix).project(s.camera);
+          if (p.x < box.max.x + 0.01 && p.x > box.min.x - 0.01 && p.y < box.max.y + 0.02 && p.y > box.min.y - 0.02) last = name + 'over the letters at beat ' + (seen * STEP + 10).toFixed(0) + ' with ' + end;
+        }
         near = Math.min(near, q.far); seen++;
       }
       shown = now;
