@@ -158,6 +158,8 @@ function jumps(run: Seen[]): string[] {
   for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && Math.abs(run[i].see - run[i - 1].see) > 0.25) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
   return bad;
 }
+/** What was seen after the cue. */
+function after(run: Seen[]): Seen[] { return run.slice(run.findIndex(function (x, i) { return i > 0 && Math.abs(x.beat - run[i - 1].beat) > 2; })); }
 /** From beat a to beat b of the track: the least and the most of it that was seen. */
 function range(run: Seen[], a: number, b: number): [number, number] {
   const v = run.filter(function (x) { return x.beat >= a && x.beat < b; }).map(function (x) { return x.see; });
@@ -194,9 +196,22 @@ const CUES: Array<[string, number, number]> = [
   ['from behind the towers back into the groove', U.from + 27, G.from], ['from behind the towers back to the build\'s first beat', U.from + 27, U.from], ['from the groove into the middle of a build', G.from + 10, U.from + 24],
 ];
 for (const [what, at, to] of CUES) test('Iso City, on the decks: a cue ' + what + ': the word neither goes nor comes in one frame', function () {
-  const run = through(A, at - 6, to + 14, [at, to]), cued = run.findIndex(function (x, i) { return i > 0 && Math.abs(x.beat - run[i - 1].beat) > 2; });
+  const run = through(A, at - 6, to + 14, [at, to]);
   assert.deepEqual(jumps(run), []);
-  if (to !== U.from + 24) assert.ok(range(run.slice(cued), to + 8, to + 13)[0] > 0.7, 'and it is there again within two bars: ' + range(run.slice(cued), to + 8, to + 13));
+  if (to !== U.from + 24) assert.ok(range(after(run), to + 8, to + 13)[0] > 0.7, 'and it is there again within two bars: ' + range(after(run), to + 8, to + 13));
+});
+// ONE cue from inside a long chapter back to its first beat: what comes round in it comes on the track's own beat again
+for (const [what, c, at, from] of [['groove', G, 45, 16], ['peak', P, 101, 64]] as Array<[string, { from: number; to: number }, number, number]>) test('Iso City, on the decks: after a cue back to the ' + what + '\'s first beat the clouds come on the beats the track says', function () {
+  const run = through(A, c.from + at - 6, c.from + from + 32, [c.from + at, c.from]), now = after(run);
+  assert.deepEqual(jumps(run), []);
+  assert.ok(range(now, c.from + from + 12, c.from + from + 20)[0] < 0.12, 'behind them: ' + range(now, c.from + from + 12, c.from + from + 20));
+  assert.ok(now.filter(function (x) { return x.beat > c.from + 6 && x.beat < c.from + from + 4; }).every(function (x) { return x.see + x.plane > 0.95; }), 'and not before');
+});
+/** The beats of a chapter on which the plane is before the word, the first and the last. */
+const crossing = function (run: Seen[], from: number): [number, number] { const b = run.filter(function (x) { return x.plane > 0.02; }).map(function (x) { return x.beat - from; }); return [Math.min.apply(null, b), Math.max.apply(null, b)]; };
+for (const [what, at] of [['as the track plays', 0], ['after a cue from its beat 29 back to its first', 29], ['after a cue from its beat 77 back to its first', 77]] as Array<[string, number]>) test('Iso City, on the decks: in the peak the plane crosses the word on the beats the track says, ' + what, function () {
+  const run = at ? after(through(A, P.from + at - 4, P.from + 62, [P.from + at, P.from])) : through(A, P.from, P.from + 62), on = crossing(run, P.from);
+  assert.ok(on[0] > 42 && on[0] < 48 && on[1] > 48 && on[1] < 54, 'before the word from beat ' + on[0].toFixed(1) + ' to ' + on[1].toFixed(1) + ' of the peak');
 });
 test('Iso City: the clouds go with the city: up on their threads and out of the picture as it sinks, and down again', function () {
   const s = new IsoCity(), at: number[] = []; let n = 0;

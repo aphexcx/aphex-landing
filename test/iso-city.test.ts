@@ -735,9 +735,9 @@ test('Iso City: the plane flies its round in the picture, every other one across
   assert.ok(share.build > 0.3 && share.build < 0.8, 'and leaves before the drop: ' + share.build);
 });
 
-test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies the way its nose points, leaning into the turn', function () {
+test('Iso City: the plane keeps to the chapter\'s beats, never leaps in the picture, and flies the way its nose points, leaning into the turn', function () {
   const s = city();
-  let last: THREE.Vector3 | null = null, way: THREE.Vector3 | null = null, beat = 0;
+  let last: THREE.Vector3 | null = null, way: THREE.Vector3 | null = null, beat = 0, shown = true;
   for (const ch of ['groove', 'breakdown', 'build', 'peak', 'outro'] as Chapter[]) beat = play(s, ch, beat, 33, { length: 33, each: function (b) {
     const m = s.u.uPlane.value, X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), t = s.u.uTile.value;
     m.extractBasis(X, Y, Z);
@@ -745,7 +745,10 @@ test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies th
     for (const v of [X, Y, Z]) assert.ok(Math.abs(v.length() - k) < 1e-3 * k, 'it keeps its size');
     assert.ok(Math.abs(X.dot(Y)) + Math.abs(Y.dot(Z)) + Math.abs(Z.dot(X)) < 1e-3 && m.determinant() > 0, 'square, and no mirror image');
     const at = new THREE.Vector3(m.elements[12] - t.x, 0, m.elements[14] - t.y);
-    if (last && b > 0.1) {
+    // (out of the picture it may take another place on its round: there it waits for its beat)
+    const here = planeAt(s).screen.some(function (q) { return Math.abs(q[0]) < 8 / 9 && Math.abs(q[1]) < 0.5; });
+    if (!here && !shown) way = null;
+    if (last && b > 0.1 && (here || shown)) {
       const step = at.clone().sub(last);
       assert.ok(step.length() < 0.5, ch + ', beat ' + b.toFixed(2) + ': it leapt ' + step.length().toFixed(2));
       if (ch === 'groove' && b > 8) {
@@ -754,7 +757,7 @@ test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies th
       }
       way = step;
     }
-    last = at;
+    last = at; shown = here;
   } });
 });
 

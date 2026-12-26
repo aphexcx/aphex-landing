@@ -49,6 +49,8 @@ function jumps(run: Seen[], most = 0.3): string[] {
   for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && run[i - 1].ch !== 'drop' && run[i].roof * run[i - 1].roof > 0 && Math.abs(run[i].see - run[i - 1].see) > most) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
   return bad;
 }
+/** What was seen after the cue. */
+function after(run: Seen[]): Seen[] { return run.slice(run.findIndex(function (x, i) { return i > 0 && Math.abs(x.beat - run[i - 1].beat) > 2; })); }
 /** From beat a to beat b of the track: the least and the most of it that was seen. */
 function range(run: Seen[], a: number, b: number): [number, number] {
   const v = run.filter(function (x) { return x.beat >= a && x.beat < b; }).map(function (x) { return x.see; });
@@ -98,6 +100,15 @@ for (const [what, at, to] of CUES) test('Flythrough, on the decks: a cue ' + wha
   const run = through(A, at - 10, to + 24, [at, to]);
   assert.deepEqual(jumps(run), []);
   for (let i = 1; i < run.length; i++) if (run[i].bank.y > 0.01) assert.ok(run[i].bank.x >= run[i - 1].bank.x - 1e-9 && run[i].bank.x - run[i - 1].bank.x < 0.1, run[i].ch + ' ' + run[i].b.toFixed(2) + ': the bank of cloud leaps or drifts back');
+});
+
+// ONE cue from inside a long chapter back to its first beat: what comes round in it comes on the track's own beat again
+const ROUND: Array<[string, { from: number; to: number }, number, number, number]> = [['the tunnel', G, 34, 14.5, 20], ['the dive into the clouds', B, 82, 40, 44], ['the bank of cloud', O, 40, 18, 23]];
+for (const [what, c, at, from, to] of ROUND) test('Flythrough, on the decks: after a cue back to its chapter\'s first beat, ' + what + ' hides the far logo on the beats the track says', function () {
+  const run = through(A, c.from + at - 6, c.from + to + 12, [c.from + at, c.from]), now = after(run);
+  assert.deepEqual(jumps(run), []);
+  assert.ok(range(now, c.from + from, c.from + to)[0] < 0.1, 'hidden: ' + range(now, c.from + from, c.from + to));
+  assert.ok(range(now, c.from + to + 9, c.from + to + 11.5)[0] > 0.8, 'and there again soon after: ' + range(now, c.from + to + 9, c.from + to + 11.5));
 });
 
 /** The story `b` beats into a chapter of `len` beats (null: nobody knows). */

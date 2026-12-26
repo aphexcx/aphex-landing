@@ -88,10 +88,10 @@ function pathX(d: number): number {
   return amp * (0.65 * Math.sin(d * 0.13 + 0.7) + 0.35 * Math.sin(d * 0.061 + 2.1));
 }
 
-// The road's tunnels, on every 64 beats of travel: one of two bars, a longer one of four; and how far each bends aside (in
+// The road's tunnels, on every 64 beats of a groove: one of two bars, a longer one of four; and how far each bends aside (in
 // the middle of its way, world units): so far that its wall stands before the road's end while we are in it.
 const TUNNELS: ReadonlyArray<readonly [number, number, number]> = [[14.35, 22.45, 72], [42.35, 58.45, -64]];
-/** How far a tunnel takes the road out of its weave at travel d. It leaves it two beats before the mouth and is back two after. */
+/** How far a tunnel takes the road out of its weave, d of travel after the groove's first beat. It leaves it two beats before the mouth and is back two after. */
 function bendX(d: number): number {
   const x = mod(d, 64);
   for (const [a, b, wide] of TUNNELS) if (x > a - 2 && x < b + 2) { const q = Math.sin(Math.PI * (x - a + 2) / (b - a + 4)); return wide * q * q; }
@@ -2032,6 +2032,8 @@ export class Flythrough extends Base {
   private lastGate = 0;
   private lastLand = 0;
   private bankX = -1.45;     // where the bank of cloud on the horizon is
+  private tunnels0 = 0;      // the travel the tunnels are counted from
+  private dug = 1;           // how far they stand out of the ground
   private passBeats = 99;    // beats since the camera last went under a logo
   private landBeats = 99;    // beats since the last landing on a roof
   private lastVis = 0;
@@ -2456,7 +2458,7 @@ export class Flythrough extends Base {
     return Math.max(y, 0);
   }
 
-  /** How much of a tunnel stands at travel d: one of two bars in every 8, a longer one in every 16. */
+  /** How much of a tunnel stands d of travel after the groove's first beat: one of two bars in every 8, a longer one in every 16. */
   private tunnelAt(d: number): number {
     const x = mod(d, 64);
     const a = smooth(14.35, 14.5, x) * (1 - smooth(22.3, 22.45, x));
@@ -2707,10 +2709,19 @@ export class Flythrough extends Base {
       if (titan.z < -40) titan.k = 0;
     }
 
+    // ---- The tunnels stand by the track's own count of the groove ----
+    // (where the road and that count have parted, at a cue or a loop, they sink into the ground, and rise in their new places)
+    if (ch === 'groove') {
+      const zero = Math.round((this.mode === 'glide' ? this.seg.G - this.seg.L + live : this.dist) - inside);   // the travel at its first beat
+      if (first || S.tunnel < 0.01 || this.dug <= 0) this.tunnels0 = zero;
+      this.dug = first ? 1 : clamp(this.dug + (zero === this.tunnels0 ? step : -step) / 3, 0, 1);
+    }
+    const dug = S.tunnel * smooth(0, 1, this.dug), T0 = this.tunnels0;
+
     // ---- Camera ----
     this.camLook(mod(v, 4), 1 - Math.exp(-dt * 0.8));
     const c = this.cam, cam = this.camera;
-    const wayX = function (d: number): number { return S.curve * pathX(d) + S.tunnel * bendX(d); };   // the road's middle, sideways
+    const wayX = function (d: number): number { return S.curve * pathX(d) + dug * bendX(d - T0); };   // the road's middle, sideways
     const X0 = wayX(vis);
     // over the road, on springs: its height averaged round us, and a dip at every landing
     let ry = 0;
@@ -2766,7 +2777,7 @@ export class Flythrough extends Base {
       pt[i * 4] = wayX(d) - X0;
       pt[i * 4 + 1] = this.roadY(d);
       const air = mod(d, 4);      // between two roofs the road is glass: we see the city under it
-      pt[i * 4 + 2] = S.tunnel > 0.001 ? this.tunnelAt(d) : -S.leap * smooth(LEAP_A, LEAP_A + 0.25, air) * (1 - smooth(LEAP_B - 0.25, LEAP_B, air));
+      pt[i * 4 + 2] = dug > 0.001 ? this.tunnelAt(d - T0) : -S.leap * smooth(LEAP_A, LEAP_A + 0.25, air) * (1 - smooth(LEAP_B - 0.25, LEAP_B, air));
       pt[i * 4 + 3] = clamp((wayX(d + 1) - 2 * wayX(d) + wayX(d - 1)) * 0.02, -0.12, 0.12) * clamp(S.alt / 60, 0, 1);
     }
     this.u.uPathT.value.needsUpdate = true;
@@ -2978,7 +2989,7 @@ export class Flythrough extends Base {
     this.floorU.uRoadLow.value = (1 - smooth(0.2, 14, S.alt)) * (1 - ramp.k);
 
     // ---- Tunnels ----
-    this.shellU.uTunnel.value = smooth(0, 1, S.tunnel) * (1 - smooth(0, 0.14, S.fly));
+    this.shellU.uTunnel.value = smooth(0, 1, dug) * (1 - smooth(0, 0.14, S.fly));
     this.shells.forEach((m, i) => { m.visible = this.shellU.uTunnel.value > 0.01 && (i === 0 || mirrored); });
 
     // ---- The roofs under the leaping road ----

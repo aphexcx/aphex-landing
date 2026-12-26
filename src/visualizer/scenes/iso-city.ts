@@ -1385,6 +1385,7 @@ export const RANGE = CITY * 16;
 function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }   // NaN: 0
 function ease(x: number): number { const c = clamp01(x); return c * c * (3 - 2 * c); }
 function lerp(a: number, b: number, k: number): number { return a + (b - a) * k; }
+function mod64(x: number): number { return x - 64 * Math.floor(x / 64); }
 function wrap(d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); }
 function approach(cur: number, target: number, rate: number, dt: number): number { return cur + (target - cur) * (1 - Math.exp(-dt * rate)); }
 function hash(n: number): number { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); }
@@ -1631,6 +1632,7 @@ export class IsoCity implements Scene {
   private azV = 0;
   private swallow = 0;            // how far the towers of a build may stand before the logo
   private bank = { x: OUT + 0.1, v: 0 }; // the clouds: where their bank is across the picture, and how fast it drifts (a beat)
+  private round = 0;              // the beat of its rounds the plane is on, less the music's running beat
   private away = 1;               // how far the plane is off: 0 on its round over the roofs, 1 out of the picture
   private veer = 0;               // how fast its round grows as it flies off (a second)
   private dip = 0;
@@ -2049,11 +2051,15 @@ export class IsoCity implements Scene {
     } else u.uFrontC.value.set(0, 0, 0, 0);
 
     // ---- The plane: once round the picture in eight bars, under the letters and the next time across them; it clears off before a drop ----
+    // (its rounds are the chapter's own beats: where these begin anew, at a chapter's line or a cue, it flies off over the edge and comes back on its place)
+    const astray = mod64(s.beatsIn - a.beatPos - this.round + 32) - 32, lost = Math.abs(astray) > 0.5;
+    if (first || (lost && this.away > 0.93)) this.round = mod64(s.beatsIn - a.beatPos);
+    else if (!lost) this.round += Math.max(-dt * bps / 8, Math.min(dt * bps / 8, astray));
     const wantAway = ch === 'drop' ? 1 : ch === 'build' ? ease((p - 0.6) / 0.3) : ch === 'intro' ? 1 - ease((p - 0.55) / 0.35) : ch === 'outro' ? ease((p - 0.35) / 0.4) : 0;
-    const speed = (D ? 1.5 : 0.55) * dt, way = g(this.away, wantAway, D ? 14 : 1.1) - this.away, was = this.away;
+    const speed = (D ? 1.5 : 0.55) * dt, way = g(this.away, lost ? 1 : wantAway, D ? 14 : lost ? 5 : 1.1) - this.away, was = this.away;
     this.away += first ? way : Math.max(-speed, Math.min(speed, way)); // (in a drop at its fastest: out of the picture in a fifth of a second)
     this.veer = first || dt <= 0 ? 0 : g(this.veer, 1.3 * (this.away - was) / dt, 6);
-    this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom, bps, u.uShipAt.value.y); // (over the airship and over every roof, whatever they do)
+    this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom, bps, u.uShipAt.value.y, mod64(a.beatPos + this.round)); // (over the airship and over every roof, whatever they do)
 
     // ---- The clouds: a bank of them drifts over the logo and on, by the chapter's beats ----
     const pass = bankFor(s), want = pass < 0 ? NaN : lerp(-OUT, OUT, pass), C = this.bank, beats = dt * bps, pace = 2 * OUT / PASS;
@@ -2125,9 +2131,9 @@ export class IsoCity implements Scene {
     });
   }
 
-  /** The plane's place on its round (the music's clock: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. Every other round it takes the short way, over the letters at the height `word` of the picture. */
-  private fly(out: number, high: number, sE: number, zoom: number, bps: number, word: number): void {
-    const an = this.u.uClock.value / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, across = this.u.uClock.value >= 32; // (the two ways part and meet over the top edge)
+  /** The plane's place on its round (`beat`: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. Every other round it takes the short way, over the letters at the height `word` of the picture. */
+  private fly(out: number, high: number, sE: number, zoom: number, bps: number, word: number, beat: number): void {
+    const an = beat / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, across = beat >= 32; // (the two ways part and meet over the top edge)
     const ry = (across ? lerp(Math.max(0.1, 0.35 - word / 2), 0.54, clamp01((out - 1) * 2)) : 0.54) * zoom * out; // (under the letters or over them, up the sides, out over the top edge; where it flies off, always the long way)
     const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, (0.54 * out + 0.16) * zoom - ry * (1 - Math.cos(an)));
     at.addScaledVector(this.F, (at.y - high) / -this.F.y);

@@ -34,6 +34,8 @@ function jumps(run: Seen[]): string[] {
   for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop' && run[i].ch !== 'intro' && Math.abs(run[i].see - run[i - 1].see) > 0.15) bad.push(run[i].ch + ' ' + run[i].b.toFixed(2) + ': ' + run[i - 1].see.toFixed(2) + ' to ' + run[i].see.toFixed(2));
   return bad;
 }
+/** What was seen after the cue. */
+function after(run: Seen[]): Seen[] { return run.slice(run.findIndex(function (x, i) { return i > 0 && Math.abs(x.beat - run[i - 1].beat) > 2; })); }
 /** From beat a to beat b of the track: the least and the most of it that was seen. */
 function range(run: Seen[], a: number, b: number): [number, number] {
   const v = run.filter(function (x) { return x.beat >= a && x.beat < b; }).map(function (x) { return x.see; });
@@ -81,8 +83,17 @@ const CUES: Array<[string, number, number]> = [
 for (const [what, at, to] of CUES) test('Neon Echo, on the decks: a cue ' + what + ': the sign neither goes nor comes in one frame', function () {
   const run = through(A, at - 10, to + 20, [at, to]);
   assert.deepEqual(jumps(run), []);
-  const cued = run.findIndex(function (x, i) { return i > 0 && Math.abs(x.beat - run[i - 1].beat) > 2; }), after = range(run.slice(cued), to + 12, to + 19);
-  if (to) assert.ok(after[0] > 0.9, 'and it is there again within three bars: ' + after);
+  const back = range(after(run), to + 12, to + 19);
+  if (to) assert.ok(back[0] > 0.9, 'and it is there again within three bars: ' + back);
+});
+
+// ONE cue from inside a long chapter back to its first beat: what comes round in it comes on the track's own beat again
+const ROUND: Array<[string, { from: number; to: number }, number, number, number]> = [['the fog', G, 85, 52, 56], ['the sinking', B, 205, 98, 120], ['the dying of its tubes', P, 77, 42, 47]];
+for (const [what, c, at, from, to] of ROUND) test('Neon Echo, on the decks: after a cue back to its chapter\'s first beat, ' + what + ' comes on the beats the track says', function () {
+  const run = through(A, c.from + at - 6, c.from + to + 30, [c.from + at, c.from]), now = after(run);
+  assert.deepEqual(jumps(run), []);
+  assert.ok(range(now, c.from + from, c.from + to)[1] < 0.02, 'gone: ' + range(now, c.from + from, c.from + to));
+  assert.ok(range(now, c.from + 14, c.from + 34)[0] > 0.9 && range(now, c.from + to + 26, c.from + to + 29)[0] > 0.9, 'and not before nor long after');
 });
 
 /** The story `b` beats into a chapter of `len` beats (null: nobody knows). */
