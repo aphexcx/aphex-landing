@@ -102,9 +102,10 @@ const inCity = function (p: THREE.Vector3, from: THREE.Vector3): void { const k 
 /** Everything of the hint of this name, as it stands after update(); `level`: what it was told. */
 export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
   'Fractal Pyramid': function (h) {
+    // (the ends of its belt go round as it turns)
     return h.uAt.value.map(function (a: THREE.Vector4, i: number) {
-      const w = 0.42 * a.z, y = 0.5 * a.y, high = 0.9 * a.z, c = [px(0.5 * a.x - w / 2, y), px(0.5 * a.x, y + high / 2), px(0.5 * a.x + w / 2, y), px(0.5 * a.x, y - high / 2)], whole = area(c, 0, 0, W, H);
-      return { name: 'crystal ' + i, whole, px: whole * h.uHow.value[i].y, at: c, light: false };
+      const w = 0.42 * a.z * Math.cos(a.w), y = 0.5 * a.y, high = 0.9 * a.z, half = 0.21 * a.z, c = [px(0.5 * a.x - half, y), px(0.5 * a.x, y + high / 2), px(0.5 * a.x + half, y), px(0.5 * a.x, y - high / 2)], whole = area(c, 0, 0, W, H);
+      return { name: 'crystal ' + i, whole, px: whole * h.uHow.value[i].y, at: [c[1], px(0.5 * a.x + w / 2, y)], light: false };
     });
   },
   'Galaxy': function (h, level) {
@@ -116,7 +117,7 @@ export const BODIES: { [name: string]: (h: Any, level: number) => Body[] } = {
   },
   'Horizon': function (h, level) {
     const e = h.uEclipse.value, k = placed(h.scene.children[0]), x = k[0] - WIDE, y = k[1] - 0.05 * e.w, on = smooth(0, 0.14, level);
-    return [disc('the sun', x, y, 0.082, on), disc('the Moon', x + e.x, y + e.y, 0.0865, on), glow('the corona', e.z * on)];
+    return [disc('the sun', x, y, 0.082, on), disc('the Moon', x + e.x, y + e.y, 0.0865, on), glow('the corona', e.z * on), ...there([glow('a bead', h.uBead.value.y * on)])];
   },
   'Chamber': function (h, level) {
     const k = placed(h.scene.children[0]), rose = disc('the rose', WIDE - k[0], k[1], 0.1445 * 1.07, smooth(0, 0.16, level)), a = h.uWindow.value.x;

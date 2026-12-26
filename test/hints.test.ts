@@ -853,7 +853,7 @@ test('the hint of Liquid Metal, a mix that is taken back: the horse is gone whil
   assert.ok(most > 20000, 'it was out: ' + most.toFixed(0));
 });
 // What comes in its turn is out only now and then: the mix taken back, and a cue, at every beat or two of a round of sixteen
-for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown', 'the column']], ['Iso City', ['car 0', 'car 4', 'the plane']], ['Cyber Fuji', ['the stone']], ['Logo Tunnel', ['the whale', 'a hoop']]] as [string, string[]][]) {
+for (const [name, out] of [['Liquid Metal', ['the horse', 'the drop', 'the crown', 'the column']], ['Iso City', ['car 0', 'car 4', 'the plane']], ['Cyber Fuji', ['the stone']], ['Logo Tunnel', ['the whale', 'a hoop']], ['Horizon', ['a bead']]] as [string, string[]][]) {
   const all = async function (then: (m: ReturnType<typeof mixing>, later: number) => void): Promise<void> {
     await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
     U.uRes.value.set(W, H);

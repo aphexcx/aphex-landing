@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, landing, numbers, PARTS, quads } from './hint-parts';
+import { clamp01, landing, numbers, PARTS, quads, Travel } from './hint-parts';
 
 /** The sun's size and the Moon's, and how far off the Moon begins, in heights of the picture. */
 const SUN = 0.082, MOON = 0.0865, WAY = [0.185, -0.085];
@@ -77,7 +77,8 @@ export class HorizonHint implements Hint {
   private uBead = { value: new THREE.Vector3() };
   private from = 0; private to = 0;   // how far over the sun the Moon has come (0..1): at this beat, and at the next
   private calm = 0;                   // beats until the next bead
-  private bead = NaN;                 // the beat of its own track the last one broke out on
+  private bead = NaN;                 // the beat of the travel the last one broke out on
+  private travel = new Travel();
   private rnd = numbers(419);
   private dark = 0;                   // how much of the corona there is
   private fresh = true;
@@ -91,13 +92,14 @@ export class HorizonHint implements Hint {
   }
 
   enter(): void {
-    this.from = this.to = this.dark = 0; this.calm = 0; this.bead = NaN; this.fresh = true;
+    this.from = this.to = this.dark = 0; this.calm = 0; this.bead = NaN; this.fresh = true; this.travel.enter();
     this.rnd = numbers(419);
     this.uEclipse.value.set(WAY[0], WAY[1], 0, 1); this.uBead.value.set(0, 0, 0);
   }
 
   update(h: HintFrame): void {
     const o = h.own;
+    this.travel.go(h);
     // on every beat a step on over the sun, as far as the hint has grown: quick, and at rest again before the next
     const want = clamp01((h.level - 0.16) / 0.70);
     if (this.fresh) this.from = this.to = want;
@@ -110,8 +112,8 @@ export class HorizonHint implements Hint {
     this.uEclipse.value.set(WAY[0] * off, WAY[1] * off, this.dark, 1 - clamp01(h.level * 3));
     // a bead breaks out on a bar line of its own track, once it is dark
     this.calm -= beats;
-    if (o.onBar && this.calm <= 0 && total >= 1) { this.bead = o.beatPos; this.calm = REST; this.uBead.value.x = 0.5 + 2.2 * this.rnd(); }
-    const age = o.beatPos - this.bead, on = age >= 0 && age < SHINE ? landing(age * 3) * (1 - clamp01((age - 0.6) / (SHINE - 0.6))) : 0;
+    if (o.onBar && this.calm <= 0 && total >= 1) { this.bead = this.travel.at; this.calm = REST; this.uBead.value.x = 0.5 + 2.2 * this.rnd(); }
+    const age = this.travel.at - this.bead, on = age >= 0 && age < SHINE ? landing(age * 2.5) * (1 - clamp01((age - 0.6) / (SHINE - 0.6))) : 0;
     this.uBead.value.y = on * on * this.dark;
     this.uBead.value.z += (Math.min(1, o.low) - this.uBead.value.z) * (1 - Math.exp(-h.dt * 5));
   }
