@@ -1527,6 +1527,7 @@ export class LogoTunnel implements Scene {
   private curveTo = 1;      // which way the bend goes that the logo runs off round
   private passing = 1e3;    // beats since the whale set out that crosses between us and the logo, and which way it goes
   private passTo = 1;
+  private dueWas = -1;
   private spin = 0;
   private orbit = 0;
   private route = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0.8, 0.2, 0), new THREE.Vector3(0.65, 0.35, 0)];
@@ -1932,9 +1933,10 @@ export class LogoTunnel implements Scene {
     const cam = this.u.uCamPos.value;
     const whales = this.deep.whales, way = this.u.uDist.value, depth = clamp01(L.depth);
     // the whale that crosses before the logo sets out on its beat, and once on its way it goes on to its end
-    const due = s.chapter === 'peak' ? this.inn % 64 - PASS.at : -1;
+    const due = s.chapter === 'peak' ? this.inn % 64 - PASS.at : -1, early = this.dueWas < 0;   // (it sets out as that beat is passed: a loop held there sends no second one)
+    this.dueWas = due;
     this.passing = fresh ? 1e3 : Math.min(1e3, this.passing + dBeat);
-    if (due >= 0 && due < 0.5 && this.passing > PASS.take && !fresh) { this.passing = due; this.passTo = Math.floor(this.inn / 64) % 2 ? 1 : -1; }
+    if (early && due >= 0 && due < 0.5 && this.passing > PASS.take && !fresh) { this.passing = due; this.passTo = Math.floor(this.inn / 64) % 2 ? 1 : -1; }
     for (let i = 0; i < whales.length; i++) {
       const w = whales[i];
       let x: number, y: number, z: number, size: number, there: number, yaw: number, pitch: number;

@@ -2853,6 +2853,10 @@ export class Sign extends Base {
     const back = this.lastAt + step - at.beat, jumped = !turned && (back > LOOP || -back > 2.5);
     if (turned || jumped) { this.camOff = 0; this.farP = this.farIn = 0; } else if (Math.abs(back) > 0.25) this.camOff += back;
     this.lastAt = at.beat;
+    // What comes round in a long chapter (the sign let down, the ball) comes on the track's own count, whatever cue came
+    // before: in a DJ's loop that stands where it was furthest, and goes on when the music passes there again.
+    this.hereWas = turned || jumped ? at.beat : this.here;
+    this.here = !turned && !jumped && this.here > at.beat && this.here - at.beat <= LOOP ? this.here : at.beat;
     const p = this.farP = Math.max(this.farP, clamp(fin(s.p), 0, 1));
     this.farIn = Math.max(this.farIn, beatsIn);
     // The intro's dots come on with the kick, all that belong to its beat: taken at the kick alone, from where the chapter
@@ -2965,7 +2969,7 @@ export class Sign extends Base {
 
     // ---- the totem in the hand, and the fur's springs answering its motion: both functions of the frame ----
     this.lift = chapter === 'intro' ? 1 - smooth(0.4, 0.92, p) : 0;
-    this.down = letDown(chapter, cam.beat, s.beatsLeft !== null ? at.beat + fin(s.beatsLeft) : p > 0.02 ? this.farIn / p : 0);
+    this.down = letDown(chapter, this.here, s.beatsLeft !== null ? at.beat + fin(s.beatsLeft) : p > 0.02 ? this.farIn / p : 0);
     this.poseCalm = calm;
     this.poseInten = inten;
     this.poseUp = Math.max(big, 0.7 * calm);
@@ -3033,6 +3037,8 @@ export class Sign extends Base {
   private poseInten = 0;
   private poseUp = 0;
   private poseLow = 0;
+  private here = 0;          // the beat of the chapter by the track's own count (held in a loop), and that of the frame before
+  private hereWas = 0;
   private down = 0;          // how far the story has the sign let down
   private tossAt = -1e9;     // the beat the ball was thrown at that flies across before the sign, and which way it goes
   private tossTo = 1;
@@ -3042,10 +3048,10 @@ export class Sign extends Base {
     p.y -= this.poseLow;
   };
   /** The ball that is thrown across before the sign: up out of the hands on one side of us, over it, down on the other, on the beat. */
-  private toss(chapter: Chapter, cam: Place, big: number): void {
-    const T = this.u.uToss.value, F = this.u.uFld.value, x = cam.beat % 32 - TOSS_AT;
+  private toss(chapter: Chapter, big: number): void {
+    const T = this.u.uToss.value, F = this.u.uFld.value, round = Math.floor((this.here - TOSS_AT) / 32), x = this.here - TOSS_AT - 32 * round;
     if (this.snap) this.tossAt = -1e9;
-    if (chapter === 'groove' && big < 0.02 && !this.diving && x >= 0 && x < 0.5 && this.count - this.tossAt > 8) { this.tossAt = this.count - x; this.tossTo = Math.floor(cam.beat / 32) % 2 ? -1 : 1; }
+    if (chapter === 'groove' && big < 0.02 && !this.diving && round >= 0 && x < 0.5 && round > Math.floor((this.hereWas - TOSS_AT) / 32) && this.count - this.tossAt > TOSS_BEATS) { this.tossAt = this.count - x; this.tossTo = round % 2 ? -1 : 1; }
     const q = (this.count - this.tossAt) / TOSS_BEATS;   // (once thrown it flies to its end, whatever the music does)
     if (!(q >= 0 && q < 1)) { T.set(0, -9, 0, 0); return; }
     const c = this.camera.position, side = this.tv.set(1, 0, 0).applyQuaternion(this.camera.quaternion), b = this.tmpBar;
@@ -3864,7 +3870,7 @@ export class Sign extends Base {
     u.uShock.value.set(4 + ringB * 7.5, this.ringK * Math.exp(-ringB * 0.16) * smooth(0, 0.8, ringB), this.bandWas, this.band);
     u.uTurn.value = smooth(0, 2, this.count - this.bandAt);
     u.uBalls.value = M.balls;
-    this.toss(s.chapter, cam, big);
+    this.toss(s.chapter, big);
     const build = this.rise, swing1 = 3 * dt;       // the beams' heads turn this far in a frame at most
     u.uSignL.value.set((M.sign * (0.85 + 0.35 * this.flare * peak) + 4.5 * this.hit) * (1 - 0.92 * this.dark), mix(0.42, 0.7, big), 0.4 + 0.3 * M.stage + 0.5 * M.phones, mix(0.013, 0.011, big));
     u.uHops.value = ((beatPos / 4) % 4096 + 4096) % 4096;

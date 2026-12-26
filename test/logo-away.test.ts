@@ -143,3 +143,24 @@ for (const show of SHOWS) for (const [chapter, beat, least] of show.away) test(s
   }
   assert.deepEqual(bad, []);
 });
+
+/** Plays `show` from `from` beats into the chapter, cues once (from this beat of it onto that one), and says at which beat of the track's own count the logo is first away after that. */
+function awayFrom(show: Show, chapter: Chapter, beat: number, least: number, from: number, cue: [number, number] | null): number {
+  let cued = !cue, first = NaN;
+  const { rig, deck } = onDeck(show, start(chapter) + from, function (now, _s, r) {
+    const st = r.director.cur.clock.story;
+    if (cued && first !== first && st.chapter === chapter && st.beatsIn > beat - 16 && (inPicture(now) ? now.hidden : 1) >= least * 0.8) first = st.beatsIn;
+  });
+  if (cue) { while (deck.ms < ms(start(chapter) + cue[0])) rig.step(); deck.ms = ms(start(chapter) + cue[1]); rig.run(0.2); cued = true; }
+  while (first !== first && deck.ms < ms(start(chapter) + beat + 8)) rig.step();
+  return first;
+}
+for (const show of SHOWS) for (const [chapter, beat, least] of show.away) test(show.name + ', on the decks: after one hot cue inside the ' + chapter + ' the logo goes away where the track\'s own count says, at beat ' + beat, function () {
+  const plain = awayFrom(show, chapter, beat, least, chapter === 'groove' ? -4 : 2, null);
+  assert.ok(Math.abs(plain - beat) < 14, 'it goes away as the track simply plays, at beat ' + plain.toFixed(1));
+  // back to the chapter's first beat from deep inside it, and eight beats back (as far as a loop may go)
+  for (const cue of [[beat, 0], [14, 6]] as Array<[number, number]>) {
+    const got = awayFrom(show, chapter, beat, least, chapter === 'groove' && cue[0] < 20 ? -4 : cue[0] - (chapter === 'groove' ? 20 : 6), cue);
+    assert.ok(Math.abs(got - plain) < 1.5, 'cued from beat ' + cue[0] + ' back to ' + cue[1] + ': away at beat ' + got.toFixed(1) + ' of the track\'s count, not at ' + plain.toFixed(1));
+  }
+});
