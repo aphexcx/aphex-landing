@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, Inset, landing, PARTS } from './hint-parts';
+import { clamp01, Inset, landing, PARTS, Travel } from './hint-parts';
 
 type Uni = Record<string, THREE.IUniform>;
 /** The eye looks from this far: there a unit is a height of the picture. */
@@ -134,6 +134,7 @@ export class DancingCubesHint implements Hint {
   private keeps = 0;                          // which body is in the block
   private glow = 0;
   private fresh = true;
+  private travel = new Travel();
   private size: THREE.Vector2;
   private q = new THREE.Quaternion(); private q2 = new THREE.Quaternion(); private e = new THREE.Euler(); private axis = new THREE.Vector3();
 
@@ -155,11 +156,12 @@ export class DancingCubesHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.there.fill(0); this.count = this.glow = 0; this.fresh = true; }
+  enter(): void { this.there.fill(0); this.count = this.glow = 0; this.fresh = true; this.travel.enter(); }
 
   update(h: HintFrame): void {
-    const o = h.own, t = h.t, wide = 0.5 * this.size.x / Math.max(1, this.size.y), beat = Math.floor(o.beatPos);
-    // the small cubes: one more, or one less, on a beat
+    this.travel.go(h);
+    const o = h.own, t = h.t, wide = 0.5 * this.size.x / Math.max(1, this.size.y), beat = this.travel.beat, left = clamp01(h.level * 8);
+    // the small cubes: one more, or one less, on a beat; those that are still there go with the hint, however fast it goes
     const want = h.level <= 0.05 ? 0 : Math.min(SMALL.length, Math.ceil((h.level - 0.05) * 1.2 * SMALL.length));
     if (this.fresh) { this.keeps = h.side === 'leaving' ? 1 : 0; this.count = want; for (let i = 0; i < SMALL.length; i++) this.there[i] = i < want ? 1 : 0; }
     else if (o.onBeat && want !== this.count) this.count += Math.sign(want - this.count);
@@ -167,14 +169,15 @@ export class DancingCubesHint implements Hint {
     this.glow = o.onKick ? 1 : h.dt > 0 ? this.glow * Math.exp(-h.dt * 5) : 0;
     for (let i = 0; i < SMALL.length; i++) {
       const [side, x, y, half, , own] = SMALL[i], c = this.small[i];
-      this.there[i] += ((i < this.count ? 1 : 0) - this.there[i]) * (1 - Math.exp(-h.dt * 7));
-      c.mesh.visible = this.there[i] > 0.01;
+      this.there[i] += ((i < this.count ? 1 : 0) - this.there[i]) * (1 - Math.exp(-h.dt * 5));
+      const big = this.there[i] * left;
+      c.mesh.visible = big > 0.01;
       // a quarter turn on the beat: this half of them on the even ones, that half on the odd ones, each always round its own axis
       const mine = (beat + i) % 2 === 0, x1 = clamp01(o.beatPhase * 1.5), done = mine ? x1 * x1 * (3 - 2 * x1) : 1, up = mine ? 4 * x1 * (1 - x1) * 0.010 : 0, turns = Math.floor((beat + i) / 2) % 4 + done;
       this.axis.set(i % 3 === 0 ? 1 : 0, i % 3 === 1 ? 1 : 0, i % 3 === 2 ? 1 : 0);
       this.q.setFromEuler(this.e.set(0.55 + own * 0.5 + 0.10 * Math.sin(t * 0.31 + own * 20), 0.6 + own * 0.9 + 0.12 * Math.sin(t * 0.23 + own * 9), 0.3 * own)).multiply(this.q2.setFromAxisAngle(this.axis, turns * Math.PI / 2));
       c.uTurn.value.set(this.q.x, this.q.y, this.q.z, this.q.w);
-      c.uAt.value.set((side > 0 ? wide : -wide) + x + 0.006 * Math.sin(t * 0.4 + own * 30), (side > 0 ? -0.5 : 0.5) + y + up + 0.006 * Math.sin(t * 0.33 + own * 50), -FAR, half * Math.max(this.there[i], 0.001));
+      c.uAt.value.set((side > 0 ? wide : -wide) + x + 0.006 * Math.sin(t * 0.4 + own * 30), (side > 0 ? -0.5 : 0.5) + y + up + 0.006 * Math.sin(t * 0.33 + own * 50), -FAR, half * Math.max(big, 0.001));
       c.uOwn.value.z = this.glow;
     }
     // the great block: in from beyond the right edge, one side turned to us; its beast looks to the middle
@@ -187,7 +190,7 @@ export class DancingCubesHint implements Hint {
     this.uPart.value.set(bx - r, by - r, 2 * r, 2 * r);
     for (let i = 0; i < this.bodies.length; i++) this.bodies[i].visible = i === this.keeps;
     this.core.draw(bx - r, by - r, 2 * r, 2 * r, 1 / FAR, come > 0 ? 1 : 0);
-    this.right.draw(wide - RIGHT.w, -0.5, RIGHT.w, RIGHT.h, 1 / FAR, h.level > 0 ? 1 : 0);
-    this.left.draw(-wide, 0.5 - LEFT.h, LEFT.w, LEFT.h, 1 / FAR, h.level > 0 ? 1 : 0);
+    this.right.draw(wide - RIGHT.w, -0.5, RIGHT.w, RIGHT.h, 1 / FAR, clamp01(h.level * 20));
+    this.left.draw(-wide, 0.5 - LEFT.h, LEFT.w, LEFT.h, 1 / FAR, clamp01(h.level * 20));
   }
 }

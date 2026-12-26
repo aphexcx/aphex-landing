@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { hintMaterial, hintQuad } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, Inset, landing, PARTS, quads } from './hint-parts';
+import { clamp01, Inset, landing, PARTS, quads, Travel } from './hint-parts';
 
 /** The eye over the road, in the scene's units, and how much of the world a unit before it is as high as the picture. */
 const EYE = 8.0, LENS = 0.95;
@@ -159,6 +159,7 @@ const GROUND_VS = PARTS + ROAD + /* glsl */ `
 varying vec3 vW;
 void main() { vW = vec3(uCar.x + position.x * 9.0, 0.0, uCar.z - 4.0 + position.y * 11.0); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`;
 const GROUND_FS = PARTS + ROAD + /* glsl */ `
+uniform float uWay;   // how far we have come along the road
 varying vec3 vW;
 void main() {
   vec3 p = vW - uCar.xyz; float c = cos(uCar.w), s = sin(uCar.w); p.xz = vec2(c * p.x - s * p.z, c * p.z + s * p.x);   // on the car's own axes
@@ -171,7 +172,7 @@ void main() {
   // a line of light at the road's edge, and the dashes of its lane, that run toward us with its own track
   float px = fwidth(vW.x) * 1.2, fade = smoothstep(6.4, 4.2, abs(vW.x - uCar.x)) * smoothstep(11.0, 5.0, abs(vW.z - uCar.z + 4.0));
   fade *= smoothstep(0.0, 0.12, ${PART_W.toFixed(2)} - 0.5 * uHintRes.x / uHintRes.y - vW.x / max(-vW.z, 1.0) / ${LENS.toFixed(2)});   // it ends softly, inside its part of the screen
-  float dash = smoothstep(0.13 + px, 0.13 - px, abs(p.x - 4.6)) * smoothstep(0.24, 0.27, abs(fract((vW.z - uHintBeats * ${PACE.toFixed(1)}) / 13.0) - 0.5));
+  float dash = smoothstep(0.13 + px, 0.13 - px, abs(p.x - 4.6)) * smoothstep(0.24, 0.27, abs(fract((vW.z - uWay) / 13.0) - 0.5));
   col += edge * dash * 0.75;
   float gate = exp(-sq((vW.z + uRun.y) / 1.6)) * uRun.z;
   col += edge * gate * 0.30 * (1.0 - smoothstep(0.5, -0.5, under)) * smoothstep(5.6, 2.2, abs(vW.x - uCar.x));
@@ -186,6 +187,8 @@ export class FlythroughHint implements Hint {
   private uLit = { value: new Array<number>(LAMPS).fill(0) };
   private uCar = { value: new THREE.Vector4() };
   private uRun = { value: new THREE.Vector4() };
+  private uWay = { value: 0 };
+  private travel = new Travel();
   private inset = new Inset(1100, 570);
   private body = new THREE.BufferGeometry();
   private lit = 0;        // how many pairs of lamps burn: it changes on a bar line
@@ -197,7 +200,7 @@ export class FlythroughHint implements Hint {
     line.frustumCulled = false; line.renderOrder = 2; this.inset.lay.renderOrder = 1;
     this.scene.add(hintQuad(GATE_FS, { uGate: this.uGate }), this.inset.lay, line);
     const own = { uCar: this.uCar, uRun: this.uRun }, g = new THREE.PlaneGeometry(2, 2);
-    const ground = this.inset.add(g, GROUND_VS, GROUND_FS, own), m = ground.material as THREE.ShaderMaterial;
+    const ground = this.inset.add(g, GROUND_VS, GROUND_FS, Object.assign({ uWay: this.uWay }, own)), m = ground.material as THREE.ShaderMaterial;
     m.blending = THREE.CustomBlending; m.depthTest = m.depthWrite = false; m.side = THREE.DoubleSide; ground.renderOrder = -1;
     this.inset.add(this.body, CAR_VS, CAR_FS, own);
     this.inset.eye.position.y = EYE;
@@ -211,7 +214,7 @@ export class FlythroughHint implements Hint {
     for (const k of ['position', 'normal', 'aKind']) this.body.setAttribute(k, car.getAttribute(k));
   }
 
-  enter(): void { this.lit = 0; this.fresh = true; this.uLit.value.fill(0); this.uRun.value.w = 0; this.uGate.value.set(0, 0); }
+  enter(): void { this.lit = 0; this.fresh = true; this.uLit.value.fill(0); this.uRun.value.w = 0; this.uGate.value.set(0, 0); this.travel.enter(); }
 
   update(h: HintFrame): void {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), inBar = o.beatInBar + o.beatPhase;
@@ -228,12 +231,14 @@ export class FlythroughHint implements Hint {
     for (let i = 0; i < LAMPS; i++) this.uLit.value[i] += ((i < this.lit ? 1 : 0) - this.uLit.value[i]) * (1 - Math.exp(-h.dt * (i < this.lit ? 22 : 7)));
     this.uDown.value = 1 - landing(h.level * 5);
 
-    // the car: up from behind us at the left edge, then it weaves a little with its own track
-    const come = landing((h.level - 0.04) / 0.62), off = 1 - come, b = o.beatPos, lens = LENS;
+    // the car: up from behind us, from under the lower left corner, then it weaves a little at its own track's tempo
+    this.travel.go(h);
+    const come = landing((h.level - 0.04) / 0.62), off = 1 - come, b = this.travel.at, lens = LENS;
     const x = (-(wide - 0.889) + CAR_X) * -CAR_Z * lens + 0.55 * Math.sin(b * 0.23) + 0.25 * Math.sin(b * 0.61 + 1);
-    this.uCar.value.set(x - 5.2 * off, 0, CAR_Z + 0.8 * Math.sin(b * 0.17 + 2) + 6.5 * off, YAW - 0.045 * Math.cos(b * 0.23) - 0.10 * off);
+    this.uCar.value.set(x - 5.2 * off, 0, CAR_Z + 0.8 * Math.sin(b * 0.17 + 2) + 12 * off, YAW - 0.045 * Math.cos(b * 0.23) - 0.10 * off);
     const brake = o.onKick ? 1 : this.uRun.value.w * Math.exp(-h.dt * 6);
     this.uRun.value.set((b * PACE / 0.845) % (2 * Math.PI), ahead, clamp01((60 - ahead) / 30) * clamp01((ahead + 20) / 12) * clamp01(h.level * 5), h.dt > 0 ? brake : 0);
-    this.inset.draw(-wide, -0.5, PART_W, PART_H, lens, come > 0 ? 1 : 0);
+    this.uWay.value = (b * PACE) % 13;
+    this.inset.draw(-wide, -0.5, PART_W, PART_H, lens, clamp01(come * 6));   // (it is still out of the picture then)
   }
 }

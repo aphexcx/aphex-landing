@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { hintMaterial } from '../../hints';
 import { Hint, HintFrame } from '../../scene';
-import { clamp01, Inset, landing, numbers, PARTS, quads } from '../hint-parts';
+import { clamp01, Inset, landing, numbers, PARTS, quads, Travel } from '../hint-parts';
 import { BUMPED, inside, MAN_VS } from './near';
 
 type Uni = Record<string, THREE.IUniform>;
@@ -142,6 +142,7 @@ export class ChillwaveHint implements Hint {
   private hop = 0;                         // how high the rocks hop on this beat
   private size: THREE.Vector2;
   private way = new THREE.Vector3();
+  private travel = new Travel();
 
   /** The scene's own: the suit, its visor and the suit's pictures; two rocks; the soil's pictures. */
   constructor(worn: { suit: THREE.BufferGeometry; visor: THREE.BufferGeometry; dress: Uni }, scans: Scan[], soil: Uni) {
@@ -166,12 +167,13 @@ export class ChillwaveHint implements Hint {
     this.enter();
   }
 
-  enter(): void { this.hop = 0; }
+  enter(): void { this.hop = 0; this.travel.enter(); }
 
   update(h: HintFrame): void {
-    const o = h.own, t = h.t, b = o.beatPos, wide = 0.5 * this.size.x / Math.max(1, this.size.y);
-    // the moon comes up out of the corner, and turns with its own track
-    const up = landing(h.level * 1.6), mx = -wide + MOON_X - 0.10 * (1 - up), my = -0.5 + MOON_Y - 0.26 * (1 - up), turn = -(b * TURN) % (2 * Math.PI);
+    this.travel.go(h);
+    const o = h.own, t = h.t, b = this.travel.at, wide = 0.5 * this.size.x / Math.max(1, this.size.y);
+    // the moon comes up out of the corner, and turns at its own track's tempo
+    const up = landing(h.level * 1.6), mx = -wide + MOON_X - 0.10 * (1 - up), my = -0.5 + MOON_Y - 0.34 * (1 - up), turn = -(b * TURN) % (2 * Math.PI);
     this.uMoon.value.set(mx, my, -FAR, R);
     this.ground.position.set(mx, my, -FAR); this.ground.scale.setScalar(R); this.ground.rotation.z = turn;
     // the rocks: all of them up on the beat, down again before the next one
@@ -188,7 +190,7 @@ export class ChillwaveHint implements Hint {
     }
     for (; seen < NEAR; seen++) this.uShade.value[seen].set(0, 0, 0, 0);
     this.uRing.value.set(mx, my, (-b * TURN * 2.5) % (2 * Math.PI), 1.3 * clamp01((h.level - 0.22) / 0.6));
-    this.below.draw(-wide, -0.5, MOON_W, MOON_H, 1 / FAR, h.level > 0 ? 1 : 0);
+    this.below.draw(-wide, -0.5, MOON_W, MOON_H, 1 / FAR, clamp01(h.level * 20));
 
     // the man: from beyond the corner, turning toward us as he comes; then he hangs there and sways
     const come = landing((h.level - 0.06) / 0.52), off = 1 - come;
@@ -197,6 +199,6 @@ export class ChillwaveHint implements Hint {
     this.man.rotation.set(0.12 + 0.10 * Math.sin(t * 0.17), -0.72 + 2.2 * off + 0.16 * Math.sin(t * 0.11), 0.50 + 0.12 * Math.sin(t * 0.13 + 2) - 0.6 * off, 'ZXY');
     this.uLimbs.value.set(0.42 + 0.12 * Math.sin(t * 0.43), 0.86 + 0.12 * Math.sin(t * 0.37 + 2), 0.78 + 0.16 * Math.sin(t * 0.43 + 0.9), 1.18 + 0.14 * Math.sin(t * 0.37 + 3));
     this.uArms.value.set(-0.34 + 0.12 * Math.sin(t * 0.33 + 1), 0.52 + 0.13 * Math.sin(t * 0.29));
-    this.above.draw(wide - MAN_W, 0.5 - MAN_H, MAN_W, MAN_H, 1 / FAR, come > 0 ? 1 : 0);
+    this.above.draw(wide - MAN_W, 0.5 - MAN_H, MAN_W, MAN_H, 1 / FAR, clamp01(come * 6));
   }
 }

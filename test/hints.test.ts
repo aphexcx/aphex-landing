@@ -8,12 +8,13 @@ import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
 import { FADE, GLSL_HINT, GROW, Hints, OFF, REST } from '../src/visualizer/hints';
-import { Hint, HintFrame, OwnTrack, Scene } from '../src/visualizer/scene';
+import { Hint, HintFrame, OwnTrack, Scene, U } from '../src/visualizer/scene';
 import { beatAt, MIXED_SEC, RELEASE_SEC } from '../src/visualizer/story/decks';
 import { Chapter } from '../src/visualizer/story';
 import { readyText } from '../src/visualizer/warmup';
 import { at, Booth, MAP, TRACK, track } from './booth';
 import { SCENES } from './scenes';
+import { BODIES, Body, H, unpack, W } from './hint-bodies';
 
 function first(chapter: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[0].fromBeat; }
 const OUTRO = first('outro'), DROP = first('drop');
@@ -568,6 +569,102 @@ test('the hint of Chillwave Planet: its rocks lie on the ground as a beat of its
   });
   assert.ok(down > 40 && up > 100, down + ' down, ' + up + ' up');
 });
+// ---------------------------------------------------------------------------
+// Nothing of a hint is there, elsewhere or gone from one frame to the next (al-uut9, the read of pull request 225)
+
+/** A frame of a hint in a mix: what of it is in the picture (Body.px times what the page lets through) and where. */
+type Still = Map<string, Body>;
+/** The page with the real hint `name` on its next scene ('coming') or on the one that leads ('leaving'), both decks at `bpm`, the next track from its beat 60. */
+function mixing(name: string, side: HintFrame['side'], bpm: number): { p: Page; each: () => void; stills: Still[] } {
+  const pitch = bpm / TRACK.bpm, h = hintOf(name), p = new Page(), stills: Still[] = [];
+  p.scenes[side === 'coming' ? 1 : 0].hint = h;
+  p.load(1, track('A'), { playing: true, onAir: true, master: true, pitch, ms: at(side === 'coming' ? DROP + 40 : OUTRO - 60) - 9000 * pitch }); p.run(9);
+  p.load(2, track('B'), Object.assign({}, on, { pitch, ms: at(60) }));
+  return { p, stills, each: function () {
+    const n = p.hints.now, one: Still = new Map();
+    for (const b of n && n.hint === h ? BODIES[name](h, n.frame.level) : []) one.set(b.name, Object.assign(b, { px: b.px * n!.seen }));
+    stills.push(one);
+  } };
+}
+const beatsOf = function (n: number, bpm: number): number { return n * 60 / bpm; };
+/** The furthest that a point of this body goes from one still to the next, in pixels, as far as it is in the picture before or after. */
+function moved(a: Body | undefined, b: Body | undefined): number {
+  if (!a || !b || a.px < 1 || b.px < 1) return 0;
+  const inside = function (p: number[]): boolean { return p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H; };
+  return Math.max(0, ...a.at.map(function (p, i) { const n = b.at[i]; return a.name === 'the bubbles' || inside(p) || inside(n) ? Math.hypot(n[0] - p[0], n[1] - p[1]) : 0; }).filter(isFinite));
+}
+/** How far a body goes in this frame, whether it is in the picture or not. */
+function pace(a: Body | undefined, b: Body | undefined): number { return a && b ? Math.max(0, ...a.at.map(function (p, i) { return Math.hypot(b.at[i][0] - p[0], b.at[i][1] - p[1]); }).filter(isFinite)) : 0; }
+/**
+ * Comes and goes. Where a solid thing stands in the picture its opacity hardly changes from one frame to the next: it comes and goes
+ * over the edge, or it grows; a light comes up within a few frames. No more of it comes or goes in one than its pace takes over the
+ * edge, and nothing leaps.
+ */
+function softly(stills: Still[], what: string): void {
+  const names = new Set(stills.flatMap(function (s) { return [...s.keys()]; }));
+  for (const name of names) {
+    const of = stills.map(function (s) { const b = s.get(name); return b ? b.px : 0; }), most = Math.max(...of);
+    if (most < 1) continue;
+    for (let i = 1; i < of.length; i++) {
+      const light = (stills[i].get(name) || stills[i - 1].get(name) || { light: false }).light, all = Math.abs(of[i] - of[i - 1]) / most;
+      const a = stills[i - 1].get(name), b = stills[i].get(name), stood = Math.min(a ? a.whole : Infinity, b ? b.whole : Infinity), open = function (x: Body | undefined): number { return x && x.whole > 0 ? x.px / x.whole : 0; };
+      if (isFinite(stood)) assert.ok(stood * Math.abs(open(b) - open(a)) <= (light ? 0.2 : 0.1) * most, what + ': ' + name + ', ' + stood.toFixed(0) + ' pixels of it in the picture, goes from ' + open(a).toFixed(2) + ' to ' + open(b).toFixed(2) + ' of its opacity in one frame');
+      const over = 1.5 * Math.max(pace(stills[Math.max(0, i - 2)].get(name), stills[i - 1].get(name)), pace(stills[i].get(name), stills[Math.min(of.length - 1, i + 1)].get(name))) / Math.sqrt(most);
+      assert.ok(all <= 0.2 + over, what + ': ' + name + ' goes from ' + of[i - 1].toFixed(0) + ' to ' + of[i].toFixed(0) + ' pixels in one frame (at its most it has ' + most.toFixed(0) + ')');
+      if (i > 1 && i < of.length - 1) {
+        const step = moved(stills[i - 1].get(name), stills[i].get(name)), beside = Math.max(moved(stills[i - 2].get(name), stills[i - 1].get(name)), moved(stills[i].get(name), stills[i + 1].get(name)));
+        assert.ok(step <= 2.5 * beside + 3, what + ': ' + name + ' leaps ' + step.toFixed(0) + ' pixels in one frame, beside it ' + beside.toFixed(0));
+      }
+    }
+  }
+}
+for (const name of Object.keys(BODIES)) {
+  test('the hint of ' + name + ': mixed in and mixed out over 32 beats nothing of it is there or gone in one frame, and nothing leaps', async function () {
+    await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
+    U.uRes.value.set(W, H);
+    const into = mixing(name, 'coming', 120);
+    into.p.run(beatsOf(GROW + 8, 120), into.each);
+    assert.ok(into.p.level === 1 && [...into.stills[into.stills.length - 1].values()].every(function (b) { return b.px > 0 || b.light || /rock/.test(b.name); }), 'whole after a phrase');
+    softly(into.stills, 'coming');
+    const out = mixing(name, 'leaving', 120);
+    out.p.run(MIXED_SEC + 1); out.p.set(1, { onAir: false });
+    out.p.run(beatsOf(100, 120), out.each);
+    const n = out.stills.filter(function (s) { return s.size; }).length;
+    assert.ok(n > FADE * 25 && !out.stills[out.stills.length - 1].size, 'it was there for ' + n + ' frames, and has gone');
+    softly(out.stills, 'leaving');
+  });
+  test('the hint of ' + name + ': a mix that is taken back leaves nothing of it on its last frame', async function () {
+    await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
+    U.uRes.value.set(W, H);
+    for (const bpm of [120, 128]) for (const later of [0, 0.3, 0.7]) {
+      const m = mixing(name, 'coming', bpm);
+      m.p.run(beatsOf(GROW + 8 + later, bpm)); assert.equal(m.p.level, 1);
+      m.p.set(2, { onAir: false }); m.p.run(RELEASE_SEC + beatsOf(OFF + 1, bpm), m.each);
+      const last = m.stills.filter(function (s) { return s.size; }).pop()!, most = m.stills[0];
+      last.forEach(function (b) { assert.ok(b.px <= 0.03 * Math.max(1, most.get(b.name)!.px), bpm + ' BPM: ' + b.name + ' still has ' + b.px.toFixed(0) + ' of ' + most.get(b.name)!.px.toFixed(0) + ' pixels on the last frame'); });
+      softly(m.stills, 'taken back at ' + bpm + ' BPM');
+    }
+  });
+  test('the hint of ' + name + ': a hot cue on its own track, on and back, moves nothing of it further than a frame of plain play does', async function () {
+    await unpack(SCENES.filter(function (s) { return s.name === name; })[0]);
+    U.uRes.value.set(W, H);
+    // (a gate stands where its track's bar is: a cue into another beat of a bar moves it, and is meant to)
+    for (const by of [16, -16, 8, -4]) {
+      const m = mixing(name, 'coming', 120);
+      m.p.run(beatsOf(GROW + 6, 120)); m.p.run(beatsOf(8.4, 120), m.each);
+      const plain: { [name: string]: number } = {}, n = m.stills.length;
+      for (let i = 1; i < n; i++) m.stills[i].forEach(function (b) { plain[b.name] = Math.max(plain[b.name] || 0, moved(m.stills[i - 1].get(b.name), b)); });
+      const from = m.p.hints.now!.frame.own.beatPos;
+      m.p.set(2, { ms: m.p.on[2].ms + by * 60000 / TRACK.bpm });
+      m.p.run(0.4, m.each);
+      assert.ok(Math.abs(m.p.hints.now!.frame.own.beatPos - from - by - 0.8) < 0.2, 'the cue is heard of: ' + (m.p.hints.now!.frame.own.beatPos - from));
+      for (let i = n; i < m.stills.length; i++) m.stills[i].forEach(function (b) {
+        const step = moved(m.stills[i - 1].get(b.name), b);
+        assert.ok(step <= 1.25 * plain[b.name] + 1.5, 'a cue by ' + by + ' beats: ' + b.name + ' leaps ' + step.toFixed(0) + ' pixels, in plain play ' + plain[b.name].toFixed(1) + ' at the most');
+      });
+    }
+  });
+}
 test('the hint of Machine: its ring and its panels stand where its track is, whichever fraction of a beat it came in on', function () {
   const h = hintOf('Machine'), ring = materials(h).filter(function (m) { return m.uniforms.uRing; })[0].uniforms.uRing, got: number[][] = [];
   for (const from of [8, 8.13, 8.5, 8.97, 9.4, 11.99]) {

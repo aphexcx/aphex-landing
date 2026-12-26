@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
+import { HintFrame } from '../scene';
 import { pageRenderer } from './kit';
 
 /** One quad from -1 to 1, drawn `count` times; `per`: numbers of each copy's own. */
@@ -24,6 +25,26 @@ export function numbers(seed: number): () => number {
 export function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
 /** 0 to 1, quick at first and soft at the end. */
 export function landing(x: number): number { const y = 1 - clamp01(x); return 1 - y * y * y; }
+
+/**
+ * The beats that what travels goes by: a turn, a weave, a lap. It runs on at its track's tempo and takes no step when he cues the
+ * track to another place. (What is struck on a beat goes by the track's own: HintFrame.own.)
+ */
+export class Travel {
+  /** How many beats it has come. */
+  at = 0;
+  /** The whole beats of it, that change as the track's own beats do. */
+  beat = 0;
+  private was = NaN;
+  private leapt = 0;        // what a cue leapt over, taken back
+  private whole = 0;
+  enter(): void { this.was = NaN; this.leapt = this.whole = 0; }
+  go(h: HintFrame): void {
+    const now = h.own.beatPos, leap = now - this.was - Math.max(0, h.dt) * h.own.bpm / 60;
+    if (Math.abs(leap) > 0.15) { this.leapt -= leap; this.whole -= Math.round(leap); }
+    this.was = now; this.at = now + this.leapt; this.beat = Math.floor(now) + this.whole;
+  }
+}
 
 /** The colours of the show on the screen for things that glow, and the picture as polished metal shows it. */
 export const PARTS = /* glsl */ `
@@ -96,10 +117,10 @@ export class Inset {
   draw(x: number, y: number, w: number, h: number, lens: number, seen: number): void {
     this.uPart.value.set(x, y, w, h);
     this.uSeen.value = seen;
-    const r = pageRenderer;
-    if (!r || seen <= 0) return; // (a test has no page, and no picture)
     const n = 0.1, k = lens * n, p = this.eye.projectionMatrix.makePerspective(x * k, (x + w) * k, (y + h) * k, y * k, n, 400);
     this.eye.projectionMatrixInverse.copy(p).invert();
+    const r = pageRenderer;
+    if (!r || seen <= 0) return; // (a test has no page, and no picture)
     const was = r.getRenderTarget(), alpha = r.getClearAlpha(), auto = r.autoClear;
     r.getClearColor(this.clear);
     r.setRenderTarget(this.picture); r.setClearColor(0x000000, 0); r.autoClear = true;

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { hintMaterial } from '../hints';
 import { Hint, HintFrame } from '../scene';
-import { clamp01, landing, PARTS, quads } from './hint-parts';
+import { clamp01, landing, PARTS, quads, Travel } from './hint-parts';
 
 /** The Sun: its radius, and its middle from the lower right corner, in heights of the picture. */
 const R = 0.29, SUN_X = -0.075, SUN_Y = -0.030;
@@ -96,11 +96,11 @@ void main() {
 /** Soap bubbles: they rise at the sides and swell with the sound. */
 const BUBBLE_VS = /* glsl */ `
 varying vec2 vQ; varying vec4 vB;   // on it, -1..1; its light, its radius in pixels, a number of its own
-uniform float uSwell;
+uniform float uSwell, uLap;   // how loud its track is; the beats they have risen for
 void main() {
   float i = float(gl_InstanceID), wide = 0.5 * uHintRes.x / uHintRes.y;
   vec4 h = vec4(hash11(i * 1.13 + 2.0), hash11(i * 2.71 + 7.0), hash11(i * 0.77 + 13.0), hash11(i * 3.19 + 21.0));
-  float lap = fract(uHintBeats / (26.0 + 14.0 * h.x) + h.w), side = mod(i, 3.0) < 1.0 ? 1.0 : -1.0;
+  float lap = fract(uLap / (26.0 + 14.0 * h.x) + h.w), side = mod(i, 3.0) < 1.0 ? 1.0 : -1.0;
   float r = (0.013 + 0.030 * h.z * h.z) * (0.85 + 0.35 * uSwell * h.y);
   vec2 at = vec2(side * (wide - 0.04 - 0.27 * h.y) + 0.018 * sin(uHintT * 0.5 + h.w * 20.0), -0.47 + lap * 0.80 + 0.006 * sin(uHintT * 0.9 + h.x * 30.0));
   float on = smoothstep(h.x * 0.6, h.x * 0.6 + 0.25, uHint) * smoothstep(0.0, 0.10, lap) * (1.0 - smoothstep(0.55, 0.95, lap));
@@ -130,6 +130,9 @@ export class SolinesHint implements Hint {
   private uLine = { value: Array.from({ length: LINES }, function () { return new THREE.Vector4(); }) };
   private uRun = { value: new THREE.Vector2() };
   private uSwell = { value: 0 };
+  private uLap = { value: 0 };
+  private travel = new Travel();
+  private there = new Array<number>(LINES).fill(0);   // how far each line has come on
   private lit = 0;                // how many lines are there: it changes on a beat
   private kick = 0;               // the light of the last kick
   private fresh = true;
@@ -146,36 +149,38 @@ export class SolinesHint implements Hint {
     };
     const ball = add(1, SUN_VS, sunFS(reach), { uSun: this.uSun, uSunA: this.uSunA, uSunB: this.uSunB, uSunC: this.uSunC, uSunW: this.uSunW });
     add(1, LINES_VS, LINES_FS, { uLine: this.uLine, uRun: this.uRun });
-    add(BUBBLES, BUBBLE_VS, BUBBLE_FS, { uSwell: this.uSwell });
+    add(BUBBLES, BUBBLE_VS, BUBBLE_FS, { uSwell: this.uSwell, uLap: this.uLap });
     this.size = (ball.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
     this.enter();
   }
 
   enter(): void {
-    this.lit = this.kick = 0; this.fresh = true; this.uSwell.value = 0;
+    this.lit = this.kick = 0; this.fresh = true; this.uSwell.value = 0; this.travel.enter(); this.there.fill(0);
     this.uLine.value.forEach(function (l) { l.set(0, 0, 0, 0); });
   }
 
   update(h: HintFrame): void {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), ease = 1 - Math.exp(-h.dt * 6);
-    // the Sun comes up with the hint, and its film runs with its own track
-    const up = landing(h.level * 1.25), n = this.sun.length, at = o.beatPos * n / ROUND, near = Math.round(at), d = at - near, step = (i: number): THREE.Texture => this.sun[((near + i) % n + n) % n];
+    // the Sun comes up with the hint; its film runs, and the bubbles rise, at its own track's tempo
+    this.travel.go(h); this.uLap.value = this.travel.at;
+    const up = landing(h.level * 1.25), n = this.sun.length, at = this.travel.at * n / ROUND, near = Math.round(at), d = at - near, step = (i: number): THREE.Texture => this.sun[((near + i) % n + n) % n];
     this.uSun.value.set(wide + SUN_X, -0.5 + SUN_Y - 1.45 * R * (1 - up), R, 0);
     this.uSunA.value = step(-1); this.uSunB.value = step(0); this.uSunC.value = step(1);
     this.uSunW.value.set(0.5 * (0.5 - d) * (0.5 - d), 0.75 - d * d, 0.5 * (0.5 + d) * (0.5 + d));
-    // the lines: one more, or one less, on a beat
+    // the lines: one more, or one less, on a beat; those that are still there go with the hint, however fast it goes
     const want = h.level <= 0.03 ? 0 : Math.min(LINES, Math.ceil(h.level * 1.15 * LINES));
     if (this.fresh) this.lit = want; else if (o.onBeat && want !== this.lit) this.lit += Math.sign(want - this.lit);
     const heard = [o.low, 0.6 * o.low + 0.4 * o.mid, o.mid, 0.5 * o.mid + 0.5 * o.high, o.high, o.mid, o.low];
     for (let i = 0; i < LINES; i++) {
       const l = this.uLine.value[i], on = i < this.lit ? 1 : 0;
-      l.x = this.fresh ? on : l.x + (on - l.x) * (1 - Math.exp(-h.dt * (on ? 9 : 3)));
+      this.there[i] = this.fresh ? on : this.there[i] + (on - this.there[i]) * (1 - Math.exp(-h.dt * (on ? 9 : 3)));
+      l.x = this.there[i] * clamp01(h.level * 8);
       l.y += (Math.min(1, heard[i]) - l.y) * ease;
     }
     this.fresh = false;
-    // a kick's light sets out from the left edge and is at the Sun on the next beat
+    // a kick's light sets out from the left edge and goes into the Sun on the next beat
     if (o.onKick) this.kick = 1; else if (o.onBeat) this.kick = 0;
-    this.uRun.value.set(o.beatPhase * 1.02, this.kick * clamp01(o.beatPhase * 8) * clamp01(h.level * 2));
+    this.uRun.value.set(o.beatPhase * 1.02, this.kick * clamp01(o.beatPhase * 5) * clamp01((1 - o.beatPhase) * 5) * clamp01(h.level * 2));
     this.uSwell.value += (Math.min(1, 0.5 * o.low + 0.5 * o.mid) - this.uSwell.value) * ease;
   }
 }

@@ -216,7 +216,7 @@ export class NeonEchoHint implements Hint {
     this.uBrake.value = h.dt > 0 ? (o.onKick ? 1 : this.uBrake.value * Math.exp(-h.dt * 6)) : 0;
     const end = (v: THREE.Vector3, z: number): void => { v.set(TUBE_X / (z * LENS) + wide - 0.889, (TUBE_Y - EYE) / (z * LENS), 1 / (z * LENS)); };
     end(this.uFrom.value, TUBE_NEAR); end(this.uTo.value, TUBE_FAR); this.uSide.value = 0.6 * (1 - landing(h.level * 4));
-    this.inset.draw(wide - PART_W, -0.5, PART_W, PART_H, LENS, come > 0 ? 1 : 0);
+    this.inset.draw(wide - PART_W, -0.5, PART_W, PART_H, LENS, clamp01(come * 6));
   }
 
   /** The one before has caught, or gone out: they do it one after another. */
