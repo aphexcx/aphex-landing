@@ -733,7 +733,7 @@ void main() {
     w = T * q + vec3(0.0, 0.0, mix(z0, uCoreP.z, go));
     vN = normalize(T * vec3(et * ln.x + er * ln.y, ln.z));
     vW = w;
-    vEmit *= band > 5.5 ? mix(1.0 + 2.2 * go, 0.18, uSwing.x) : 1.0 + 2.2 * go;   // (so near to us their meters and running lights are a wall that twitches with the sound: they burn low)
+    vEmit *= band > 5.5 ? mix(1.0 + 2.2 * go, 0.18, smoothstep(0.0, 0.45, uSwing.x)) : 1.0 + 2.2 * go;   // (so near to us their meters and running lights are a wall that twitches with the sound: they burn low)
   }
 #endif
 #ifdef HULK
@@ -2129,7 +2129,7 @@ export class Machine implements Scene {
     this.turnA = mod(this.turnA + onward, Math.PI * 2);
     // (the two bands that swing over roll by slowly: at the others' pace such great blocks, some lit and some black, would
     // make every place on the wall flicker)
-    this.roll = still > 0 ? this.roll - 0.7 * s.swing * onward : 0;
+    this.roll = still > 0 ? this.roll - 0.7 * smooth01(s.swing * 2) * onward : 0;
     M.uRoll.value = this.roll;
     // (come apart, two neighbours are one band: they turn as one, half a block apart)
     const turned = this.turnB + (step(0) * still - step(1) * (1 - still)) * s.gear * (Math.PI * 2 / PER) + cw * (2 * still - 1);
