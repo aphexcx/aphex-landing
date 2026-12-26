@@ -454,7 +454,7 @@ vec3 stars(vec2 w, vec3 rd) {
 // Where a direction (azimuth, height, radians) is on the photographed storm: half a turn across, and the other half its mirror
 // image, so that it closes; it drifts, and its shapes work a little
 uniform sampler2D uStorm, uMilky;
-vec2 onStorm(vec2 q, float off) {
+vec2 onStorm(vec2 q) {
   vec2 t = vec2(q.x / PI + 0.5 + uMist.z * 0.12, 1.0 - q.y / 0.80);
   return t + 0.012 * (vec2(vol(vec3(t * vec2(2.0, 0.6), uTime * 0.004)), vol(vec3(t * vec2(2.0, 0.6) + 0.5, uTime * 0.004 + 0.3))) - 0.5);
 }
@@ -526,7 +526,7 @@ vec3 sky(vec3 rd) {
   // ---- clouds high over the place, a photographed storm: lit from under by the sun, or by the fire ----
   if (uSky.w > 0.004 && rd.y > 0.0) {
     float el = asin(min(rd.y, 1.0));
-    vec2 q = vec2(az, el), t = onStorm(q, 0.0), from = q - vec2(0.0, 0.20);
+    vec2 q = vec2(az, el), t = onStorm(q), from = q - vec2(0.0, 0.20);
     float s = stormAt(t);                                                  // 0 the heavy cloud, 1 where the light comes through
     vec2 to = -from / max(length(from), 0.05) * vec2(1.0, -1.0);           // on the picture, towards the crater
     float face = clamp((stormAt(t + to * vec2(0.010, 0.022)) - s) * 3.0, -0.5, 1.0); // the side of a cloud that looks at the fire
@@ -766,7 +766,7 @@ uniform vec4 uGrid;      // x the grid's light, y its scroll (floor units), z th
 uniform vec4 uWater;     // x ripples, y the trembling, z ice, w rings of the kick
 uniform vec4 uWave;      // x the light wave's place (z in the world), y its strength, z the ring's radius, w the kick's ring strength
 uniform float uMolten;   // how much of the lake burns
-uniform vec4 uStone[2];  // a great stone over the lake: xy where, z how high (under 0: beats since it went in), w its light
+uniform vec4 uStone[2];  // a great stone over the lake: xy where, z how high (under 0: seconds since it went in), w its light
 uniform vec4 uRingAt;    // xy where the kick's ring starts, z beat count, w petals lying on the water
 varying vec4 vR;
 varying vec3 vW;
