@@ -1347,7 +1347,7 @@ function instanced(base: THREE.BufferGeometry, attrs: { [name: string]: [ArrayLi
 }
 
 /** The toys as they lie in toys.bin.gz: how large each stands in the city, and in its own measure half its length, half its width, its height. */
-const TOYS = {
+export const TOYS = {
   taxi: [1.05, 0.164, 0.091, 0.153], police: [1.05, 0.168, 0.094, 0.132], car: [1.05, 0.164, 0.092, 0.148], pickup: [1.05, 0.165, 0.091, 0.156],
   bus: [1.1, 0.267, 0.087, 0.209], fire: [1.0, 0.375, 0.092, 0.528], engine: [1.35, 0.216, 0.101, 0.25], wagonA: [1.35, 0.206, 0.104, 0.27], wagonB: [1.35, 0.202, 0.103, 0.277],
   boat: [0.74, 0.328, 0.233, 0.431], guard: [0.76, 0.318, 0.207, 0.415], plane: [2.5, 0.28, 0.326, 0.351],
@@ -1881,8 +1881,8 @@ export class IsoCity implements Scene {
 
     // ---- The plane: once round the picture in eight bars, outside the letters; it clears off before a drop ----
     const wantAway = ch === 'drop' ? 1 : ch === 'build' ? ease((p - 0.6) / 0.3) : ch === 'intro' ? 1 - ease((p - 0.55) / 0.35) : ch === 'outro' ? ease((p - 0.35) / 0.4) : 0;
-    this.away = g(this.away, wantAway, D ? 6 : 1.1);
-    this.fly(1 + 1.3 * Math.max(this.away, fallen), hover, sE, zoom);
+    this.away = g(this.away, wantAway, D ? 14 : 1.1);
+    this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom); // (over the airship and over every roof, whatever they do)
 
     // ---- The last beat before a drop that is known: the city holds its breath, only the logo is lit ----
     const breath = ch === 'build' && s.toDrop !== null && s.toDrop < 1 ? ease((1 - s.toDrop) * 6) : 0;
@@ -1938,10 +1938,10 @@ export class IsoCity implements Scene {
   }
 
   /** The plane's place on its round (the music's clock: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. */
-  private fly(out: number, hover: number, sE: number, zoom: number): void {
-    const an = this.u.uClock.value / 32 * 2 * Math.PI, rx = 0.41 * zoom * this.aspect * out, ry = 0.41 * zoom * out;
-    const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, Math.cos(an) * ry);
-    at.addScaledVector(this.F, (at.y - hover - 1.6) / -this.F.y); // over the airship, and over every roof
+  private fly(out: number, high: number, sE: number, zoom: number): void {
+    const an = this.u.uClock.value / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, ry = 0.54 * zoom * out; // (under the letters, up the sides, out over the top edge)
+    const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, Math.cos(an) * ry + 0.16 * zoom);
+    at.addScaledVector(this.F, (at.y - high) / -this.F.y);
     const vx = Math.cos(an) * rx, vy = Math.sin(an) * ry / sE, sA = Math.sin(this.az), cA = Math.cos(this.az); // along the ground: to the right, and toward the camera
     const hx = this.R.x * vx + sA * vy, hz = this.R.z * vx + cA * vy, l = Math.hypot(hx, hz) || 1, nx = hx / l, nz = hz / l, lean = 0.38, c = Math.cos(lean), s = Math.sin(lean);
     const k = TOYS.plane[0], ux = -nz * s, uz = nx * s; // (up leans to the right of the way, the inside of the turn)

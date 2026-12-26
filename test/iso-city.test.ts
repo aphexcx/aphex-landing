@@ -5,10 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
-import { CITY, dropWave, IsoCity, planCity, RANGE } from '../src/visualizer/scenes/iso-city';
+import { CITY, dropWave, IsoCity, planCity, RANGE, TOYS } from '../src/visualizer/scenes/iso-city';
+import { Packed } from '../src/visualizer/stock';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -629,6 +631,117 @@ test('Iso City: the dancers on a round roof stand on it, and not in what is buil
   assert.equal(all, s.dancers.reduce(function (sum, men) { return sum + men.length / 10; }, 0));
   assert.ok(n > 100, 'round roofs have dancers: ' + n);
   assert.equal(off, 0, off + ' of ' + n + ' stand in the air or in a wall');
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The toys, the figures and the plane
+// ---------------------------------------------------------------------------------------------------------------
+test('Iso City: every toy is as large as the scene takes it to be', function () {
+  const raw = zlib.gunzipSync(fs.readFileSync('live/iso-city/toys.bin.gz')), file = new Packed(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+  for (const name of Object.keys(TOYS) as Array<keyof typeof TOYS>) {
+    const p = file.places(name + '.p'), lo = [9, 9, 9], hi = [-9, -9, -9];
+    for (let i = 0; i < p.length; i++) { lo[i % 3] = Math.min(lo[i % 3], p[i]); hi[i % 3] = Math.max(hi[i % 3], p[i]); }
+    const is = [(hi[2] - lo[2]) / 2, (hi[0] - lo[0]) / 2, hi[1]];
+    is.forEach(function (x, i) { assert.ok(Math.abs(x - TOYS[name][i + 1]) < 0.012, name + ': ' + ['half its length', 'half its width', 'its height'][i] + ' is ' + x.toFixed(3) + ', not ' + TOYS[name][i + 1]); });
+  }
+});
+
+test('Iso City: no car drives through the one before it: a lane has one speed and room between its cars', function () {
+  const lanes: { [k: string]: Array<{ at: number; speed: number; half: number }> } = {};
+  let n = 0;
+  new IsoCity().scene.traverse(function (o) {
+    const m = o as THREE.Mesh, g = m.geometry as THREE.BufferGeometry | undefined, size = m.material && (m.material as THREE.ShaderMaterial).uniforms.uToy;
+    if (!g || !g.attributes.iCar || !size) return; // (the streaks have none)
+    const a = g.attributes.iCar.array as ArrayLike<number>, half = size.value.x * size.value.y;
+    for (let i = 0; i < a.length; i += 4, n++) {
+      const way = [a[i], a[i + 3] * 3 % 1 < 0.5, a[i + 3] * 7 % 1 < 0.5].join();
+      (lanes[way] = lanes[way] || []).push({ at: a[i + 1] % CITY, speed: a[i + 2], half });
+    }
+  });
+  assert.ok(n > 350, 'found the cars: ' + n);
+  for (const k of Object.keys(lanes)) {
+    const l = lanes[k].sort(function (p, q) { return p.at - q.at; });
+    l.forEach(function (c, i) {
+      const next = l[(i + 1) % l.length], gap = (next.at - c.at + CITY) % CITY - c.half - next.half;
+      assert.equal(c.speed, next.speed, 'one speed in lane ' + k);
+      assert.ok(l.length < 2 || gap > 0.5, 'room between two cars in lane ' + k + ': ' + gap.toFixed(2));
+    });
+  }
+});
+
+test('Iso City: every dancer in the picture is drawn, and nobody when there is no party', function () {
+  const s = city();
+  let beat = play(s, 'peak', 0, 6, { length: 64 });
+  for (let look = 0; look < 6; look++) {
+    beat = play(s, 'peak', beat, 5, { length: 64, variant: look });
+    const drawn = new Set<string>(), t = s.u.uTile.value, R = s.u.uRight.value, U = s.u.uUp.value;
+    s.onRoofs.forEach(function (o) { const a = o.buf.array as Float32Array; for (let i = 0; i < o.g.instanceCount; i++) drawn.add([a[i * 10], a[i * 10 + 4], a[i * 10 + 5], a[i * 10 + 8]].join()); });
+    let seen = 0, missing = 0;
+    for (const q of s.floors) {
+      const b = s.plan.buildings[q.r.b], y = s.state[q.r.b * 4] * q.r.f + q.r.a, w = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); };
+      s.dancers.forEach(function (men, k) {
+        for (let i = q.from[k]; i < q.to[k]; i += 10) {
+          const x = w(b.x - t.x) + men[i + 4], z = w(b.z - t.y) + men[i + 5], sx = x * R.x + z * R.z, sy = x * U.x + z * U.z + y * U.y;
+          if (Math.abs(sx) > s.camera.right || sy > s.camera.top || sy + 0.35 * U.y < s.camera.bottom) continue;
+          seen++; if (!drawn.has([men[i], men[i + 4], men[i + 5], men[i + 8]].join())) missing++;
+        }
+      });
+    }
+    assert.ok(seen > 150, 'there is a party: ' + seen);
+    assert.equal(missing, 0, missing + ' of ' + seen + ' dancers are left out');
+    assert.ok(drawn.size < 0.6 * s.dancers.reduce(function (n, men) { return n + men.length / 10; }, 0), 'and most of those out of the picture are');
+  }
+  const day = city();
+  play(day, 'groove', 0, 4, { length: 64 });
+  assert.equal(day.onRoofs.reduce(function (n, o) { return n + o.g.instanceCount; }, 0), 0, 'by day nobody dances');
+});
+
+/** The plane: points on its box, where they are in the picture (heights from the middle) and in the letters' own plane (-1..1, -0.25..0.25). */
+function planeAt(s: IsoCity): { mid: number[]; screen: number[][]; letters: number[][] } {
+  const m = s.u.uPlane.value, R = s.u.uRight.value, U = s.u.uUp.value, t = s.u.uTile.value, q = s.u.uShipMat.value, at = s.u.uShipAt.value, zoom = s.camera.top * 2, P = TOYS.plane;
+  const see = function (x: number, y: number, z: number): number[] { const p = new THREE.Vector3(x, y, z).applyMatrix4(m); p.x -= t.x; p.z -= t.y; return [p.dot(R) / zoom, p.dot(U) / zoom]; };
+  const screen: number[][] = [];
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) for (const y of [0.1, P[3]]) screen.push(see((i / 2 - 1) * P[2], y, (j / 2 - 1) * P[1]));
+  return { mid: see(0, 0, 0), screen, letters: screen.map(function (p) { const x = p[0] - at.x, y = p[1] - at.y; return [q.x * x + q.y * y, q.z * x + q.w * y]; }) };
+}
+test('Iso City: the plane flies its round in the picture, never before the letters, and is gone when they fill it', function () {
+  const share: { [c: string]: number } = {};
+  for (const ch of CHAPTERS) {
+    const s = city(), aspect = 16 / 9;
+    let n = 0, seen = 0;
+    play(s, ch, 0, 72, { length: 72, each: function (b) {
+      const p = planeAt(s), inside = p.screen.some(function (q) { return Math.abs(q[0]) < aspect / 2 && Math.abs(q[1]) < 0.5; });
+      n++; if (inside) seen++;
+      assert.ok(!inside || !p.letters.some(function (q) { return Math.abs(q[0]) < 1.01 && Math.abs(q[1]) < 0.26; }), ch + ', beat ' + b.toFixed(1) + ': the plane is before the letters');
+      if (ch === 'drop') assert.ok(!inside, 'a plane in the drop, at beat ' + b.toFixed(1));
+    } });
+    share[ch] = seen / n;
+  }
+  assert.ok(share.groove > 0.7 && share.peak > 0.7 && share.breakdown > 0.7, 'it is there by day and at the party: ' + JSON.stringify(share));
+  assert.ok(share.build > 0.3 && share.build < 0.8, 'and leaves before the drop: ' + share.build);
+});
+
+test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies the way its nose points, leaning into the turn', function () {
+  const s = city();
+  let last: THREE.Vector3 | null = null, way: THREE.Vector3 | null = null, beat = 0;
+  for (const ch of ['groove', 'breakdown', 'build', 'peak', 'outro'] as Chapter[]) beat = play(s, ch, beat, 33, { length: 33, each: function (b) {
+    const m = s.u.uPlane.value, X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), t = s.u.uTile.value;
+    m.extractBasis(X, Y, Z);
+    const k = TOYS.plane[0];
+    for (const v of [X, Y, Z]) assert.ok(Math.abs(v.length() - k) < 1e-3 * k, 'it keeps its size');
+    assert.ok(Math.abs(X.dot(Y)) + Math.abs(Y.dot(Z)) + Math.abs(Z.dot(X)) < 1e-3 && m.determinant() > 0, 'square, and no mirror image');
+    const at = new THREE.Vector3(m.elements[12] - t.x, 0, m.elements[14] - t.y);
+    if (last && b > 0.1) {
+      const step = at.clone().sub(last);
+      assert.ok(step.length() < 0.5, ch + ', beat ' + b.toFixed(2) + ': it leapt ' + step.length().toFixed(2));
+      if (ch === 'groove' && b > 8) {
+        assert.ok(step.clone().normalize().dot(Z.clone().setY(0).normalize()) > 0.9, 'it flies sideways at beat ' + b.toFixed(1));
+        assert.ok(Y.y > 0.8 * k && (!way || Y.dot(step.clone().sub(way)) > 0), 'it leans to the outside of its turn at beat ' + b.toFixed(1));
+      }
+      way = step;
+    }
+    last = at;
+  } });
 });
 
 test('Iso City, intro: no train runs before its track stands', function () {
