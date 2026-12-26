@@ -156,7 +156,7 @@ float shineAt(vec3 p, out vec3 to) {
   if (uBolt.w > 0.002) { vec3 o = vec3(uBolt.x, 0.0, -1.0) * 4.6 - p; o.y = sign(o.y) * max(abs(uBolt.y * 3.4 - p.y) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); s = uBolt.w * (1.2 / (1.0 + 0.6 * o2) + 0.05 / (1.0 + 0.08 * o2)); to = o * s; }
   for (int i = 0; i < uLit; i++) { vec3 o = uCell[i].xyz - p; float l = uCell[i].w / sq(1.0 + dot(o, o) / uCellOf[i].x); s += l; to += o * l; }
   to = unit(to) * 0.26;
-  return s - 0.02;
+  return s - 0.03;
 }
 /** A cloud in so much of that light, past: how much of it gets here through what is in its way. The cloud's thin places glow, its heads stand dark before it. */
 vec3 glowsIn(float s, float past, float crease) { return cellC(s) * s * 5.4 / (1.0 + 0.8 * s) * (0.03 + past) * (0.12 + 1.5 * crease * crease); }
@@ -216,7 +216,7 @@ void main() {
     float heads = (0.15 + 1.25 * crease * crease) * (1.0 - 0.45 * clear * step(at, t));
     lit_ *= textureLod(uTowers, w.xz * 0.055 + 0.3, 0.0).g * (1.0 - 0.80 * under); open_ *= 1.0 - 0.75 * under;   // (the deck over them lets it through in places)
     vec3 c = sun * lit_ * heads + sky * (0.25 + 0.95 * open_) * heads;
-    vec3 to; float s = shineAt(p, to);
+    vec3 to; float s = T * a > 0.004 ? shineAt(p, to) : 0.0;
     if (s > 0.0) c += glowsIn(s, pastThem(w + storms(to), p.xz + to.xz, lean, lod), crease);
     c += glow * uCloudWord.w * 0.70 * clear * exp(-sq((t - at) * 0.9)) * crease;   // (the word shines on what is near it)
     c = mix(murk(d.y), c * mix(0.50, 1.0, smoothstep(0.3, 3.6, t)), exp(-max(t - 1.0, 0.0) * 0.085));   // (what is close by lies in our own shade: the word is the light in here)
