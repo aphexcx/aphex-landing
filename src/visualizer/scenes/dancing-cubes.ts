@@ -640,8 +640,8 @@ vec3 iceLook(vec3 V, vec3 N, vec3 p, vec3 a, float m1, float px, float edge, vec
   col += mix(tint, vec3(1.0), 0.3) * net * max(N.y, 0.0) * 0.35 * uLight.x * uAir.y * mix(1.0, 0.5 + 0.8 * grain, see);
   // ---- its skin ----
   vec3 Ns = normalize(N + turn(vQ, lifted(bump, f) * 0.35 + wob * 0.4));
-  float fr = 0.04 + 0.96 * pow(max(1.0 - max(dot(-V, Ns), 0.0), 0.0), 5.0);
-  col = mix(col, textureLod(uEnv, reflect(V, Ns), 1.0).rgb * 1.3, fr);
+  float fr = 0.04 + 0.5 * pow(max(1.0 - max(dot(-V, Ns), 0.0), 0.0), 5.0); // (it is no mirror: the letters are a soft light in its side)
+  col = mix(col, textureLod(uEnv, reflect(V, Ns), 2.5).rgb * 1.2, fr);
   col += mix(tint, vec3(1.0), 0.5) * edge * (0.10 + 0.25 * max(dot(N, uSunDir), 0.0)) * (1.0 - 0.5 * see * (1.0 - g1)) * uLight.x;
   vec3 h = normalize(uSunDir - V * 1.0001);
   col += mix(uColA, vec3(1.0), 0.6) * min(ggx(max(dot(Ns, h), 0.0), 0.16), 20.0) * max(dot(Ns, uSunDir), 0.0) * 0.12 * uLight.x;
