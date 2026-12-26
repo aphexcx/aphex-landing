@@ -286,7 +286,7 @@ export class CyberFujiHint implements Hint {
     this.share();
     const o = h.own, beats = h.dt * o.bpm / 60, wide = 0.5 * this.size.x / Math.max(1, this.size.y);
     // the lake rises, and the mountain out of it
-    if (this.fresh) { this.up = h.side === 'leaving' && h.dt > 0 ? 0 : 1; this.fresh = false; }
+    if (this.fresh) { this.up = h.side === 'leaving' && h.dt > 0 ? -0.5 : 1; this.fresh = false; }     // (four beats: the scene's own mountain is still going out)
     this.up = Math.min(1, this.up + beats / 8);
     const rise = landing(h.level * 1.05) * landing(this.up), shore = SHORE - (HIGH + 0.10) * (1 - rise), x = -wide + STANDS;
     this.uLake.value.set(shore, clamp01(h.level / 0.08), x, wide);
