@@ -12,11 +12,11 @@ import { TrackAnalysis } from '../src/visualizer/story/map';
 import { chapters, play, tell, track } from './long-track';
 import { farLogoSeen as seen, Fly as Inner, tunnelCovers as covers } from './word-cover';
 
-interface Seen { ch: string; b: number; beat: number; see: number; bank: THREE.Vector2; covered: number[] }
+interface Seen { ch: string; b: number; beat: number; see: number; bank: THREE.Vector2; covered: number[]; /** How much of a tunnel is there. */ shell: number }
 /** The word through the track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. */
 function through(a: TrackAnalysis, from: number, to: number, cue: [number, number] | null = null, roll = 32): Seen[] {
   const s = new Flythrough(), out: Seen[] = [];
-  play(s, 'flythrough', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s), bank: (s as unknown as Inner).bgU.uBank.value.clone(), covered: covers(s) }); }, roll);
+  play(s, 'flythrough', a, from, to, cue, function (at) { out.push({ ch: at.story.chapter, b: at.story.beatsIn, beat: at.beat, see: seen(s), bank: (s as unknown as Inner).bgU.uBank.value.clone(), covered: covers(s), shell: (s as unknown as Inner).shellU.uShell!.value }); }, roll);
   return out;
 }
 /** Where more of it goes or comes in one frame than a tunnel's end uncovers as it rushes past, in three or four; and where more
@@ -82,13 +82,14 @@ for (const part of [0, 1, 2, 3]) test('Flythrough, on the decks: it comes on any
 const B = first('breakdown'), G = first('groove'), O = first('outro'), P = first('peak'), D = first('drop');
 const CUES: Array<[string, number, number]> = [
   ['out of the clouds back to the breakdown\'s first beat', B.from + 42, B.from], ['out of the clouds onto the drop', B.from + 42, D.from], ['out of the clouds back into the groove', B.from + 42, G.from],
-  ['out of a tunnel onto the breakdown', G.from + 18, B.from], ['out of a tunnel back to the groove\'s first beat', G.from + 48, G.from], ['from a peak back into the groove', P.from + 20, G.from],
+  ['out of a tunnel onto the breakdown', G.from + 18, B.from], ['out of the long tunnel onto the build', G.from + 48, first('build').from], ['out of a tunnel back to the groove\'s first beat', G.from + 48, G.from], ['from a peak back into the groove', P.from + 20, G.from],
   ['inside the groove, eight beats back out of the long tunnel', G.from + 46, G.from + 38], ['from before a tunnel into the middle of the long one', G.from + 10, G.from + 50], ['from the breakdown into a tunnel', B.from + 20, G.from + 48], ['from the groove\'s first beats into a tunnel', G.from + 6, G.from + 17],
   ['from under the bank of cloud back to the outro\'s first beat', O.from + 20, O.from], ['from under the bank of cloud back to the track\'s first beat', O.from + 20, 0], ['from the groove onto the outro', G.from + 30, O.from],
 ];
 for (const [what, at, to] of CUES) test('Flythrough, on the decks: a cue ' + what + ': the far logo neither goes nor comes in one frame', function () {
   const run = through(A, at - 10, to + 24, [at, to]);
   assert.deepEqual(jumps(run), []);
+  for (let i = 1; i < run.length; i++) if (run[i].ch !== 'drop') assert.ok(Math.abs(run[i].shell - run[i - 1].shell) < 0.12, run[i].ch + ' ' + run[i].b.toFixed(2) + ': a tunnel goes from ' + run[i - 1].shell.toFixed(2) + ' to ' + run[i].shell.toFixed(2) + ' in a frame');
   for (let i = 1; i < run.length; i++) if (run[i].bank.y > 0.01) assert.ok(run[i].bank.x >= run[i - 1].bank.x - 1e-9 && run[i].bank.x - run[i - 1].bank.x < 0.1, run[i].ch + ' ' + run[i].b.toFixed(2) + ': the bank of cloud leaps or drifts back');
 });
 
@@ -104,7 +105,7 @@ for (const [what, c, at, from, to] of ROUND) test('Flythrough, on the decks: aft
 // A length that is lost or found in the middle (the decks fall silent, or come on), and a chapter nobody knows the end of
 function told(ch: 'breakdown' | 'outro', from: number, to: number, len: (b: number) => number | null): Seen[] {
   const s = new Flythrough(), out: Seen[] = [];
-  tell(s, ch, from, to, 1, len, function (b) { out.push({ ch, b, beat: b, see: seen(s), bank: (s as unknown as Inner).bgU.uBank.value.clone(), covered: [] }); });
+  tell(s, ch, from, to, 1, len, function (b) { out.push({ ch, b, beat: b, see: seen(s), bank: (s as unknown as Inner).bgU.uBank.value.clone(), covered: [], shell: 0 }); });
   return out;
 }
 test('Flythrough: whether a dive or a bank comes is settled as it begins: a length lost or found in the middle of it switches nothing', function () {
