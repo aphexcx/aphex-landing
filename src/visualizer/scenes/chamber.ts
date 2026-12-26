@@ -1479,7 +1479,7 @@ void main() {
   mv.z += 0.05;
   gl_Position = size < 0.02 ? vec4(3.0, 3.0, 3.0, 1.0) : projectionMatrix * mv;
   float flick = 0.82 + 0.18 * sin(uClock * (5.0 + 4.0 * aRand.x) + aRand.y * 90.0) * sin(uClock * 3.1 + aRand.z * 50.0);
-  vCol = vec4(1.0, 1.0, 1.0, h * flick * exp(mv.z * 0.016));
+  vCol = vec4(1.0, 1.0, 1.0, smoothstep(0.5, 1.0, h) * flick * exp(mv.z * 0.016)); // (lit when the hand is there)
   vC = aCorner;
 }`;
 
