@@ -45,14 +45,15 @@ void main() {
     // (as the scene shows it: the palette's colours, its threads out of the dark, white only at its brightest)
     float w = pow(max(l, 0.0), 1.5) * mix(0.50, 1.35, smoothstep(0.35, 0.80, warm)) * here;
     light += (mix(mix(C, B, warm), vec3(0.42), smoothstep(0.75, 1.0, l) * 0.6) * 1.75 + t * 0.18) * w;
-    body = max(body, here * smoothstep(1.0, 0.75, length(q)));
+    // (it holds back what is behind its threads and its shell, not a disc of the sky)
+    vec3 thick = textureLod(uNebula, 0.5 + 0.5 * q, 5.5).rgb; body = max(body, here * smoothstep(0.04, 0.34, max(thick.r, max(thick.g, thick.b))) * smoothstep(1.0, 0.75, length(q)));
   }
   // the point itself: a hot heart, a flat streak and thin spikes, that burn up on its own kick
   float a = d > 1e-6 ? atan(vP.y, vP.x) + uFall.y * 0.3 : 0.0, ray = pow(abs(cos(a * 3.0)), 60.0) + 0.5 * pow(abs(cos(a * 3.0 + 0.5236)), 90.0), burn = 0.75 + 0.9 * uFall.z;
   float window = smoothstep(${(REACH * 1.45).toFixed(4)}, ${(REACH * 0.95).toFixed(4)}, max(abs(vP.x), abs(vP.y)));
-  light += (A * 2.0 + 0.5) * burn * (1.6 * exp(-sq(d / 0.0042)) + 0.30 * exp(-d * 60.0) + 0.55 * ray * exp(-d * 26.0) + 0.55 * exp(-abs(vP.y) * 420.0) * exp(-abs(vP.x) * 13.0));
+  light += (A * 1.7 + 0.4) * burn * (1.6 * exp(-sq(d / 0.0040)) + 0.22 * exp(-d * 60.0) + 0.55 * ray * exp(-d * 26.0) + 0.55 * exp(-abs(vP.y) * 420.0) * exp(-abs(vP.x) * 13.0));
   light += B * uFall.z * exp(-sq((r - 0.25 - 0.8 * (1.0 - uFall.z)) / 0.10)) * 0.35 * open;
-  float dark = max(0.62 * body, hold(gl_FragCoord.xy / uHintRes, 0.22) * smoothstep(1.15, 0.55, r));
+  float dark = max(0.55, hold(gl_FragCoord.xy / uHintRes, 0.22)) * body;
   gl_FragColor = vec4(light * window, min(dark, 0.95) * window) * grow;
 }`;
 
@@ -168,7 +169,7 @@ export class ZoomThroughHint implements Hint {
     this.at = at;
     if (o.onKick) this.strong = 1; else if (o.onBeat) this.strong = 0;
     const kick = this.strong * Math.exp(-3.5 * o.beatPhase) * clamp01(o.beatPhase * 14);
-    this.uFall.value.set(this.trip - Math.floor(this.trip), 0.05 * t, kick, landing((h.level - 0.02) / 0.75));
+    this.uFall.value.set(this.trip - Math.floor(this.trip), 0.05 * t, kick, landing(h.level / 0.77));
     this.uTrip.value.set(this.trip, clamp01(this.speed / 3), this.way);
     this.uGlint.value.set(-1.5 + 3 * landing(o.beatPhase * 0.8), this.strong * (1 - o.beatPhase) * clamp01(o.beatPhase * 10));
 

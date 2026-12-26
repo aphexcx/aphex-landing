@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Director } from '../src/visualizer/director';
-import { FADE, GLSL_HINT, GROW, Hints, OFF, REST } from '../src/visualizer/hints';
+import { FADE, GLSL_HINT, GROW, Hints, OFF, REST, Screen } from '../src/visualizer/hints';
 import { Hint, HintFrame, OwnTrack, Scene } from '../src/visualizer/scene';
 import { beatAt, MIXED_SEC, RELEASE_SEC } from '../src/visualizer/story/decks';
 import { Chapter } from '../src/visualizer/story';
@@ -567,3 +567,111 @@ test('the hint of Zoom Through: a shell a bar, on the bar line; back again as it
   assert.ok(/float k = uFall\.x \+ float\(i\)/.test(loop));
   assert.equal((loop.match(/uFall\.x|float\(i\)/g) || []).length, 2, 'by k alone');
 });
+
+// ---------------------------------------------------------------------------
+// No body of a hint is there, is elsewhere or is gone from one frame to the next
+
+/** A body on the screen: its middle and half its size, in heights of the picture from the middle; how much of it one sees (0 to 1). `into`: how high the metal stands that it falls into: there it may go in one frame. */
+interface Body { x: number; y: number; r: number; seen: number; into?: number }
+type Bodies = { [name: string]: Body };
+const WIDE = 16 / 9 / 2;
+/** How much of a body lies in the picture: 0 when it is out of it, or is nothing. */
+function inside(b: Body | undefined): number {
+  if (!b || !(b.r > 0) || !(b.seen > 0)) return 0;
+  const part = function (at: number, half: number): number { return Math.max(0, Math.min(1, (half - Math.abs(at) + b.r) / (2 * b.r))); };
+  return part(b.x, WIDE) * part(b.y, 0.5) * b.seen;
+}
+/** One frame of an evening, as a hint's bodies stood in it. */
+interface Shot { beat: number; level: number; bodies: Bodies }
+/** Plays a hint through the page's own mechanism: it comes for `on` beats, then its scene comes in, or (`back`) its track is taken off the air; or it leaves. A cue of so many beats at `at`. */
+function evening(name: string, of: (h: Hint) => Bodies, how: { side: 'coming' | 'leaving'; bpm: number; on: number; back?: boolean; cue?: number; at?: number }): Shot[] {
+  const scene = SCENES.filter(function (s) { return s.name === name; })[0], other = { name: 'under it' } as Scene, hints = new Hints(), out: Shot[] = [], dt = 1 / 60;
+  let off = 0, was = -1e-6, cued_ = false;
+  for (let i = 0; i < (how.on + 60) * 60 * 60 / how.bpm; i++) {
+    const t = i * dt, b = t * how.bpm / 60, jump = how.cue !== undefined && !cued_ && b >= how.at!;
+    if (jump) { cued_ = true; off = how.cue!; }
+    const beat = b + 32 + off, o = Object.assign(own(beat, jump ? beat - how.bpm / 3600 : was + 32 + off), { bpm: how.bpm });
+    was = b;
+    const tease = { key: how.side, scene: name, heard: how.side === 'coming', own: o }, on = b < how.on, gone = how.side === 'leaving' && b < 4; // (the old scene goes over four beats)
+    const screen: Screen = { cur: { scene: other }, prev: gone ? { scene, frame: { exit: 0 } } : null, mix: gone ? b / 4 : 1, follows: true, named: function () { return scene; } };
+    hints.update(Object.assign(sound(t, b, Math.floor(b - how.bpm / 3600)), { bpm: how.bpm }), how.side === 'coming' && on ? tease : null, how.side === 'leaving' ? tease : null, screen, COLORS);
+    if (hints.now) {
+      const seen = hints.now.seen, bodies = of(hints.now.hint);
+      for (const k of Object.keys(bodies)) bodies[k].seen *= seen; // (the page fades it in over the scene that has just come)
+      out.push({ beat: b, level: hints.now.frame.level * seen, bodies });
+    }
+    else if (out.length) break;
+  }
+  return out;
+}
+/** The hints whose bodies stand in this table, and where they stand: read from what the hint hands its shaders. */
+const BODIES: { [name: string]: (h: Hint) => Bodies } = {
+  'Liquid Metal': function (hint) {
+    const h = hint as unknown as { uAt: U4; uHow: U4; uHump: U4; uDrop: { value: THREE.Vector4[] }; uHang: U4; uSplash: U4; uRise: { value: number }; stall: Seen; basin: Seen; uHintLevel?: number }, a = h.uAt.value, s = h.uSplash.value, out: Bodies = {};
+    // the horse stands in the metal (its middle 0.85 of its size under it at its lowest): what is over it is seen, and only where there is metal
+    const over = Math.max(0, Math.min(1, (a.z / h.uHow.value.x + 0.62) / 0.7));
+    out.horse = { x: a.x, y: -0.36, r: 0.13, seen: over * h.stall.uSeen.value };
+    out.crown = { x: s.x, y: -0.40, r: 0.03 + 0.05 * Math.sqrt(s.z), seen: h.basin.uSeen.value * crown(s.z) };
+    // (the drop hangs, and then it falls: one body)
+    const d = h.uDrop.value[0], g = h.uHang.value, level = Math.min(1, h.uRise.value * 6);
+    out.drop = d.z > 0 ? { x: d.x, y: d.y, r: d.z, seen: level, into: -0.42 } : { x: g.x, y: g.y, r: g.z, seen: g.w * level };
+    h.uDrop.value.slice(1).forEach(function (b, i) { out['bead' + i] = { x: b.x, y: b.y, r: b.z, seen: level * b.z / 0.0095 }; });
+    out.metal = { x: 0, y: -0.62 + 0.18 * h.uRise.value, r: 0.09, seen: 1 };
+    return out;
+  },
+  'Zoom Through': function (hint) {
+    const h = hint as unknown as { uFall: U4; webb: THREE.Mesh; inset: Seen }, m = h.webb.matrix.elements, f = h.uFall.value;
+    return { webb: { x: m[12], y: m[13], r: 0.21, seen: h.inset.uSeen.value }, nebula: { x: WIDE - 0.155, y: 0.355, r: 0.2 * f.w, seen: Math.min(1, f.w * 3) } };
+  },
+};
+interface U4 { value: THREE.Vector4 }
+interface Seen { uSeen: { value: number } }
+/** How much of the crown, the column and their beads there is at this age (liquid-metal-hint.ts). */
+function crown(a: number): number { return a <= 0 || a >= 2.75 ? 0 : Math.min(1, Math.max(Math.sin(Math.PI * Math.min(1, a / 1.6)), Math.min(1, (a - 0.35) * 3) * Math.min(1, (2.75 - a) * 3))); }
+/** The least a body may move or change in a frame, whatever it does elsewhere: a pixel of 1080; and how much more than in plain play is too much. */
+const PIXEL = 1 / 1080;
+/** The largest move of each body from a frame to the next while it is in the picture, and the largest change of how much of it is there. */
+function largest(shots: Shot[]): { [body: string]: { move: number; change: number; at: number } } {
+  const out: { [body: string]: { move: number; change: number; at: number } } = {};
+  let was: Bodies = {}, before: Bodies = {};
+  for (const s of shots) {
+    for (const k of Object.keys(s.bodies)) {
+      const a = was[k], b = s.bodies[k], m = out[k] = out[k] || { move: 0, change: 0, at: 0 }, i0 = inside(a), i1 = inside(b);
+      const fell = !!a && a.into !== undefined && i1 === 0 && !!before[k] && a.y + 1.6 * (a.y - before[k].y) - a.r < a.into; // (its next step takes it into the metal)
+      if (!fell && Math.abs(i1 - i0) > m.change) { m.change = Math.abs(i1 - i0); m.at = s.beat; }
+      if (i0 > 0.02 && i1 > 0.02) m.move = Math.max(m.move, Math.hypot(b.x - a.x, b.y - a.y));
+    }
+    before = was; was = s.bodies;
+  }
+  // what is left on the last frame goes in one frame too
+  for (const k of Object.keys(was)) if (inside(was[k]) > out[k].change) { out[k].change = inside(was[k]); out[k].at = shots[shots.length - 1].beat + 0.01; }
+  return out;
+}
+for (const name of Object.keys(BODIES)) {
+  const of = BODIES[name], all = function (how: Parameters<typeof evening>[2]): ReturnType<typeof largest> { const s = evening(name, of, how); assert.ok(s.length > 60, 'it was there'); return largest(s); };
+  const check = function (got: ReturnType<typeof largest>, plain: ReturnType<typeof largest> | null, say: string): void {
+    for (const k of Object.keys(got)) {
+      assert.ok(got[k].change < 0.30, name + ': the ' + k + ' is there, or gone, by ' + (100 * got[k].change).toFixed(0) + '% of it in one frame, at beat ' + got[k].at.toFixed(2) + say);
+      if (plain) assert.ok(got[k].move < Math.max(1.35 * plain[k].move, 0.012) + PIXEL, name + ': the ' + k + ' moves by ' + (got[k].move * 1080).toFixed(0) + ' pixels in one frame, in plain play by ' + (plain[k].move * 1080).toFixed(0) + say);
+    }
+  };
+  test('hints: no body jumps or stands there at once: ' + name + ', mixed in, and leaving to its last frame', function () {
+    for (const bpm of [120, 140]) { check(all({ side: 'coming', bpm, on: 90 }), null, ', mixed in at ' + bpm); check(all({ side: 'leaving', bpm, on: 0 }), null, ', leaving at ' + bpm); }
+  });
+  test('hints: no body jumps or stands there at once: ' + name + ', the mix taken back from a full hint: nothing is left on its last frame', function () {
+    for (const bpm of [120, 128]) for (let on = 34; on < 66; on += 1.3) check(all({ side: 'coming', bpm, on, back: true }), null, ', taken back at beat ' + on.toFixed(1) + ' at ' + bpm);
+  });
+  if (name === 'Liquid Metal') test('hints: Liquid Metal, the mix taken back: the horse is gone while there is still metal to go under', function () {
+    let most = 0;
+    for (let on = 34; on < 66; on += 0.7) for (const s of evening(name, of, { side: 'coming', bpm: 128, on, back: true })) {
+      const horse = inside(s.bodies.horse), rise = (s.bodies.metal.y + 0.62) / 0.18;
+      most = Math.max(most, horse);
+      assert.ok(horse < 0.05 || rise > 0.7, 'taken back at beat ' + on.toFixed(1) + ' it stands ' + (100 * horse).toFixed(0) + '% out of ' + (100 * rise).toFixed(0) + '% of the metal');
+    }
+    assert.ok(most > 0.8, 'it was out');
+  });
+  test('hints: no body jumps or stands there at once: ' + name + ', one hot cue on its own track with the hint full', function () {
+    const plain = all({ side: 'coming', bpm: 128, on: 90 });
+    for (const cue of [16, -16, 5.4, -2.7, 33]) for (let at = 40; at < 72; at += 1.3) check(all({ side: 'coming', bpm: 128, on: 90, cue, at }), plain, ', a cue of ' + cue + ' at beat ' + at.toFixed(1));
+  });
+}

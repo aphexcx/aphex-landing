@@ -85,7 +85,7 @@ void main() {
   for (int i = 0; i < ${RINGS}; i++) {
     vec4 k = uRing[i]; if (k.w <= 0.0) continue;
     vec2 d = p - k.xy; float r = length(d), front = r - 0.03 - 0.26 * k.z;
-    g += unit(d) * cos(front * 105.0) * exp(-sq((front + 0.035) / 0.055)) * exp(-0.55 * k.z) * k.w * 0.42 / (1.0 + 3.0 * r);
+    g += unit(d) * cos(front * 105.0) * exp(-sq((front + 0.035) / 0.055)) * exp(-0.55 * k.z) * smoothstep(0.0, 0.2, k.z) * k.w * 0.42 / (1.0 + 3.0 * r);
   }
   vec2 d = p - uHump.xy; float hump = exp(-dot(d, d) / sq(uHump.w)); g -= d * (2.0 * uHump.z / sq(uHump.w)) * hump;
   vec3 n = unit(way(vec3(-g, 1.0))), r = reflect(unit(w), n);
@@ -108,6 +108,7 @@ void main() {
 const DROP_FS = GROUND + /* glsl */ `
 uniform vec4 uDrop[${BEADS + 1}], uHang;
 varying vec2 vS; flat varying int vI;
+const float SURFACE = ${FOOT.toFixed(3)};
 /** The metal at the upper edge: a flat lens of it, drawn out into the drop. */
 float hanging(vec2 s) {
   float lens = 0.5 - s.y - 0.013 * uHang.w + sq(s.x - uHang.x) * 2.2, ball = length(s - uHang.xy) - uHang.z, k = 0.020, h = clamp(0.5 + 0.5 * (ball - lens) / k, 0.0, 1.0);
@@ -117,7 +118,7 @@ void main() {
   float px = 1.0 / uHintRes.y, cover; vec3 n;
   if (vI > 0) {
     vec4 d = uDrop[vI - 1]; vec2 p = (vS - d.xy) / d.z / vec2(1.0, d.w); float r = length(p);
-    cover = smoothstep(1.0 + 0.8 * px / d.z, 1.0 - 0.8 * px / d.z, r);
+    cover = smoothstep(1.0 + 0.8 * px / d.z, 1.0 - 0.8 * px / d.z, r); if (vI == 1) cover *= smoothstep(-px, px, vS.y - SURFACE);   // (the great one goes under)
     n = unit(vec3(p.x, p.y / d.w, sqrt(max(1.0 - r * r, 0.0))));
   } else {
     float d = hanging(vS); cover = smoothstep(0.8 * px, -0.8 * px, d);
@@ -160,7 +161,7 @@ float wallHigh(float a) { return 2.3 * pow(max(sin(3.1416 * clamp(a / 1.6, 0.0, 
 vec3 wall(float u, float v) {
   float a = uSplash.z, S = uSplash.w, H = S * wallHigh(a), th = u * TAU, c = u * N, id = mod(floor(c), N), point = pow(clamp(1.0 - 2.0 * abs(fract(c) - 0.5), 0.0, 1.0), 2.5);
   float top = H * (0.62 + 0.12 * sin(th * 3.0 + uSplash.x * 20.0) + 0.06 * sin(th * 7.0 + 2.0)), tip = top * (1.18 + 0.62 * hash11(id + 3.1 + uSplash.x * 9.0));
-  float z = mix(top, tip, point) * v, k = z / max(H, 0.2 * S), r = S * (0.75 + 1.9 * sqrt(max(a, 0.0)) + 0.55 * k * k + 0.5 * sq(sq(1.0 - v)) + 0.035 * sin(th * 34.0 + k * 2.0) * k);
+  float z = mix(top, tip, point) * v, k = z / max(H, 0.2 * S), r = S * (0.75 + 1.9 * sqrt(max(a, 0.0)) + 0.55 * k * k + 0.5 * sq(sq(1.0 - v)) * min(H / S, 1.0) + 0.035 * sin(th * 34.0 + k * 2.0) * k);
   return vec3(cos(th) * r, sin(th) * r, z);
 }
 float columnHigh(float a) { return 4.6 * sin(3.1416 * clamp((a - 0.35) / 2.5, 0.0, 1.0)); }
@@ -268,8 +269,8 @@ export class LiquidMetalHint implements Hint {
     this.calm -= beats;
     for (const r of this.uRing.value) if (r.w > 0) { r.z += beats; if (r.z > 8) r.w = 0; }
 
-    // The drop: a bar long, so that it strikes on the next bar line; if a hot cue moves that line it falls a little faster or slower
-    if (this.falls >= 0) this.falls += beats * Math.min(3, Math.max(0, (4 - this.falls) / Math.max(4 - at, 0.02)));
+    // The drop: a bar long, so that it strikes on the next bar line. If a hot cue moves that line it falls a little faster, or slower to the one after
+    if (this.falls >= 0) { const left = Math.max(4 - at, 0.02), go = (4 - this.falls) / left; this.falls += beats * Math.max(0, go > 1.2 ? (4 - this.falls) / (left + 4) : go); }
     this.struck += beats;
     if (!(this.struck < GONE)) this.struck = NaN;
     if (this.horse.age < this.horse.len) this.horse.age += beats;
@@ -293,7 +294,7 @@ export class LiquidMetalHint implements Hint {
     }
     this.beads.forEach((b, i) => {
       b.age = Math.min(b.long, b.age + beats);
-      const k = warm ? 0.5 : b.age / b.long, up = 4 * b.peak * k * (1 - k), r = b.r * soft(k * 7) * soft((1 - k) * 7);
+      const k = warm ? 0.5 : b.age / b.long, up = 4 * b.peak * k * (1 - k), r = b.r * soft(k * 4) * soft((1 - k) * 4);
       this.uDrop.value[i + 1].set(b.x + b.vx * b.age, height(b.q, up), warm ? 0.006 : r, 1 + 0.35 * Math.abs(1 - 2 * k));
     });
 
@@ -308,10 +309,10 @@ export class LiquidMetalHint implements Hint {
     const a = warm ? 0.6 : this.struck, there = a > 0 && a < GONE;
     this.uSplash.value.set(x, 0, there ? a : 0, DROP);
     this.uBasin.value.set(x - BASIN.w / 2, -0.5, BASIN.w, BASIN.h);
-    this.basin.draw(x - BASIN.w / 2, -0.5, BASIN.w, BASIN.h, 1 / FAR, there ? clamp01(h.level * 12) : 0);
+    this.basin.draw(x - BASIN.w / 2, -0.5, BASIN.w, BASIN.h, 1 / FAR, there ? soft((h.level - 0.03) / 0.07) : 0);
 
-    // The horse. It goes under with the metal when the hint is called off
-    const horse = warm ? { age: 2, len: HORSE.len, lean: HORSE.lean } : this.horse, stands = outOf(horse) * soft(h.level / 0.2), stroke = Math.PI * horse.age, pose = poseOf(horse, stands, stroke);
+    // The horse. When the hint is called off it goes under before the metal is gone
+    const horse = warm ? { age: 2, len: HORSE.len, lean: HORSE.lean } : this.horse, stands = outOf(horse) * soft((h.level - 0.12) / 0.16), stroke = Math.PI * horse.age, pose = poseOf(horse, stands, stroke);
     const hx = HORSE.x - wide + 0.006 * horse.age, breaks = Math.exp(-Math.pow((horse.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((horse.age - horse.len + 0.7) / 0.5, 2));
     this.uAt.value.set(hx, HORSE.q, HORSE.size * pose.high, this.turn); this.uHow.value.set(HORSE.size, pose.nose, stroke, pose.wild);
     this.uHump.value.set(hx, HORSE.q, stands > 0 ? HORSE.size * (0.06 + 0.10 * breaks) * soft(stands / 0.3) : 0, 0.10);
