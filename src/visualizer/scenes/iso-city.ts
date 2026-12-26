@@ -797,7 +797,7 @@ void main() {
   vec3 cop = vec3(0.3, 0.17, 0.11) * mix(vec3(1.0), 0.3 + 0.7 * uHb, 0.35);
   vec3 paper = texture2D(uBase, w / 3.0).rgb * 2.0, felt = texture2D(uBase, w / 2.5 + 0.37).rgb * 2.0, ply = texture2D(uBase, w.yx / 5.0).rgb * 2.0;
   vec3 board = texture2D(uTable, w / 12.0).rgb;
-  vec3 bare = mix(mix(cop, vec3(0.1, 0.11, 0.13), 0.6) * dot(board, vec3(4.0)), board * 2.6 * mix(vec3(1.0), 0.4 + 0.8 * uHa, 0.4), 0.8) * (0.85 + 0.4 * etched);
+  vec3 bare = mix(mix(cop, vec3(0.1, 0.11, 0.13), 0.6) * dot(board, vec3(4.0)), board * 2.6 * mix(vec3(1.0), 0.4 + 0.8 * uHa, 0.4), 0.25 + 0.55 * uSquareB.w) * (0.85 + 0.4 * etched); // (the table is seen while the plan lies on it)
   // a street: asphalt, a curb, a dashed line, crossings
   vec3 road = vec3(0.055, 0.057, 0.066) * paper.r;
   bool alongZ = s.x < s.y;
@@ -1005,7 +1005,7 @@ varying vec3 vC, vW, vN;
 ` + SHARED + LIGHT + /* glsl */ `
 void main() {
   vec3 n = vN * inversesqrt(max(dot(vN, vN), 1e-4));
-  vec3 under = (vC * 1.15 + mix(uHb, uHa, 0.5) * 0.2) * uMood.z * (0.55 + 0.75 * exp(-uPhase * 3.0)); // the floor lights them from below
+  vec3 under = (vC * 1.15 + mix(uHb, uHa, 0.5) * 0.2) * uMood.z * (0.7 + 0.4 * exp(-uPhase * 3.0)); // the floor lights them from below
   gl_FragColor = vec4(finish(lit(vC + 0.02, n, vW, 1.0, 1.0) + under * (0.8 - 0.25 * n.y), vW), 1.0);
 }`;
 
