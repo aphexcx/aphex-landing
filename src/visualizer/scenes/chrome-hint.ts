@@ -35,6 +35,7 @@ void main() {
   float haze = 0.60 + 0.55 * vnoise(vec2(vQ.x * 9.0 - uHintT * 0.35, vQ.x * 3.0 + uHintT * 0.2)), go = (1.0 - smoothstep(0.25, 1.0, vQ.x)) * (0.45 + 0.55 * exp(-vQ.x * 3.0));
   vec3 c = vCol * (line * 2.5 + exp(-y / 0.0085) * 0.40 * haze * smoothstep(0.040, 0.016, y)) + vec3(0.8) * line * lum(vCol);
   c += vCol * exp(-vQ.x * 34.0) * exp(-y / 0.012) * smoothstep(0.040, 0.016, y) * 1.4;                    // the haze before the lamp
+  c *= 1.0 + 1.3 * min(lum(behind(gl_FragCoord.xy / uHintRes, 5.0)), 1.0);                                      // (over a bright picture they burn brighter)
   gl_FragColor = vec4(c * go * (0.75 + 0.25 * haze), 0.0);
 }`;
 
@@ -54,11 +55,12 @@ void main() {
   vec3 n = vec3(vP / max(1.0, r), sqrt(max(1.0 - r2, 0.0))), s = reflect(vec3(0.0, 0.0, -1.0), n);
   // the whole picture in a ball: the middle shows what stands before it, the rim all that is behind
   vec2 at = vec2(b.x * uHintRes.y / uHintRes.x, b.y) * 0.5 + 0.5, see = mix(vec2(0.5), at, 0.45) + s.xy * vec2(0.40, 0.52) * (1.15 - 0.35 * s.z);
-  vec3 c = behind(see, 2.0 + 2.5 * smoothstep(0.75, 1.0, r)), room = min(behind(vec2(0.5), 7.0), 1.2);
-  c = c / (1.0 + 0.4 * c) * (0.50 + 0.50 * smoothstep(-0.5, 0.5, s.y));
+  vec3 c = behind(see, 3.6 + 1.6 * smoothstep(0.75, 1.0, r)), room = min(behind(vec2(0.5), 7.0), 1.2);
+  // (out of focus and darker than the picture, or a ball would hide in a busy one; its rim is the brightest of it)
+  c = c / (1.0 + 0.9 * c) * (0.28 + 0.62 * smoothstep(-0.5, 0.6, s.y)) * (1.0 - 0.60 * smoothstep(0.62, 0.86, r) * smoothstep(1.0, 0.90, r));
   // a black floor low in it, the hall's long lamp over it, the edge that catches all the light there is
   c *= 1.0 - 0.72 * smoothstep(-0.22, -0.30, s.y) * smoothstep(-0.95, -0.30, s.y);
-  c += (room * 0.8 + 0.12) * (exp(-sq((s.y - 0.55) / 0.07)) * smoothstep(0.85, 0.3, abs(s.x)) + 0.9 * exp(-dot(n.xy - vec2(-0.36, 0.46), n.xy - vec2(-0.36, 0.46)) * 90.0) * 2.5) + (room * 0.5 + 0.06) * pow(r2, 5.0);
+  c += (room * 0.8 + 0.12) * (exp(-sq((s.y - 0.55) / 0.07)) * smoothstep(0.85, 0.3, abs(s.x)) + 0.9 * exp(-dot(n.xy - vec2(-0.36, 0.46), n.xy - vec2(-0.36, 0.46)) * 90.0) * 2.5) + (room * 1.3 + 0.10) * pow(r2, 7.0);
   // the beams run over it as bent lines
   vec3 lit = vec3(0.0);
   for (int i = 1; i < ${2 * FAN}; i += ${FAN}) {
@@ -101,7 +103,7 @@ export class ChromeHint implements Hint {
   /** A bead sets out: at one side, never in the middle. `y`: where it is now. */
   private set(i: number, y: number): void {
     const b = this.bead[i], side = i % 2 ? 1 : -1, big = i < 2 ? 1 : this.rnd() * this.rnd();
-    b.r = 0.046 + 0.066 * big; b.x = side * (0.96 - 0.30 * this.rnd() * (1 - 0.5 * big)); b.y = y; b.up = 0.055 + 0.05 * this.rnd() - 0.02 * big; b.on = 0;
+    b.r = 0.054 + 0.070 * big; b.x = side * (0.96 - 0.30 * this.rnd() * (1 - 0.5 * big)); b.y = y; b.up = 0.055 + 0.05 * this.rnd() - 0.02 * big; b.on = 0;
   }
 
   update(h: HintFrame): void {
