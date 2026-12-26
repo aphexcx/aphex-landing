@@ -218,7 +218,7 @@ void main() {
   col = mix(col, fog, shut); T *= 1.0 - shut;
   // the bank: heaps in their own shade, what strikes in there is a light in it, and so is the word: where it stands the cloud is a little lighter
   if (bank > 0.0) {
-    vec3 in1 = (vec3(0.050, 0.058, 0.071) + uHaze * 0.11) * (0.06 + 4.2 * heap * heap * smoothstep(0.38, 0.66, heap)) * (0.75 + 0.50 * smoothstep(-0.5, 0.5, q.y)) + boltC(0.5) * (uBolt.w * (0.02 + 0.34 * sqrt(near)) + 0.22 * uFlick.z * exp(-0.5 * dot(o_, o_))) * (0.3 + 1.2 * heap)
+    vec3 in1 = (vec3(0.040, 0.047, 0.058) + uHaze * 0.09) * (0.06 + 4.2 * heap * heap * smoothstep(0.38, 0.66, heap)) * (0.75 + 0.50 * smoothstep(-0.5, 0.5, q.y)) + boltC(0.5) * (uBolt.w * (0.02 + 0.34 * sqrt(near)) + 0.22 * uFlick.z * exp(-0.5 * dot(o_, o_))) * (0.3 + 1.2 * heap)
       + glow * uCloudWord.w * 0.30 * exp(-dot(u * vec2(0.75, 1.5), u * vec2(0.75, 1.5))) * heap * heap * smoothstep(0.30, 0.70, heap);
     col = mix(col, in1, bank); T *= 1.0 - bank;
   }
