@@ -149,7 +149,7 @@ void main() {
   vec3 r = unit(reflect(V, n)), gold = mix(vec3(1.0, 0.68, 0.24), uColA, 0.22);
   float e = asin(clamp(r.y, -1.0, 1.0)) + uHit.z, ground = fall(-0.10, 0.06, e);
   float c = n3(r * 3.1 + 5.0);
-  vec3 sky = heavens(vPos, vec3(r.xy, -abs(r.z)), 1) + mix(deep(), uColB, 0.5) * (0.05 + 0.9 * c * c * c) * uAir.z, soil = mix(deep(), uColB, 0.5) * (0.05 + 0.05 * n3(r * 13.0) + 0.45 * exp(e * 7.0)) * uBall.x;
+  vec3 sky = heavens(vPos, vec3(r.xy, -r.z), 1) + mix(deep(), uColB, 0.5) * (0.05 + 0.9 * c * c * c) * uAir.z, soil = mix(deep(), uColB, 0.5) * (0.05 + 0.05 * n3(r * 13.0) + 0.45 * exp(e * 7.0)) * uBall.x;
   vec4 sg = signMirror(vPos, r, 0.02);
   vec3 col = mix(sky, soil, ground);
   col = mix(col, vec3(dot(col, vec3(0.30, 0.59, 0.11))), 0.55);                  // (gold takes most of the colour out of what it mirrors: it is never green)

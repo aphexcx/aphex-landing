@@ -943,6 +943,7 @@ Stone stoneAt() {
     spin = min(go + gone, 1.0);
     turned = up * 0.45; // it turns as it rises: one on the ground lies still, however long the show has played
   }
+  size *= 1.3; // (a scan fills less of its ball than the round stones did that these places were made for)
   // none may ever fill the picture, or stand before the logo or the man
   size *= smoothstep(1.2, 5.0, length(at)) * clearOf(at, size) * besideHim(at, size);
   return Stone(at, size, p, up + hung, spin, turned);
