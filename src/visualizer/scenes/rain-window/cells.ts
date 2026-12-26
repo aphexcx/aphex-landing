@@ -217,7 +217,7 @@ export class Cells implements Part {
     }
     if (o.within) {
       // in the cloud with us: it lights that from within, before us or a little to one side, and we go by it while it burns
-      const x = (h(1) < 0.5 ? -1 : 1) * (0.15 + 0.60 * h(2)), y = -0.25 + 0.55 * h(3), z = 2.0 + 1.6 * h(4) + ahead;
+      const x = (h(1) < 0.5 ? -1 : 1) * (0.15 + 0.60 * h(2)), y = -0.25 + 0.55 * h(3), z = 1.4 + 1.1 * h(4) + ahead;
       TO.set(x * z, y * z, -z); inStorm(TO, o.head);
       this.put(n, TO.clone(), false, 0.9 + 0.5 * h(6), 0.48 * (0.7 + 0.3 * h(7)), 1, wait, 1.35);   // (and slower: so near it is a large part of the picture)
       return;
