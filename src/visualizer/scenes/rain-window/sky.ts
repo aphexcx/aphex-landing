@@ -156,7 +156,7 @@ float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   // (deep inside nobody sees how uneven it is)
   swell = out_ < 1.8 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 2.6 : 0.0; skin = 0.7 * out_ + swell;
   vec2 wide = textureLod(uTowers, m.xz * 0.055 + 0.3, 0.0).rg;
-  full = 0.06 + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
+  full = 0.06 - 0.16 * uDeck.w * apart + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
   float x = min(skin, (textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62) * 2.4 + full);
   crease = 0.5;
   if (x < -0.40) return x;
@@ -211,7 +211,7 @@ void main() {
       float y = deepAt(w, p.xz, lean, lod, 2, c2) - 1.6 * exp(-t * t * 1.6) * uAloft.x - mix(3.0, 0.75, uHeads) * clear * smoothstep(at + 1.2, at - 0.4, t);   // (what is right before us opens. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
       if (y > x) { x = y; crease = c2; mass = false; }
     }
-    float well = 1.0 - 0.55 * uDeck.w * (1.0 - exp(-0.8 * max(uDeck.y - p.y, 0.0)));   // (deep in the deck it is dark, and lighter and lighter towards its top)
+    float well = 1.0 - 0.35 * uDeck.w * (1.0 - exp(-0.8 * max(uDeck.y - p.y, 0.0)));   // (deep in the deck it is dark, and lighter and lighter towards its top)
     float go, a = 0.0, top = max(max(uDeck.y, uBody.z > 0.002 ? uMoved.w : -99.0) - p.y, 0.0); vec3 c = vec3(0.0);
     if (x <= 0.0) {
       go = clamp(-x * 0.60, 0.025 + 0.007 * t, thick > 0.0 ? 0.30 : 1.2);
