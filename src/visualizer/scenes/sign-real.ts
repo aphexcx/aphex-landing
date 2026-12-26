@@ -166,7 +166,7 @@ export function askPeople(stock: Stock, rows: Rows[]): void {
 
 // ---- other people's totems ----
 
-/** One in so many has something on a pole: the first of them a flag, the next two a totem of their own. */
+/** Of so many people two hold up a totem of their own and one a flag. */
 export const BEARERS = 420;
 /** How high a totem's pole is (m), in GLSL. */
 export const TOTEM_POLE = '2.62 + 0.62 * gR.x';

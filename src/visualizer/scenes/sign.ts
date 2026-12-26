@@ -921,7 +921,7 @@ void person() {
   gR = hash42(cell + 211.0);
   gQ = hash42(cell.yx + 37.0);
   uint bears = (placeHash(cell) / ${PEOPLE}u) % ${BEARERS}u;
-  gBear = aOff.z > 0.5 || bears > 2u ? 0.0 : bears == 0u ? 1.0 : 2.0;
+  gBear = aOff.z > 0.5 || bears == 0u || bears > 3u ? 0.0 : bears == 3u ? 1.0 : 2.0;
   vec2 p = (cell + 0.5 + (gR.xy - 0.5) * 0.72) * ${CELL.toFixed(2)} + uWalk;
   // the carrier's own room (and, grown, the foot of the sign's pole), and ours: people make way
   float room = mix(0.62, 3.0, uGlow.z);
