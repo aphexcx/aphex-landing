@@ -2234,7 +2234,8 @@ export class Machine implements Scene {
     const shut = clamp01(1 - M.uOpen.value * 1.6);   // a shutter: solid while it is there, so nothing behind it is switched
     this.plate.scale.set(scale, scale * shut, scale);
     this.plate.visible = shut > 0.001 && this.logo.visible;
-    M.uLogoK.value.set(s.face * (1 - 0.5 * hush), 0.22 + 0.78 * Math.min(1, s.wave * 0.7 + s.big * 0.6), 0.85 * s.metal * smooth01((s.metal - 0.35) / 0.4), scale);
+    const dim = 1 - 0.8 * s.swing;   // (behind the two bands it goes dark: no chips of it shine through their gaps)
+    M.uLogoK.value.set(s.face * (1 - 0.5 * hush) * dim, (0.22 + 0.78 * Math.min(1, s.wave * 0.7 + s.big * 0.6)) * dim, 0.85 * s.metal * smooth01((s.metal - 0.35) / 0.4), scale);
     M.uFlush.value.set(Math.min(-13, -13 + s.hub), -5.2 + s.hub * (1 - big) + (BIG_Z - LOGO_Z) * big);
 
     // ---- the hub ----

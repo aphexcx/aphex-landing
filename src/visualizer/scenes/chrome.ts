@@ -69,8 +69,9 @@ export const BALL_CELLS = 150;  // the mirror tiles that run through the letters
 export const SPIN_WRAPS = { ring: 2, laser: Math.PI * 2 };
 const DEPTH = 0.9;        // extrusion of the logo
 const HERO_RATE = 2.6;    // how often a giant bead comes round, times the beads' own float: every 16 beats there is one
-/** The great bead of a breakdown: it sets out on this beat, and again every so many, and is so many on its way (it passes the logo on the phrase line). */
-export const GREAT = { FIRST: 14, EVERY: 64, BEATS: 32 };
+/** The great bead of a breakdown: it sets out on this beat, and again every so many, and is so many on its way (it is before the logo in the last bars of a phrase, and past it on
+ *  the line). It wants ROOM beats of the breakdown: in the build the word begins to spin, and it is not to come out from behind it edge on. */
+export const GREAT = { FIRST: 8, EVERY: 64, BEATS: 32, ROOM: 23 };
 /** The logo's reach above and below its centre (at scale 1: half a letter, its bevel, the sway and the tilt). */
 const REACH = 1.3;
 /** The mirror ball's radius, and how far behind the letters and over them its middle is, for a logo of scale 1. */
@@ -683,6 +684,7 @@ void main() {
 // The floor: a black mirror that can ripple. What it mirrors is in uRefl, the hall drawn from under it (update()):
 // a pixel of the floor finds its reflection at its own place there, moved by the slope of the ripples.
 const FLOOR_FS = /* glsl */ `
+uniform float uDrowned;              // the word is under the mirror, by the story: how far its light comes up
 #define NRIP ${NRIP}
 uniform sampler2D uRefl;
 uniform float uReflLod;              // the level of it that is as sharp as at half size (see mirror())
@@ -744,6 +746,11 @@ void main() {
   if (liquid > 0.0) {
     float net = pow(max(0.0, 1.0 - abs(vnoise(p.xz * 0.55 + n * 5.0 + t * 0.13) - vnoise(p.xz * 0.55 + 31.7 - n * 5.0 - t * 0.11)) * 5.0), 6.0);
     em += mix(uR0, uR2, 0.4) * net * 0.10 * liquid * exp(-dist * 0.05) * uLv.w;
+  }
+  // drowned, the word still burns: its light comes up through the water where it went down
+  if (uDrowned > 0.0) {
+    float deep = auraOf(cameraPosition, normalize(vec3(n.x, 0.0, n.y) * 0.25 - v));
+    em += mix(uR0, vec3(1.0), 0.35) * deep * deep * uDrowned * (0.17 + 0.09 * uBeat);
   }
   vec3 c = m * refl + (vec3(0.004) + uR2 * 0.002 + em) * (1.0 - uThrough);
   // (as a perfect mirror it has no haze of its own: what it shows has its haze already)
@@ -1467,6 +1474,7 @@ attribute vec4 aRand;
 attribute float aKind;               // 0 a floating bead, 1 a drop of the crown
 uniform vec4 uBeads;                 // how many; how far they have floated; how far round they have gone; how close they are drawn in
 uniform vec2 uCrown;                 // the drop: seconds since it hit; the logo's scale
+varying float vClear;                // 1: the great one, in which the word behind it is seen
 uniform float uGreat;                // how far the great bead is on its way up (1 and more: there is none)
 uniform float uLogoH;                // the logo's height over the surface
 varying vec3 vW, vN;
@@ -1496,7 +1504,7 @@ void main() {
     }
     // a wobble as it rises, flatter as it meets the surface
     float wob = 0.13 * sin(uTime * (3.0 + aRand.x * 3.0) + aRand.y * 40.0);
-    float near = 1.0 - smoothstep(0.0, 1.2, y / max(r * 3.0, 0.05));
+    float near = 1.0 - smoothstep(0.0, 1.2, y / max(r * (gl_InstanceID == 2 ? 1.5 : 3.0), 0.05));   // (the great one keeps its shape until it is nearly there)
     s = vec3(1.0 + wob * 0.5 + near * 0.5, 1.0 - wob - near * 0.45, 1.0 + wob * 0.5 + near * 0.5);
     // none against the lens
     r *= smoothstep(1.2, 4.0, (projectionMatrix * viewMatrix * vec4(c, 1.0)).w);
@@ -1511,11 +1519,13 @@ void main() {
   vec3 w = c + position * s * r;
   vN = normalize(position / s);
   vW = w;
+  vClear = aKind < 0.5 && gl_InstanceID == 2 ? 1.0 : 0.0;
   vTurn = (aRand.yx - 0.5) * vec2(2.2, 0.7) + vec2(0.35 * sin(uTime * 0.5 + aRand.w * 9.0), 0.0);
   gl_Position = r > 0.0005 ? projectionMatrix * viewMatrix * vec4(w, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
 const BEAD_FS = /* glsl */ `
+varying float vClear;
 varying vec3 vW, vN;
 varying vec2 vTurn;
 void main() {
@@ -1530,6 +1540,8 @@ void main() {
   vec3 c = traceWorld(vW, Q, 0.03 + min(length(fwidth(R)), 0.5) * 0.5) * 1.5 + logoSeen(vW, R) * 1.6;
   float key = dot(Q, normalize(vec3(-0.35, 0.62, 0.70))), fill = dot(Q, normalize(vec3(0.55, -0.45, 0.70)));
   c += (mix(uR0, vec3(1.0), 0.6) * (smoothstep(0.955, 0.985, key) * 2.2 + 0.25 * smoothstep(0.6, 1.0, key)) + uR1 * 0.5 * smoothstep(0.93, 0.98, fill)) * uLv.z;
+  // a drop is a lens: the word behind it stands in it, small, bent and upside down
+  if (vClear > 0.5) c += logoSeen(vW - N * 1.5, normalize(mix(-V, -N, 0.62))) * 2.6 * smoothstep(0.15, 0.6, ndv);
   float rim = pow(1.0 - ndv, 2.5);
   c += mix(uR0, uR1, 0.4) * rim * (0.35 + 0.25 * N.y) * uLv.w;
   gl_FragColor = vec4(mix(hazeCol() * 1.12, min(c, vec3(16.0)), exp(-length(cameraPosition - vW) * uAir.x)), 1.0);
@@ -1733,6 +1745,7 @@ export class Hero extends Base {
     uMoons: { value: 0 },
     uInBall: { value: 0 },
     uGreat: { value: 2 },
+    uDrowned: { value: 0 },
     uLampP: { value: LAMPS.map(function (l) { return new THREE.Vector3(l[0], l[1], l[2]); }) },
     uLightP: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
     uLightC: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
@@ -1952,7 +1965,7 @@ export class Hero extends Base {
     const BEADS = 160, CROWN = 90, nb = BEADS + CROWN;
     const bk = new Float32Array(nb);
     for (let i = BEADS; i < nb; i++) bk[i] = 1;
-    put(new THREE.Mesh(instanced(new THREE.SphereGeometry(1, 24, 16), nb, { aRand: [rnd(nb * 4), 4], aKind: [bk, 1] }), solid(BEAD_VS, BEAD_FS)), 3);
+    put(new THREE.Mesh(instanced(new THREE.SphereGeometry(1, 40, 28), nb, { aRand: [rnd(nb * 4), 4], aKind: [bk, 1] }), solid(BEAD_VS, BEAD_FS)), 3);
 
     // The mirror ball: rows of tiles from pole to pole, and its dark body
     const td: number[] = [], which: number[] = [];
@@ -2299,6 +2312,7 @@ export class Hero extends Base {
     this.ringAge += dt;
     if ((this.sunk < 0.5) !== (gone < 0.5) && P.dip > 0) this.ring(0, 0, 2.2);   // (the splash)
     this.sunk = gone;
+    S.uDrowned.value = P.dip > 0 ? ease((gone - 0.55) / 0.4) * (1 - moved) : 0;
     if (dropped) this.ring(0, 0, 3.0);
     // (a kick can be heard a little before its beat: one ring for the two)
     else if ((a.onKick || (a.onBeat && a.kick > 0.6)) && this.ringAge > 0.2) { this.ringAge = 0; this.ring(0, S.uBallC.value.z * P.ball, P.ripple * (0.5 + 0.5 * inten)); }
@@ -2435,7 +2449,7 @@ export class Hero extends Base {
     }
     // the great one: on a count of its own from the beat it set out on, so whatever a DJ does it only ever rises
     const due = function (b: number): number { return Math.floor((b - GREAT.FIRST) / GREAT.EVERY); }, calmAt = s.chapter === 'breakdown' ? s.beatsIn : -1;
-    if (this.great >= 1 && calmAt >= GREAT.FIRST && due(calmAt) > due(this.calmAt)) this.great = 0;
+    if (this.great >= 1 && calmAt >= GREAT.FIRST && due(calmAt) > due(this.calmAt) && (s.beatsLeft === null || s.beatsLeft > GREAT.ROOM)) this.great = 0;
     else if (this.great < 1) {
       const wasAt = this.great, melt = 1 - 1.6 / (Math.max(8.5, S.uLogoH.value + 6) + 2.6);
       this.great += db / GREAT.BEATS * (1 + 2 * P.vortex);

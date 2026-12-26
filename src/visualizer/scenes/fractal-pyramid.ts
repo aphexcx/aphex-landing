@@ -258,18 +258,20 @@ Place palace(uint id) {
   if (id >= 7168u) {
     uint n = id - 7168u;
     // three rings of them: the star is the first; as the rosette closes all three draw in and come before the logo, each
-    // ring a little nearer to us than the one inside it, and it turns on with the beat, every other ring the other way
+    // ring a little behind the one inside it, and it turns on with the beat, every other ring the other way
     uint ring = n / 32u;
     float g = float(ring), a = (float(n) + 0.5 * step1 * (ring == 1u ? -1.0 : 1.0) + 0.5 * g) / 32.0 * TAU;
     float shut = clamp(uRose * 1.5 - 0.25 * g, 0.0, 1.0);
     shut *= shut * (3.0 - 2.0 * shut);
-    float far = mix(n % 2u == 0u ? 3.9 : 3.5, 0.85 + 0.65 * g, shut);
+    float far = mix(n % 2u == 0u ? 3.9 : 3.5, 0.80 + 0.58 * g, shut);
     vec3 r = uRight * cos(a) + uUp * sin(a), t = uUp * cos(a) - uRight * sin(a);
-    c.p = uHeartAt + r * far + uFwd * mix(1.4, -0.9 - 0.25 * g, shut);
+    c.p = uHeartAt + r * far + uFwd * mix(1.4, -1.55 + 0.42 * g, shut);
+    // (they lean back like the petals of a daisy: each takes the light of the room in its own way)
+    r = r * cos(0.5 * shut) + uFwd * sin(0.5 * shut);
     c.q = qbasis(r, t, cross(r, t));
     vec3 open = ring == 0u ? vec3(n % 2u == 0u ? 0.95 : 0.50, 0.15, 0.15) : vec3(0.0);
     c.a = ring < 3u ? mix(open, vec3(0.85, 0.10 + 0.07 * g, 0.12), shut) : vec3(0.0);
-    c.l = uWave * mix(0.25, 0.05, shut); c.h = 0.35 + 0.22 * g * shut; c.s = mix(0.9, 0.34 - 0.07 * g, shut); c.late = 0.9;   // (dark glass, lit at its edges: it covers a bright word and may not be brighter)
+    c.l = uWave * mix(0.25, 0.05, shut); c.h = 0.35 + 0.22 * g * shut; c.s = mix(0.9, (n % 2u == 0u ? 0.62 : 0.20) - 0.06 * g, shut); c.late = 0.9;   // (dark glass, lit at its edges: it covers a bright word and may not be brighter)
     return c;
   }
   uint col = id & 127u, tier = id >> 7u;
@@ -448,7 +450,7 @@ const CRYSTAL_FS = /* glsl */ `
 varying vec3 vL, vW, vEyeL, vInv, vFace, vBary;
 varying vec4 vQ, vI;
 uniform sampler2D tBehind;
-uniform float uGlass, uRainbow, uEdge, uGlow, uPulse, uFar, uVeil;
+uniform float uGlass, uRainbow, uEdge, uGlow, uPulse, uFar, uVeil, uThru;
 uniform vec2 uView;
 ${QUAT}
 ${LIGHT}
@@ -527,7 +529,7 @@ void main() {
   if (uGlass > 0.001) {
     // a pane: it shows what is behind it, bent and split, and a film of slow colours over it
     vec3 Nw = qrot(Q, N);
-    vec2 bend = (viewMatrix * vec4(Nw, 0.0)).xy * 0.075;
+    vec2 bend = (viewMatrix * vec4(Nw, 0.0)).xy * mix(0.075, 0.032, uThru);   // (with a word behind it, it is bent no further than that it can be told)
     vec2 uv = gl_FragCoord.xy / uView;
     float b1 = dot(texture2D(tBehind, uv - bend * 0.8).rgb, vec3(0.45)), b3 = dot(texture2D(tBehind, uv - bend * 1.35).rgb, vec3(0.45));
     vec3 b2 = texture2D(tBehind, uv - bend).rgb;
@@ -671,7 +673,8 @@ void main() {
   vec3 V = vW - eye;
   V /= max(length(V), 1e-3);
   vec3 N = vN / max(length(vN), 1e-4);
-  if (dot(N, V) > 0.0) N = -N;
+  bool away = dot(N, V) > 0.0;   // (a side that looks from us: we see it from within)
+  if (away) N = -N;
   float c = max(-dot(N, V), 0.0), m = 1.0 - c, F = 0.06 + 0.94 * m * m * m * m * m;
   vec3 glass = room(reflect(V, N)) * (F + 0.05) + uKC * 0.012;
   float a = mix(0.62, 0.97, uGiftDark);
@@ -714,7 +717,8 @@ void main() {
     a *= 0.5 - 0.44 * uGift.z;
     glass *= 0.06;
   }
-  if (vSide < 3.5) a = mix(a, 1.0, uShut);   // black glass: nobody sees into it
+  // black glass: nobody sees into it, nor through it to its far sides
+  if (vSide < 3.5) { if (away) { a *= 1.0 - uShut; glass *= 1.0 - uShut; glow *= 1.0 - 0.85 * uShut; } else a = mix(a, 1.0, uShut); }
   glass *= 1.0 - 0.82 * uGift.z;
   float low = 1.0 - clamp(length(vW - vec3(0.0, uGift.y + 0.45 * uGift.x, 0.0)) / max(uGift.x * 1.5, 1e-3), 0.0, 1.0);
   glow += mix(uKA, vec3(1.0), 0.3) * uCharge * low * low * 0.6;
@@ -1096,7 +1100,7 @@ export function lookOf(s: Told, n: Now): Look {
     // it opens, more and more of its petals wake, and the camera comes nearer, all the way through
     L.bud = 1 - ease(p * 1.2); L.wake = p;
     L.az = [0, 0.8, 1.6, 2.5][v]; L.el = [0.70, 0.50, 0.98, 0.58][v]; L.dist = [18.5, 16, 19.5, 14.5][v] * lerp(1.12, 0.84, p); L.aimY = [0.4, 1.0, 0.0, 0.9][v]; L.roll = [0, 0.08, -0.06, 0.05][v];
-    L.logo = 0.36; L.logoY = 0.65 + 0.85 * ease((p - 0.45) / 0.35); L.edge = 0.10;   // (and out of the open flower it rises)
+    L.logo = 0.36; L.logoY = 0.65 + 0.95 * ease((p - 0.24) / 0.20); L.edge = 0.10;   // (and out of the open flower it rises)
     L.glow = 0.55; L.far = 0.045; L.room = 0.75; L.shafts = 0.24; L.veil = 0.22; L.glints = 0.35; L.motes = 1; L.beams = 0.22; L.fan = 0.6; L.rays = 7; L.hold = 0.4;
   } else if (s.chapter === 'build') {
     // the folds close one after another; from p 0.64 on it is one pyramid, shaking (from the microphone a build is over
@@ -1514,8 +1518,10 @@ export class FractalPyramid implements Scene {
     this.e1.set(0.10 * L.swing * Math.sin(flow * 0.071 + 1), 0.24 * L.swing * Math.sin(flow * 0.049), 0);
     logo.quaternion.copy(cam.quaternion).multiply(this.q1.setFromEuler(this.e1));
     logo.position.set(0, L.logoY, 0);
-    logo.scale.setScalar(Math.max(L.logo, 1e-4));
-    logo.visible = L.logo > 0.002;
+    // (behind the gift's shut glass there is none of it, and in the ball of crystals it is as small as the ball)
+    const word = L.logo * (1 - ease(clamp01(L.shut) * 2.5 - 1.5)) * (1 - 0.3 * (1 - clamp01(L.keep)) * (1 - clamp01(L.glass)) * clamp01(L.folds / FULL) * (L.gift > 0.02 ? 0 : 1));
+    logo.scale.setScalar(Math.max(word, 1e-4));
+    logo.visible = word > 0.002;
     logo.updateMatrixWorld(true);
     // in the mirror it is as large as it is free of the gift: in there it would only be a broken word upside down
     const free = clamp01((L.logo - 0.22) / 0.12);

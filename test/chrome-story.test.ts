@@ -777,7 +777,7 @@ test('the logo is away from time to time, by the chapter\'s own beats, and is ba
   const table: Array<[Chapter, number, number, 'floor' | 'ball' | 'bead' | 'none']> = [
     ['intro', 5, 31, 'none'],
     ['groove', 6, 42.5, 'none'], ['groove', 48.5, 58.5, 'floor'],                      // the hall plays alone for a phrase
-    ['breakdown', 9, 19, 'none'], ['breakdown', 26, 30.8, 'bead'], ['build', 9, 31, 'none'],   // the great bead passes on the phrase line
+    ['breakdown', 8.2, 13, 'none'], ['breakdown', 21, 25.5, 'bead'], ['build', 1, 31, 'none'],   // the great bead passes, and is past before the build
     ['drop', 1.5, 15.9, 'none'],
     ['peak', 2, 26.5, 'none'], ['peak', 32.5, 42.5, 'ball'], ['outro', 8.5, 31, 'none'],         // the ball has it for ten beats
   ];
@@ -801,13 +801,19 @@ test('the logo is away from time to time, by the chapter\'s own beats, and is ba
   assert.deepEqual(faults, []);
   seen.forEach(function (n, i) { assert.ok(n > 20, table[i].join(' ') + ' was played: ' + n + ' frames'); });
   assert.ok(back, 'up again on the phrase line');
-  assert.equal((GREAT.FIRST + 18) % 16, 0, 'the great bead is before the logo on a phrase line');
+  // a breakdown with no room for it has none, and one of the microphone's, whose end nobody knows, has it
+  for (const [len, known, some] of [[24, true, false], [30, true, false], [40, true, true], [24, false, true]] as Array<[number, boolean, boolean]>) {
+    const h = make(), p = new Player(h); let least = 9;
+    p.play('groove', 8);
+    p.play('breakdown', len, function () { least = Math.min(least, (h as unknown as { great: number }).great); }, len, function (inn) { return known ? { beatsLeft: len - inn } : {}; });
+    assert.equal(least < 1, some, 'a breakdown of ' + len + ' beats, its length ' + (known ? 'known' : 'not known'));
+  }
 });
 
 test('one hot cue onto any chapter\'s first beat while the logo is away: it comes back over beats, and nothing that hid it jumps', function () {
   const faults: string[] = [];
   let looked = 0;
-  for (const from of [begins('groove') + 53.4, begins('groove') + 45.6, begins('breakdown') + 29.4, begins('peak') + 37.4, begins('peak') + 29.6]) for (const to of CHAPTERS) {
+  for (const from of [begins('groove') + 53.4, begins('groove') + 45.6, begins('breakdown') + 23.4, begins('peak') + 37.4, begins('peak') + 29.6]) for (const to of CHAPTERS) {
     let last: { [n: string]: number } | null = null, great = 2, height0 = NaN;
     onDeck(from - 6, 6, begins(to), 9, function (h, s, cued) {
       const g = glides(h), way = (h as unknown as { great: number }).great, y = Math.abs(inside(h).logoRig.matrix.elements[13] - FLOOR_Y);
