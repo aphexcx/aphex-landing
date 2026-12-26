@@ -76,7 +76,7 @@ void main() {
   // the housings that hang under it: a box with a bright rim, two lamps in it
   float f = clamp(floor(p.x / 3.6 + 4.5), 0.0, ${(LAMPS - 1).toFixed(1)}); int i = int(f); float lit = uLit[i];
   vec2 q = p - vec2((f - 4.0) * 3.6, 9.2), b = abs(q) - vec2(1.42, 2.12) + 0.35; float box = length(max(b, 0.0)) + min(max(b.x, b.y), 0.0) - 0.35;
-  float hang = smoothstep(0.16 + px, 0.16 - px, abs(abs(q.x) - 0.8)) * smoothstep(11.2, 11.0, p.y + 0.0) * step(11.0, p.y + 0.4);
+  float hang = smoothstep(0.16 + px, 0.16 - px, abs(abs(q.x) - 0.8)) * smoothstep(11.2, 11.0, p.y) * step(10.6, p.y);
   col = mix(col, room * 0.05 + 0.012, hang * (1.0 - al)); al = max(al, hang);
   float in_ = smoothstep(px, -px, box);
   if (in_ > 0.0) {
@@ -150,7 +150,7 @@ void main() {
   if (!(vKind > 7.5 || (vKind > 3.5 && vKind < 5.5))) {
     col *= shade;
     // its own lamps on its tail
-    col += lampC * exp(-sq((vP.y - 2.1) * 1.6)) * exp(vP.z * 1.2 - 0.0) * 0.10 * (0.6 + brake) * max(N.z, 0.0);
+    col += lampC * exp(-sq((vP.y - 2.1) * 1.6)) * exp(vP.z * 1.2) * 0.10 * (0.6 + brake) * max(N.z, 0.0);
   }
   gl_FragColor = vec4(min(col, 12.0), 1.0);
 }`;
@@ -186,7 +186,7 @@ export class FlythroughHint implements Hint {
   private uLit = { value: new Array<number>(LAMPS).fill(0) };
   private uCar = { value: new THREE.Vector4() };
   private uRun = { value: new THREE.Vector4() };
-  private inset = new Inset(1240, 800);
+  private inset = new Inset(1100, 570);
   private body = new THREE.BufferGeometry();
   private lit = 0;        // how many pairs of lamps burn: it changes on a bar line
   private fresh = true;

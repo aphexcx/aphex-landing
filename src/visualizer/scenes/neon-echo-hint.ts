@@ -168,7 +168,7 @@ export class NeonEchoHint implements Hint {
   private uFrom = { value: new THREE.Vector3() }; private uTo = { value: new THREE.Vector3() }; private uSide = { value: 0 };
   private uCar = { value: new THREE.Vector4() };
   private uBrake = { value: 0 };
-  private inset = new Inset(1200, 760);
+  private inset = new Inset(1050, 660);
   private caught = new Array<number>(TUBES).fill(0);   // how far each tube has caught: 0 dead, 1 burns
   private many = 0;                                    // how many of them are to burn: it changes on a beat
   private fresh = true;
