@@ -399,7 +399,7 @@ void main() {
     col += lampCol(i) * l.z * (6.0 * exp(-dot(o, o) * 3.0e5) + 0.10 * exp(-dot(o, o) * 9000.0));
   }
   float sun = uSunAt.z;
-  if (sun > 0.01) {                                      // rays fan out from the sun wherever the clouds let it through
+  if (sun > 0.01 && q.y > -0.02) {                       // rays fan out from the sun wherever the clouds let it through (the lake and the land lie before what is below)
     vec2 to = uSunAt.xy - q;
     float j = dither(gl_FragCoord.xy), s = 0.0;
     for (int i = 0; i < 14; i++) {

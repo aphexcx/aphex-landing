@@ -677,6 +677,7 @@ export class Glass implements Part {
   private uLamps: THREE.IUniform;
   cracks: THREE.Mesh;
   shards: THREE.Mesh;
+  private shafts: THREE.Mesh;
   room: THREE.Object3D[];
   passes: THREE.Object3D[];
 
@@ -712,7 +713,7 @@ export class Glass implements Part {
     const pane = full(mat(kit, FULL_VS, GLASS + PANE_FS, Object.assign({ uView, uBeads: { value: this.drops.texture }, uMisty: { value: this.misty.texture }, uSoft: { value: this.soft.texture }, uLampsSoft: { value: this.lamps.texture },
       uHazy: { value: this.hazy.texture }, uBroken_: { value: this.broken.texture }, uThrough: this.uThrough, uLens: this.uLens }, g), PLAIN), -10);
     this.shards = mesh(pieces.flying, mat(kit, SHARD_VS, GLASS + FIELD + SHARD_FS, Object.assign({ uView, uBroke: this.uBroke }, g), Object.assign({ depthWrite: false }, OVER)), 9);
-    const shafts = full(mat(kit, FULL_VS, SHAFT_FS, { uShafts: { value: this.rays[2].texture }, uShaft: this.uShaft, uFind: this.uFind, uBeam: this.uBeam }, ADD), 20);
+    const shafts = this.shafts = full(mat(kit, FULL_VS, SHAFT_FS, { uShafts: { value: this.rays[2].texture }, uShaft: this.uShaft, uFind: this.uFind, uBeam: this.uBeam }, ADD), 20);
     this.room = [pane, this.cracks, this.shards, shafts];
     this.passes = [this.dropPass, this.finePass, this.whosePass, this.mistyPass, this.brokenPass, this.filmPass, this.softPass, this.lampsPass, this.hazyPass, this.sourcePass as THREE.Object3D].concat(this.smears);
   }
@@ -774,6 +775,7 @@ export class Glass implements Part {
     wet.z = (wet.z + n.dt * (0.002 + 0.022 * L.rain)) % 1;
   }
   draw(r: THREE.WebGLRenderer): void {
+    this.shafts.visible = this.uShaft.value > 0.002 || this.uFind.value > 0;   // (in the storm there are none)
     const pass = function (to: THREE.WebGLRenderTarget, s: THREE.Scene, cam: THREE.Camera, clear: boolean): void {
       r.setRenderTarget(to);
       if (clear) { r.setClearColor(0x000000, 0); r.clear(); }
@@ -785,6 +787,7 @@ export class Glass implements Part {
     if (this.cracks.visible) pass(this.broken, this.brokenPass, this.camera, true);
     if (this.uniforms.uGlass.value.y > 0.01) { pass(this.soft, this.softPass, this.flat, false); if (this.uLamps.value > 0.01) pass(this.lamps, this.lampsPass, this.flat, false); }
     pass(this.hazy, this.hazyPass, this.flat, false);
+    if (!this.shafts.visible) return;
     pass(this.rays[0], this.sourcePass, this.flat, false);
     pass(this.rays[1], this.smears[0], this.flat, false);
     pass(this.rays[2], this.smears[1], this.flat, false);
