@@ -1325,3 +1325,30 @@ test('after one hot cue back to a long chapter\'s own first beat, each moment co
   });
   assert.deepEqual(faults.filter(function (f, i) { return i === 0 || f.slice(0, 26) !== faults[i - 1].slice(0, 26); }).slice(0, 12), []);
 });
+
+test('whether the two bands swing over is decided before their first beat and kept: no length told late, lost or passed begins them half way', function () {
+  const faults: string[] = [], per = DT * 145 / 60;
+  const go = function (name: string, left: (b: number) => number | null, comes: boolean, jump: [number, number] | null = null): void {
+    const frames = stretch('drop', 16, 0, 16, 145, 'build', 2);
+    let back = false;
+    for (let b = 0, k = 0; b < 200; b += per, k++) {
+      if (jump && !back && b >= jump[0]) { b = jump[1]; back = true; }
+      frames.push({ s: { chapter: 'peak', p: Math.min(0.9, b / 208), beatsIn: b, beatsLeft: left(b), drops: 2, entered: k === 0, from: 'drop' } });
+    }
+    let most = 0, was = 0;
+    drive(frames, 145, function (m, k) {
+      const x = hides(m).bands, b = frames[k].s.beatsIn!;
+      if (frames[k].s.chapter === 'peak' && Math.abs(x - was) > 0.03) faults.push(name + ', beat ' + b.toFixed(1) + ': ' + was.toFixed(2) + ' to ' + x.toFixed(2));
+      was = x; most = Math.max(most, x);
+    });
+    if ((most > 0.05) !== comes) faults.push(name + ': they ' + (comes ? 'do not come' : 'come (' + most.toFixed(2) + ')'));
+  };
+  go('208 beats, known', function (b) { return 208 - b; }, true);
+  go('from the microphone, 200 beats', function () { return null; }, false);
+  go('from the microphone, which holds a peak for 128, and runs on', function (b) { return Math.max(0, 128 - b); }, false);
+  go('from the microphone, the decks take over on beat 142', function (b) { return b < 142 ? 128 - Math.min(128, b) : 208 - b; }, false);
+  go('208 beats, and the decks fall silent on beat 140', function (b) { return b < 140 ? 208 - b : null; }, true);
+  go('208 beats, a hot cue of eight back from beat 144', function (b) { return 208 - b; }, true, [144, 136]);
+  go('208 beats, a hot cue of eight back from beat 132', function (b) { return 208 - b; }, true, [132, 124]);
+  assert.deepEqual(faults.slice(0, 8), []);
+});

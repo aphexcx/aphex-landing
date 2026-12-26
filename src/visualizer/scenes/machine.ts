@@ -1901,6 +1901,7 @@ export class Machine implements Scene {
   private lastBeat = 0;
   private far = 0;                   // how far through the chapter, never back in a loop
   private whole: number | null = null; // how long the chapter is, once that was told
+  private late = false;              // the bands' swing was under way when it was first heard of
   private dive = 0;                  // how far we have sunk towards the core
   private stepP = 0;                 // the progress the grid and the lamps show: it moves on the beat
   private orbit = 0; private spin = 0; private ringTarget = 0; private ringRot = 0; private aim = 0;
@@ -2034,6 +2035,9 @@ export class Machine implements Scene {
     this.whole = wholeOf(snap || st.entered ? null : this.whole, st);
     const T = stateOf(Object.assign({}, st, { p: this.far }), this.whole), s = this.s;
     if (ch === 'build') T.into = intoAt(p0);   // (the word goes by the track's own count, whatever cue came before)
+    // (the two bands swing over from their first beat on or not at all: a length told in the middle of it begins nothing)
+    this.late = T.swing > 0 && (this.late || (T.swing > 0.25 && s.swing < 0.03));
+    if (this.late) T.swing = 0;
     const k = ease(PACE[ch]);
     const wasApart = s.apart;
     (Object.keys(s) as Array<keyof State>).forEach((n) => { s[n] += (T[n] - s[n]) * k; });

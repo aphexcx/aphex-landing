@@ -965,3 +965,20 @@ test('Fractal Pyramid, after one hot cue back to a long chapter\'s own first bea
   }
   assert.deepEqual(faults.slice(0, 8), []);
 });
+
+test('Fractal Pyramid, what covers the logo asks for no chapter\'s length: lengths not known, lost, told late, and a cue of eight beats back change nothing in one frame', function () {
+  const faults: string[] = [], per = 140 / 3600;
+  for (const chapter of ['groove', 'breakdown', 'peak', 'build'] as Chapter[]) for (const jump of [null, [24, 16], [46, 38]] as Array<[number, number] | null>) for (const left of [function (): number | null { return null; }, function (b: number): number | null { return Math.max(0, 44 - b); }, function (b: number): number | null { return b < 30 ? null : Math.max(0, 200 - b); }]) {
+    const s = fresh();
+    const at = play(s, chapter === 'peak' ? 'drop' : 'intro', 0, 16);
+    let last: number[] | null = null, back = false;
+    for (let b = 0, k = 0; b < 140; b += per, k++) {
+      if (jump && !back && b >= jump[0]) { b = jump[1]; back = true; }
+      s.update(frame(chapter, at + b, b, { length: 200, more: { beatsLeft: left(b), p: 0.67 * (1 - Math.exp(-b / 40)) } }, k === 0));
+      const now = [s.u.uKeep.value, s.u.uShut.value, s.u.uRose.value, s.u.uThru.value];
+      if (last) now.forEach(function (v, i) { if (Math.abs(v - last![i]) > 0.08) faults.push('the ' + chapter + ', beat ' + b.toFixed(1) + ': ' + last![i].toFixed(2) + ' to ' + v.toFixed(2)); });
+      last = now;
+    }
+  }
+  assert.deepEqual(faults.slice(0, 8), []);
+});

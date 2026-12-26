@@ -749,7 +749,7 @@ function hiddenBy(h: Hero): { floor: number; ball: number; bead: number } {
   const beads = S.uBeads.value as unknown as THREE.Vector4, d = h.camera.position, near = 4.6 / Math.hypot(d.x, d.z);
   const seenAt = d.y - FLOOR_Y + (at - (d.y - FLOOR_Y)) / (1 - near), wide = 1.8 * 1.15 / (1 - near);   // where it stands on the logo's plane, and how large
   const bead = ph >= 1 || up > 0 || beads.x < 0.3 ? 0 : Math.max(0, 1 - Math.abs(seenAt - y) / wide);
-  return { floor: under, ball: inBall, bead: Math.min(1, bead * 2) };
+  return { floor: under, ball: inBall, bead: Math.min(1, bead * 2) * (S.uGreatS.value as unknown as number) };   // (as much of it as it has of its size)
 }
 /** From beat `from` of the made-up track on, and after `lead` beats a hot cue onto beat `cue`: a deck, through the page's own deck code. */
 function onDeck(from: number, lead: number, cue: number | null, beats: number, each: (h: Hero, s: Story, cued: boolean) => void): void {
@@ -859,5 +859,31 @@ test('after one hot cue back to a long chapter\'s own first beat, each moment co
     }
     assert.ok(seen > 10);
   }
+  assert.deepEqual(faults.slice(0, 8), []);
+});
+
+test('whether the great bead comes is decided on its first beat and kept: no length told late, lost or passed begins it half way or takes it away', function () {
+  const faults: string[] = [], per = 138 / 3600;
+  const go = function (name: string, beats: number, left: (b: number) => number | null, comes: boolean | null, jump: [number, number] | null = null): void {
+    const h = make(), p = new Player(h); let most = 0, was = 0, from = 9, back = false;
+    p.play('groove', 8);
+    for (let b = 0, k = 0; b < beats; b += per, k++) {
+      if (jump && !back && b >= jump[0]) { b = jump[1]; back = true; }
+      h.update(p.frame('breakdown', b, Math.min(0.63, b / 80), 1 / 60, { beatsLeft: left(b) }));
+      const x = h as unknown as { great: number; greatS: number }, on = x.great < 1 ? x.greatS : 0, now = hiddenBy(h).bead;
+      if (on > 0.03 && most < 0.03) from = x.great;
+      most = Math.max(most, on);
+      if (Math.abs(now - was) > 0.12) faults.push(name + ', beat ' + b.toFixed(1) + ': it covers ' + was.toFixed(2) + ', then ' + now.toFixed(2));
+      was = now;
+    }
+    if (comes !== null && (most > 0.03) !== comes) faults.push(name + ': it ' + (comes ? 'does not come' : 'comes'));
+    if (most > 0.03 && from > 0.05) faults.push(name + ': it begins ' + (100 * from).toFixed(0) + '% of its way along');
+  };
+  go('24 beats, and the decks fall silent on the 20th', 48, function (b) { return b < 20 ? 24 - b : null; }, false);
+  go('24 beats, and the show leaves and runs on past its end', 48, function (b) { return Math.max(0, 24 - b); }, false);
+  go('from the microphone, the decks take over on the 20th beat of 30', 30, function (b) { return b < 20 ? null : 30 - b; }, true);
+  go('from the microphone, 200 beats', 200, function () { return null; }, true);
+  go('44 beats, a hot cue of eight back from beat 24', 44, function (b) { return 44 - b; }, true, [24, 16]);
+  go('30 beats, a hot cue of eight back from beat 24', 30, function (b) { return 30 - b; }, false, [24, 16]);
   assert.deepEqual(faults.slice(0, 8), []);
 });
