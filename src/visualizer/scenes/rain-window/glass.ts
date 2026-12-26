@@ -144,6 +144,7 @@ uniform sampler2D uFilm, uStroke, uHandMap, uGlassDrops, uGlassWhose;   // (whos
 uniform vec4 uGlassWet;    // how many of the fine drops stand on the glass (0..1), the sheet of water that runs down in the hardest rain, how the fine ones come and go
 uniform vec4 uGlass;  // mist, out of focus, casements open, a breath on it (a voice)
 uniform vec4 uWord;   // how much is written, how clear, how much it blazes, its swell
+uniform float uBurn;  // how much the word is a light of its own
 uniform vec2 uSkin;        // the hand under the word: how far its warmth has come through the mist, how far the mist has closed over it again (0..1 both)
 uniform vec4 uGlassWarm;   // how warm the sun has made the glass (0..1), where it shines on it first (x, y), how old the word is (0..1)
 /** How much of it is written here, by when the finger comes past. */
@@ -181,10 +182,10 @@ vec4 handAt(vec2 g) {
   float back = smoothstep(0.0, 0.16, 1.60 * uSkin.y - 0.62 * smoothstep(0.0, -0.09, h.x) - 0.55 * lump - 0.22 * bead);
   return vec4(d, smoothstep(0.004, -0.006, d) * h.z * come * (1.0 - back), h.w, smoothstep(0.55, 1.0, uSkin.x) * (1.0 - 0.9 * back));
 }
-/** The letters by turns, with the lamps: what the last stabs of the synth have lit of this one. */
+/** The letters by turns, with the lamps: which third of them this one is (0, 1, 2), and what the last stabs of the synth have lit of it. */
+float turnOf(vec2 g) { float x = (g.x - WORD.x) / WORD.z; return mod(${letterStep()}, 3.0); }
 float letterLit(vec2 g) {
-  float x = (g.x - WORD.x) / WORD.z, k = ${letterStep()};
-  k = mod(k, 3.0);
+  float k = turnOf(g);
   return k < 0.5 ? uStab.x : k < 1.5 ? uStab.y : uStab.z;
 }
 /** The word's edge: under 0 in it, and how much of it is written here (x: distance in glass units, y: 0..1). */
@@ -393,6 +394,8 @@ vec3 inDrop(vec2 q, vec3 at, float lod, vec2 g, vec2 sun, float shines) {
   float asp = uRes.x / uRes.y, wide = 0.014, foot = exp2(lod) * 0.5 / uRes.y, off = length((at.xy - sun) * vec2(asp, 1.0));
   float w2 = wide * wide + foot * foot;
   c += uSunC * uSunAt.z * shines * at.z * 22.0 * min(1.0, 0.0010 / w2) * exp(-off * off / w2 * 0.8);
+  // (a strike is a spark in every one of them, drawn out along its line)
+  if (uBolt.w > 0.01) { vec2 o = (at.xy - toScreen(uBolt.xy)) * vec2(asp, 0.45); c += boltC(0.7) * uBolt.w * at.z * 7.0 * min(1.0, 0.0010 / w2) * exp(-dot(o, o) / w2 * 0.8); }
   // the room behind us: dark, but for the fire
   vec3 n = vec3(q * 0.78, 0.0), L = unit(uFireAt - vec3(g, 0.0)), h = unit(L + unit(uEye - vec3(g, 0.0)));
   float f = smoothstep(0.17, 0.04, length(n.xy - h.xy)), b = smoothstep(0.30, 0.0, length(q + h.xy * 1.75)), small = smoothstep(5.2, 3.2, lod);   // (in the smallest ones too fine to see)
@@ -521,7 +524,18 @@ void main() {
     float rubbed = 0.80 + 0.42 * min(st.z, 1.0);                   // thinner and thicker in lines, as a fingertip leaves it
     float blaze = uWord.z + 1.1 * letterLit(g);
     vec3 bright = (clear_ * (mix(1.25, 1.08, uSky.x) + 0.8 * blaze) + uGlow * blaze * (0.12 + 0.80 * lum(clear_)) * uWord.w) * rubbed;
-    col = mix(col, mix(bright, fog, 0.8 * left_), word);
+    // THE STORM'S WORD: no sun stands behind it there. The first drop's strike has set it alight, and it burns in the palette's light:
+    // light that is led in the skin of water as in a sheet of glass and comes out where that ends, along the letters' edges and the
+    // finger's lines. Between them we look through it, the clearest glass there is, at the storm and at the bolt. It swells with the
+    // beat, a third of the letters by turns takes the kick, as the lamps over there do, the fire flares in their edges, and a strike
+    // makes it blaze (RainWindow: uBurn)
+    if (uBurn > 0.0 && word > 0.0) {
+      float in_ = clamp(-(st.x + crept) / 0.105, 0.0, 1.0), own = uBurn * uWord.w * (1.0 + 0.12 * uKick * uInt * step(0.4, fract((turnOf(g) + floor(uBar * 4.0)) * 0.5)));
+      float skin = (0.17 + 0.88 * exp(-in_ * 4.0) + 0.22 * sq(st.z)) * rubbed;
+      vec3 lit_ = clear_ * 1.20 + mix(uGlow, vec3(1.0), 0.45 * exp(-in_ * 7.0)) * own * skin + fireOn(vec3(g, 0.0), vec3(-0.5, -0.2, 0.84)) * 0.45 * exp(-in_ * 5.0);
+      bright = mix(bright, lit_, min(uBurn, 1.0));
+    }
+    col = mix(col, mix(bright, fog, 0.8 * left_ * (1.0 - 0.7 * min(uBurn, 1.0))), word);
 
     // and round it the water stands up in a low wall: bright on its under side, dark on the upper one, as a drop is
     float s_ = clamp((edge - 0.010) / 0.010, -3.0, 3.0), wall = exp(-s_ * s_) * misty * (0.35 + 0.9 * vnoise(g * 7.0 + 20.0));
@@ -613,7 +627,7 @@ function tile(size: number): THREE.WebGLRenderTarget {
 export class Glass implements Part {
   water = new Water();
   /** For the room's shaders. */
-  uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uHandMap: { value: handTexture() as THREE.Texture }, uSkin: { value: new THREE.Vector2() }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) },
+  uniforms: GlassUniforms = { uFilm: { value: null as THREE.Texture | null }, uStroke: { value: strokeTexture() as THREE.Texture }, uHandMap: { value: handTexture() as THREE.Texture }, uSkin: { value: new THREE.Vector2() }, uGlass: { value: new THREE.Vector4() }, uWord: { value: new THREE.Vector4() }, uGlassWarm: { value: new THREE.Vector4(0, 0.4, 1.7, 0) }, uBurn: { value: 0 },
     uGlassDrops: { value: null as THREE.Texture | null }, uGlassWhose: { value: null as THREE.Texture | null }, uGlassWet: { value: new THREE.Vector4() } };
   /** Where the sun is on the screen; the one ray (where in the room it falls, how wide it is) and how much of it is there. */
   uCentre = { value: new THREE.Vector2(0.5, 0.6) };
