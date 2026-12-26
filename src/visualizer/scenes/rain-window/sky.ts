@@ -188,6 +188,7 @@ void main() {
   float under = uDeck.x - 1.1;
   if (under > 0.0) t = d.y > 0.02 ? max(t, under / d.y) : 99.0;
   apart = smoothstep(-0.4, 1.0, outline(vec3(0.0)));
+  float side = 0.07 + 0.26 * smoothstep(-0.75, 0.55, dot(d, normalize(vec3(-0.55, 0.80, -0.10))));   // (the air in there is lighter where the light comes from)
   for (int i = 0; i < 120; i++) {
     if (t > 17.0 || T < 0.02) break;
     if (there < 0.0 && t > at - deep) there = T;
@@ -212,17 +213,20 @@ void main() {
       if (y > x) { x = y; crease = c2; mass = false; }
     }
     float well = 1.0 - 0.35 * uDeck.w * (1.0 - exp(-0.8 * max(uDeck.y - p.y, 0.0)));   // (deep in the deck it is dark, and lighter and lighter towards its top)
+    vec3 air = vec3(0.0);
     float go, a = 0.0, top = max(max(uDeck.y, uBody.z > 0.002 ? uMoved.w : -99.0) - p.y, 0.0); vec3 c = vec3(0.0);
+    if (thick > 0.0 || mass) air = sun * side * lets * well * mix(0.7, 1.0, exp(-0.45 * top)) + sky * 0.8;
     if (x <= 0.0) {
       go = clamp(-x * 0.60, 0.025 + 0.007 * t, thick > 0.0 ? 0.30 : 1.2);
       if (clear > 0.0 && t < at + deep) go = min(go, max(at - 0.98 * deep - t, 0.015 * wide));   // (never past the word unseen)
     } else if (mass) {
       // near by it is thin: one sees into it, and how it goes past; from afar it is as dense as they all are
-      go = (0.035 + 0.026 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * mix(4.0, 17.0, smoothstep(0.6, 5.0, t)));
+      go = (0.035 + 0.026 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * mix(1.4, 17.0, smoothstep(0.2, 4.5, t)));
       float low = uDeck.w * exp(-1.1 * max(p.y - uDeck.x, 0.0)), od = 0.11 * shadeOf(m + wk * 0.11, p + key * 0.11) + 0.28 * shadeOf(m + wk * 0.32, p + key * 0.32) + 0.55 * shadeOf(m + wk * 0.85, p + key * 0.85);
       float lit_ = (0.85 * exp(-od * 5.0) + 0.15 * exp(-od * 0.8)) * lets * well;
       float heads = 0.10 + 1.55 * crease * crease;
       c = (sun * lit_ + sky * (1.20 - 0.95 * shadeOf(m + vec3(0.0, 0.30, 0.0), p))) * heads + (low > 0.01 ? uHaze * low * (0.10 + 0.75 * (1.0 - shadeOf(m - vec3(0.0, 0.24, 0.06), p - vec3(0.0, 0.24, 0.06)))) * heads : vec3(0.0));   // (what lights the deck's underside comes from the open horizon)
+      c = mix(air, c, smoothstep(0.10, 1.1, t));         // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
     } else {
       go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
       // the light that gets here: through the heads right before it, and past the towers further off
@@ -241,8 +245,8 @@ void main() {
       col += T * a * c; far += T * a * t; T *= 1.0 - a;
     }
     if (thick > 0.0) {                                     // the air in there is gray
-      float h = 1.0 - exp(-(0.17 + 0.08 * uDeck.w) * thick * seen * go);
-      col += T * h * ((sun * 0.24 * lets * well * mix(0.7, 1.0, exp(-0.45 * top)) + sky * 0.8) + struckAt(p, 0.5) * 0.25); far += T * h * t; T *= 1.0 - h;
+      float h = 1.0 - exp(-(0.10 + 0.10 * uDeck.w) * thick * seen * go);
+      col += T * h * (air + struckAt(p, 0.5) * 0.25); far += T * h * t; T *= 1.0 - h;
     }
     t += go;
   }
