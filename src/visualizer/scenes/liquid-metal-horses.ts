@@ -134,7 +134,7 @@ export class Herd {
       how[n * 4] = h.size; how[n * 4 + 1] = pose.nose; how[n * 4 + 2] = stroke; how[n * 4 + 3] = pose.wild;
       // the metal heaves up as it breaks through, and stays drawn up round it
       const breaks = Math.exp(-Math.pow((h.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((h.age - h.len + 0.7) / 0.5, 2));
-      hump.set(spot.x, spot.y, h.size * (0.10 + 0.5 * h.low + 0.16 * breaks) * smooth(0, 0.3, out), h.size * 0.34);
+      hump.set(spot.x, spot.y, h.size * (0.10 + h.low + 0.16 * breaks) * smooth(0, 0.3, out), h.size * 0.34);
       n++;
     }
     this.geometry.instanceCount = n;

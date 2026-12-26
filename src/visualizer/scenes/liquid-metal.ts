@@ -1692,7 +1692,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
           reared = Math.floor(a.beatPos);
           const side = (at16 === 8 ? 1 : -1) * (k % 2 ? 1 : -1);
           // (where the wave has taken the letters down, one rears up in their place, close to us)
-          if (at16 === 8 && under > 0.9) go(0.1 * side, 0.16, 0, 6, 0.62, 0.02, 0.03, 0.8 * side, 0.13);
+          if (at16 === 8 && under > 0.9) go(0.1 * side, 0.16, 0, 6.5, 0.62, 0.02, 0.03, 0.8 * side, 0.05);
           else go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.62, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
         }
       }
