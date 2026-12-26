@@ -2183,6 +2183,7 @@ class NixieScene extends ShadertoyScene {
   }
 
   load(): Promise<void> { return Promise.all([this.fire.load(), this.night.load()]).then(function () { /* both are in */ }); }
+  passScenes(): THREE.Scene[] { return super.passScenes().concat(this.fire.passes()); }
 
   enter(): void { super.enter(); this.drv.enter(); } // every visit starts anew
 
