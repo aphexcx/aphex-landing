@@ -15,7 +15,8 @@
 //   groove     the fall: one logo a bar, on the bar, a push on every beat; as it goes on the letters fill with light
 //   breakdown  the fall stops and we turn over: above us stands the ladder, every logo we fell through, hung from the
 //              star we came from, the letters' own light falling down through them; late in a long one it winds itself up
-//              into a spiral
+//              into a spiral. Behind it the Milky Way as it was photographed, round the star a real nebula, and beside it
+//              the telescope that photographed that, its golden mirror turning towards us (zoom-through-webb.ts)
 //   build      we turn over and fall again, each logo faster than the last and each on a beat, towards a light that
 //              grows into a sun
 //   drop       the light: one burst with a giant logo black in it, right across the screen; then its letters take fire
@@ -33,7 +34,10 @@
 
 import * as THREE from 'three';
 import { Frame, Moves, ShaderScene, U } from '../scene';
+import { Stock } from '../stock';
 import { Chapter, Story, STORY_AT_REST } from '../story';
+import { pageRenderer } from './kit';
+import { COLOURS, NEBULA, Webb, webbAt } from './zoom-through-webb';
 
 /** Each logo is this many times the next one in; and how high its gap lies above its middle (S and OL in the shader). */
 const NEST = 6;
@@ -259,6 +263,9 @@ uniform float uForm;     // how the hall is built: 0 rows above and below, 1 whe
 uniform float uSpin;     // how far the hall's wheels have turned (radians)
 uniform vec4 uFall;      // x: light flooding in as we come through a gap, y: the gates, z: how far the ladder winds up, w: how much of the hit is still let through (its own exit takes it)
 uniform vec2 uRing;      // the drop's ring of light: x: beats since the last one began, y: how strong it began
+uniform sampler2D uNight; // the Milky Way, a flat window of the sky (live/night/)
+uniform sampler2D uWebb;  // the telescope beside the ladder, as the camera sees it
+uniform vec2 uWebbAt;     // x: how far off it is, y: 1 when there is one to look for
 uniform vec4 uLad;       // the ladder: x: its light, y: its climb, z: side ladders 0..1, w: where the slow light is on it (rungs)
 
 const float S = 6.0;
@@ -302,12 +309,7 @@ float glowLine(float x, float w, float fp) {
   float g = clamp(2.5 * fp / w, 0.2, 1.0);
   return boxLine(x, w, fp) * g * (0.3 + 0.7 * g) + boxLine(x, min(w, 1.5 * fp), fp) * (1.0 - g);
 }
-float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-// The colour at full strength: brightest channel at 1 (a pure red or blue stays pure, never blown up)
-vec3 neon(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.03); }
-// ... and as bright to the eye in every palette: a deep blue reads as bright as a white
-vec3 even(vec3 c) { return c * min(3.0, inversesqrt(max(luma(c), 0.05) / 0.45)); }
-vec2 hash22(vec2 p) {
+${COLOURS}${NEBULA}vec2 hash22(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.xx + p3.yz) * p3.zy);
@@ -330,11 +332,6 @@ float smoke(vec2 qc, float deep) {
   float k = floor(deep), f = deep - k;
   f = f * f * (3.0 - 2.0 * f);
   return mix(vnoise(qc * 5.0 + mod(k, 64.0) * vec2(13.7, 7.3)), vnoise(qc * 5.0 + mod(k + 1.0, 64.0) * vec2(13.7, 7.3)), f);
-}
-// The three live colours, rotated by a continuous offset (0..3)
-vec3 route(float k) {
-  k = mod(k, 3.0);
-  return k < 1.0 ? mix(uColA, uColB, k) : k < 2.0 ? mix(uColB, uColC, k - 1.0) : mix(uColC, uColA, k - 2.0);
 }
 // Is the light from the core reaching this point? (the shared shadow cone of every layer)
 float coneLit(vec3 X, float soft) {
@@ -602,6 +599,11 @@ void main() {
   // the hit: at first the giant logo stands black against the light, then its letters take fire
   float ignite = uCore.w < 40.0 ? smoothstep(0.15, 1.3, uCore.w) : 1.0;
   float giant = 0.0;                                     // how much of this pixel is the giant logo
+  vec4 webb = vec4(0.0);
+  if (uWebbAt.y > 0.0) {
+    webb = texelFetch(uWebb, ivec2(gl_FragCoord.xy), 0) * smoothstep(0.0, 0.35, uLad.x);
+    webb.rgb *= litAt(1.6, 0.04);
+  }
   if (uLad.x > 0.0) {
     // ---- the ladder: every logo we fell through, standing one above the other over us ----
     float cl = fract(uLad.y), cb = floor(uLad.y);
@@ -623,6 +625,7 @@ void main() {
       float glint = exp(-sq((h / LD - uLad.w) * 0.9));
       float far1 = exp(-max(h, 0.0) * 0.055);
       float in1 = smoothstep(-2.3, -1.5, h) * (1.0 - smoothstep(float(NR) - 1.5, float(NR) - 0.2, float(k) + cl));
+      if (webb.a > 0.0 && rol.z / -rdl.z > uWebbAt.x) { col += T * webb.rgb; T *= 1.0 - webb.a; webb = vec4(0.0); } // (the first rung behind it)
       float tw, m;
       vec4 c = slab(rol, rdk, LS, 0.0, -TH * LS, vec2(0.0), max(uLad.z, 1e-3), vec3(0.0, 0.0, -1.6), 0.0, id,
                     0.12 + 0.62 * glint, litAt(Lh, 0.04) * far1 * in1 * uLad.x, flareAt(Lh), 0.0, tw, m);
@@ -634,6 +637,7 @@ void main() {
       if (T < 0.01) break;
     }
   }
+  col += T * webb.rgb; tSum += T * webb.a * uWebbAt.x; T *= 1.0 - webb.a;
   if (down && T > 0.01) {
     // ---- the nest ----
     for (int j = 0; j < NL; j++) {
@@ -796,10 +800,24 @@ void main() {
       amp *= 0.5;
     }
     nb = smoothstep(0.38, 0.82, nb);
-    float deep = litAt(float(NL) + 1.0, 0.3);
-    col += T * mix(neon(uColC), neon(route(uRoute.z + 0.5)), nb) * nb * 0.045 * deep;
+    float deep = litAt(float(NL) + 1.0, 0.3), drawn = 1.0;
+    if (rd.z > 0.2 && uLad.x > 0.0) {
+      // up the ladder it is the real sky: the Milky Way climbs from the left behind it (its window lies square to the way we
+      // look when we have turned over), the palette's colours in its clouds, its stars as they are
+      vec3 q = vec3(rd.x, dot(rd.yz, vec2(${Math.cos(2.79).toFixed(5)}, ${Math.sin(2.79).toFixed(5)})), dot(rd.yz, vec2(${Math.sin(2.79).toFixed(5)}, ${(-Math.cos(2.79)).toFixed(5)})));
+      vec2 u = vec2(q.x, -q.y) / (max(q.z, 0.2) * vec2(2.50, 1.016)) + 0.5, e = smoothstep(vec2(0.0), vec2(0.10), u) * smoothstep(vec2(1.0), vec2(0.90), u);
+      float on = e.x * e.y * smoothstep(0.2, 0.5, rd.z) * uLad.x;
+      vec3 night = textureLod(uNight, u, max(0.0, log2(4096.0 / 2.50 * pix / uFoc) + 0.3)).rgb, wide = textureLod(uNight, u, 5.0).rgb;
+      float l = dot(night, vec3(0.3, 0.5, 0.2)), cloud = min(l, 1.5 * dot(wide, vec3(0.3, 0.5, 0.2)) + 0.02), star = l - cloud;
+      float body = smoothstep(0.015, 0.22, cloud) * cloud;
+      vec3 tint = mix(even(neon(route(uRoute.z + 0.5))), even(mix(uColA, neon(uColB), 0.3)), smoothstep(0.04, 0.26, cloud));
+      col += T * on * deep * (mix(tint * body, night * smoothstep(0.015, 0.22, cloud), 0.25) * 1.15 + mix(vec3(1.0), night / max(l, 1e-3), 0.6) * star * 1.3);
+      col += T * nebulaAt(rd, pix / uFoc) * deep;
+      drawn = 1.0 - on;
+    }
+    col += T * mix(neon(uColC), neon(route(uRoute.z + 0.5)), nb) * nb * 0.045 * deep * drawn;
     float st = starAt(rd, 34.0) + 0.7 * starAt(rd.yzx, 61.0);
-    col += T * mix(uColA, neon(uColB), 0.25) * st * uLight.z * deep;
+    col += T * mix(uColA, neon(uColB), 0.25) * st * uLight.z * deep * drawn;
   }
 
   // Its own move: the core gathers the nest's light (it swells as the front reaches it and holds the light when
@@ -1151,6 +1169,13 @@ class ZoomThrough extends ShaderScene {
     uSpin: { value: 0 },
     uFall: { value: new THREE.Vector4(0, 0, 0, 1) },
   };
+  private stock = new Stock('zoom-through');
+  private night = new Stock('night'); // (the night sky is every scene's)
+  private webb = new Webb(this.stock, { uFine: this.u.uFine, uRoute: this.u.uRoute, uLad: this.u.uLad, uFall: this.u.uFall, uFoc: this.u.uFoc });
+  /** The telescope: how far through its breakdown it is, which breakdown that is, and on which side it hangs. */
+  private hung = 0;
+  private round = 0;
+  private side = -1;
   private fwd = new THREE.Vector3();
   private right = new THREE.Vector3();
   private up = new THREE.Vector3();
@@ -1223,8 +1248,16 @@ class ZoomThrough extends ShaderScene {
   constructor() {
     super('Zoom Through', 'peak', 1.0, FRAG);
     this.u.uFine.value = fineSdf();
-    Object.assign(this.material.uniforms, this.u);
+    Object.assign(this.material.uniforms, this.u, this.webb.uniforms, { uNight: { value: this.night.picture('milkyway.webp', { colour: true }) } });
   }
+
+  load(): Promise<void> {
+    const c = pageRenderer && pageRenderer.domElement;
+    if (c) c.addEventListener('webglcontextrestored', () => { this.webb.restored(); });
+    return Promise.all([this.stock.load(), this.night.load()]).then(function () { /* both are in */ });
+  }
+  /** What it draws besides its one shader: the page's warm-up compiles and checks it too. */
+  passScenes(): THREE.Object3D[] { return [this.webb.scene]; }
 
   enter(): void {
     super.enter();
@@ -1232,6 +1265,7 @@ class ZoomThrough extends ShaderScene {
     this.climb = 0; this.flow = 0; this.speed = 0; this.hit = 99;
     this.form = 0; this.built = 1; this.spin = 0; this.beamAng = 0; this.nth = 0; this.nthSoon = 0;
     this.stand = NaN; this.lock = null;
+    this.hung = 0; this.round = 0; this.side = -1; this.u.uLad.value.x = 0;
     this.u.uRing.value.set(99, 0); this.ringBar = 0;
     this.fresh = true;
   }
@@ -1360,7 +1394,15 @@ class ZoomThrough extends ShaderScene {
     this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;
+    // the telescope comes up beside the ladder as we sink; a cue inside the breakdown takes it there within a few beats
+    if (st.chapter === 'breakdown') {
+      if (this.fresh || this.u.uLad.value.x < 0.01) { this.hung = st.p; this.round = st.drops || 0; this.side = this.round % 2 ? 1 : -1; }
+      else this.hung += (st.p - this.hung) * (1 - Math.exp(-db / 1.5));
+    }
     this.u.uLad.value.set(o.ladder, this.climb, o.wide * o.ladder, bpm > 0 ? 9.5 - 14 * (beat / 32 - Math.floor(beat / 32)) : -9);
+    this.webb.uniforms.uNeb.value.set((0.40 + 0.20 * this.hung) * (1 + 0.10 * Math.min(2, this.round)), 0.4 + 0.012 * f.t, 0.62 * o.ladder, 0);
+    this.webb.place(webbAt(this.hung, this.round, this.side, this.aside), TURN, o.ladder > 0.01);
+    this.webb.draw(this.u.uRo.value, this.u.uCamM.value, this.u.uFoc.value, Math.max(1, U.uRes.value.x), Math.max(1, U.uRes.value.y));
     this.fresh = false;
   }
 

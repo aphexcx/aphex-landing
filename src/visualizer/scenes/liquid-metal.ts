@@ -5,11 +5,13 @@
 // Its story, one drop (story.ts names the chapters; each is a state that holds as long as the music stays):
 //   intro      a black, still mirror; drops fall one at a time, and their rings run out over it
 //   groove     the pool wakes: every kick is a splash that throws beads, small chrome letters stand in the shallows
-//   breakdown  down close to the surface: drops fall in slow motion, the oil's colours slide over the metal
+//   breakdown  down close to the surface: drops fall in slow motion, the oil's colours slide over the metal, and a
+//              photographed dawn grows over the horizon
 //   build      the metal stands up in thousands of spikes, taller every bar, leaning in to the middle, where a great
 //              drop gathers in the air
 //   drop       it falls: a crown of metal as wide as the screen, and the giant letters rise inside it, dripping
-//   peak       a storm at sea, in chrome: heavy waves round the giant letters, spikes that dance on the kick
+//   peak       a storm at sea, in chrome: heavy waves round the giant letters, spikes that dance on the kick, and
+//              horses of the same metal that ride the great waves in (liquid-metal-horses.ts)
 //   outro      the sea lies down, the letters melt until only their outline shows on it; now and then one more drop
 //
 // Its own exit and entrance, in any chapter: the metal drains away to the middle of the pool, and pours back out
@@ -21,7 +23,10 @@
 import * as THREE from 'three';
 import { LETTERS } from '../logo';
 import { Frame, Moves } from '../scene';
+import { Stock } from '../stock';
 import { Chapter, Story } from '../story';
+import { Herd, HORSES } from './liquid-metal-horses';
+import { pageRenderer } from './kit';
 import { ShadertoyScene } from './shadertoy-kit';
 
 // logo.ts's polygons as GLSL for the trace: every corner in one array, one distance call per polygon.
@@ -52,7 +57,8 @@ const PUSHES = 16; // most pushes into the ripples in one frame
 const KICKS = 4;   // splashes in the air at once: kicks 0.22 s apart and more each have their whole splash (see spent)
 const FALLS = 2 + KICKS; // drops with a body: two that fall by themselves, those thrown up by the last kicks
 const DRIPS = 18, SPRAY = 24; // beads that run off the letters, and those off the crown
-const BEADS = 10 * KICKS + SPRAY + DRIPS + 1; // room for every bead there can be at once (ten a splash), so none is ever left out
+const MANES = 9; // beads a horse throws off as it breaks through
+const BEADS = 10 * KICKS + SPRAY + DRIPS + MANES * HORSES + 1; // room for every bead there can be at once (ten a splash), so none is ever left out
 
 // ---- Common: the numbers the scene sets, and the metal's height (Buffer B bakes it, the trace shades by it) ----
 const COMMON = String.raw`
@@ -100,6 +106,12 @@ uniform vec4 lmFront;    // its own exit and entrance: x = how far out from the 
                          // width of its edge (both shares of what the camera sees; x >= 2: all of it, no move of
                          // mine), z = the farthest the camera sees, in pool units, w = it wells up from under the
                          // letters' midline, pool x -w .. w (0: from one spot)
+
+uniform sampler2D lmDawnSky;  // the clouds of a sunrise, 150 by 32 degrees: .5 is the sky's own glow, more a lit cloud, less a dark one
+uniform sampler2D lmStormSky; // a storm's clouds, 140 by 40 degrees
+uniform sampler2D lmHerd;     // the horses as the camera sees them: the way the surface looks (as long as light reaches it), how far off
+uniform int lmHerds;          // how many of them there are (0: none to look for)
+uniform vec4 lmHump[${HORSES}];    // the metal they push up: where, how high, how wide
 
 #define SIM_H 600.       // the ripple grid's height in texels, whatever the screen's size
 #define SIM_EXT 1.       // it covers pool y -1 .. 1 (x by the screen's aspect)
@@ -263,7 +275,7 @@ float poolH(vec2 q, out float ld, out float h0, out float sp, out float st){
     float R = length(q);
     if(lmRing.y > 0.){ float x = (R - lmRing.x)/lmRing.z; h += lmRing.y*exp(-x*x); }
     if(lmRing.w > 0.) h -= lmRing.w*(1. - smoothstep(.3, 1., R/max(lmCrown.x, .05)));
-    // drops that hit: a pit, and a small crown that runs out of it
+    // drops that hit: a pit, and the swell that runs out of it (the crown on it: see thin)
     for(int i = 0; i < ${FALLS}; i++){
         if(i >= lmFalls) break;
         vec4 f = lmFall[i];
@@ -273,7 +285,14 @@ float poolH(vec2 q, out float ld, out float h0, out float sp, out float st){
         if(r > 9.) continue;
         float rr = .9 + 2.1*sqrt(f.z);
         h -= f.w*.9*exp(-r*r*.7)*sin(3.1416*min(f.z/.8, 1.));
-        h += f.w*(1.1 + .5*sin(atan(d.y, d.x + 1e-7)*9. + f.x*50.))*exp(-(r - rr)*(r - rr)*7.)*exp(-f.z*2.2)*smoothstep(0., .12, f.z);
+        h += f.w*.5*exp(-(r - rr)*(r - rr)*5.)*exp(-f.z*1.6)*smoothstep(0., .12, f.z);
+    }
+    // the metal the horses push up
+    for(int i = 0; i < ${HORSES}; i++){
+        if(lmHerds == 0) break;
+        vec4 u = lmHump[i];
+        vec2 d = (q - u.xy)/u.w;
+        h += u.z*exp(-dot(d, d));
     }
     h += .0045*ripple(q);
     // the meniscus: the metal climbs the letters' sides
@@ -363,7 +382,16 @@ vec3 film(float th){
 // dimmer. And how bright the light bars are seen (their mirror image is never brighter than they are).
 float gBlur = 0., gBars = 1.;
 float lamp(float e, float x){ float w = e + gBlur*.5; return smoothstep(w, 0., x)*e/w; }
-float clouds(vec2 p){ return noise(p)*.55 + noise(p*2.3 + 7.)*.28 + noise(p*5.1 + 3.)*.17; }
+#define DAWN_FINE 1.7  // how much smaller than life the clouds stand: low over the pool one sees only the sky's lowest ten degrees
+#define STORM_FINE 1.6
+// a photographed sky at a place of its own (x: radians from its middle, y: up from the horizon, both in its own scale):
+// as sharp as this pixel sees it; past its sides it comes back mirrored
+float skyAt(sampler2D sky, vec2 a, vec2 size, float scale){
+    vec2 u = vec2(a.x/size.x + .5, 1. - a.y/size.y);
+    u.x = abs(mod(u.x + 1., 2.) - 1.);
+    float px = float(textureSize(sky, 0).x)/size.x*scale;
+    return textureLod(sky, vec2(u.x, clamp(u.y, .002, .998)), log2(max(px*max(gBlur, .6/iResolution.y), 1.))).r;
+}
 vec3 env(vec3 r){
     vec2 s = r.xy/(1. + max(r.z, -.9));
     float a = iTime*SPIN*TAU + lmSpin, c0 = cos(a), s0 = sin(a);
@@ -400,15 +428,20 @@ vec3 env(vec3 r){
     // the breakdown's dawn: a band along the horizon before us, that rises as it grows
     if(lmDawn > 0.){
         float e = max(r.z, 0.), front = .55 + .45*r.y/max(length(r.xy), 1e-4);
-        c += lmDawn*front*(disp(aphexColA)*1.1*exp(-e/(.02 + .07*lmDawn)) + disp(aphexColB)*.8*exp(-e/(.05 + .30*lmDawn)));
+        vec3 glow = disp(aphexColA)*1.1*exp(-e/(.02 + .07*lmDawn)) + disp(aphexColB)*.8*exp(-e/(.05 + .30*lmDawn));
+        // its clouds: dark against the glow, lit at their edges; they drift, and stand above the haze on the horizon
+        float up = asin(min(e, 1.))*DAWN_FINE;
+        float k = (skyAt(lmDawnSky, vec2((atan(r.x, r.y + 1e-7) + .10)*DAWN_FINE + iTime*.0025, up + .015), vec2(2.618, .5585), DAWN_FINE) - .5)*3.2;
+        k *= smoothstep(.62, .40, up);
+        c += lmDawn*front*(glow*exp(1.5*min(k, 0.)) + (glow*.9 + mix(disp(aphexColA), vec3(1), .35)*.22)*max(k, 0.)*1.5);
     }
     // the storm's: low clouds lit from inside, and lightning
     if(lmLight.w > 0.){
-        vec2 p = r.xy/(abs(r.z) + .22);
-        float k = clouds(p*1.7 + vec2(iTime*.05, lmFlow*.02));
         float az = atan(r.x, r.y + 1e-7), da = az - lmBolt.x;
         float lit = lmBolt.y*exp(-da*da*2.2);
-        vec3 sky = mix(disp(aphexColC)*.12, disp(aphexColB)*.42, smoothstep(.4, .85, k))*smoothstep(.3, .8, k);
+        float up = asin(clamp(abs(r.z), 0., 1.));
+        float k = skyAt(lmStormSky, vec2(az*STORM_FINE + iTime*.012, up*STORM_FINE + .10), vec2(2.443, .698), STORM_FINE);
+        vec3 sky = mix(disp(aphexColC)*.25, disp(aphexColB)*.80, smoothstep(.42, .92, k))*smoothstep(.28, .92, k);
         c += lmLight.w*sky*(1. + 5.*lit);
         // the bolt itself: a crooked line from the clouds to the horizon
         if(lmBolt.y > .02 && r.z > -.05){
@@ -489,7 +522,46 @@ float jet(vec3 p, vec4 f){
     float col = max(r - rad, p.z - S*columnHigh(a))*.8;
     return smin(col, length(vec3(d, p.z - S*beadHigh(a))) - S*beadWide(a), S*.5*columnWide(a) + 1e-5);
 }
-// all of it but the pool, at p; big when there is none near
+// The crown a drop throws up as it hits: a thin wall that runs out with the ring, drawn up into fine points with a bead on
+// each, and sinks back before the column stands. By the drop's age, in its own size; nothing of it at 0 and from 1.6 on.
+float wallHigh(float a){ return 2.3*pow(sin(3.1416*clamp(a/1.6, 0., 1.)), .8); }
+float splash(vec3 p, vec4 f){
+    float a = f.z, S = f.w, H = S*wallHigh(a);
+    vec2 d = p.xy - f.xy;
+    float r = length(d), R = S*(.75 + 1.9*sqrt(a));
+    float off = max(max(r - R - 1.3*S, R - .6*S - r), p.z - H*1.55 - .3*S);
+    if(off > .8*S) return off; // (past where it blends into the pool, .45/.6 of S: else a step runs round it)
+    const float N = 17.;
+    float th = atan(d.y, d.x + 1e-7), c = th/TAU*N + f.x*7., id = floor(c), u = fract(c) - .5;
+    float rnd = h21(vec2(mod(id, N), 3.1 + f.x*9.));
+    float top = H*(.62 + .12*sin(th*3. + f.y*20.) + .06*sin(th*7. + f.x*30.)), tip = top*(1.18 + .62*rnd);
+    float z = max(p.z, 0.), k = z/max(H, .2*S), rc = R + S*.55*k*k;
+    r += S*.035*sin(th*31. + k*2.)*k; // the wall runs in folds
+    float thick = S*mix(.13, .045, min(z/max(top, .01*S), 1.));
+    vec2 w = vec2(abs(r - rc) - thick, p.z - top);
+    float wall = min(max(w.x, w.y), 0.) + length(max(w, 0.));
+    float wide = TAU*rc/N, side = u*wide, rt = R + S*.55*pow(tip/max(H, .2*S), 2.);
+    float q = clamp((z - top*.75)/max(tip - top*.75, .01*S), 0., 1.);
+    float rf = r - mix(rc, rt, q*q);
+    float finger = length(vec3(rf, side, p.z - clamp(p.z, 0., tip))) - S*mix(.15, .05, sqrt(q));
+    float bead = length(vec3(r - rt, side, p.z - tip)) - S*(.075 + .06*fract(rnd*9.1));
+    float grown = smoothstep(.0, .25, H/S);
+    return smin(smin(wall, finger, S*.16), bead, S*.10) + S*.12*(1. - grown);
+}
+// all the small crowns, at p, and how softly they grow out of the pool; big when there is none near
+float splashes(vec3 p, out float soft){
+    float d = 1e3;
+    soft = .01;
+    for(int i = 0; i < ${FALLS}; i++){
+        if(i >= lmFalls) break;
+        vec4 f = lmFall[i];
+        if(f.w <= 0. || f.z <= 0. || f.z >= 1.6) continue;
+        float e = splash(p, f);
+        if(e < d){ d = e; soft = f.w*.45; }
+    }
+    return d;
+}
+// all of it but the pool and the small crowns, at p; big when there is none near
 float standing(vec3 p){
     float d = 1e3;
     if(lmCrown.y > .004) d = crown(p);
@@ -506,8 +578,8 @@ float heightAt(vec2 q){ return texture(iChannel1, bakeUV(q)).x; }
 float liquid(vec3 p){
     vec4 b = texture(iChannel1, bakeUV(p.xy));
     float d = (p.z - b.x)*b.y;
-    float s = standing(p)*.7;
-    return smin(d, s, .045);
+    float s = standing(p)*.7, soft, c = splashes(p, soft)*.6;
+    return smin(smin(d, s, .045), c, soft);
 }
 // a ray against the metal: the distance along it, or -1
 float hitLiquid(vec3 ro, vec3 rd, float tEnd){
@@ -575,6 +647,8 @@ bool airDrops(vec3 ro, vec3 rd, inout float tBest, out vec3 col){
 
 // the letters' own key light: hung where the camera sees it in their faces (set in mainImage)
 vec3 gKey = vec3(0, 0, 1);
+// the camera: where it is, what is right, up and ahead on the screen (set in mainImage)
+vec3 gRo = vec3(0), gRt = vec3(1, 0, 0), gUp = vec3(0, 1, 0), gFw = vec3(0, 0, -1);
 
 // the metal's colour: the studio's light c by the oil film's colour th, whiter at a grazing look
 vec3 metal(vec3 rd, vec3 n, float th, vec3 c){
@@ -591,6 +665,44 @@ vec3 poolFar(vec3 pos, vec3 r){
     vec3 n = normalize(vec3(-g*lmTune.x, 1));
     vec3 c = metal(r, n, b.z*3. + iTime*.05, env(reflect(r, n)));
     if(lmFront.x < 2.) c = mix(bareFloor(r), c, pourWet(q, b.z));
+    return c;
+}
+
+// ---- the horses: the pool's own metal, still running down them ----
+vec3 steed(vec3 pos, vec3 rd, vec3 n, float deep){
+    float open = length(n); // how much light its folds let in
+    n /= max(open, 1e-4);
+    // metal still runs down them, in long soft folds
+    vec3 w = vec3(pos.xy*13., pos.z*5. + iTime*1.7);
+    n = normalize(n + .10*(vec3(noise(w.xz + w.y), noise(w.yz + 9. - w.x), .5) - .5));
+    if(dot(n, rd) > -.02) n = normalize(n - rd*(dot(n, rd) + .02));
+    vec3 r = reflect(rd, n);
+    vec3 c = r.z < 0. && deep > 0. ? poolFar(pos, r) : env(vec3(r.xy, abs(r.z)));
+    float edge = clamp(1. - dot(n, -rd), 0., 1.), th = pos.z*.9 + edge*.35 + iTime*.05;
+    // polished chrome under an open sky: bright where it looks up, a hard line of light at the horizon, dark below it
+    vec3 pale = mix(film(th), vec3(1), .45);
+    vec3 sky = pale*(.62*smoothstep(.10, .95, r.z) + .50*smoothstep(-.02, .05, r.z)*exp(-max(r.z - .05, 0.)*7.));
+    vec3 col = (metal(rd, n, th, c)*.9 + sky*1.35)*(.22 + .78*open*open);
+    // the light behind them runs along their edges, and lightning flares in it
+    col += disp(mix(aphexColB, aphexColA, .35 + .65*n.z*n.z))*(.04 + .60*pow(edge, 3.))*open*(1. + 1.6*lmBolt.y + .5*aphexBeat*aphexInt);
+    return col;
+}
+// where a ray from the metal meets a horse: a walk along it over the picture of them, by how far off things are
+vec3 herdIn(vec3 pos, vec3 r, vec3 c){
+    vec2 R = iResolution.xy;
+    float t = .03;
+    for(int i = 0; i < 14; i++){
+        vec3 v = pos + r*t - gRo;
+        float z = dot(v, gFw);
+        if(z < .05) break;
+        vec2 u = vec2(dot(v, gRt), dot(v, gUp))/(z*.6);
+        ivec2 at = ivec2(u*R.y + .5*R);
+        if(any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(R)))) break;
+        vec4 h = texelFetch(lmHerd, at, 0);
+        float past = length(v) - h.a;
+        if(h.a > 0. && past > 0. && past < .16){ vec3 p = gRo + normalize(v)*h.a; return steed(p, r, h.xyz, 0.)*.75; }
+        t = t*1.27 + .012;
+    }
     return c;
 }
 
@@ -649,6 +761,33 @@ vec3 mirrored(vec3 pos, vec3 rd, vec3 n, float th){
         occ = clamp(occ, 0., 1.);
         c = mix(env(normalize(vec3(-r.xy, r.z + .6)))*film(th + .3)*.28, c, occ);
     }
+    if(lmHerds > 0) c = herdIn(pos, r, c);
+    // the crowns and the columns of the drops that hit, and their beads
+    for(int i = 0; i < ${FALLS}; i++){
+        if(i >= lmFalls) break;
+        vec4 f = lmFall[i];
+        if(f.w <= 0. || f.z <= 0. || f.z >= 2.85) continue;
+        vec2 to = f.xy - pos.xy;
+        float a = dot(r.xy, r.xy), mid = dot(to, r.xy)/max(a, 1e-4), by = length(to - r.xy*mid), wide = 4.2*f.w;
+        if(mid < 0. || by > wide || pos.z + r.z*(mid - wide) > 6.*f.w) continue;
+        float half1 = sqrt(max(wide*wide - by*by, 0.)/max(a, 1e-4)), t = max(mid - half1, .3*f.w), far = mid + half1;
+        for(int j = 0; j < 22; j++){
+            vec3 p = pos + r*t;
+            float d = f.z < 1.6 ? splash(p, f)*.7 : 1e3;
+            if(f.z > .35) d = min(d, jet(p, f)*.8);
+            if(d < .02*f.w){
+                const vec2 k = vec2(1, -1);
+                float h = .03*f.w;
+                #define LM_AT(o) min(f.z < 1.6 ? splash(p + o, f) : 1e3, f.z > .35 ? jet(p + o, f) : 1e3)
+                vec3 m = normalize(k.xyy*LM_AT(k.xyy*h) + k.yyx*LM_AT(k.yyx*h) + k.yxy*LM_AT(k.yxy*h) + k.xxx*LM_AT(k.xxx*h) + vec3(0, 0, 1e-7));
+                #undef LM_AT
+                c = dropCol(p, r, m, .3 + f.x)*.8;
+                break;
+            }
+            t += max(d, .02*f.w);
+            if(t > far) break;
+        }
+    }
     float tb = 1e3;
     vec3 dc;
     if(airDrops(pos, r, tb, dc)) c = dc;
@@ -671,14 +810,17 @@ void mainImage(out vec4 O, in vec2 fc){
     fw.xy = yr*fw.xy; up.xy = yr*up.xy; rt.xy = yr*rt.xy; ro.xy = yr*ro.xy;
     ro += vec3(lmCamB.x, lmCam.w, lmCamB.y);
     float cr = cos(lmCamB.z), sr = sin(lmCamB.z);
-    p = mat2(cr, sr, -sr, cr)*p;
-    vec3 rd = normalize((rt*p.x + up*p.y)*.6 + fw);
+    gRo = ro; gRt = rt*cr + up*sr; gUp = up*cr - rt*sr; gFw = fw;
+    vec3 rd = normalize((gRt*p.x + gUp*p.y)*.6 + fw);
     gKey = normalize(vec3(fw.x + .22*sin(lmSpin*.7), fw.y + .12*cos(lmSpin*.5), -fw.z));
 
     vec3 lo = toLet(ro), ldir = toLet(ro + rd) - lo;
     const float FAR = 9.;
-    float tP = hitLiquid(ro, rd, FAR);
-    float tL = hitLet(lo, ldir, tP > 0. ? tP : FAR);
+    vec4 steedAt = lmHerds > 0 ? texelFetch(lmHerd, ivec2(fc), 0) : vec4(0);
+    float tS = steedAt.a > 0. ? steedAt.a : FAR; // a horse, if there is one
+    float tP = hitLiquid(ro, rd, tS);
+    if(tP >= tS && tS < FAR) tP = -1.;
+    float tL = hitLet(lo, ldir, tP > 0. ? tP : tS);
     // the haze the far pool runs out into: the studio's own light along the horizon
     vec3 hz = env(normalize(vec3(rd.xy, .03)))*.4*film(.12) + disp(aphexColC)*.05;
     float tHit = FAR;
@@ -707,6 +849,7 @@ void mainImage(out vec4 O, in vec2 fc){
             pos = ro + rd*tP; q = pos.xy;
         }
         n = normalize(vec3(-g*lmTune.x, 1));
+        float soft, thin = splashes(pos, soft)*.6;
         if(lmCrown.y > .004 || lmFalls > 0){
             float a = (pos.z - h)*lmBake.z, b = standing(pos)*.7;
             if(b < .2){
@@ -715,6 +858,13 @@ void mainImage(out vec4 O, in vec2 fc){
                 crowned = clamp(.5 + .5*(a - b)/.045, 0., 1.);
                 n = normalize(mix(n, nb, crowned));
             }
+        }
+        if(thin < soft){ // on a small crown: its walls are finer than the baked height knows
+            float a = (pos.z - h)*lmBake.z, on = clamp(.5 + .5*(a - thin)/soft, 0., 1.), so;
+            vec2 k = vec2(1, -1)*max(soft*.05, px*tP);
+            vec3 nb = normalize(k.xyy*splashes(pos + k.xyy, so) + k.yyx*splashes(pos + k.yyx, so) + k.yxy*splashes(pos + k.yxy, so) + k.xxx*splashes(pos + k.xxx, so) + vec3(0, 0, 1e-7));
+            n = normalize(mix(n, nb, on));
+            crowned = max(crowned, on);
         }
         if(dot(n, rd) > -.02) n = normalize(n - rd*(dot(n, rd) + .02)); // a slope the light sees steeper than it is
     }
@@ -728,9 +878,21 @@ void mainImage(out vec4 O, in vec2 fc){
         float over = pos.z - heightAt(pos.xy);
         col += disp(aphexColA)*exp(-max(over, 0.)/(.02*lmLetA.x))*(.25 + .6*aphexBeat)*lmLetB.w;
         tHit = tL;
+    } else if(tS < FAR && tP <= 0.){
+        pos = ro + rd*tS;
+        // where it breaks through, the metal climbs it: its surface runs over into the pool's
+        float over = pos.z - heightAt(pos.xy), k = smoothstep(.05, .0, over);
+        vec2 e = vec2(.012, 0);
+        vec2 gs = vec2(heightAt(pos.xy + e) - heightAt(pos.xy - e), heightAt(pos.xy + e.yx) - heightAt(pos.xy - e.yx))/(2.*e.x);
+        vec3 m = normalize(mix(steedAt.xyz/length(steedAt.xyz), normalize(vec3(-gs*lmTune.x, 1)), k*.6));
+        gBlur = .02;
+        col = steed(pos, rd, m*mix(length(steedAt.xyz), 1., k), 1.);
+        float fog = (1. - exp(-max(tS - 1.7, 0.)*.5))*lmTune.z;
+        col = mix(col, hz, fog);
+        tHit = tS;
     } else if(tP > 0.){
         float wet = lmFront.x < 2. ? pourWet(q, h0) : 1.;
-        float th = h0*3.*smoothstep(0., .025, lmSea.x + lmSea.y) + dot(g, g)*.5 + iTime*.05 + pos.z*1.4*crowned;
+        float th = h0*3.*smoothstep(0., .025, lmSea.x + lmSea.y) + min(dot(g, g), 2.)*.5*(1. - crowned) + iTime*.05 + pos.z*1.4*crowned;
         // the oil: slow colours that slide over the metal
         if(lmLight.z > 0.) th += lmLight.z*1.1*noise(q*3.1 + vec2(iTime*.11, -iTime*.07));
         col = metal(rd, n, th, mirrored(pos + n*.002, rd, n, th));
@@ -1131,7 +1293,9 @@ interface Splash { x: number; y: number; age: number; amp: number; size: number;
  *  frame, and is gone in 0.12 s (the closest the detector says two kicks), so its place is free for the next one. */
 function spent(left: number, dt: number): number { return Math.max(0, (left + 0.054) * Math.exp(-dt / 0.0387) - 0.054); }
 
-export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' } } {
+export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: 'own' }; load: () => Promise<void> } {
+  const own = new Stock('liquid-metal'), rain = new Stock('rain-window'); // (the storm's sky is Rain Window's)
+  const herd = new Herd(own);
   const v4 = function (): THREE.Vector4 { return new THREE.Vector4(); };
   const list = function (n: number): THREE.Vector4[] { const r: THREE.Vector4[] = []; for (let i = 0; i < n; i++) r.push(v4()); return r; };
   const u = {
@@ -1142,7 +1306,10 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
     lmLight: { value: v4() }, lmBolt: { value: v4() }, lmOut: { value: v4() }, lmTune: { value: v4() }, lmPost: { value: new THREE.Vector2() }, lmBake: { value: v4() },
     lmFall: { value: list(FALLS) }, lmFalls: { value: 0 }, lmPush: { value: list(PUSHES) }, lmPushes: { value: 0 }, lmBead: { value: list(BEADS) }, lmBeads: { value: 0 },
     lmFront: { value: new THREE.Vector4(POUR_FULL, 0, 1, 0) },
+    lmDawnSky: { value: own.picture('dawn.webp') }, lmStormSky: { value: rain.picture('sky-storm.webp') },
+    lmHerd: herd.uniforms.lmHerd, lmHerds: herd.uniforms.lmHerds, lmHump: herd.uniforms.lmHump,
   };
+  const eye = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), ahead = new THREE.Vector3(); // the camera, for the horses
   let spinTarget = 0;
   let lastT = Infinity;
   let rise = 0;
@@ -1221,6 +1388,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   }
 
   let pushes = 0, beads = 0;
+  const spot = { x: 0, y: 0 };
   function push(x: number, y: number, hard: number, wide: number): void {
     if (pushes < PUSHES && hard > 0) u.lmPush.value[pushes++].set(x, y, hard, wide);
   }
@@ -1254,6 +1422,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         u.lmSpin.value = 0;
         line = -Infinity; tall0 = 0;
         splashes.forEach(function (n) { n.x = n.y = 0; n.age = 9; n.amp = n.size = n.seed = 0; n.left = 1; });
+        herd.clear();
       }
       flowStep(f, entered); // first: the sea, the camera and the clouds move by it
       const int = Math.min(1, Math.max(0, a.intensity));
@@ -1440,10 +1609,58 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       // reaches the camera
       const y16 = count - 16 * Math.floor(count / 16), at0 = 2.1 - 0.32 * y16;
       const rogue = u.lmWave.value.set(at0, ROGUE * big * clamp01(o.sea / SEA) * smooth(0, 3, y16) * smooth(-0.7, -0.15, at0), 0.17, -cam0.y + 0.25 * Math.sin(Math.floor(count / 16) * 2.4));
+      // ---- the horses: on every second phrase line of the storm, the ones without a strike, a herd of them bursts out of
+      // that wave and rides it in; in the second half of every phrase one after another rears up beside the letters ----
+      const wx = Math.sin(rogue.w), wy = Math.cos(rogue.w); // out along the wave
+      if (s.chapter === 'peak' && a.onBeat && met > 0.99) {
+        const n = a.beatIndex - (s.source === 'decks' ? 16 : 0), at16 = ((n % 16) + 16) % 16, strikes = ((n % 32) + 32) % 32 < 16, k = Math.floor(n / 16);
+        const go = function (across: number, out: number, wait: number, len: number, size: number, lean: number, on: number, turn: number): void {
+          herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean });
+        };
+        if (at16 === 1 && !strikes) {
+          const side = k % 4 < 2 ? 1 : -1, len = 5.4;
+          go(-0.62 * side, 1.58, 0, len, 0.66, 0.30, 0.21, -0.60 * side);
+          go(0.04 * side, 1.78, 0.25, len, 0.68, 0.12, 0.21, 0.45 * side);
+          go(0.72 * side, 1.52, 0.5, len, 0.64, 0.34, 0.21, 0.70 * side);
+          if (s.drops > 1) { go(-1.30 * side, 1.9, 0.5, len, 0.68, 0.26, 0.21, -0.50 * side); go(1.34 * side, 2.0, 0.25, len, 0.70, 0.30, 0.21, 0.55 * side); }
+        }
+        if (at16 === 8 || at16 === 11) {
+          const side = (at16 === 8 ? 1 : -1) * (k % 2 ? 1 : -1);
+          go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.66, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
+        }
+      }
+      herd.step(db, s.chapter === 'peak', -cam0.y);
+      const level = function (x: number, y: number): number { // the sea there: about, the horses need no more
+        const d = (x * wx + y * wy - rogue.x) / (rogue.z * (x * wx + y * wy < rogue.x ? 0.7 : 1.3));
+        return rogue.y * Math.exp(-d * d);
+      };
+      herd.place(a.beatPos, level, smooth(0.6, 1, met));
+      herd.horses.forEach(function (h, i) { // the metal they throw off as they break through, and the ring they leave
+        if (h.age <= 0 || h.age >= h.len) return;
+        herd.spot(i, spot);
+        if (h.age - db <= 0) push(spot.x, spot.y, 0.5, 8);
+        if (h.age > h.len - 0.9 && h.age - db <= h.len - 0.9) push(spot.x, spot.y, 0.4, 8);
+        const base = level(spot.x, spot.y), sec = h.age * 60 / a.bpm, there = smooth(0, 0.3, sec) * (1 - smooth(h.len - 1.5, h.len - 0.2, h.age)); // (they come and go with it)
+        for (let j = 0; j < MANES; j++) {
+          const an = 6.2832 * (j + rnd(j, 51 + i)) / MANES, v = (0.10 + 0.16 * rnd(j, 52)) * h.size / 0.5, vz = (0.62 + 0.55 * rnd(j, 53)) * h.size / 0.5;
+          const z = vz * sec - BEAD_G * 0.55 * sec * sec;
+          // (one that falls back goes under in the wave)
+          if (base + z > 0 && there > 0) bead(spot.x + Math.cos(an) * (0.10 * h.size + v * sec), spot.y + Math.sin(an) * (0.10 * h.size + v * sec), base + z, h.size * (0.012 + 0.020 * rnd(j, 54)) * there);
+        }
+      });
+      // (as the trace's camera: see mainImage)
+      const c0 = u.lmCam.value, c1 = u.lmCamB.value, cp = Math.cos(c0.x), sp = Math.sin(c0.x), cy = Math.cos(c0.y), sy = Math.sin(c0.y), cr = Math.cos(c1.z), sr = Math.sin(c1.z);
+      ahead.set(-sy * sp, cy * sp, -cp); up.set(-sy * cp, cy * cp, sp); right.set(cy, sy, 0);
+      eye.set(sy * c0.z * sp + c1.x, -cy * c0.z * sp + c0.w, c0.z * cp + c1.y);
+      const rx = right.clone();
+      right.multiplyScalar(cr).addScaledVector(up, sr); up.multiplyScalar(cr).addScaledVector(rx, -sr);
+      herd.draw(eye, right, up, ahead, Math.max(1, kit.w), Math.max(1, kit.h));
+      const humps = u.lmHump.value.reduce(function (m, q) { return Math.max(m, q.z); }, 0);
+
       const columns = u.lmFall.value.reduce(function (m, q) { return Math.max(m, q.z > 0 && q.z < 3 ? q.w * 5.4 : 0); }, 0);
       const tall = u.lmSea.value.z;
-      const top = 0.02 + 0.5 * o.swell + 1.7 * o.sea + rogue.y + tall * (1.3 + hard + 1.25 * (1 - o.crests)) + u.lmRing.value.y + Math.max(u.lmCrown.value.y * 1.45, columns);
-      const slope = 3 * o.swell + 8 * o.sea + 1.3 * rogue.y / rogue.z + 1.2 * u.lmRing.value.y / u.lmRing.value.z + (columns > 0 ? 1 : 0); // off the spikes
+      const top = 0.02 + 0.5 * o.swell + 1.7 * o.sea + rogue.y + humps + tall * (1.3 + hard + 1.25 * (1 - o.crests)) + u.lmRing.value.y + Math.max(u.lmCrown.value.y * 1.45, columns);
+      const slope = 3 * o.swell + 8 * o.sea + 1.3 * rogue.y / rogue.z + 1.2 * u.lmRing.value.y / u.lmRing.value.z + (columns > 0 ? 1 : 0) + (humps > 0 ? 1 : 0); // off the spikes
       const cam = cam0, foot = -Math.sin(cam.x) * cam.z * 0.45; // Buffer B is finest between the camera and what it looks at
       u.lmBake.value.set(o.lx - Math.sin(cam.y) * foot, o.ly + Math.cos(cam.y) * foot, Math.max(0.3, 1 / Math.sqrt(1 + slope * slope)), top);
 
@@ -1482,5 +1699,14 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       u.lmBeads.value = beads;
     },
   });
-  return Object.assign(scene, { moves: MOVES, story: { drop: 'own' as const } });
+  const passes = scene.passScenes.bind(scene);
+  return Object.assign(scene, {
+    moves: MOVES, story: { drop: 'own' as const }, herd,
+    passScenes: function () { return passes().concat(herd.scene); },
+    load: function () {
+      const c = pageRenderer && pageRenderer.domElement;
+      if (c) c.addEventListener('webglcontextrestored', function () { herd.restored(); });
+      return Promise.all([own.load(), rain.load()]).then(function () { /* both are in */ });
+    },
+  });
 }

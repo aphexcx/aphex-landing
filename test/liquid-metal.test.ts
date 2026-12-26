@@ -10,6 +10,7 @@ import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { ShadertoyDesc, ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
 import { BASE, BEAT, Cdj, ms, Rig } from './cdj';
+import { Herd, outOf } from '../src/visualizer/scenes/liquid-metal-horses';
 import { POUR_FULL, Pose, barLinesAt, liquidMetal, poseOf, pourEdge, pourFront, pourSureAt, seenReach } from '../src/visualizer/scenes/liquid-metal';
 
 const BPM = 132;
@@ -25,6 +26,7 @@ function snapshot(s: ShadertoyScene): Snap {
   const out: Snap = {};
   Object.keys(s.uniforms).forEach(function (k) {
     const v = s.uniforms[k].value as number | { toArray(): number[] } | Array<{ toArray(): number[] }>;
+    if (v instanceof THREE.Texture) return; // (a picture: no number of its own)
     out[k] = typeof v === 'number' ? [v] : Array.isArray(v) ? v.reduce(function (r: number[], x) { return r.concat(x.toArray()); }, []) : v.toArray();
   });
   // what the shader reads of the lists: only the first lmPushes and lmBeads
@@ -757,12 +759,16 @@ function shaderScalar(name: string): (a: number) => number {
   const clamp = function (x: number, a: number, b: number): number { return Math.min(b, Math.max(a, x)); };
   const smoothstep = function (a: number, b: number, x: number): number { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
   // eslint-disable-next-line no-new-func
-  const fn = new Function('a', 'sin', 'min', 'max', 'clamp', 'smoothstep', 'return ' + m![1]) as (...v: unknown[]) => number;
-  return function (a) { return fn(a, Math.sin, Math.min, Math.max, clamp, smoothstep); };
+  const fn = new Function('a', 'sin', 'min', 'max', 'clamp', 'smoothstep', 'pow', 'return ' + m![1]) as (...v: unknown[]) => number;
+  return function (a) { return fn(a, Math.sin, Math.min, Math.max, clamp, smoothstep, function (x: number, y: number): number { return Math.pow(Math.max(0, x), y); }); };
 }
 test('limits: what a drop leaves in the air is gone, or not there yet, where the shader starts and stops to draw it', function () {
   const src = passSource('C');
-  const [from, to] = (/f\.z <= ([.\d]+) \|\| f\.z >= ([.\d]+)\) continue;/.exec(src) || []).slice(1).map(Number);
+  const limits = function (of: string): number[] { return (/f\.z <= ([.\d]+) \|\| f\.z >= ([.\d]+)\) continue;/.exec(src.slice(src.indexOf('float ' + of + '('))) || []).slice(1).map(Number); };
+  const [from, to] = limits('standing'), [first, last] = limits('splashes'), wall = shaderScalar('wallHigh');
+  assert.ok(first === 0 && last > 1, 'the small crown\'s limits as the shader has them: ' + [first, last]);
+  assert.ok(wall(first) < 1e-6 && wall(last) < 0.02, 'the small crown is ' + wall(first) + ' high as it starts and ' + wall(last) + ' as it ends');
+  for (let a = first; a < last; a += 0.01) assert.ok(Math.abs(wall(a + 0.01) - wall(a)) < 0.12, 'the small crown jumps at age ' + a.toFixed(2));
   const until = Number((/f\.z >= ([.\d]+)\) continue;\s*float z = /.exec(src.replace(/\/\/[^\n]*/g, '')) || [])[1]);
   assert.ok(from > 0 && to > from && until > 0, 'the limits as the shader has them: ' + [from, to, until]);
   // in the drop's own size: how high the column and the bead stand, how wide they are
@@ -1084,4 +1090,49 @@ test('moves and story: every scene uniform the passes declare is one the scene s
   const names = Array.from(new Set((src.match(/uniform \w+ lm\w+/g) || []).map(function (m) { return m.split(' ')[2]; }))).sort();
   assert.deepEqual(names, Object.keys(s.uniforms).sort());
   names.forEach(function (n) { assert.ok((src.match(new RegExp('\\b' + n + '\\b', 'g')) || []).length > 4, n + ' is declared in the four passes and read in none'); });
+});
+
+// ---- the horses (liquid-metal-horses.ts) ----
+
+type Herded = ShadertoyScene & { herd: Herd };
+test('horses: a herd rides in on the great wave where no strike is, single ones rear up beside the letters, on whole beats of the storm only', function () {
+  ([[false, 1], [true, 1], [false, 2]] as Array<[boolean, number]>).forEach(function ([mic, round]) {
+    const s = liquidMetal() as Herded, first: Array<[number, number]> = [], was = s.herd.horses.map(function (): boolean { return false; });
+    const parts: Part[] = round === 1 ? [['drop', 16], ['peak', 80], ['outro', 24]] : [['drop', 16], ['peak', 16], ['breakdown', 16], ['drop', 16], ['peak', 48], ['outro', 24]];
+    play(parts, { mic, scene: s, each: function (u, f) {
+      const c = f.story.chapter, out = s.herd.horses.map(function (h) { return outOf(h) > 0; });
+      out.forEach(function (o, i) { if (o && !was[i]) { first.push([f.story.drops * 1000 + Math.floor(f.audio.beatIndex), i]); assert.equal(c, 'peak', 'one breaks out in the ' + c); } was[i] = o; });
+      if (c !== 'peak' && f.story.beatsIn > 2) assert.ok(!out.some(Boolean), 'one is still there ' + f.story.beatsIn.toFixed(1) + ' beats into the ' + c);
+      assert.equal(u.lmHerds[0], out.filter(Boolean).length);
+    } });
+    const herds: { [beat: number]: number } = {};
+    first.forEach(function ([b]) { herds[b] = (herds[b] || 0) + 1; });
+    const most = Math.max.apply(null, Object.keys(herds).map(function (b) { return herds[+b]; }));
+    assert.equal(most, round === 1 ? 3 : 5, 'the herd: ' + JSON.stringify(herds));
+    assert.ok(Object.keys(herds).length >= 6, 'they come again and again: ' + JSON.stringify(herds));
+  });
+});
+test('horses: none jumps from one frame to the next, at any tempo, when the storm is left and when a deck rolls', function () {
+  const at = function (s: Herded, i: number): number[] { const h = s.herd.horses[i], p = { x: 0, y: 0 }; s.herd.spot(i, p); return [p.x, p.y, outOf(h) * h.size]; };
+  [120, 132, 174].forEach(function (bpm) { [17.6, 18.4, 20, 24.8, 27.2].forEach(function (left) {
+    const s = liquidMetal() as Herded;
+    let was: number[][] | null = null;
+    play([['drop', 16], ['peak', left], ['breakdown', 8]], { bpm, scene: s, each: function (_, f) {
+      const now = s.herd.horses.map(function (_h, i) { return at(s, i); });
+      if (was) now.forEach(function (n, i) {
+        const w = was![i];
+        if (n[2] > 0 && w[2] > 0) assert.ok(Math.hypot(n[0] - w[0], n[1] - w[1]) < 0.03, 'horse ' + i + ' jumps aside at beat ' + f.beats.toFixed(2));
+        assert.ok(Math.abs(n[2] - w[2]) < 0.09, bpm + ' BPM, left after ' + left + ': horse ' + i + ' jumps up or down by ' + (n[2] - w[2]).toFixed(3) + ' at beat ' + f.beats.toFixed(2));
+      });
+      was = now;
+    } });
+  }); });
+});
+test('horses: none stands in the letters or before them', function () {
+  const s = liquidMetal() as Herded, p = { x: 0, y: 0 };
+  let near = 9;
+  play([['drop', 16], ['peak', 112]], { scene: s, each: function (u) {
+    s.herd.horses.forEach(function (h, i) { if (outOf(h) > 0) { s.herd.spot(i, p); const c = Math.cos(u.lmCam[1]), n = Math.sin(u.lmCam[1]); near = Math.min(near, p.y * c - p.x * n); } });
+  } });
+  assert.ok(near > 0.12, 'the nearest is ' + near.toFixed(2) + ' behind the word, as the camera looks');
 });
