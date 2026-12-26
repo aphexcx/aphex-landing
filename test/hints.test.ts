@@ -517,3 +517,53 @@ test('the hint of Machine: its ring and its panels stand where its track is, whi
   }
   for (const g of got) for (let i = 0; i < 2; i++) assert.ok(Math.abs(g[i] - got[0][i]) < 1e-3, 'as in the first: ' + g + ' and ' + got[0]);
 });
+/** Plays a hint whole, for `beats` of its own track, with a hot cue at each of `cues`: at this beat of the evening it goes on so many beats from where it was. */
+function cued(h: Hint, side: HintFrame['side'], cues: { [beat: number]: number }, beats: number, each: (o: OwnTrack, moved: boolean) => void): void {
+  h.enter();
+  let off = 0, was = -1e-6; const left = Object.keys(cues).map(Number).sort(function (a, b) { return a - b; });
+  for (let i = 0; i < beats * 60 * 60 / 140; i++) {
+    const t = i / 60, b = t * 140 / 60, jump = left.length > 0 && b >= left[0];
+    if (jump) off += cues[left.shift()!];
+    // (a deck that jumps back is on another beat too: its frame says so if that beat has just begun)
+    const beat = b + off, o = own(beat, jump ? beat - 140 / 3600 : was);
+    h.update({ level: side === 'coming' ? 1 : Math.max(0.3, 1 - b / FADE), side, t, dt: 1 / 60, audio: sound(t, b, Math.floor(b - 140 / 3600)), own: o, colors: COLORS });
+    was = beat;
+    each(o, jump);
+  }
+}
+const CUES: { [beat: number]: number }[] = [{}, { 5.4: 1.7 }, { 9.3: -6.6, 21.2: 16.4 }, { 2.5: 0.5, 10.9: 2.3, 18.1: -1 }, { 11.2: 32, 11.9: -32 }];
+test('the hint of Liquid Metal: the drop strikes and the horse breaks out on a bar line of its own track, and through hot cues neither jumps nor is gone in one frame', function () {
+  const h = hintOf('Liquid Metal') as unknown as { struck: number; horse: { age: number; len: number }; uAt: { value: THREE.Vector4 }; uHow: { value: THREE.Vector4 }; uDrop: { value: THREE.Vector4[] } };
+  let strikes_ = 0, horses = 0;
+  for (const side of ['coming', 'leaving'] as const) for (const cues of CUES) {
+    let struck = false, out = false, at: number[] = [], drop: number[] = [];
+    cued(hintOf('Liquid Metal'), side, cues, 72, function (o) {
+      const now = h.struck >= 0, there = h.horse.age < h.horse.len, a = h.uAt.value, d = h.uDrop.value[0], say = ' (' + side + ', cues ' + JSON.stringify(cues) + ', beat ' + o.beatPos.toFixed(2) + ')';
+      if (now && !struck) { strikes_++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it strikes on a bar line' + say); assert.ok(drop[2] > 0 && drop[1] < -0.40, 'and it had come down to the metal' + say + ' ' + drop); }
+      if (there && !out) { horses++; assert.ok(o.beatInBar === 0 && o.beatPhase < 0.08, 'it breaks out on a bar line' + say); }
+      if (there && out) assert.ok(Math.hypot(a.x - at[0], a.z - at[1]) < 0.03 && Math.abs(h.uHow.value.y - at[2]) < 0.12, 'the horse jumps' + say);
+      if (d.z > 0 && drop[2] > 0) assert.ok(Math.abs(d.y - drop[1]) < 0.17, 'the drop jumps by ' + (d.y - drop[1]) + say);
+      if (!(d.z > 0) && drop[2] > 0) assert.ok(now && !struck, 'the drop is gone and has not struck' + say);
+      struck = now; out = there; at = [a.x, a.z, h.uHow.value.y]; drop = [d.x, d.y, d.z];
+    });
+  }
+  assert.ok(strikes_ >= 20 && horses >= 20, strikes_ + ' drops, ' + horses + ' horses');
+});
+test('the hint of Zoom Through: a shell a bar, on the bar line; back again as it leaves; and through hot cues no shell jumps', function () {
+  const h = hintOf('Zoom Through') as unknown as { trip: number }, near = function (x: number): number { return Math.abs(x - Math.round(x)); };
+  for (const side of ['coming', 'leaving'] as const) for (const cues of CUES) {
+    let last = NaN, since = 0, first = NaN, on = 0;
+    cued(hintOf('Zoom Through'), side, cues, 64, function (o, moved) {
+      const say = ' (' + side + ', cues ' + JSON.stringify(cues) + ', beat ' + o.beatPos.toFixed(2) + ')';
+      if (last === last) assert.ok(Math.abs(h.trip - last) < 0.06, 'it jumps by ' + (h.trip - last) + ' of a shell' + say); else first = h.trip;
+      since = moved ? 0 : since + 1;
+      if (o.onBar && since > 8 * 60 * 60 / 140) { on++; assert.ok(near(h.trip) < 0.04, 'a new shell on the bar line: ' + h.trip + say); }
+      last = h.trip;
+    });
+    assert.ok(on >= 4 && (side === 'coming' ? last - first : first - last) > 12, on + ' bars, ' + (last - first) + ' shells, ' + side);
+  }
+  // what a shell looks like hangs on how far out it is and on nothing else: so on the bar line it is just where the next one was
+  const src = materials(hintOf('Zoom Through')).filter(function (m) { return m.uniforms.uNebula; })[0].fragmentShader, loop = src.slice(src.indexOf('for (int i = 0;'), src.indexOf('// the point itself'));
+  assert.ok(/float k = uFall\.x \+ float\(i\)/.test(loop));
+  assert.equal((loop.match(/uFall\.x|float\(i\)/g) || []).length, 2, 'by k alone');
+});

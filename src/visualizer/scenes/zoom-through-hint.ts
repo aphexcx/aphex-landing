@@ -158,11 +158,11 @@ export class ZoomThroughHint implements Hint {
 
   update(h: HintFrame): void {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), t = h.t, back = h.side === 'leaving' ? -1 : 1, at = pushed(o.beatInBar, o.beatPhase), beats = h.dt * o.bpm / 60;
-    // The fall: a shell a bar, on the bar line. A hot cue only shifts the track's place in its bar: that is made up for in half a bar, never in one frame
+    // The fall: a shell a bar, on the bar line. A hot cue only shifts the track's place in its bar: that is made up for within a bar, never in one frame
     if (this.at !== this.at) { this.trip = back * at; this.way = back; } else {
-      let step = near(at - this.at); if (step < 0 || step > 0.25) step = beats / 4;
+      let step = near(at - this.at); if (step < 0 || step > 0.75 * beats + 1e-6) step = beats / 4;   // (its own way is never faster than that)
       this.way += (back - this.way) * (1 - Math.exp(-beats * 0.8));
-      const on = step * this.way; this.trip += on + near(back * at - this.trip - on) * (1 - Math.exp(-beats * 1.6));
+      const on = step * this.way; this.trip += on + near(back * at - this.trip - on) * (1 - Math.exp(-beats));
       this.speed = h.dt > 0 ? step / Math.max(beats / 4, 1e-6) : 0;
     }
     this.at = at;
