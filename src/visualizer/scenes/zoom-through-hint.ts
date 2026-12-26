@@ -1,7 +1,7 @@
 // Zoom Through's hint over another scene (Scene.hint, hints.ts): its endless fall, small. In the upper right corner stands the
 // far point of light, and round it the nebula opens, one out of the other for ever: a new one every bar of its own track,
 // with a push on every beat, as the scene falls through its nest. In the upper left corner the Webb telescope glides in and
-// turns its golden mirror to us, and the show falls into itself in the gold. Dust flies out past us along the edges. As the
+// turns its golden mirror to us, and the show falls into itself in the gold. Dust flies out of the star past us along the edges. As the
 // hint leaves the fall runs backwards, as in the scene's own end: the shells shrink into the point.
 
 import * as THREE from 'three';
@@ -43,7 +43,7 @@ void main() {
     vec3 t = textureLod(uNebula, 0.5 + 0.5 * q, max(0.0, log2(512.0 * px / (${REACH.toFixed(4)} * open * size + 1e-4)))).rgb;
     float l = max(t.r, max(t.g, t.b)), warm = smoothstep(-0.25, 0.30, (t.r - t.b) / max(l, 0.02)), here = smoothstep(0.0, 0.9, k) * smoothstep(${SHELLS.toFixed(1)}, ${(SHELLS - 0.75).toFixed(2)}, k);
     // (as the scene shows it: the palette's colours, its threads out of the dark, white only at its brightest)
-    float w = pow(max(l, 0.0), 1.5) * mix(0.50, 1.35, smoothstep(0.35, 0.80, warm)) * here;
+    float w = pow(max(l, 0.0), 1.5) * mix(0.24, 1.35, smoothstep(0.35, 0.80, warm)) * here;
     light += (mix(mix(C, B, warm), vec3(0.42), smoothstep(0.75, 1.0, l) * 0.6) * 1.75 + t * 0.18) * w;
     // (it holds back what is behind its threads and its shell, not a disc of the sky)
     vec3 thick = textureLod(uNebula, 0.5 + 0.5 * q, 5.5).rgb; body = max(body, here * smoothstep(0.04, 0.34, max(thick.r, max(thick.g, thick.b))) * smoothstep(1.0, 0.75, length(q)));
@@ -53,7 +53,7 @@ void main() {
   float window = smoothstep(${(REACH * 1.45).toFixed(4)}, ${(REACH * 0.95).toFixed(4)}, max(abs(vP.x), abs(vP.y)));
   light += (A * 1.7 + 0.4) * burn * (1.6 * exp(-sq(d / 0.0040)) + 0.22 * exp(-d * 60.0) + 0.55 * ray * exp(-d * 26.0) + 0.55 * exp(-abs(vP.y) * 420.0) * exp(-abs(vP.x) * 13.0));
   light += B * uFall.z * exp(-sq((r - 0.25 - 0.8 * (1.0 - uFall.z)) / 0.10)) * 0.35 * open;
-  float dark = max(0.55, hold(gl_FragCoord.xy / uHintRes, 0.22)) * body;
+  float dark = max(max(0.55, hold(gl_FragCoord.xy / uHintRes, 0.22)) * body, 0.62 * hold(gl_FragCoord.xy / uHintRes, 0.40) * smoothstep(1.05, 0.30, r));
   gl_FragColor = vec4(light * window, min(dark, 0.95) * window) * grow;
 }`;
 
@@ -62,19 +62,19 @@ attribute vec4 aWay;     // which way it flies (an angle), where on its way it b
 uniform vec3 uTrip;      // how far we have fallen in all; how fast; which way
 varying vec2 vQ; flat varying vec2 vHow;
 void main() {
-  // it flies out of the middle of the picture, and is seen where it passes the edges
-  float wide = 0.5 * uHintRes.x / uHintRes.y, u = fract(aWay.y + uTrip.x * 0.5), out_ = 0.20 * exp(2.1 * u); vec2 d = vec2(cos(aWay.x), sin(aWay.x)), at = d * out_ * vec2(1.25, 0.95);
-  float edge = max(abs(at.x) / wide, abs(at.y) * 2.0), on = smoothstep(0.62, 0.92, edge) * smoothstep(0.0, 0.10, 1.0 - u) * smoothstep(aWay.y * 0.7, aWay.y * 0.7 + 0.2, uHint);
-  float px = 1.0 / uHintRes.y, r = max(aWay.z * (0.5 + u), 0.8 * px), l = r + out_ * (0.012 + 0.10 * uTrip.y);
-  d = d * vec2(1.25, 0.95); d /= max(length(d), 1e-4);
-  vQ = position.xy; vHow = vec2(on * min(1.0, aWay.z * (0.5 + u) / r), aWay.w);
+  // it flies out of the star, and is seen near it and where it passes the edges, not before the middle
+  float wide = 0.5 * uHintRes.x / uHintRes.y, u = fract(aWay.y + uTrip.x * 0.5), out_ = 0.10 * exp(2.95 * u); vec2 d = vec2(cos(aWay.x), sin(aWay.x)), at = vec2(wide + ${STAR_X.toFixed(3)}, 0.5 + ${STAR_Y.toFixed(3)}) + d * out_;
+  float edge = max(abs(at.x) / wide, abs(at.y) * 2.0), on = max(smoothstep(0.66, 0.92, edge), smoothstep(0.42, 0.24, out_)) * smoothstep(0.0, 0.12, u) * smoothstep(0.0, 0.10, 1.0 - u) * smoothstep(aWay.y * 0.7, aWay.y * 0.7 + 0.2, uHint);
+  float px = 1.0 / uHintRes.y, r = max(aWay.z * (0.5 + u), 0.8 * px), l = r + min(out_, 0.9) * (0.010 + 0.060 * uTrip.y);
+  vQ = vec2(position.x * (uTrip.z < 0.0 ? -1.0 : 1.0), position.y); vHow = vec2(on * min(1.0, aWay.z * (0.5 + u) / r), aWay.w);
   vec2 s = at + d * position.x * l * 1.6 + vec2(-d.y, d.x) * position.y * r * 2.2;
   gl_Position = on > 0.002 ? vec4(s.x * 2.0 * uHintRes.y / uHintRes.x, s.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const MOTE_FS = PARTS + /* glsl */ `
 varying vec2 vQ; flat varying vec2 vHow;
 void main() {
-  float k = exp(-3.5 * vQ.x * vQ.x) * exp(-4.5 * vQ.y * vQ.y) * smoothstep(1.0, 0.7, max(abs(vQ.x), abs(vQ.y)));
+  // a bright head and a thin tail
+  float k = (0.40 * smoothstep(-1.0, 0.6, vQ.x) * smoothstep(1.0, 0.7, vQ.x) + 1.1 * exp(-sq((vQ.x - 0.62) / 0.13))) * exp(-4.5 * vQ.y * vQ.y) * smoothstep(1.0, 0.7, abs(vQ.y));
   vec3 by = min(behind(gl_FragCoord.xy / uHintRes, 5.0), 2.0);
   gl_FragColor = vec4((mix(hue(uHintA), hue(uHintB), vHow.y) * 1.5 + 0.25) * (0.75 + lum(by)) * k * vHow.x, 0.0);
 }`;
@@ -144,7 +144,7 @@ export class ZoomThroughHint implements Hint {
   /** The scene's own telescope and its photograph of the nebula. */
   constructor(webb: THREE.BufferGeometry, nebula: THREE.IUniform) {
     const rnd = numbers(3391), way = new Float32Array(MOTES * 4);
-    for (let i = 0; i < MOTES; i++) way.set([(i + rnd() * 0.8) / MOTES * 2 * Math.PI, rnd(), 0.0012 + 0.0022 * rnd() * rnd(), rnd()], i * 4);
+    for (let i = 0; i < MOTES; i++) way.set([(0.92 + 0.72 * (i + rnd() * 0.8) / MOTES) * Math.PI, rnd(), 0.0012 + 0.0022 * rnd() * rnd(), rnd()], i * 4);
     const neb = new THREE.Mesh(quads(1), hintMaterial(NEBULA_VS, NEBULA_FS, { uNebula: nebula, uFall: this.uFall }));
     const dust = new THREE.Mesh(quads(MOTES, { aWay: [way, 4] }), hintMaterial(MOTE_VS, MOTE_FS, { uTrip: this.uTrip }));
     this.size = (neb.material as THREE.ShaderMaterial).uniforms.uHintRes.value as THREE.Vector2;
@@ -174,7 +174,7 @@ export class ZoomThroughHint implements Hint {
     this.uGlint.value.set(-1.5 + 3 * landing(o.beatPhase * 0.8), this.strong * (1 - o.beatPhase) * clamp01(o.beatPhase * 10));
 
     // The telescope: in from beyond the left edge, its back to us at first, then its mirror
-    const come = landing((h.level - 0.14) / 0.60), off = 1 - come;
+    const come = landing((h.level - 0.36) / 0.50), off = 1 - come;   // (it is gone when the hint only lingers: never one half of it at the edge)
     const m = this.webb.matrix.makeRotationZ(-0.10 + 0.05 * Math.sin(t * 0.17) - 0.20 * off).multiply(this.turn.makeRotationX(0.40)).multiply(this.pose.makeRotationY(0.42 - 1.9 * off + 0.10 * Math.sin(t * 0.13))).multiply(this.own).multiply(this.turn.makeScale(SIZE, SIZE, SIZE));
     m.setPosition(-wide + WEBB_X - 0.50 * off, 0.5 + WEBB_Y + 0.006 * Math.sin(t * 0.29), -FAR);
     this.webb.matrixWorldNeedsUpdate = true;

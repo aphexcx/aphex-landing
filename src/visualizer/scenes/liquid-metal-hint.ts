@@ -16,7 +16,7 @@ import { Herd, HORSE_MOVES, HORSE_SKIN, outOf, poseOf } from './liquid-metal-hor
 /** The eye looks from this far: there a unit is a height of the picture. How high on the screen the ground's zero lies, and how far it is tipped towards us (radians). */
 const FAR = 5, FOOT = -0.435, TILT = 0.30, SIN = Math.sin(TILT), COS = Math.cos(TILT);
 /** The horse: beats it is out for, its size, how far it leans on; its place from the left edge. The corner of the screen it is drawn in. */
-const HORSE = { len: 7, size: 0.33, lean: 0.10, x: 0.190, q: 0.03 }, STALL = { w: 0.44, h: 0.40 };
+const HORSE = { len: 7.8, under: 2.6, size: 0.33, lean: 0.10, x: 0.190, q: 0.03 }, STALL = { w: 0.44, h: 0.40 };
 /** The drop: its size, beats it swells and falls for (a bar in all), and beats until the crown and the column it leaves are gone. */
 const DROP = 0.0235, SWELL = 2.6, FALL = 4 - SWELL, GONE = 2.85, BASIN = { w: 0.32, h: 0.24 };
 const POINTS = 17, RINGS = 6, BEADS = 6;
@@ -41,7 +41,7 @@ vec3 metal(vec3 w, vec3 r, float lod, float soft) {
   // (they stand in a row on a wall behind the pool, and in another one behind us)
   float k = (w.x + r.x / max(abs(f), 0.12) * 1.1) * 2.7 + (f < 0.0 ? 40.5 : 0.5), id = floor(k), x = abs(fract(k) - 0.5), h = hash11(id + 12.3), wide = 0.05 + 0.13 * h * h;
   float bar = sq(smoothstep(wide * (1.0 + 1.2 * soft) + 0.10 * soft, 0.0, x)) * mix(1.7, 0.8, soft) * step(0.30, h) * smoothstep(0.0, 0.10 + 0.2 * soft, e) * smoothstep(0.95, 0.15 + 0.3 * soft, e + 0.2 * h);
-  vec3 tall = mix(hue(uHintB), hue(uHintA), step(0.6, h)), c = see * smoothstep(-0.30, 0.05, e) * 0.90;
+  vec3 tall = mix(hue(uHintB), hue(uHintA), step(0.6, h)), c = see * mix(0.55, 0.90, smoothstep(-0.30, 0.05, e));
   c += (tall * 1.6 + vec3(0.30)) * bar * (0.55 + 0.6 * lum(room));                                              // the lights
   c += (vec3(0.13, 0.14, 0.17) + room * 0.35) * smoothstep(0.55, 1.0, e) + hue(uHintC) * 0.10 * exp(-abs(e) * 6.0);  // a pale sky over us, the colour of the horizon
   return c + vec3(0.006, 0.007, 0.010);
@@ -78,7 +78,7 @@ void main() {
   float e0 = shore(p.x), slant = (shore(p.x + 0.01) - e0) / 0.01, s = (e0 - p.y) / sqrt(1.0 + slant * slant), cover = smoothstep(-0.6, 0.6, s / max(fwidth(s), 1e-5));
   if (cover <= 0.0) { gl_FragColor = vec4(0.0); return; }
   // its slopes: the round lip it stands with at its shore, a slow swell, the rings
-  float t = clamp(s / 0.075, 0.0, 1.0); vec2 g = -unit(vec2(-slant, 1.0)) * 0.42 * (1.0 - t) / sqrt(max(t * (2.0 - t), 0.05));
+  float t = clamp(s / 0.034, 0.0, 1.0); vec2 g = -unit(vec2(-slant, 1.0)) * 0.42 * (1.0 - t) / sqrt(max(t * (2.0 - t), 0.05));
   float calm = uHintT * 0.9;
   vec2 b0 = p + 0.05 * vec2(sin(p.y * 21.0 + calm * 0.7), sin(p.x * 9.0 - calm * 0.5));
   g += 0.085 * vec2(1.0, 0.4) * cos(dot(b0, vec2(7.0, 3.0)) + calm) + 0.070 * vec2(-0.5, 1.0) * cos(dot(b0, vec2(-6.0, 17.0)) + calm * 1.3) + 0.055 * vec2(0.8, 0.7) * cos(dot(b0, vec2(19.0, 23.0)) - calm * 1.7);
@@ -143,10 +143,11 @@ const HORSE_FS = GROUND + HORSE_SKIN + /* glsl */ `
 uniform sampler2D uShape;
 varying vec3 vW, vN; varying vec2 vT;
 void main() {
-  vec4 k = horseSkin(uShape, vW, vN, vT); vec3 v = unit(vW), n = k.xyz, r = reflect(v, n); float lit = 0.18 + 0.82 * k.w * k.w, edge = pow(clamp(1.0 + dot(v, n), 0.0, 1.0), 3.0);
+  // (cast smooth: at this size its finest folds would only glitter)
+  vec4 k = horseSkin(uShape, vW, vN, vT); vec3 v = unit(vW), n = unit(mix(unit(vN), k.xyz, 0.45)), r = reflect(v, n); float lit = 0.18 + 0.82 * k.w * k.w, edge = pow(clamp(1.0 + dot(v, n), 0.0, 1.0), 3.0);
   // (silver, as in the scene: it also takes a little plain light from above)
   vec3 pale = (vec3(0.066, 0.068, 0.076) + min(behind(vec2(0.5), 7.0), 1.2) * 0.22) * sq(0.5 + 0.5 * dot(n, unit(UP + vec3(0.5, 0.0, 0.4))));
-  gl_FragColor = vec4((metal(vW, r, 3.8, 0.65) * 1.45 + pale) * lit + hue(uHintB) * 0.22 * edge * lit, 1.0);
+  gl_FragColor = vec4((metal(vW, r, 4.6, 1.0) * 2.0 + pale) * lit + hue(uHintB) * 0.22 * edge * lit, 1.0);
 }`;
 /** The metal's face where the horse stands in it: it hides what is under it, and is not drawn itself. */
 const FACE_VS = GROUND + 'void main() { gl_Position = projectionMatrix * viewMatrix * vec4(stand(vec3(position.xy * 3.0, 0.0)), 1.0); }';
@@ -276,8 +277,10 @@ export class LiquidMetalHint implements Hint {
     if (this.horse.age < this.horse.len) this.horse.age += beats;
     if (o.onBar) {
       if (this.falls > 3.5) { this.falls = NaN; this.struck = 0; this.ring(wide - this.at, 0, 1.7); }
-      if (this.calm <= 0 && this.drops && h.level > 0.08) { this.falls = 0; this.at = 0.15 + 0.09 * this.rnd(); this.drops = false; this.calm = APART; }
-      else if (this.calm <= 0 && !this.drops && h.level > 0.25) {
+      // (while the hint lingers, faint, over the next scene only a drop falls now and then)
+      const faint = h.side === 'leaving' && h.level <= 0.5;
+      if (this.calm <= 0 && (this.drops || faint) && h.level > 0.08) { this.falls = 0; this.at = 0.15 + 0.09 * this.rnd(); this.drops = false; this.calm = faint ? 2 * APART : APART; }
+      else if (this.calm <= 0 && !this.drops && h.level > 0.5) {
         this.horse.age = 0; this.horse.len = HORSE.len; this.turn = 2.62 + 0.24 * (this.rnd() - 0.5); this.ring(HORSE.x - wide, HORSE.q, 1.9); this.drops = true; this.calm = APART;
       }
     }
@@ -312,8 +315,8 @@ export class LiquidMetalHint implements Hint {
     this.basin.draw(x - BASIN.w / 2, -0.5, BASIN.w, BASIN.h, 1 / FAR, there ? soft((h.level - 0.03) / 0.07) : 0);
 
     // The horse. When the hint is called off it goes under before the metal is gone
-    const horse = warm ? { age: 2, len: HORSE.len, lean: HORSE.lean } : this.horse, stands = outOf(horse) * soft((h.level - 0.12) / 0.16), stroke = Math.PI * horse.age, pose = poseOf(horse, stands, stroke);
-    const hx = HORSE.x - wide + 0.006 * horse.age, breaks = Math.exp(-Math.pow((horse.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((horse.age - horse.len + 0.7) / 0.5, 2));
+    const horse = warm ? { age: 2, len: HORSE.len, lean: HORSE.lean } : this.horse, stands = outOf(horse, HORSE.under) * soft((h.level - 0.12) / 0.16), stroke = Math.PI * horse.age, pose = poseOf(horse, stands, stroke, HORSE.under);
+    const hx = HORSE.x - wide + 0.006 * horse.age, breaks = Math.exp(-Math.pow((horse.age - 0.35) / 0.5, 2)) + 0.7 * Math.exp(-Math.pow((horse.age - horse.len + 1.2) / 0.8, 2));
     this.uAt.value.set(hx, HORSE.q, HORSE.size * pose.high, this.turn); this.uHow.value.set(HORSE.size, pose.nose, stroke, pose.wild);
     this.uHump.value.set(hx, HORSE.q, stands > 0 ? HORSE.size * (0.06 + 0.10 * breaks) * soft(stands / 0.3) : 0, 0.10);
     this.uStall.value.set(-wide, -0.5, STALL.w, STALL.h);

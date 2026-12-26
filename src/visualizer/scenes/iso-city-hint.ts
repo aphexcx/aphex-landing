@@ -1,7 +1,7 @@
 // Iso City's hint over another scene (Scene.hint, hints.ts): a corner of its toy city, seen as the scene sees it. At the
 // lower left a roof with a neon rim comes up, and the scene's dancers on it, one more on every beat of their own track; they
 // hop on it. Across the lower right corner a wooden track is laid, a piece on every beat. In turn, eight beats apart and
-// always from a bar line, the toy train runs up that track, and the wooden plane with its pilot flies by along the upper edge.
+// always from a bar line, the toy train comes down that track, and the wooden plane with its pilot flies by along the upper edge.
 // As the hint leaves the dancers go one by one, the roof sinks, and the track is taken up again.
 
 import * as THREE from 'three';
@@ -32,7 +32,7 @@ vec3 iso(vec3 w) { return AX * w.x + AY * w.y + AZ * w.z; }
 const LIGHT = /* glsl */ `
 varying vec3 vN, vW;
 /** How brightly its lamps may burn: over a dark scene they are not the brightest thing on the wall. */
-float burn() { return mix(0.40, 1.0, smoothstep(0.01, 0.20, lum(min(behind(vec2(0.5), 7.0), 1.0)))); }
+float burn() { return mix(0.40, 1.0, smoothstep(0.01, 0.20, lum(min(behind(vec2(0.5), 7.0), 1.0)))) * mix(0.40, 1.0, smoothstep(0.20, 0.65, uHint)); }
 /** What the show behind it throws on a painted thing: from the middle of the picture, and from above; a little of its own over a dark one. */
 vec3 shone(vec3 paint, vec3 n, float gloss) {
   vec3 room = min(behind(vec2(0.5), 7.0), 1.5), show = min(behind(vec2(0.5, 0.45), 5.0), 2.5), key = room * 0.6 + show * 0.5 + 0.44 * mix(vec3(1.0), hue(uHintA) * 2.0, 0.35);
@@ -95,13 +95,16 @@ const TRAIN_VS = ISO + /* glsl */ `
 uniform vec3 uRide;      // how far on it is, its size, how it rocks
 varying vec3 vN, vW, vL; varying vec2 vT;
 void main() {
-  vL = position; vT = uv; vec3 b = vec3(-position.x, position.y, -position.z) * uRide.y, n = vec3(-normal.x, normal.y, -normal.z); b.x += b.y * uRide.z;   // (its nose looks up the track)
+  vL = position; vT = uv; vec3 b = position * uRide.y, n = normal; b.x += b.y * uRide.z;   // (its nose looks down the track, to us)
   vN = iso(n); vW = uFrom + iso(b + vec3(0.0, 0.0, -uRide.x)); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
 const TOY_FS = ISO + LIGHT + /* glsl */ `
 uniform sampler2D uToys;   // the scanned toys' own paint
 varying vec3 vL; varying vec2 vT;
-void main() { gl_FragColor = vec4(shone(texture2D(uToys, vT).rgb * 0.95 + 0.004, unit(vN), 0.22), 1.0); }`;
+void main() {
+  vec3 n = unit(vN), room = min(behind(vec2(0.5), 7.0), 1.2);   // (a rim of light: its engine is black, and so may the scene be)
+  gl_FragColor = vec4(shone(texture2D(uToys, vT).rgb * 0.95 + 0.004, n, 0.22) + (hue(uHintB) * 0.40 + room * 0.35 + 0.06) * pow(clamp(1.0 - abs(n.z), 0.0, 1.0), 3.0), 1.0);
+}`;
 
 const planeVs = function (propellers: string): string { return ISO + propellers + /* glsl */ `
 uniform mat4 uPlane;
@@ -192,7 +195,7 @@ export class IsoCityHint implements Hint {
   update(h: HintFrame): void {
     const o = h.own, wide = 0.5 * this.size.x / Math.max(1, this.size.y), beats = h.dt * o.bpm / 60, warm = h.dt <= 0;
     // one dancer more, or less, on a beat, and one piece of the track
-    const men = h.level <= 0.16 ? 0 : Math.min(MEN.length, Math.ceil((h.level - 0.16) * 1.5 * MEN.length)), pieces = h.level <= 0.10 ? 0 : Math.min(PIECES, Math.ceil((h.level - 0.10) * 3 * PIECES));
+    const men = h.level <= 0.16 ? 0 : Math.min(MEN.length, Math.ceil((h.level - 0.16) * 1.5 * MEN.length)), pieces = h.level <= 0.42 ? 0 : Math.min(PIECES, Math.ceil((h.level - 0.42) * 3 * PIECES));
     if (this.fresh) { this.here = men; this.laid = pieces; for (let i = 0; i < MEN.length; i++) this.there[i] = i < men ? 1 : 0; for (let i = 0; i < PIECES; i++) this.uLaid.value[i] = i < pieces ? 1 : 0; }
     else if (o.onBeat) { this.here += Math.sign(men - this.here); this.laid += Math.sign(pieces - this.laid); }
     this.fresh = false;
@@ -202,12 +205,12 @@ export class IsoCityHint implements Hint {
     if (!(this.ride < RIDE)) this.ride = NaN;
     if (!(this.flight < FLIGHT)) this.flight = NaN;
     if (o.onBar && this.calm <= 0) {
-      if (this.trains && this.laid === PIECES && h.level > 0.45) { this.ride = 0; this.trains = false; this.calm = APART; }
-      else if (!this.trains && h.level > 0.3) { this.flight = 0; this.turned++; this.trains = true; this.calm = APART; }
+      if (this.trains && this.laid === PIECES && h.level > 0.7) { this.ride = 0; this.trains = false; this.calm = APART; }
+      else if (!this.trains && h.level > 0.5) { this.flight = 0; this.turned++; this.trains = true; this.calm = APART; }
     }
 
     // The roof comes up out of the foot of the picture, and gives a little on every other beat, as the city's blocks do
-    const up = landing(h.level / 0.34), give = 0.010 * Math.sin(Math.PI * clamp01(o.beatPhase * 1.6)) * this.odd;
+    const up = landing(h.level / 0.74), give = 0.010 * Math.sin(Math.PI * clamp01(o.beatPhase * 1.6)) * this.odd;
     this.uClub.value.set(ROOF_X - wide, -0.5 + ROOF_Y - 0.42 * (1 - up) + give, -FAR);
     for (let i = 0; i < MEN.length; i++) {
       const m = this.men[i], [x, z, own] = MEN[i], ph = o.beatPhase + (((own * 7) % 1) - 0.5) * 0.14, hop = Math.abs(Math.sin(Math.PI * ph)) * (0.55 + 0.45 * Math.min(1, o.low * 1.4 + 0.3));
@@ -218,19 +221,19 @@ export class IsoCityHint implements Hint {
     }
     this.club.draw(-wide, -0.5, CLUB.w, CLUB.h, 1 / FAR, up > 0 ? 1 : 0);
 
-    // The track, and the train on it (all of it slides in and out over the corner). The train sets off below the picture's foot, a little pull on every beat, and leaves at the side
-    const out = 1 - soft(h.level / 0.48);
-    this.uYard.value.set(wide + LINE_X + 0.36 * out, -0.5 + LINE_Y - 0.36 * out, -FAR);
+    // The track, and the train on it (all of it slides in and out over the corner). The train sets off beyond the picture's side, comes down with a little pull on every beat, and leaves below
+    const out = 1 - soft((h.level - 0.30) / 0.38);
+    this.uYard.value.set(wide + LINE_X + 0.28 * out, -0.5 + LINE_Y - 0.28 * out, -FAR);
     let lies = 0;
     for (let i = 0; i < PIECES; i++) { const k = this.uLaid.value[i] + ((i < this.laid ? 1 : 0) - this.uLaid.value[i]) * (1 - Math.exp(-h.dt * 10)); this.uLaid.value[i] = k < 1e-3 && i >= this.laid ? 0 : k; lies = Math.max(lies, k); }
     const ride = warm ? 3.6 : this.ride, runs = ride >= 0, whole = Math.floor(ride), pull = ride - whole, head = -0.56 + PACE * (whole + 0.55 * pull + 0.45 * landing(pull));
-    this.cars.forEach(function (c, i) { c.mesh.visible = runs; c.uRide.value.set(runs ? head - i * NEXT : -9, 1.35 * TOY, 0.030 * Math.sin((runs ? ride : 0) * Math.PI * 2 + i * 1.9)); });
-    this.uTrain.value.set(runs ? head + NEXT * 0.5 : -9, runs ? head - NEXT * 4.5 : -9);
+    this.cars.forEach(function (c, i) { c.mesh.visible = runs; c.uRide.value.set(runs ? i * NEXT - head : -9, 1.35 * TOY, 0.030 * Math.sin((runs ? ride : 0) * Math.PI * 2 + i * 1.9)); });
+    this.uTrain.value.set(runs ? NEXT * 4.5 - head : -9, runs ? -head - NEXT * 0.5 : -9);
     this.yard.draw(wide - YARD.w, -0.5, YARD.w, YARD.h, 1 / FAR, lies > 0.004 || runs ? 1 : 0);
 
-    // The plane: in at one side, up along the upper edge, down and out at the other; it leans into its turn, towards us, so that one sees its pilot
+    // The plane: in at one side, up along the upper edge, down and out at the other; its wings lie level, so that one sees it from above with its pilot
     const flight = warm ? 2 : this.flight, flies = flight >= 0, u = flies ? flight / FLIGHT : 0, way = this.turned % 2 ? -1 : 1, x = way * (wide + 0.20) * (2 * u - 1), y = 0.250 + 0.110 * 4 * u * (1 - u) + 0.45 * (1 - soft(h.level / 0.22));
-    const vx = way * 2 * (wide + 0.20), vy = 0.110 * 4 * (1 - 2 * u) / SIN, gx = (vx - vy) * HALF, gz = (-vx - vy) * HALF, l = Math.hypot(gx, gz), nx = gx / l, nz = gz / l, lean = way * 0.42, c = Math.cos(lean), s = Math.sin(lean), ux = -nz * s, uz = nx * s;
+    const vx = way * 2 * (wide + 0.20), vy = 0.110 * 4 * (1 - 2 * u) / SIN, gx = (vx - vy) * HALF, gz = (-vx - vy) * HALF, l = Math.hypot(gx, gz), nx = gx / l, nz = gz / l, lean = way * 0.04, c = Math.cos(lean), s = Math.sin(lean), ux = -nz * s, uz = nx * s;
     // (its own axes, as the scene's plane has them: x to its left, y up, z along its nose)
     this.uTurns.value = flies ? flight : 0;
     this.uPlane.value.set(c * nz, ux, nx, 0, uz * nx - ux * nz, c, 0, 0, -c * nx, uz, nz, 0, 0, 0, 0, 1);

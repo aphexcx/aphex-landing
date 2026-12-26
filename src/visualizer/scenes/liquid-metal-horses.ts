@@ -32,16 +32,16 @@ export interface Horse {
 function clamp01(x: number): number { return Math.min(1, Math.max(0, x)); }
 function smooth(e0: number, e1: number, x: number): number { const k = clamp01((x - e0) / (e1 - e0)); return k * k * (3 - 2 * k); }
 
-/** How far out of the metal a horse is at an age: 0 under it, 1 at its highest. */
-export function outOf(h: Pick<Horse, 'age' | 'len'>): number {
+/** How far out of the metal a horse is at an age: 0 under it, 1 at its highest. `under`: beats it takes to go under. */
+export function outOf(h: Pick<Horse, 'age' | 'len'>, under = UNDER): number {
   if (h.age <= 0 || h.age >= h.len) return 0;
   const up = 1 - Math.pow(1 - clamp01(h.age / UP), 2.4);
-  return up * (1 - smooth(h.len - UNDER, h.len, h.age));
+  return up * (1 - smooth(h.len - under, h.len, h.age));
 }
 
 /** How one that is so far `out` of the metal holds itself: its nose up (radians); how high its middle stands over the metal, in its own measure; how wild its mane is. `stroke`: that of its forelegs (radians). */
-export function poseOf(h: Pick<Horse, 'age' | 'len' | 'lean'>, out: number, stroke: number): { nose: number; high: number; wild: number } {
-  const under = smooth(h.len - UNDER, h.len, h.age), up = 1 - smooth(0, UP * 1.4, h.age);
+export function poseOf(h: Pick<Horse, 'age' | 'len' | 'lean'>, out: number, stroke: number, dive = UNDER): { nose: number; high: number; wild: number } {
+  const under = smooth(h.len - dive, h.len, h.age), up = 1 - smooth(0, UP * 1.4, h.age);
   // it leaps up nose first, rocks with its stroke, and dives
   return { nose: 0.5 * up - h.lean * (1 - up) - 0.95 * under + 0.07 * Math.sin(stroke + 0.8), high: DEEP + (HIGH - DEEP) * out + 0.035 * Math.sin(stroke * 2), wild: 1 + 1.2 * up };
 }
