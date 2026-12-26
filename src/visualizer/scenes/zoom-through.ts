@@ -1234,6 +1234,8 @@ class ZoomThrough extends ShaderScene {
   /** Which phrase since the drop: 0 the drop itself. It only rises: a loop over a phrase line does not turn it back and forth. */
   private nth = 0;
   private nthSoon = 0;
+  /** How far into the drop or the peak the last frame was, in beats. */
+  private innWas = 0;
   /** Which bar of the drop the last ring of light was for. */
   private ringBar = 0;
   /** Beats since the last burst (99: none that is still seen). */
@@ -1420,10 +1422,12 @@ class ZoomThrough extends ShaderScene {
    * begins on which we fall through the giant logo: the first line inside a peak and every second one after it.
    */
   private count(st: Readonly<Story>, after: boolean, inn: number, changed: boolean, bang: boolean): boolean {
+    const back = this.innWas - inn;
+    this.innWas = after ? inn : 0;
     if (!after) return false;
     const from = st.chapter === 'peak' ? 1 : 0, now = from + Math.floor(inn / 16), soon = from + Math.floor((inn + 0.5) / 16);
-    // it starts anew with a drop, on the way in from elsewhere, and when a DJ goes back by more than a phrase
-    const anew = this.fresh || bang || (changed && now < this.nth) || now < this.nth - 1;
+    // it starts anew with a drop, on the way in from elsewhere, and when a DJ cues back (by more than a loop of two bars)
+    const anew = this.fresh || bang || (changed && now < this.nth) || now < this.nth - 1 || back > 8.5;
     const next = !anew && now > this.nth;
     if (anew) { this.nth = now; this.nthSoon = soon; }
     this.nth = Math.max(this.nth, now);
@@ -1483,7 +1487,7 @@ class ZoomThrough extends ShaderScene {
         this.standAge = 99;
       } else this.standAge += db;
       if (fallThrough && o.hold === 1) { // through it, into the one in its gap
-        this.standFrom = this.stand;
+        this.standFrom = mix(this.standFrom, this.stand, through(this.standAge)); // (also when a cue brings it before the last fall is over)
         this.stand++;
         this.standAge = 0;
       }

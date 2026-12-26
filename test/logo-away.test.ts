@@ -9,7 +9,9 @@ import { CyberFuji } from '../src/visualizer/scenes/cyber-fuji';
 import { liquidMetal } from '../src/visualizer/scenes/liquid-metal';
 import { ShadertoyDesc } from '../src/visualizer/scenes/shadertoy-kit';
 import { infiniteZoom } from '../src/visualizer/scenes/zoom-through';
-import { BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
+import { buildMap, TrackAnalysis } from '../src/visualizer/story/map';
+import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
+import { madeUp } from './made-up-tracks';
 
 // (Zoom Through makes a fine field of the logo's picture at its start: any picture will do)
 const canvas = { width: 0, height: 0, getContext: function () { return { drawImage() { /* */ }, getImageData: function () { return { data: new Uint8ClampedArray(canvas.width * canvas.height * 4).map(function (_, i) { return i % 64 < 32 ? 255 : 0; }) }; } }; } };
@@ -51,7 +53,7 @@ const ROWS: Row[] = [
         return { over: Math.min(1, Math.max(0, (a.z + h / 2) / h)), lit: b.w, line: v4(u, 'lmOut').y, wave: 3 * v4(u, 'lmWave').y };
       } };
     },
-    there: function (s) { return Math.min(s.over, s.lit); } },
+    there: function (s) { return Math.min(s.over, s.lit / 0.9); } }, // (0.9: as bright as they are in a breakdown)
   { name: 'Zoom Through',
     make: function () {
       const s = infiniteZoom();
@@ -67,11 +69,11 @@ const ROWS: Row[] = [
     there: function (s) { return 1 - s.dark; } },
 ];
 
-/** The made-up track of cdj.ts on a deck from beat `from` on, `beats` of it; at beat `at` the DJ cues to beat `to`. */
-function decked(row: Row, from: number, beats: number, at: number, to: number, each: (s: Seen, chapter: string, beat: number) => void): void {
+/** A made-up track (cdj.ts's own if none is named) on a deck from beat `from` on, `beats` of it; at beat `at` the DJ cues to beat `to`. */
+function decked(row: Row, track: Partial<TrackAnalysis>, from: number, beats: number, at: number, to: number, each: (s: Seen, chapter: string, beat: number) => void): void {
   const r = new Rig({ 'A|nobody|167': 'x' }, [row.name, 'Horizon']), c = new Cdj(1), s = row.make();
   const colors = { a: new THREE.Color(1, 1, 1), b: new THREE.Color(0.2, 0.6, 1), c: new THREE.Color(0.05, 0.1, 0.4) };
-  r.send({ t: 'track', deck: 1, analysis: named('A') });
+  r.send({ t: 'track', deck: 1, analysis: named('A', track) });
   c.ms = ms(from); c.playing = c.onAir = true; r.cdjs = [c];
   let cued = false;
   r.each = function () {
@@ -89,7 +91,7 @@ for (const row of ROWS) {
     const bad: string[] = [], away: string[] = [];
     const run = function (from: number, beats: number, at: number, to: number): void {
       let was: Seen | null = null, chapter = '', told = 0;
-      decked(row, from, beats, at, to, function (s, now, beat) {
+      decked(row, {}, from, beats, at, to, function (s, now, beat) {
         const label = (at < 0 ? 'played on' : 'cued from beat ' + at + ' to ' + to) + ', ' + now + ' at beat ' + beat.toFixed(2);
         // (a drop is one hit, and the word is its light: there it may come at once, also when the DJ cues back onto it)
         const hits = now === 'drop' && (chapter !== 'drop' || MAP.chapters.some(function (c) { return c.chapter === 'drop' && beat >= c.fromBeat && beat < c.fromBeat + 1.5; }));
@@ -102,5 +104,50 @@ for (const row of ROWS) {
     for (const at of [40, 110, 140, 152, 172, 186, 190, 194, 199, 209, 215, 221, 250, 320, 340]) for (const c of MAP.chapters) run(at - 5, 13, at, c.fromBeat);
     assert.deepEqual(bad.slice(0, 12), [], bad.length + ' in all');
     assert.ok(away.length > 200, 'it is away in ' + away.length + ' frames of a track that plays');
+  });
+}
+
+// Two tracks with a chapter as long as his own have: a peak, and a breakdown
+const long = function (sections: Parameters<typeof madeUp>[0]): { track: Partial<TrackAnalysis>; chapters: typeof MAP.chapters } {
+  const t = madeUp(sections, { bpm: BASE.bpm, firstMs: BASE.beats[0].ms }), track = Object.assign({}, t) as Partial<TrackAnalysis>;
+  delete track.id; delete track.title;
+  return { track, chapters: buildMap(t).chapters };
+};
+const PEAK = long([['drums', 8], ['full', 8], ['pads', 16], ['rise', 8], ['full', 52], ['drums', 4]]), CALM = long([['drums', 8], ['full', 12], ['pads', 36], ['rise', 8], ['full', 24], ['drums', 8]]);
+for (const row of ROWS) {
+  test(row.name + ': what comes round in a long chapter comes on the track\'s own count, also after a hot cue back to the chapter\'s first beat, and the word is there again after it', function () {
+    for (const [name, on] of [['peak', PEAK], ['breakdown', CALM]] as Array<[string, typeof PEAK]>) {
+      if (row.name === 'Zoom Through' && name === 'breakdown') continue; // (the telescope goes by the chapter's own p)
+      const c = on.chapters.find(function (q) { return q.chapter === name && q.toBeat - q.fromBeat > 128; })!;
+      assert.ok(c, name + ': ' + JSON.stringify(on.chapters));
+      /** The beats of the chapter on which the word goes, after beat `since` of the run (the cue), and how much of it was there at most from then on. */
+      const goes = function (from: number, beats: number, at: number, to = c.fromBeat): { beats: number[]; most: number } {
+        const out: number[] = [];
+        let was = 1, most = 0, cued = at < 0, last = NaN, seen: Seen | null = null;
+        decked(row, on.track, from, beats, at < 0 ? -1 : at, to, function (s, now, beat) {
+          const there = row.there(s);
+          if (seen && now === name) for (const k of Object.keys(s)) assert.ok(Math.abs(s[k] - seen[k]) < 0.14, row.name + ', ' + name + ', cued from ' + (at - c.fromBeat).toFixed(0) + ' to ' + (to - c.fromBeat).toFixed(0) + ', at its beat ' + (beat - c.fromBeat).toFixed(2) + ': ' + k + ' goes from ' + seen[k].toFixed(2) + ' to ' + s[k].toFixed(2));
+          seen = s;
+          if (!cued && Math.abs(beat - last) > 1) { cued = true; was = there; }
+          last = beat;
+          if (now === name && cued) { most = Math.max(most, there); if (there < 0.5 && was >= 0.5) out.push(beat - c.fromBeat); }
+          was = there;
+        });
+        return { beats: out, most };
+      };
+      const plain = goes(c.fromBeat - 5, 110, -1).beats;
+      assert.ok(plain.length >= 1, name + ': the word never goes');
+      // (every run begins eight beats before the word goes: the deck takes three of them to say where it is)
+      // out of one such moment to shortly before the next: that one comes in its place, or not at all
+      if (plain.length > 1) for (const short of [2, 3, 6]) {
+        const told = goes(c.fromBeat + plain[0] - 8, 25, c.fromBeat + plain[0] + 3, c.fromBeat + plain[1] - short).beats;
+        assert.ok(told.every(function (b) { return Math.abs(b - plain[1]) < 2; }), row.name + ', ' + name + ', cued to ' + short + ' beats before it goes at ' + plain[1].toFixed(1) + ': it goes at ' + told);
+      }
+      for (const after of [4, 12, 30]) {
+        const at = c.fromBeat + plain[0] + after, told = goes(c.fromBeat + plain[0] - 8, plain[0] + after + 12, at), label = row.name + ', ' + name + ', cued from its beat ' + (plain[0] + after).toFixed(0) + ' to its first: the word goes at ' + told.beats.map(function (b) { return b.toFixed(1); }) + ', and at ' + plain[0].toFixed(1) + ' when it only plays';
+        assert.ok(told.most > 0.95, label + '; after the cue it is never whole');
+        assert.ok(told.beats.length === 1 && Math.abs(told.beats[0] - plain[0]) < 1.5, label);
+      }
+    }
   });
 }

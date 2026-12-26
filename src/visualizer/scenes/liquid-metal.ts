@@ -1428,7 +1428,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   let pushes = 0, beads = 0;
   const spot = { x: 0, y: 0 };
   let stormy = 0, lastVariant = 0; // the storm's look, and the page's variant it was chosen for
-  let waveAge = 0, waveOf = 0, waveHigh = 0; // the great wave: beats since it set out, the phrase it came with, and is it the one that goes over the letters (0..1)
+  // the great wave: beats since it set out, the phrase it came with, is it to go over the letters, and how much of that height it has
+  let waveAge = 0, waveOf = 0, waveBig = false, waveHigh = 0;
   let under = 0, soaked = 0; // how far the letters are under for it, and how wet they are from it
   let rode = -Infinity, reared = -Infinity; // the beats (beatPos) the last herd and the last single horse came on
   function push(x: number, y: number, hard: number, wide: number): void {
@@ -1471,8 +1472,9 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       // Where in its bars the chapter is, by the music's clock: settled once, as the chapter turns, and then carried on by
       // the bar lines as they pass. (The story counts beats from wherever the chapter began, which can be anywhere in a bar,
       // and that count can slide against the music's.) A chapter that begins late in a bar takes the next line as its first.
-      const next = entered || s.chapter !== lastChapter;
-      if (next) { barLines = barLinesAt(s.beatsIn, a.barPhase); }
+      // A hot cue inside the chapter settles it anew: what comes round in a long one goes by the track's own count.
+      const next = entered || s.chapter !== lastChapter, cued = !next && Math.abs(s.beatsIn - lastIn - db) > 1;
+      if (next || cued) { barLines = barLinesAt(s.beatsIn, a.barPhase); }
       else if (a.barPhase < lastBar - 0.5) barLines++;
       else if (a.barPhase > lastBar + 0.5) barLines--; // the engine moved its phase back over the line
       lastBar = a.barPhase;
@@ -1537,9 +1539,9 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         const slot = u.lmFall.value[i];
         if (entered) { d.x = d.y = d.size = d.free = 0; d.age = 9; d.rate = 1; d.land = -Infinity; d.hit = -1; d.held = d.brings = false; }
         // one that is on its way when a quiet chapter follows another falls, rises and falls back to its end
-        if (next && !entered) { d.held = quiet && d.size > 0 && d.age < 3; d.hit = -1; }
+        if ((next || cued) && !entered) { d.held = quiet && d.size > 0 && d.age < 3; d.hit = -1; }
         if (d.held && d.age >= 3) d.held = false;
-        if (next || d.held) d.free = bars; // since when it can take another
+        if (next || cued || d.held) d.free = bars; // since when it can take another
         // the intro and the breakdown: every two bars (a second one between them in the breakdown); the outro: every four
         const every = s.chapter === 'outro' ? 4 : 2, off = s.chapter === 'outro' ? 3 : i === 0 ? 1 : 2;
         const n = Math.floor((bars - off + 1) / every), hit = off + n * every, age = (bars - hit) * 4; // the bar line it lands on; beats since
@@ -1666,7 +1668,9 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const y16 = count - 16 * Math.floor(count / 16), slid = Math.abs(((y16 - waveAge - db + 24) % 16) - 8) > 0.5, calm = 8.8;
       waveAge = entered || !slid || o.sea < 0.002 || (waveAge > calm && (y16 > calm || y16 < 0.3)) ? y16 : waveAge + db;
       const n16 = a.beatIndex - (s.source === 'decks' ? 16 : 0), strikes = ((n16 % 32) + 32) % 32 < 16; // (the phrases that lightning opens)
-      if (entered || o.sea < 0.002 || waveAge < 0.3 || (waveAge > calm && under === 0)) { waveOf = Math.floor(count / 16); waveHigh = waveAge < 1 && !strikes && s.beatsIn >= 12 ? 1 : 0; } // (only one that sets out now; and none at the storm's very beginning: the drop has only just brought them up)
+      if (entered || o.sea < 0.002 || waveAge < 0.3 || (waveAge > calm && under === 0)) { waveOf = Math.floor(count / 16); waveBig = waveAge < 1 && !strikes && s.beatsIn >= 12; } // (only one that sets out now; and none at the storm's very beginning: the drop has only just brought them up)
+      if (slid) waveBig = false; // (after a cue it is out of its phrase: it rolls on, but sinks, and the letters stand)
+      waveHigh = entered ? (waveBig ? 1 : 0) : waveHigh + Math.max(-0.7 * db, Math.min(0.7 * db, (waveBig ? 1 : 0) - waveHigh));
       const at0 = 2.1 - 0.32 * waveAge;
       const rogue = u.lmWave.value.set(at0, (ROGUE * big + (OVER - ROGUE) * waveHigh * smooth(1, 5.5, waveAge)) * clamp01(o.sea / SEA) * smooth(0, 3, waveAge) * smooth(-0.7, -0.15, at0), 0.17 + 0.09 * waveHigh * smooth(1, 5.5, waveAge), -cam0.y + 0.25 * Math.sin(waveOf * 2.4));
       // ---- the horses: on every second phrase line of the storm, the ones without a strike, a herd of them bursts out of
