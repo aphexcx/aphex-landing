@@ -10,6 +10,7 @@ import { AT_REST, Frame, Moment } from '../src/visualizer/scene';
 import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { ShadertoyDesc, ShadertoyScene } from '../src/visualizer/scenes/shadertoy-kit';
 import { BASE, BEAT, Cdj, ms, Rig } from './cdj';
+import { outOf } from '../src/visualizer/scenes/liquid-metal-horses';
 import { POUR_FULL, Pose, barLinesAt, liquidMetal, poseOf, pourEdge, pourFront, pourSureAt, seenReach } from '../src/visualizer/scenes/liquid-metal';
 
 const BPM = 132;
@@ -25,6 +26,7 @@ function snapshot(s: ShadertoyScene): Snap {
   const out: Snap = {};
   Object.keys(s.uniforms).forEach(function (k) {
     const v = s.uniforms[k].value as number | { toArray(): number[] } | Array<{ toArray(): number[] }>;
+    if (v instanceof THREE.Texture) return; // (a picture: no number of its own)
     out[k] = typeof v === 'number' ? [v] : Array.isArray(v) ? v.reduce(function (r: number[], x) { return r.concat(x.toArray()); }, []) : v.toArray();
   });
   // what the shader reads of the lists: only the first lmPushes and lmBeads
@@ -757,12 +759,16 @@ function shaderScalar(name: string): (a: number) => number {
   const clamp = function (x: number, a: number, b: number): number { return Math.min(b, Math.max(a, x)); };
   const smoothstep = function (a: number, b: number, x: number): number { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
   // eslint-disable-next-line no-new-func
-  const fn = new Function('a', 'sin', 'min', 'max', 'clamp', 'smoothstep', 'return ' + m![1]) as (...v: unknown[]) => number;
-  return function (a) { return fn(a, Math.sin, Math.min, Math.max, clamp, smoothstep); };
+  const fn = new Function('a', 'sin', 'min', 'max', 'clamp', 'smoothstep', 'pow', 'return ' + m![1]) as (...v: unknown[]) => number;
+  return function (a) { return fn(a, Math.sin, Math.min, Math.max, clamp, smoothstep, Math.pow); };
 }
 test('limits: what a drop leaves in the air is gone, or not there yet, where the shader starts and stops to draw it', function () {
   const src = passSource('C');
-  const [from, to] = (/f\.z <= ([.\d]+) \|\| f\.z >= ([.\d]+)\) continue;/.exec(src) || []).slice(1).map(Number);
+  const limits = function (of: string): number[] { return (/f\.z <= ([.\d]+) \|\| f\.z >= ([.\d]+)\) continue;/.exec(src.slice(src.indexOf('float ' + of + '('))) || []).slice(1).map(Number); };
+  const [from, to] = limits('standing'), [first, last] = limits('splashes'), wall = shaderScalar('wallHigh');
+  assert.ok(first === 0 && last > 1, 'the small crown\'s limits as the shader has them: ' + [first, last]);
+  assert.ok(wall(first) < 1e-6 && wall(last) < 0.02, 'the small crown is ' + wall(first) + ' high as it starts and ' + wall(last) + ' as it ends');
+  for (let a = first; a < last; a += 0.01) assert.ok(Math.abs(wall(a + 0.01) - wall(a)) < 0.12, 'the small crown jumps at age ' + a.toFixed(2));
   const until = Number((/f\.z >= ([.\d]+)\) continue;\s*float z = /.exec(src.replace(/\/\/[^\n]*/g, '')) || [])[1]);
   assert.ok(from > 0 && to > from && until > 0, 'the limits as the shader has them: ' + [from, to, until]);
   // in the drop's own size: how high the column and the bead stand, how wide they are
@@ -1084,4 +1090,134 @@ test('moves and story: every scene uniform the passes declare is one the scene s
   const names = Array.from(new Set((src.match(/uniform \w+ lm\w+/g) || []).map(function (m) { return m.split(' ')[2]; }))).sort();
   assert.deepEqual(names, Object.keys(s.uniforms).sort());
   names.forEach(function (n) { assert.ok((src.match(new RegExp('\\b' + n + '\\b', 'g')) || []).length > 4, n + ' is declared in the four passes and read in none'); });
+});
+
+// ---- the horses (liquid-metal-horses.ts) ----
+
+type Herded = ReturnType<typeof liquidMetal>;
+test('horses: a herd rides in on the great wave where no strike is, single ones rear up beside the letters, on whole beats of the storm only', function () {
+  ([[false, 1], [true, 1], [false, 2]] as Array<[boolean, number]>).forEach(function ([mic, round]) {
+    const s = liquidMetal(), first: Array<[number, number]> = [], was = s.herd.horses.map(function (): boolean { return false; });
+    const parts: Part[] = round === 1 ? [['drop', 16], ['peak', 80], ['outro', 24]] : [['drop', 16], ['peak', 16], ['breakdown', 16], ['drop', 16], ['peak', 48], ['outro', 24]];
+    play(parts, { mic, scene: s, each: function (u, f) {
+      const c = f.story.chapter, out = s.herd.horses.map(function (h) { return outOf(h) > 0; });
+      out.forEach(function (o, i) { if (o && !was[i]) { first.push([f.story.drops * 1000 + Math.floor(f.audio.beatIndex), i]); assert.equal(c, 'peak', 'one breaks out in the ' + c); } was[i] = o; });
+      if (c !== 'peak' && f.story.beatsIn > 2) assert.ok(!out.some(Boolean), 'one is still there ' + f.story.beatsIn.toFixed(1) + ' beats into the ' + c);
+      assert.equal(u.lmHerds[0], out.filter(Boolean).length);
+    } });
+    const herds: { [beat: number]: number } = {};
+    first.forEach(function ([b]) { herds[b] = (herds[b] || 0) + 1; });
+    const most = Math.max.apply(null, Object.keys(herds).map(function (b) { return herds[+b]; }));
+    assert.equal(most, round === 1 ? 3 : 5, 'the herd: ' + JSON.stringify(herds));
+    assert.ok(Object.keys(herds).length >= 6, 'they come again and again: ' + JSON.stringify(herds));
+  });
+});
+test('horses: none jumps from one frame to the next, at any tempo, when the storm is left and when a deck rolls', function () {
+  const at = function (s: Herded, i: number): number[] { const h = s.herd.horses[i], p = { x: 0, y: 0 }; s.herd.spot(i, p); return [p.x, p.y, outOf(h) * h.size]; };
+  [120, 132, 174].forEach(function (bpm) { [17.6, 18.4, 20, 24.8, 27.2].forEach(function (left) {
+    const s = liquidMetal();
+    let was: number[][] | null = null;
+    play([['drop', 16], ['peak', left], ['breakdown', 8]], { bpm, scene: s, each: function (_, f) {
+      const now = s.herd.horses.map(function (_h, i) { return at(s, i); });
+      if (was) now.forEach(function (n, i) {
+        const w = was![i];
+        if (n[2] > 0 && w[2] > 0) assert.ok(Math.hypot(n[0] - w[0], n[1] - w[1]) < 0.03, 'horse ' + i + ' jumps aside at beat ' + f.beats.toFixed(2));
+        assert.ok(Math.abs(n[2] - w[2]) < 0.09, bpm + ' BPM, left after ' + left + ': horse ' + i + ' jumps up or down by ' + (n[2] - w[2]).toFixed(3) + ' at beat ' + f.beats.toFixed(2));
+      });
+      was = now;
+    } });
+  }); });
+});
+/** Where a horse's middle stands on a screen of 1920x1080, in pixels, and how large it is there. */
+function horseOnScreen(s: ReturnType<typeof liquidMetal>, u: Snap, i: number): number[] {
+  const h = s.herd.horses[i], p = { x: 0, y: 0 }, cp = Math.cos(u.lmCam[0]), sp = Math.sin(u.lmCam[0]), cy = Math.cos(u.lmCam[1]), sy = Math.sin(u.lmCam[1]);
+  s.herd.spot(i, p);
+  const x = p.x - sy * u.lmCam[2] * sp - u.lmCamB[0], y = p.y + cy * u.lmCam[2] * sp - u.lmCam[3], z = h.base + h.size * (-0.85 + 0.95 * outOf(h)) - u.lmCam[2] * cp - u.lmCamB[1];
+  const across = x * cy + y * sy, into = y * cy - x * sy, far = into * sp - z * cp, up = into * cp + z * sp;
+  return [across / far / 0.6 * 1080, up / far / 0.6 * 1080, h.size / far / 0.6 * 1080];
+}
+test('horses: played by a deck, on and through one hot cue, none jumps in the picture or is gone in one frame', function () {
+  // the deck model's track: its drop on beat 160, the storm from 176. A cue from inside the storm, at every moment of a herd's and of
+  // the single ones' time, back onto the storm's first beat, onto the drop's, and from one breakdown into the other
+  const runs: Array<[number, number, number]> = [[150, 130, NaN]];
+  // (a herd is out from 177 to 182, single ones from 184, 187 and 200)
+  for (let b = 177.75; b < 191; b += 0.75) runs.push([170, b, 176], [170, b, 160]);
+  for (let b = 201; b < 205; b += 1) runs.push([196, b, 176], [196, b, 160]);
+  let worst = 0, seen = 0, where = '';
+  runs.forEach(function ([from, cue, to]) {
+    const r = new Rig({}, ['Liquid Metal']), s = liquidMetal(), c = new Cdj(1);
+    (r.director.cur.scene as unknown as { story: { drop: 'own' } }).story = s.story;
+    c.load(BASE, 0.05, ms(from), true); c.onAir = c.master = true; r.cdjs.push(c);
+    let was: Array<number[] | null> | null = null, jump = to === to, chapter = '';
+    r.each = function () {
+      if (!r.lead) return;
+      const f = r.director.cur.frame as Frame, at = (c.ms - BASE.beats[0].ms) / BEAT;
+      onFrame(s)(f, s);
+      const u = snapshot(s), now = s.herd.horses.map(function (h, i) { return outOf(h) > 0 ? horseOnScreen(s, u, i).concat(outOf(h)) : null; });
+      const cut = f.story.chapter === 'drop' && chapter !== 'drop'; // the drop's own bang: the camera cuts to it, the horses go on
+      const label = 'cue ' + cue + ' to ' + to + ', ' + f.story.chapter + ' at ' + at.toFixed(2) + ': horse ';
+      if (was) was.forEach(function (w, i) {
+        const n = now[i];
+        if (!w || w[3] < 0.1) return;
+        assert.ok(n && Math.abs(n[3] - w[3]) < 0.2, label + i + ' was ' + w[3].toFixed(2) + ' out of the metal and is ' + (n ? n[3].toFixed(2) : 'gone'));
+        seen++;
+        const step = Math.hypot(n[0] - w[0], n[1] - w[1]);
+        if (!cut && step > worst) { worst = step; where = label + i; }
+      });
+      was = now; chapter = f.story.chapter;
+      if (jump && at >= cue) { c.ms = ms(to); jump = false; }
+    };
+    r.run((to === to ? cue - from + 8 : 130) * BEAT / 1000);
+  });
+  assert.ok(seen > 3000, 'horses seen: ' + seen);
+  assert.ok(worst < 45, 'the most one moves in a frame: ' + worst.toFixed(0) + ' pixels, ' + where);
+});
+test('horses: whichever look the storm begins with, a herd rides in on every second phrase of it, in a look that shows them whole, and every look comes', function () {
+  [0, 16, 32, 48].forEach(function (from) { [false, true].forEach(function (mic) {
+    const s = liquidMetal(), was = s.herd.horses.map(function (): boolean { return false; }), herds: { [phrase: number]: number } = {}, pitch: { [phrase: number]: number } = {};
+    let lowest = 9;
+    play([['drop', 16], ['peak', 128]], { from, mic, scene: s, each: function (u, f) {
+      const phrase = Math.floor(f.story.beatsIn / 16);
+      if (f.story.chapter !== 'peak') return;
+      const inn = f.story.beatsIn % 16;
+      if (inn > 8.5 && inn < 10) pitch[phrase] = u.lmCam[0]; // (the look has arrived)
+      if (inn > 1.5 && inn < 5 && s.herd.uniforms.lmHerds.value >= 2) lowest = Math.min(lowest, u.lmCam[0]);
+      s.herd.horses.forEach(function (h, i) { const o = outOf(h) > 0; if (o && !was[i] && f.story.beatsIn % 16 < 4) herds[phrase] = (herds[phrase] || 0) + 1; was[i] = o; });
+    } });
+    const label = 'from variant ' + from / 16 + (mic ? ', microphone' : '') + ': ', at = Object.keys(herds).map(Number);
+    assert.ok(at.length === 4 && at.every(function (p, i) { return herds[p] === 3 && (i === 0 || p - at[i - 1] === 2); }), label + 'herds ' + JSON.stringify(herds));
+    assert.ok(lowest > 1.15, label + 'the camera is still up at ' + lowest.toFixed(2) + ' as a herd rides');
+    at.forEach(function (p) { assert.ok(pitch[p] > 1.2, label + 'phrase ' + p + ' is seen from above: ' + pitch[p].toFixed(2)); });
+    assert.equal(Object.values(pitch).filter(function (p) { return p < 1.1; }).length, 2, label + 'the look from above: ' + JSON.stringify(pitch));
+  }); });
+});
+test('horses: on real decks a loop held over the beat they come on brings them once, not at every turn', function () {
+  // the deck model's track: its drop on beat 160, the storm from 176; a herd on 177, single ones on 184 and 187
+  ([[176.5, 1], [183.5, 1], [176.75, 0.5]] as Array<[number, number]>).forEach(function ([from, long]) {
+    const r = new Rig({}, ['Liquid Metal']), s = liquidMetal(), c = new Cdj(1), was = s.herd.horses.map(function (): boolean { return false; });
+    (r.director.cur.scene as unknown as { story: { drop: 'own' } }).story = s.story;
+    c.load(BASE, 0.05, ms(from - 6), true);
+    c.onAir = c.master = true;
+    c.loop = [ms(from), ms(from + long)];
+    r.cdjs.push(c);
+    let out = 0, beats = 0;
+    r.each = function () {
+      if (!r.lead) return;
+      const f = r.director.cur.frame as Frame;
+      onFrame(s)(f, s);
+      beats += f.dt * f.audio.bpm / 60;
+      s.herd.horses.forEach(function (h, i) { const o = outOf(h) > 0; if (o && !was[i]) out++; was[i] = o; });
+    };
+    r.run(26 * BEAT / 1000);
+    const herd = from < 180, most = herd ? 3 * (1 + Math.ceil(20 / 7.5)) : 1 + Math.ceil(20 / 2.5);
+    assert.ok(beats > 15 && out >= 1 && out <= most, 'beat ' + from + ' to ' + (from + long) + ' held for ' + beats.toFixed(0) + ' beats: ' + out + ' came out');
+  });
+});
+test('horses: none stands in the letters or before them', function () {
+  const s = liquidMetal(), p = { x: 0, y: 0 };
+  let near = 9;
+  play([['drop', 16], ['peak', 112]], { scene: s, each: function (u) {
+    s.herd.horses.forEach(function (h, i) { if (outOf(h) > 0) { s.herd.spot(i, p); const c = Math.cos(u.lmCam[1]), n = Math.sin(u.lmCam[1]); near = Math.min(near, p.y * c - p.x * n); } });
+  } });
+  assert.ok(near > 0.12, 'the nearest is ' + near.toFixed(2) + ' behind the word, as the camera looks');
 });
