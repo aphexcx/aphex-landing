@@ -1579,19 +1579,20 @@ void main() {
   vec3 R = reflect(V, N);
   if (uMirror > 0.5) R.y = -R.y;                     // (the image shows what the car itself mirrors)
   vec3 c = palCol(vCol), col;
+  float clear = 1.0 - smoothstep(0.15, 0.7, length(fwidth(N)));   // (a crease finer than a pixel mirrors nothing sharp: it would sparkle)
   float up = N.y * (uMirror > 0.5 ? -1.0 : 1.0);
   float shade = mix(1.0, smoothstep(-0.1, 1.3, vP.y), 0.75 * smoothstep(0.3, -0.5, up));   // dark underneath
   float on = uRiv * lightsOn(-vW.z);
-  if (vKind < 0.5) col = sees(R, 0.0) * (0.05 + 0.95 * fr) + sees(R, 0.09) * c * (0.3 + 0.35 * c) + c * c * 0.018 * (0.6 + 0.4 * up);
-  else if (vKind < 1.5) col = sees(R, 0.02) * (0.05 + 0.95 * fr) + uColC * 0.004;
+  if (vKind < 0.5) col = sees(R, 0.0) * (0.05 + 0.95 * fr) * clear + sees(R, 0.09) * c * (0.3 + 0.35 * c) + c * c * 0.018 * (0.6 + 0.4 * up);
+  else if (vKind < 1.5) col = sees(R, 0.02) * (0.05 + 0.95 * fr) * clear + uColC * 0.004;
   else if (vKind < 2.5) col = sees(R, 0.2) * (0.02 + 0.3 * fr);
-  else if (vKind < 3.5) col = sees(R, 0.0) * (0.09 + 0.91 * fr);
+  else if (vKind < 3.5) col = sees(R, 0.0) * (0.09 + 0.91 * fr) * clear;
   else if (vKind < 4.5) col = mix(c, vec3(1.0), 0.45) * (2.6 + 2.0 * uAloft) * on;
   else if (vKind < 5.5) col = c * (0.9 + 1.6 * uAloft) * on;
   else if (vKind < 6.5) col = sees(R, 0.3) * (0.03 + 0.12 * fr);
   else if (vKind < 7.5) {
     float face = smoothstep(0.35, 0.95, abs(N.x) + uAloft);
-    col = sees(R, 0.04) * vec3(0.7) + c * on * (0.012 + face * (0.02 + 0.06 * uBeat) + 1.4 * uAloft);
+    col = sees(R, 0.04) * 0.7 * clear + c * on * (0.012 + face * (0.02 + 0.06 * uBeat) + 1.4 * uAloft);
   }
   else col = mix(uColA, vec3(1.0), 0.5) * 2.0 * on;
   if (vKind < 3.5 || vKind > 5.5) col *= shade * (0.35 + 0.65 * uRiv);
