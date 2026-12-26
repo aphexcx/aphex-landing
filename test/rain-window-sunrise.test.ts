@@ -54,7 +54,7 @@ test('Rain Window, the sunrise: as the voice begins the cups and the pot are jus
         tea = true;
         const { all, box, mid } = placed(SILL.slice(1)), p = pane();
         say(Math.min(...china) > 0.98, 'a beat after it all of the cups and the pot: ' + china.map(function (x) { return x.toFixed(2); }).join(' '));
-        say(mid[0] > 0.28 && mid[0] < 0.55 && mid[1] < -0.45 && box[0] > -0.15, 'their middle low on the right: ' + xy(mid) + ', from ' + box[0].toFixed(2));
+        say(mid[0] > 0.28 && mid[0] < 0.55 && mid[1] < -0.42 && box[0] > -0.12, 'their middle low on the right: ' + xy(mid) + ', from ' + box[0].toFixed(2));
         say(!all.some(function (q) { return Math.abs(q[0]) < 1 / 3 && Math.abs(q[1]) < 1 / 3; }), 'some of them in the picture\'s middle ninth');
         say(p.share > (ear ? 0.48 : 0.5) && p.middle, 'the middle pane is the larger part of the picture: ' + p.share.toFixed(2));
         // (by ear, out of the middle of a walk, a corner of its frame may come by: rain-window-story.test.ts)

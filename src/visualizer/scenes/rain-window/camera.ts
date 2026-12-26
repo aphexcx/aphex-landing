@@ -89,7 +89,7 @@ function comingIn(u: number): Pose {
 function revealWay(few: number): Array<[number, Pose]> {
   const goes = Math.max(lerp(TEA_AT, PHOTO_AT, 0.38), PHOTO_AT - 3.1 * few);
   return [
-    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [0.6 * TEA_AT, see(1.2, 0.1, 7.9, 1.0, 0.2)], [TEA_AT + 0.4 * few, see(2.55, -0.85, 9.8, 2.5, -1.7)], [goes, see(2.9, -0.35, 10.4, 2.85, -1.6)],
+    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [0.6 * TEA_AT, see(1.2, 0.1, 7.9, 1.0, 0.2)], [TEA_AT + 0.4 * few, see(2.35, -1.05, 9.4, 2.25, -1.86)], [goes, see(2.65, -0.65, 9.9, 2.55, -1.8)],
     [PHOTO_AT + 0.4 * few, see(-0.25, 0.98, 14.1, -0.2, -0.80)], [1, see(-0.45, 1.05, 14.5, -0.3, -0.72)], [1.12, see(-0.4, 1.05, 14.3, -0.28, -0.68)], [1.97, WHOLE_2],
   ];
 }
@@ -121,7 +121,7 @@ export function poseFor(s: Readonly<Story>, t: number, { r = revealFor(s), few =
     case 'breakdown': {
       if (d === 1) break;
       if (d > 1) return see(0.2, -0.3, 7.4, 0.1, 0.35);
-      const len = s.beatsLeft === null ? 0 : b + s.beatsLeft, wide = len ? Math.min(16, 0.1 * len) : 5, there = len ? Math.min(44, 0.27 * len) : 14, done = len ? (p - 0.72) / 0.28 : (b - 28) / 40;
+      const len = s.beatsLeft === null ? 0 : b + s.beatsLeft, wide = len ? Math.min(16, 0.16 * len) : 6, there = len ? Math.min(44, 0.32 * len) : 16, done = len ? (p - 0.72) / 0.28 : (b - 28) / 40;
       const finger = between(along(PEN, pen), WRITTEN, ease(done));   // (in a short one it has begun before we are there)
       return between(NEAR_BY, led([[0, GROOVE[1]], [wide, WINDOW], [there, finger]], b, 1.5), longOf(s));
     }

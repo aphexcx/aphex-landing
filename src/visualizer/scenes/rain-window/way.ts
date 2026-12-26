@@ -110,7 +110,7 @@ export function riseFor(s: Readonly<Story>, r: number): number {
   if (s.chapter === 'intro' || s.drops < 1) return 0;
   if (s.drops === 1) return r < 1 ? r : s.chapter === 'peak' || s.chapter === 'outro' ? 1 + 0.8 * ease((r - 1) / 0.4) : 1;
   if (s.drops > 2) return 2;
-  const up = 1 + 0.26 * (1 - Math.exp(-s.beatsIn / 0.9)) + 0.12 * c01(s.beatsIn / 16);
+  const up = 1 + 0.26 * (1 - Math.exp(-s.beatsIn / 0.55)) + 0.12 * c01(s.beatsIn / 16);
   return s.chapter === 'drop' ? up : s.chapter === 'peak' ? 1.38 + 0.62 * ease((s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128)) / 0.9) : 2;
 }
 /** The notch in the far ridge over which it comes (the plane one unit ahead), and how high the sun then is. */

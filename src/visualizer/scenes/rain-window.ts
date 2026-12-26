@@ -214,7 +214,7 @@ export function penMost(s: Readonly<Story>): number {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  rise: 0.5, dawn: 1.2, day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, shut: 0, parts: 0, scud: 0,   // (the last three: RainWindow.covering)
+  rise: 0, dawn: 1.2, day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, shut: 0, parts: 0, scud: 0,   // (the last three: RainWindow.covering; rise: SUN_PACE)
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -649,7 +649,8 @@ export class RainWindow extends Base {
     this.cracking(story, a, want.crack, cut || finale, dt);
     const storm = !this.whole;                          // (up in it on the frame before)
     this.whole = !finale;
-    for (const k of LOOKS) if (k !== 'crack' && k !== 'shut' && k !== 'parts' && k !== 'scud') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    for (const k of LOOKS) if (k !== 'crack' && k !== 'shut' && k !== 'parts' && k !== 'scud' && k !== 'rise') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    L.rise = cut ? want.rise : L.rise + Math.max(-SUN_PACE * dt, Math.min(SUN_PACE * dt, want.rise - L.rise));   // (exactly where the story has it; after a cue it goes there, it does not jump)
     const moved = cued && !(storm && finale);           // (from one part of the storm to another we fly on: the cloud we are in stays round us and we go on out of it, the word grows and our pace rises over a second)
     if (moved && !through_) { L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; }   // (up there or down here is a place too)
     if (storm && finale && !cut) L.aloft = Math.max(rose - 0.25 * beats, Math.min(rose + 0.25 * beats, L.aloft));   // (a cue out of the climb: through its cloud in beats, too)
@@ -674,7 +675,7 @@ export class RainWindow extends Base {
     // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
     const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, t, { r, few, pen: this.penSeen, inn, here: this.here }), dt, {
       cut: first || (cued && !through_) || (cut && came !== 'build' && came !== 'breakdown'), jump,
-      quick: story.chapter === 'drop' ? 5 : 0.75 * (story.drops === 1 && r > 0 ? Math.max(1, 14 * few) : 1), free: finale || inn < 1,
+      quick: story.chapter === 'drop' ? 5 : story.chapter === 'outro' && story.drops > 1 ? 0.4 : 0.75 * (story.drops === 1 && r > 0 ? Math.max(1, 14 * few) : 1), free: finale || inn < 1,
     });
     this.at.set(e[0] + 0.25 * Math.sin(t * 0.13), e[1] + 0.12 * Math.sin(t * 0.17 + 1), e[2]);
     this.w.uGoes.value.copy(this.at).sub(this.stood).multiplyScalar(cut || cued || dt <= 0 ? 0 : 1 / dt);
@@ -773,7 +774,7 @@ export class RainWindow extends Base {
    * beat. `anew`: nothing before this frame counts: a cue into the groove finds us where the track itself would have.
    */
   private wayThere(s: Readonly<Story>, anew: boolean, back: boolean, beats: number): number {
-    if (anew) this.come = s.chapter === 'groove' && s.source === 'decks' ? FROM_THE_LAKE : { at: 1, p: 0, by: 0 };
+    if (anew) this.come = s.chapter === 'groove' && s.source === 'decks' && !(this.was === 'groove' && this.inn >= 1 && s.beatsIn > this.into) ? FROM_THE_LAKE : { at: 1, p: 0, by: 0 };   // (who is behind the window, and is cued on, stays there)
     // (on the frame the chapter begins in it goes on too, or it would stand still for one; a breakdown counts what it adds from its own first beat)
     else if (s.chapter !== this.was) this.come = { at: Math.min(1, this.inn + this.innBy * (s.chapter === 'groove' ? beats : Math.max(0, beats - s.beatsIn))), p: c01(s.p), by: this.innBy };
     const told = wayIn(s, this.come, this.tease), was = this.inn;
@@ -1118,6 +1119,8 @@ export class RainWindow extends Base {
 const TV = new THREE.Vector3();
 /** So many beats back, or fewer, is a DJ's loop, not a cue. */
 const LOOP = 8.5;
+/** How fast the sun goes at the most (riseFor's measure, a second): as fast as the second drop lifts it. */
+const SUN_PACE = 1.5;
 /** How fast we go backwards out of the storm's clouds (m/s). */
 const OUT_OF_THEM = 45;
 /** So many units on, the storm's noise is what it was (sky.ts reads it at scales that all go into it): the place is counted within that. */
