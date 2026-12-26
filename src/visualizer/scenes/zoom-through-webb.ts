@@ -1,5 +1,5 @@
 // What Zoom Through sees when it turns over in a breakdown and looks up its ladder of logos: the James Webb telescope hanging
-// beside it, NASA's own model (live/zoom-through/, see the CREDITS.md there), its golden mirror turning towards us with the
+// beside it and drifting across before it, NASA's own model (live/zoom-through/, see the CREDITS.md there), its golden mirror turning towards us with the
 // ladder's neon in it; and round the star the ladder hangs from the nebula that telescope photographed.
 //
 // The telescope is real geometry, drawn on its own into a picture as large as the screen; the scene's one shader lays that
@@ -47,11 +47,13 @@ vec3 nebulaAt(vec3 d, float px) { // px: how wide a pixel sees, as a tangent
 function clamp01(x: number): number { return Math.min(1, Math.max(0, x)); }
 function mix(a: number, b: number, k: number): number { return a + (b - a) * k; }
 
-/** Where it hangs at a moment of the breakdown, as seen along the way we look when we have turned over: to the side and up (as
+/** Where it hangs at a moment of the breakdown (`side`: the one it comes up on), as seen along the way we look when we have turned over: to the side and up (as
  *  tangents), how far off, how large (1: ten metres of it), how far its mirror is turned away from us (radians). */
 export function webbAt(p: number, round: number, side: number, aside: number): { x: number; y: number; off: number; size: number; turn: number; roll: number } {
   const k = clamp01(p), rise = 1 - Math.pow(1 - k, 3), near = Math.min(2, Math.max(0, round));
-  return { x: side * 0.49 + aside, y: mix(-0.62, 0.22, rise), off: 2.3, size: (0.51 + 0.04 * near) * (1 + 0.16 * k), turn: side * mix(1.30, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
+  // it comes up on the one side; then it drifts over to the other, close before the logos, and hides them one after another
+  const x = clamp01((k - 0.38) / 0.42), over = x * x * (3 - 2 * x), close = 4 * over * (1 - over), off = 2.3 - 1.2 * close;
+  return { x: side * mix(0.49, -0.47, over) + aside, y: mix(-0.62, 0.22, rise) - 0.30 * close, off, size: (0.51 + 0.04 * near) * (1 + 0.16 * k) * (1 + 0.35 * close) * off / 2.3, turn: side * mix(1.30, -0.5, Math.pow(k, 0.8)), roll: side * mix(-0.30, 0.18, k) };
 }
 
 export class Webb {

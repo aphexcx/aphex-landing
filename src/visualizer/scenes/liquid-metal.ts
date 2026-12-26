@@ -1067,8 +1067,8 @@ const REST = {
   // behind the standing letters; bloom; the page's
   // colour split (it tears small bright points on black, so the still chapters and the spikes take less)
   steep: 2, lamps: 1, glow: 1, oil: 0, dawn: 0, clouds: 0, bars: 0, pulse: 1, shade: 0, bloom: 0.8, split: 0.3, haze: 1, dust: 1,
-  // the letters: half width, stand, the height of their middle, melt, wet, their light, the outline they leave
-  size: SMALL, stand: 0, deep: 0, melt: 0, wet: 0, lit: 1, outline: 0,
+  // the letters: half width, stand, the height of their middle, melt, wet, their light, the outline they leave and its half width
+  size: SMALL, stand: 0, deep: 0, melt: 0, wet: 0, lit: 1, outline: 0, trace: 0.42,
   // the great drop: its radius and how high it hangs
   giant: 0, high: 0.5,
   // depth of field and the distance in focus
@@ -1096,15 +1096,16 @@ const GROOVE: Shot[] = [
 const BREAK: Shot[] = [
   { pitch: 1.42, yaw: 0.22, dist: 0.78, lx: 0, ly: -0.34, lz: 0.06 },
   { pitch: 1.33, yaw: -0.42, dist: 0.66, lx: -0.04, ly: -0.34, lz: 0.05 },
-  { pitch: 0.46, yaw: 0.12, dist: 1.0, lx: 0, ly: -0.15, lz: 0, stand: 0, deep: 0 }, // up for a while: the rings from above
+  { pitch: 0.46, yaw: 0.12, dist: 1.0, lx: 0, ly: -0.15, lz: 0, stand: 0, deep: 0 }, // up for a while: the rings from above, and the letters melt away among them
   { pitch: 1.47, yaw: 0.56, dist: 0.95, lx: -0.05, ly: -0.26, lz: 0.08 },
 ];
-// where its drops fall in each look, pool units: beside the letters as the camera sees them, never before or on them
+// where its drops fall in each look, pool units: some beside the letters, some close before them, so that the crown one throws
+// up hides a part of them for a moment; and the one from above falls on them as they melt away
 const BREAK_DROPS: number[][][] = [
-  [[-0.2, -0.42], [0.38, -0.36]],
+  [[0.05, -0.2], [0.38, -0.36]],
   [[0.2, -0.36], [-0.12, -0.52]],
-  [[0.16, -0.3], [-0.3, -0.24]],
-  [[-0.26, -0.38], [-0.04, -0.62]],
+  [[0, -0.02], [-0.3, -0.24]],
+  [[0.03, -0.22], [-0.04, -0.62]],
 ];
 // After the drop: low before the giant letters, one look a phrase
 const PEAK: Shot[] = [
@@ -1119,6 +1120,10 @@ const SEA = 0.082;  // the storm's height
 const CLEAR = 0.068; // how far over the still metal the giant letters' feet stand
 const FALL = 1.5;  // beats it falls, when the drop's beat is known
 const ROGUE = 0.1; // how much higher the great wave of a phrase is
+const OVER = 0.3;  // and the one a herd rides in on: it goes over the giant letters and takes them down with it
+/** How far that wave has the letters under, by the beats since it set out: they go down as it breaks over them (its crest is
+ *  there at 6.6) and come up again, dripping, before the next phrase. */
+export function underOf(wave: number): number { return smooth(5.7, 7, wave) * (1 - smooth(11.6, 14.6, wave)); }
 
 function at(list: Shot[], i: number): Shot { return list[((i % list.length) + list.length) % list.length]; }
 
@@ -1154,12 +1159,18 @@ export function poseOf(s: Story, variant: number, fallen = 0, bars = s.beatsIn /
       break;
     case 'breakdown':
       // the longer it lasts the lighter it gets: a dawn grows along the horizon, the metal breathes higher, we come nearer
-      put({ swell: 0.032 + 0.036 * p, steep: 1.25, lamps: 0.25, glow: 0.07 + 0.09 * p, oil: 0.55 + 0.4 * p, dawn: 0.75 * p, bars: 0.4 - 0.25 * p, stand: UP, size: again ? 0.33 : 0.24,
+      put({ swell: 0.032 + 0.036 * p, steep: 1.25, lamps: 0.25, glow: 0.07 + 0.09 * p, oil: 0.55 + 0.4 * p, dawn: 0.75 * p, bars: 0.4 - 0.25 * p, stand: UP, size: again ? 0.33 : 0.24, trace: again ? 0.33 : 0.24,
         deep: (again ? 0.33 : 0.24) * TALL + 0.006, lit: 0.9, shade: 0.5, wet: again ? 0.5 : 0, bloom: 0.7, dof: 0.028, haze: 0.8, dust: 0.8 });
       put(at(BREAK, look));
       // each look drifts on, slowly in and round, for as long as it stands
       o.yaw += 0.16 * (inLook - 0.5); o.dist *= (1.08 - 0.16 * inLook) * (1.08 - 0.14 * p);
       o.focus = o.dist;
+      if (o.stand === 0) {
+        // seen from above they melt into the pool: a line of light is left of them, then nothing but the rings; they come
+        // back out of it as we go down again
+        const gone = smooth(0.12, 0.34, inLook);
+        o.deep = -0.2 * gone; o.melt = 0.8 * gone; o.lit *= 1 - gone; o.outline = smooth(0.18, 0.34, inLook) * (1 - smooth(0.46, 0.66, inLook));
+      }
       if (again) { o.dist *= 1.3; o.focus = o.dist; } // bigger letters want more room
       shot += look;
       break;
@@ -1413,7 +1424,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
   let pushes = 0, beads = 0;
   const spot = { x: 0, y: 0 };
   let stormy = 0, lastVariant = 0; // the storm's look, and the page's variant it was chosen for
-  let waveAge = 0, waveOf = 0; // the great wave: beats since it set out, and the phrase it came with
+  let waveAge = 0, waveOf = 0, waveHigh = 0; // the great wave: beats since it set out, the phrase it came with, and is it the one that goes over the letters (0..1)
+  let under = 0, soaked = 0; // how far the letters are under for it, and how wet they are from it
   let rode = -Infinity, reared = -Infinity; // the beats (beatPos) the last herd and the last single horse came on
   function push(x: number, y: number, hard: number, wide: number): void {
     if (pushes < PUSHES && hard > 0) u.lmPush.value[pushes++].set(x, y, hard, wide);
@@ -1594,6 +1606,13 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const beadsWere = wasBeads;
       if (hit >= 0) high = inDrop ? 1 : 0.5;
       wasBeads = [];
+      // a wave that went over the letters has them under it for some beats. (After a cue they go to where the music says at
+      // their own pace: a beat and a half from the one to the other)
+      if (entered) under = soaked = 0;
+      const down = s.chapter === 'peak' ? waveHigh * underOf(waveAge) : 0;
+      under += Math.max(-0.7 * db, Math.min(0.7 * db, down - under));
+      soaked = Math.max(under, soaked * Math.exp(-db / 5));
+      const deep = o.deep - under * (o.deep + o.size * TALL + 0.1), wet = Math.max(o.wet, soaked);
       const timed = function (id: number, bx: number, by: number, z: number, r: number): void {
         wasBeads[id] = z;
         if (z > 0) bead(bx, by, z, r);
@@ -1609,7 +1628,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         const v = 0.02 + 0.05 * rnd(i, 24), z = z0 + (0.10 + 0.10 * rnd(i, 25)) * y - 0.026 * y * y;
         timed(i, Math.cos(an) * (r0 + v * y), Math.sin(an) * (r0 + v * y), z, (0.006 + 0.011 * rnd(i, 26)) * aloft * smooth(0, 0.8, y));
       }
-      const wets = o.wet * smooth(-0.02, 0.06, o.deep) * (o.stand / UP);
+      const wets = wet * smooth(-0.02, 0.06, deep) * (o.stand / UP);
       for (let i = 0; i < DRIPS; i++) {
         // the wetter the letters the more of them, each of its full size; it gathers, and dries up, over some moments
         const asked = wets > 0.02 ? clamp01((wets - rnd(i, 31)) * 8) : 0;
@@ -1619,7 +1638,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         const every = 3 + 3 * rnd(i, 32), k = a.beatPos / every + rnd(i, 33), n = Math.floor(k), y = (k - n) * every;
         const e = EDGES[Math.floor(rnd(n, 40 + i) * EDGES.length)];
         const lx = (e[0] + (e[1] - e[0]) * (0.08 + 0.84 * rnd(n, 60 + i))) / 600 - 1, ly = (150 - e[2]) / 600;
-        const z0 = o.deep + ly * o.size, hang = every - 1.6, fell = Math.max(0, y - hang), r = 0.0065 * o.size / BIG * (0.7 + 0.6 * rnd(i, 34)) * smooth(0, hang, y) * here;
+        const z0 = deep + ly * o.size, hang = every - 1.6, fell = Math.max(0, y - hang), r = 0.0065 * o.size / BIG * (0.7 + 0.6 * rnd(i, 34)) * smooth(0, hang, y) * here;
         timed(SPRAY + i, lx * o.size, 0, z0 - r * 0.6 - 0.12 * fell * fell, r);
       }
 
@@ -1628,8 +1647,8 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       rise *= Math.exp(-dt * 7);
       u.lmThump.value = a.onBar && splashy ? 0.35 * Math.min(1, int + 0.2) : 0;
       const st = clamp01(o.stand / UP);
-      u.lmLetA.value.set(o.size, o.stand, o.deep + rise * st + o.sea * 0.1 * Math.sin(u.lmFlow.value * 0.45), o.melt); // they ride the sea a little
-      u.lmLetB.value.set((1 - st) * -0.06 + st * -0.055 * o.size, 0.056 * o.size + (1 - st) * rise, o.wet, o.lit);
+      u.lmLetA.value.set(o.size, o.stand, deep + rise * st + o.sea * 0.1 * Math.sin(u.lmFlow.value * 0.45), o.melt); // they ride the sea a little
+      u.lmLetB.value.set((1 - st) * -0.06 + st * -0.055 * o.size, 0.056 * o.size + (1 - st) * rise, wet, o.lit * (1 - under));
 
       // ---- the metal ----
       const kick = clamp01(a.kick) * int, cam0 = u.lmCam.value;
@@ -1642,14 +1661,15 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       // One that is on its way goes on when a cue moves the count; the next one comes with the next phrase line.
       const y16 = count - 16 * Math.floor(count / 16), slid = Math.abs(((y16 - waveAge - db + 24) % 16) - 8) > 0.5, calm = 8.8;
       waveAge = entered || !slid || o.sea < 0.002 || (waveAge > calm && (y16 > calm || y16 < 0.3)) ? y16 : waveAge + db;
-      if (entered || o.sea < 0.002 || waveAge < 0.3 || waveAge > calm) waveOf = Math.floor(count / 16);
+      const n16 = a.beatIndex - (s.source === 'decks' ? 16 : 0), strikes = ((n16 % 32) + 32) % 32 < 16; // (the phrases that lightning opens)
+      if (entered || o.sea < 0.002 || waveAge < 0.3 || (waveAge > calm && under === 0)) { waveOf = Math.floor(count / 16); waveHigh = strikes ? 0 : 1; }
       const at0 = 2.1 - 0.32 * waveAge;
-      const rogue = u.lmWave.value.set(at0, ROGUE * big * clamp01(o.sea / SEA) * smooth(0, 3, waveAge) * smooth(-0.7, -0.15, at0), 0.17, -cam0.y + 0.25 * Math.sin(waveOf * 2.4));
+      const rogue = u.lmWave.value.set(at0, (ROGUE * big + (OVER - ROGUE) * waveHigh * smooth(1, 5.5, waveAge)) * clamp01(o.sea / SEA) * smooth(0, 3, waveAge) * smooth(-0.7, -0.15, at0), 0.17 + 0.09 * waveHigh * smooth(1, 5.5, waveAge), -cam0.y + 0.25 * Math.sin(waveOf * 2.4));
       // ---- the horses: on every second phrase line of the storm, the ones without a strike, a herd of them bursts out of
       // that wave and rides it in; in the second half of every phrase one after another rears up beside the letters ----
       const wx = Math.sin(rogue.w), wy = Math.cos(rogue.w); // out along the wave
       if (s.chapter === 'peak' && a.onBeat && met > 0.99) {
-        const n = a.beatIndex - (s.source === 'decks' ? 16 : 0), at16 = ((n % 16) + 16) % 16, strikes = ((n % 32) + 32) % 32 < 16, k = Math.floor(n / 16);
+        const n = n16, at16 = ((n % 16) + 16) % 16, k = Math.floor(n / 16);
         const go = function (across: number, out: number, wait: number, len: number, size: number, lean: number, on: number, turn: number): void {
           herd.send({ age: -wait, len, across, out, on, slant: rogue.w + cam0.y, turn, size, lean, base: 0 });
         };
@@ -1667,7 +1687,9 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         if (room && (at16 === 8 || at16 === 11) && a.beatPos - reared >= 2.5) {
           reared = Math.floor(a.beatPos);
           const side = (at16 === 8 ? 1 : -1) * (k % 2 ? 1 : -1);
-          go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.62, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
+          // (where the wave has taken the letters down, one rears up in their place, close to us)
+          if (at16 === 8 && under > 0.9) go(0.1 * side, 0.16, 0, 5.2, 0.62, 0.02, 0.03, 0.8 * side);
+          else go((0.42 + 0.22 * rnd(n, 41)) * side, 0.86 + 0.25 * rnd(n, 42), 0, 4.6, 0.62, 0.02, 0.05, (0.75 + 0.3 * rnd(n, 43)) * side);
         }
       }
       herd.step(db, s.chapter === 'peak', -cam0.y);
@@ -1715,7 +1737,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       u.lmLift.value = 0.25 * a.beat * int * (0.35 + 0.65 * o.pulse);
       u.lmPulse.value = a.beat * int * o.pulse;
       u.lmDawn.value = o.dawn;
-      u.lmShade.value = o.shade * clamp01(o.lit) * Math.sin(o.stand);
+      u.lmShade.value = o.shade * clamp01(o.lit) * (1 - under) * Math.sin(o.stand);
       // lightning: one hit on every second bar line of the storm, on every one near its end
       boltAge += dt;
       if (a.onBar && o.clouds > 0.6 && Math.floor(a.beatIndex / 4) % (s.chapter === 'peak' && s.p > 0.7 ? 1 : 2) === 0) { // the bars count from the drop
@@ -1733,7 +1755,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       const pale = 1 - clamp01((hue(f.colors.a) + hue(f.colors.b) + hue(f.colors.c)) / 1.5);
       const dim = 1 - 0.4 * pale; // white light is far brighter to the eye than the same of a colour
       u.lmLight.value.set(o.lamps * dim, o.glow * dim, o.oil * (1 + 0.5 * vocal), o.clouds);
-      u.lmOut.value.set(0.42, o.outline, o.bars * dim, a.beatPhase);
+      u.lmOut.value.set(o.trace, o.outline, o.bars * dim, a.beatPhase);
       const wantRainbow = Math.max(0.2 * pale, s.chapter === 'groove' && f.variant % 3 === 2 ? 0.45 : s.chapter === 'breakdown' && s.drops > 0 ? 0.35 : 0);
       u.lmRainbow.value += (wantRainbow - u.lmRainbow.value) * (entered ? 1 : 1 - Math.exp(-dt * 0.5));
       u.lmPushes.value = pushes;

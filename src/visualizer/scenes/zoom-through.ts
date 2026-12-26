@@ -23,8 +23,9 @@
 //              and the light pours through them at us, and with each bar more of the hall behind it comes up
 //   peak       it stays, and the hall of mirrors is lit all the way down: the logo above, below and beside us for ever,
 //              a wave of light running out through it on every kick. Every phrase the hall is built another way (rows,
-//              wheels turning round us, a floor and a ceiling), and on every second one we fall through the giant logo
-//              and the one in its gap takes its place. By the end of it the whole hall burns
+//              wheels turning round us, a floor and a ceiling), and on every second one we fall through the giant logo:
+//              for two bars nothing stands before us but the hall and a point of light, then the next one comes up out of
+//              it. By the end of it the whole hall burns
 //   outro      the hall goes dark, the fall runs backwards: the logos shrink away, a step on every beat, into the point
 // Every chapter is a state (poseOf) that can be held for ever; from any one to any other the picture eases over (Glide).
 //
@@ -258,6 +259,7 @@ uniform vec4 uOut;
 uniform vec4 uLight;     // the story's own front: x: nest lit only deeper than this, y: its softness, z: stars, w: shafts in the haze
 uniform vec4 uCore;      // the light ahead: x: its radius (screen heights), y: its strength, z: the hit's burst, w: beats since the hit (99: none)
 uniform vec4 uHall;      // the hall of mirrors: x: how much of it is lit (0..1), y: its flow, z: the kick's wave (rings), w: colour turn
+uniform float uGone;     // 1: we have fallen through the giant logo and the next one is still dark, far ahead
 uniform vec4 uGiant;     // the giant logo: x: light through its letters, y: length of the beams, z: hall scale, w: a kick 0..1
 uniform vec4 uBody;      // x: how far the letters are filled with light, y: the hall's, z: the ladder's star, w: the share of the haze's samples taken (fewer on a very fine screen)
 uniform float uForm;     // how the hall is built: 0 rows above and below, 1 wheels round us, 2 a floor and a ceiling
@@ -655,7 +657,9 @@ void main() {
       float tw, m;
       vec4 c = slab(ro, rd, sg, sg * A, sg * (A - TH), OL, 0.0, vec3(0.0), 1.0, base + float(j), pulse,
                     litAt(Lj, 0.05) * told, flareAt(Lj) * mix(0.35, 1.0, hush), open, tw, m);
+      told *= 1.0 - uGone * (1.0 - smoothstep(0.34, 0.62, m0)); // (it comes up out of the light)
       c.a *= smoothstep(0.02, 0.25, told);
+      c.rgb *= mix(1.0, smoothstep(0.34, 0.80, m0), uGone);
       col += T * c.a * c.rgb;
       giant = max(giant, T * c.a * stands);
       tSum += T * c.a * min(tw, 6.0);
@@ -1164,6 +1168,7 @@ class ZoomThrough extends ShaderScene {
     uHall: { value: new THREE.Vector4() },
     uGiant: { value: new THREE.Vector4(0, 0, 0.44, 0) },
     uLad: { value: new THREE.Vector4() },
+    uGone: { value: 0 },
     uRing: { value: new THREE.Vector2(99, 0) },
     uBody: { value: new THREE.Vector4(0.3, 0, 1, 1) },
     uForm: { value: 0 },
@@ -1267,7 +1272,7 @@ class ZoomThrough extends ShaderScene {
     this.sway = 0; this.swayY = 0; this.roll = 0; this.accent = 0;
     this.climb = 0; this.flow = 0; this.speed = 0; this.hit = 99;
     this.form = 0; this.built = 1; this.spin = 0; this.beamAng = 0; this.nth = 0; this.nthSoon = 0;
-    this.stand = NaN; this.lock = null;
+    this.stand = NaN; this.lock = null; this.u.uGone.value = 0;
     this.hung = 0; this.round = 0; this.side = -1; this.u.uLad.value.x = 0;
     this.u.uRing.value.set(99, 0); this.ringBar = 0;
     this.fresh = true;
@@ -1394,7 +1399,7 @@ class ZoomThrough extends ShaderScene {
     if (bar < this.lastBar && this.flood >= 0.95) this.flood = 4 * bar;
     this.lastBar = bar;
     this.u.uFall.value.set(bpm > 0 ? o.door * inten * Math.exp(-1.5 * this.flood) : 0, o.gate, o.spiral, f.exit > 0 ? 1 - ge : 1);
-    this.u.uGiant.value.set(o.open * o.hold, o.beam, scaleAt(at), kick * inten);
+    this.u.uGiant.value.set(o.open * o.hold * (1 - this.u.uGone.value), o.beam, scaleAt(at), kick * inten);
     // the ladder rises past us as we sink, and a slow light climbs down it from the star, rung by rung, once in eight bars
     this.climb = (this.climb + db * 0.045) % 1024;
     // the telescope comes up beside the ladder as we sink; a cue inside the breakdown, or into another one, takes it there within some beats
@@ -1481,13 +1486,23 @@ class ZoomThrough extends ShaderScene {
         this.stand++;
         this.standAge = 0;
       }
-      const stands = mix(this.standFrom, this.stand, smooth(this.standAge / 2)) + at;
+      const stands = mix(this.standFrom, this.stand, through(this.standAge)) + at;
       this.shown = mix(this.fall, stands, o.hold);
       if (o.hold === 1) this.base = this.fall = this.shown; // from here it falls on
     } else this.stand = NaN;
+    const dark = o.hold > 0 && this.standFrom !== this.stand ? darkOf(this.standAge) : 0;
+    this.u.uGone.value = this.fresh || bang ? dark : this.u.uGone.value + (dark - this.u.uGone.value) * (1 - Math.exp(-2.5 * db));
     if (dt > 0 && !this.fresh) this.speed += (Math.min(3, Math.abs(this.shown - before) / dt) - this.speed) * (1 - Math.exp(-dt * 12));
   }
 }
+
+/**
+ * The way from one giant logo to the next, 0..1, by the beats since it began: through the first in two beats, then slowly on
+ * through the open hall, and the next one is there on the first beat of the third bar after. darkOf(): how dark that one is.
+ */
+export const THROUGH = 12;
+export function through(age: number): number { return 0.42 * smooth(age / 2.4) + 0.12 * smooth(age / 10) + 0.46 * smooth((age - 8) / (THROUGH - 8)); }
+function darkOf(age: number): number { return smooth(age / 1.5) * (1 - smooth((age - 9) / 3)); }
 
 /** How far its own move has gone, 0..1 (0 while no own move plays; a frame's bad value counts as none). */
 function moveOf(f: Frame): number {

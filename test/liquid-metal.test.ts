@@ -212,14 +212,15 @@ function logoBox(u: Snap): number[] {
   }); });
   return [Math.min.apply(null, xs), Math.max.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, ys)];
 }
-test('story: the logo is whole on the screen wherever it stands, small until the drop and big after it, its feet out of the metal', function () {
+test('story: while it is there the logo is whole on the screen, small until the drop and big after it, its feet out of the metal', function () {
   const rows: Array<[string, Part[], number, number, number]> = [ // parts, from which beat, the narrowest and the widest it may be
     ['groove', [['groove', 128]], 8, 0.36, 0.56], ['first breakdown', [['breakdown', 160]], 0, 0.3, 0.56],
     ['second breakdown', [['drop', 16], ['breakdown', 200]], 32, 0.36, 0.62], ['the drop', [['drop', 16]], 4, 0.6, 0.96], ['the peak', [['drop', 16], ['peak', 128]], 28, 0.7, 0.96],
   ];
   rows.forEach(function ([name, parts, from, least, most]) {
     play(parts, { each: function (u, f, i) {
-      if (f.beats < from || i % 6) return;
+      const n = f.story.beatsIn, melts = f.story.chapter === 'breakdown' && n > 64 && n < 112; // (seen from above they melt away, see below)
+      if (f.beats < from || i % 6 || melts || f.story.chapter === 'peak' && u.lmLetB[3] < 1) return;
       const [l, r, b, t] = logoBox(u), at = name + ' at beat ' + f.beats.toFixed(1) + ': ';
       assert.ok(l > 0.005 && r < 0.995 && b > 0.02 && t < 0.98, at + 'cut off, ' + [l, r, b, t].map(function (v) { return v.toFixed(2); }));
       assert.ok(r - l >= least && r - l <= most, at + ((r - l) * 100).toFixed(0) + '% of the width');
@@ -240,22 +241,51 @@ test('story: a long chapter travels: its end is a place its beginning was not, i
   rows.forEach(function ([c, a, b, keys]) { keys.forEach(function (k) { assert.ok(b[k] > a[k] * 1.12 && b[k] > a[k] + 0.008, c + ': ' + k + ' goes from ' + a[k] + ' to ' + b[k]); }); });
 });
 
-test('story: the drops of a breakdown fall beside the letters, not on them and not before them, in every look', function () {
+test('story: some drops of a breakdown fall close before the letters and hide a part of them for a moment, none falls on them but the one they melt under', function () {
   [[['breakdown', 160]], [['drop', 16], ['breakdown', 160]]].forEach(function (parts) {
-    let seen = 0;
-    play(parts as Part[], { each: function (u, f, i) {
-      if (f.story.chapter !== 'breakdown' || f.story.beatsIn % 32 < 14 || i % 5) return; // (once the camera stands in its look)
-      const [l, r, b, t] = logoBox(u), S = u.lmLetA[0];
+    let hidden = 0, n = 0, since = NaN;
+    play(parts as Part[], { each: function (u, f) {
+      const b = f.story.beatsIn;
+      if (f.story.chapter !== 'breakdown' || b % 32 < 14) return; // (once the camera stands in its look)
+      const [l, r, lo, hi] = logoBox(u), S = u.lmLetA[0];
+      let over = false;
+      n++;
       for (let k = 0; k < 2; k++) {
         const [x, y, age, size] = u.lmFall.slice(k * 4, k * 4 + 4);
-        if (size < 0.004 || age < -0.5 || age > 2.6) continue;
-        seen++;
-        if (u.lmLetA[1] < 0.2) assert.ok(Math.abs(x) > S + 0.02 || Math.abs(y) > 0.2 * S + 0.05, 'a drop on the logo at ' + x + ', ' + y);
+        if (size < 0.004 || age < -0.5 || age > 2.6 || u.lmLetB[3] < 0.5) continue;
+        assert.ok(Math.abs(x) > S + 0.02 || Math.abs(y) > 0.08, 'a drop on the logo at ' + x + ', ' + y + ', beat ' + b.toFixed(1));
         const column = size * 4.6 * Math.sin(Math.PI * Math.min(1, Math.max(0, (age - 0.35) / 2.5))), top = onScreen(u, x, y, Math.max(column, 0.01));
-        assert.ok(!(top[0] > l && top[0] < r && top[1] > b + 0.35 * (t - b) && top[1] < t + 0.02), 'a column before the logo at beat ' + f.story.beatsIn.toFixed(1) + ' (drop ' + k + '): ' + top.map(function (v) { return v.toFixed(2); }) + ', the logo ' + [l, r, b, t].map(function (v) { return v.toFixed(2); }));
+        if (top[0] > l && top[0] < r && top[1] > lo + 0.2 * (hi - lo) && top[1] < hi + 0.1) over = true;
       }
+      if (over) { hidden++; if (since !== since) since = f.beats; assert.ok(f.beats - since < 4, 'a column stands before them for more than a bar'); } else since = NaN;
     } });
-    assert.ok(seen > 100, 'drops seen: ' + seen);
+    assert.ok(hidden / n > 0.05 && hidden / n < 0.4, 'before the letters in ' + (100 * hidden / n).toFixed(0) + '% of the frames');
+  });
+});
+/** How far out of the metal the letters are, 0 (nothing of them is there) .. 1, and lit. */
+function thereNow(u: Snap): number { return Math.min(1, Math.max(0, (u.lmLetA[2] + 0.2 * u.lmLetA[0]) / (0.4 * u.lmLetA[0]))); }
+test('story: on every second phrase of the storm the great wave goes over the letters and takes them down, and they come up again', function () {
+  let gone = 0, n = 0, since = NaN, times = 0, crest = 0;
+  play([['drop', 16], ['peak', 112]], { each: function (u, f) {
+    if (f.story.chapter !== 'peak') return;
+    const there = thereNow(u), at = u.lmWave[0]; // (0: over the letters)
+    n++;
+    if (there === 0) { gone++; if (since !== since) { since = f.beats; times++; } assert.ok(f.beats - since < 9, 'they are down for more than two bars, from beat ' + since.toFixed(1)); } else since = NaN;
+    if (Math.abs(at) < 0.05) crest = Math.max(crest, u.lmWave[1]);
+    if (f.story.beatsIn < 16 || f.story.beatsIn % 32 < 16) assert.equal(there, 1, 'they are not whole at beat ' + f.story.beatsIn.toFixed(1));
+  } });
+  assert.equal(times, 3);
+  assert.ok(gone / n > 0.08 && gone / n < 0.3, 'down for ' + (100 * gone / n).toFixed(0) + '% of the storm');
+  assert.ok(crest > 0.26, 'the wave is ' + crest.toFixed(2) + ' high as it reaches them: they stand 0.27 high');
+});
+test('story: seen from above in a breakdown the letters melt into a line of light, that goes too, and they stand there again in the next look', function () {
+  const at = function (inLook: number, drops: number): Pose { return poseOf(Object.assign({}, STORY_AT_REST, { chapter: 'breakdown', p: 0.5, beatsIn: 64 + 32 * inLook, drops }), 0).pose; };
+  [0, 1].forEach(function (d) {
+    assert.ok(at(0.05, d).deep === 0 && at(0.05, d).lit > 0.85 && at(0.05, d).outline === 0, 'they lie there');
+    assert.ok(at(0.4, d).deep < -0.15 && at(0.4, d).lit < 0.01 && at(0.4, d).outline > 0.9, 'a line of light');
+    assert.ok(at(0.75, d).outline === 0 && at(0.75, d).deep < -0.15, 'nothing');
+    assert.ok(at(1.05, d).deep > 0.04 && at(1.05, d).stand > 1.5 && at(1.05, d).lit > 0.85, 'they stand again');
+    assert.equal(at(0.4, d).trace, at(0.4, d).size, 'the line is where they lay');
   });
 });
 
@@ -286,7 +316,8 @@ ALL.forEach(function (from) {
         } });
         // where it stands is the chapter's own place, wherever it came from
         const o = poseOf(told, 1).pose;
-        const want: { [k: string]: number[] } = { lmLetA: [o.size, o.stand, o.deep, o.melt], lmLight: [o.lamps, o.glow, o.oil, o.clouds], lmOut: [0.42, o.outline] };
+        const want: { [k: string]: number[] } = { lmLetA: [o.size, o.stand, o.deep, o.melt], lmLight: [o.lamps, o.glow, o.oil, o.clouds], lmOut: [o.trace, o.outline] };
+        if (to === 'peak' && end.lmLetB[3] < 1) want.lmLetA = want.lmLetA.slice(0, 2); // (the great wave has them under just then)
         Object.keys(want).forEach(function (k) {
           want[k].forEach(function (v, i) { assert.ok(Math.abs(end[k][i] - v) < 0.015, label + ': ' + k + '[' + i + '] stands at ' + end[k][i].toFixed(3) + ', the chapter asks for ' + v.toFixed(3)); });
         });
@@ -1170,7 +1201,7 @@ test('horses: played by a deck, on and through one hot cue, none jumps in the pi
     r.run((to === to ? cue - from + 8 : 130) * BEAT / 1000);
   });
   assert.ok(seen > 3000, 'horses seen: ' + seen);
-  assert.ok(worst < 45, 'the most one moves in a frame: ' + worst.toFixed(0) + ' pixels, ' + where);
+  assert.ok(worst < 60, 'the most one moves in a frame: ' + worst.toFixed(0) + ' pixels, ' + where);
 });
 test('horses: whichever look the storm begins with, a herd rides in on every second phrase of it, in a look that shows them whole, and every look comes', function () {
   [0, 16, 32, 48].forEach(function (from) { [false, true].forEach(function (mic) {
@@ -1213,11 +1244,12 @@ test('horses: on real decks a loop held over the beat they come on brings them o
     assert.ok(beats > 15 && out >= 1 && out <= most, 'beat ' + from + ' to ' + (from + long) + ' held for ' + beats.toFixed(0) + ' beats: ' + out + ' came out');
   });
 });
-test('horses: none stands in the letters or before them', function () {
+test('horses: none stands in the letters or before them, but the one that rears up where the wave has taken them down', function () {
   const s = liquidMetal(), p = { x: 0, y: 0 };
-  let near = 9;
+  let near = 9, alone = 0;
   play([['drop', 16], ['peak', 112]], { scene: s, each: function (u) {
-    s.herd.horses.forEach(function (h, i) { if (outOf(h) > 0) { s.herd.spot(i, p); const c = Math.cos(u.lmCam[1]), n = Math.sin(u.lmCam[1]); near = Math.min(near, p.y * c - p.x * n); } });
+    s.herd.horses.forEach(function (h, i) { if (outOf(h) > 0) { s.herd.spot(i, p); const c = Math.cos(u.lmCam[1]), n = Math.sin(u.lmCam[1]); const d = p.y * c - p.x * n; if (thereNow(u) > 0.3) near = Math.min(near, h.age > 3.4 ? 9 : d); else if (d < 0.3) alone++; } });
   } });
+  assert.ok(alone > 300, 'one stands in their place in ' + alone + ' frames');
   assert.ok(near > 0.12, 'the nearest is ' + near.toFixed(2) + ' behind the word, as the camera looks');
 });

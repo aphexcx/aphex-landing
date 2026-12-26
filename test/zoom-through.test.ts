@@ -334,14 +334,15 @@ test('Zoom Through: the drop lands from every chapter: the giant logo stands acr
       assert.ok(w > 0.85 && w < 1.2, 'from ' + from + ', ' + inn.toFixed(2) + ' beats in: the logo is ' + w.toFixed(2) + ' of the screen wide');
       first = false;
     });
-    // in the peak it stays, but for the two beats of a fall through it
+    // in the peak it stays, but where we fall through it: then we are on our way to the next one for three bars
     let away = 0, n = 0;
-    pl.play('peak', 96, 96, function (u) {
+    let since = 0;
+    pl.play('peak', 96, 96, function (u, inn) {
       const w = 2 * halfWidth(u, 0) / (16 / 9);
       n++;
-      if (!(w > 0.8 && w < 1.2)) away++;
+      if (!(w > 0.8 && w < 1.2)) { away++; assert.ok(inn - since < 13, 'it is away since beat ' + since.toFixed(1)); } else since = inn;
     });
-    assert.ok(away / n < 0.07, 'the giant logo is away ' + (100 * away / n).toFixed(1) + '% of the peak');
+    assert.ok(away / n > 0.2 && away / n < 0.4, 'the giant logo is away ' + (100 * away / n).toFixed(1) + '% of the peak');
   }
 });
 
@@ -692,12 +693,14 @@ test('Zoom Through: a drop that the microphone reports between two beats still u
       part = u.uHall[0];
     });
     form = snap(pl.s).uForm[0];
-    let layer = Math.floor(snap(pl.s).uZoom[0]);
+    const rest = snap(pl.s).uZoom[0];
+    let fell = NaN;
     pl.play('peak', 40, 128, function (u, inn) {
       if (form >= 0 && u.uForm[0] !== form && inn > 1) on('a new hall', inn, 0);
       form = u.uForm[0];
-      if (Math.floor(u.uZoom[0]) !== layer) { layer = Math.floor(u.uZoom[0]); assert.ok(Math.abs(inn - 17) < 1.3 || inn > 30, 'the fall comes with the new hall, not at ' + inn.toFixed(1)); }
+      if (fell !== fell && zoomStep(rest, u.uZoom[0]) > 0.1) fell = inn;
     });
+    assert.ok(Math.abs(fell - 17) < 1.3, 'the fall comes with the new hall, not at ' + fell.toFixed(1));
     assert.ok(seen >= 6, seen + ' things on the beat');
   }
 });
