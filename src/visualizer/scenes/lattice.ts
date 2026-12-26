@@ -1075,12 +1075,13 @@ export class Lattice implements Scene {
       case 'breakdown':
         // first the whole of it, small in open space, closed all round: of the big logo only the light between the others.
         // Then we come nearer, its lamps come on, the sun comes up, and it opens on its heart
-        w[K.SHUT] = 1 - Math.max(ss(0.30, 0.44, p), ss(56, 78, b));   // (in the longest breakdown too it is open by beat 78)
+        w[K.SHUT] = 1 - Math.max(ss(0.24, 0.38, p), ss(44, 62, b));   // (in the longest breakdown too it is open by beat 62)
         w[K.OUT] = 1; w[K.SPACE] = 1; w[K.MOUTH] = 7; w[K.FOG] = 0.0008; w[K.CLEAR] = 12; w[K.NEAR] = 0.85;
         w[K.PHI] = 0.75 + b * 0.024; w[K.EL] = 0.40 - 0.18 * p + 0.05 * Math.sin(b * 0.045); w[K.R] = 152 - 50 * ss(0.15, 1, p) - 8 * again;
         w[K.HW] = 13 - 7.5 * w[K.SHUT]; w[K.CHX] = 13; w[K.CHY] = 8; w[K.CHL] = 34; w[K.LAMPS] = 0.10 + 0.75 * p; w[K.SUNH] = -0.32 + 0.26 * p;
         w[K.LX] = 5 * Math.sin(b * 0.031); w[K.LY] = 2 * Math.sin(b * 0.053); w[K.ROLL] = 0.07 * Math.sin(b * 0.027); w[K.FOC] = 1.12;
-        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = 0.012; w[K.HEART] = 0.25 + 0.2 * p; w[K.CORE] = 0.85 - 0.4 * w[K.SHUT]; w[K.DUST] = 0.35; w[K.SHIPS] = 0.7; w[K.DRIVE] = 0.35;
+        w[K.OPEN] = 4.5 * again; w[K.LB] = 1; w[K.RAILS] = 0.35; w[K.BELT] = 0.012; w[K.HEART] = 0.25 + 0.2 * p + w[K.SHUT] * (0.55 + 0.25 * Math.sin(b * Math.PI / 8)); w[K.CORE] = 0.85 - 0.6 * w[K.SHUT];   // (shut, its heart is a glow that breathes)
+        w[K.DUST] = 0.35; w[K.SHIPS] = 0.7; w[K.DRIVE] = 0.35;
         break;
       case 'build': {
         // on round it from where the orbit is, once and a bit, faster and faster, down to the axis, and in at the mouth
@@ -1607,13 +1608,13 @@ export class Lattice implements Scene {
             let crest = 0;
             if (swell > 0) {                                 // a swell rolls through them to us, and over the big logo: the rows stand close in it
               const h = (z - rollZ) / 12; crest = swell * Math.exp(-h * h);
-              y += (side < 0 ? 9 : 2) * crest; z += (rollZ - z) * 0.45 * crest;
+              y += (side < 0 ? 9 : 2) * crest; z += (rollZ - z) * 0.58 * crest;
             }
             const ya = 0.10 * fsin(x * 0.03 + t * 0.2 - z * 0.05); qy = fsin(ya); qw = fcos(ya);
             qx = -side * 0.12 * qw; qz = side * 0.12 * qy;
             sc = ss(0, 8, z + 175) * (1.1 + 0.35 * crest) * (1 - ss(20, 32, z)); dim = 0.7;
             const far = Math.sqrt(x * x * 0.35 + z * z), w = Math.exp(-Math.abs(far * 0.022 - phase * 1.25) * 6) * (1 - phase * 0.5);
-            const low = 1 - 0.45 * far01; L = (0.16 + 1.1 * w * drive) * low; F = (0.05 + 0.4 * w * drive) * low; tint = Math.exp(-far * 0.03);
+            const low = 1 - 0.45 * far01; L = (0.16 + 1.1 * w * drive) * low + 0.55 * crest; F = (0.05 + 0.4 * w * drive) * low + 0.16 * crest; tint = Math.exp(-far * 0.03);   // (its crest is lit)
           }
 
           if (flying) {

@@ -534,7 +534,7 @@ void main() {
 
 const SLAB_FS = /* glsl */ `
 uniform vec3 uShockCol, uBody;
-uniform float uMeter;             // a wall's column is a meter: how far up the music stands in it (under 0: a slab, no meter)
+uniform vec4 uMeter;              // a wall's columns are a meter: how high the lows, the mids and the highs stand in it, and the beat (under 0: a slab, no meter)
 varying vec3 vWP;
 varying vec3 vN;
 varying vec3 vL;
@@ -556,14 +556,16 @@ void main() {
   vec2 e = 0.5 - abs(vL.xz);
   float px = fwidth(vL.x) + fwidth(vL.z) + 1e-4;
   float rim = 1.0 - smoothstep(0.012, 0.012 + px * 1.5, min(e.x, e.y));
-  if (uMeter < 0.0) col += uShockCol * on * (top * rim * 0.8 + (1.0 - top) * (0.05 + 0.7 * sq(clamp(0.5 - vL.y, 0.0, 1.0))));
+  if (uMeter.w < 0.0) col += uShockCol * on * (top * rim * 0.8 + (1.0 - top) * (0.05 + 0.7 * sq(clamp(0.5 - vL.y, 0.0, 1.0))));
   else {
     // its edges are drawn in light, and rungs of it climb with the music
     float up = (vL.y + 0.5) * vLift, py = fwidth(up) + 1e-4, side = 0.5 - max(abs(vL.x) * abs(N.z), abs(vL.z) * abs(N.x)), ps = fwidth(side) + 1e-4;
     float edge = max(1.0 - smoothstep(0.012, 0.012 + 1.5 * ps, side), 1.0 - smoothstep(0.03, 0.03 + 1.5 * py, vLift - up)) * (1.0 - top);
     float rung = smoothstep(0.10 - py, 0.10 + py, abs(fract(up * 3.0) - 0.5)) * smoothstep(0.08, 0.08 + ps, side) * abs(N.z);
-    float level = vLift * (0.34 + (0.28 + 0.45 * own1(floor(vWP.x * 0.5))) * uMeter);
-    col += uShockCol * on * (max(edge, top * rim) * 0.8 + rung * (1.0 - smoothstep(level - 0.3, level + 0.3, up)) * 0.27 + 0.04 * (1.0 - top));
+    float at = clamp(vWP.x / 14.0, -1.0, 1.0), own = own1(floor(vWP.x * 0.5 + 0.5));
+    float band = at < 0.0 ? mix(uMeter.y, uMeter.x, -at) : mix(uMeter.y, uMeter.z, at);
+    float level = vLift * clamp(0.2 + (0.5 + 0.45 * own) * band + 0.22 * own * uMeter.w, 0.0, 0.97);
+    col += uShockCol * on * (max(edge, top * rim) * 0.8 + rung * (1.0 - smoothstep(level - 0.3, level + 0.3, up)) * mix(0.32, 0.18, up / vLift) + 0.04 * (1.0 - top));
   }
   gl_FragColor = vec4(fogged(col, dist), 1.0);
 }`;
@@ -1907,6 +1909,12 @@ const LIGHTS = Object.keys(STAGES.groove) as Array<keyof Stage>;
 /** How far the outro's metal has cooled, 0 to 1. */
 function cooled(s: Readonly<Story>): number { return 1 - Math.exp(-s.beatsIn / (s.beatsLeft === null ? 24 : Math.max(8, 0.4 * (s.beatsIn + s.beatsLeft)))); }
 
+/** How far an outro looks away from the word, to the A of light over the water: once, where it is long enough to come back. */
+function looksAway(s: Readonly<Story>): number {
+  const long = s.beatsLeft === null ? 1 : smooth(52, 60, s.beatsIn + s.beatsLeft);
+  return s.chapter === 'outro' ? long * smooth(28, 36, s.beatsIn) * (1 - smooth(43, 52, s.beatsIn)) : 0;
+}
+
 /** The stage's light at this point of the story: each chapter's own, and what grows through it. */
 export function stageFor(s: Readonly<Story>, out: Stage): Stage {
   Object.assign(out, STAGES[s.chapter]);
@@ -1929,6 +1937,7 @@ export function stageFor(s: Readonly<Story>, out: Stage): Stage {
     const c = cooled(s);
     out.edge -= 0.5 * c; out.heat += 0.7 * c; out.key -= 0.26 * c; out.door -= 0.24 * c; out.strip -= 0.18 * c; out.word -= 0.3 * c; out.sky -= 0.18 * c;
     out.stars += 0.4 * c; out.mist += 0.35 * c; out.top += 0.8 * c; out.filled -= 0.45 * c; out.gates -= 0.07 * c; out.beams -= 0.08 * c;
+    out.door += 0.75 * looksAway(s);
   }
   return out;
 }
@@ -1987,7 +1996,9 @@ export function passing(s: Readonly<Story>): boolean {
   return s.chapter === 'groove' && n % 8 === 5 && (s.beatsLeft === null || s.beatsIn + s.beatsLeft >= 16 * n + 24);
 }
 /** How many beats the camera takes past the word, and back; and the number that stands for that shot among the phrases'. */
-const RUN_PASS = 7, PASS = 8;
+const RUN_PASS = 7.5, PASS = 8;
+/** On its way past the word the camera keeps this far to the side of it. */
+const ROUND = 10;
 
 /** How fast the world runs past outside the drop, in units a beat. The hall stands still. */
 function paceFor(s: Readonly<Story>, open: number): number {
@@ -2024,7 +2035,8 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
     setShot(out, mix(-4.6, -1.0, e) + 0.6 * d1, mix(-0.75, 0.0, e) + 0.12 * d2, mix(8.6, 17, e), mix(0.4, 0, e), mix(-1.1, 0.9, e), mix(-3, 0, e), mix(44, 40, e), 0);
   } else if (s.chapter === 'groove') {
     // past the word and on, towards the A: it is behind us until the next phrase
-    if (passing(s)) setShot(out, 13 + 1.5 * d1, -0.4 + 0.3 * d2, -13, 2.5, 9, -60, 46, 0.03 * d2);
+    const on = mod(s.beatsIn, 16) / 16;
+    if (passing(s)) setShot(out, 13 - 5 * on + 1.5 * d1, -0.4 + 0.3 * d2, -13 - 13 * on, 2.5, 9 + 3 * on, -60 - 20 * on, 46, 0.03 * d2);
     else if (v === 0) setShot(out, 1.2 * d1, mix(3.9, 2.9, s.p) + 0.4 * d2, mix(27, 22, s.p), 0, 3.4, -20, 38, 0);
     else if (v === 1) setShot(out, sg * (-12 + 1.5 * d1), -1.05, 18 + d2, sg * 1.2, 2.6, -4, 40, 0);
     else if (v === 2) setShot(out, sg * (7 + 2 * d1), 7.5 + 0.8 * d2, 22, 0, 0.6, -5, 38, 0);
@@ -2055,10 +2067,9 @@ export function shotFor(s: Readonly<Story>, variant: number, t: number, orbit: n
   } else {
     // slowly away from it, from its side, so that the A of light stands beside the word and not behind a letter of it
     const e = 1 - Math.exp(-s.beatsIn / 150), z = mix(12, 23, e);
-    // (and once it looks away from the word, out over the water, and comes back to it: where the outro is long enough for that)
-    const long = s.beatsLeft === null ? 1 : smooth(56, 64, s.beatsIn + s.beatsLeft);
-    const off = long * smooth(28, 38, s.beatsIn) * (1 - smooth(46, 58, s.beatsIn));
-    setShot(out, 0.54 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, mix(0.7, 0.54 * z + 6, off), mix(0.6, 1.6, e) + 0.8 * off, mix(0, -2, off), 42 - 10 * off, 0.02 * off);
+    // (and once away from the word, to the A alone: the lens grows long, and it stands large over the water)
+    const off = looksAway(s);
+    setShot(out, 0.54 * z + 0.8 * d1, -0.7 + 0.2 * d2, z, mix(0.7, 0.54 * z + 1.6, off), mix(mix(0.6, 1.6, e), 1.1, off), mix(0, z - 25, off), 42 - 24 * off, 0.02 * off);
   }
   if (wide > 1) { out.x *= wide; out.z = out.lz + (out.z - out.lz) * wide; }
   return out;
@@ -2115,9 +2126,12 @@ export class Letters extends Base {
   private doorU: Uni;
   private beams: THREE.Mesh[] = [];
   private beamU: Uni[] = [];
+  private passSide = 1;       // the side the camera goes past the word on
+  private afterPass = false;  // and it is in the phrase in which it has come back
   private wallMesh: THREE.Mesh;
+  private heard = new THREE.Vector4();
   private wall = 0;           // how far the wall of slabs has risen
-  private meter = { value: 0 }; // how high the music stands in it
+  private meter = { value: new THREE.Vector4() }; // how high the music stands in it: its lows, mids and highs, and the beat
   private mists: THREE.Mesh[] = [];
   private mistU: Uni[] = [];
   private ghostU: Uni;
@@ -2260,7 +2274,7 @@ export class Letters extends Base {
     const slabGeo = instanced(box, { aCell: [cells, 3] });
     const wv: THREE.Vector4[] = [];
     for (let i = 0; i < WAVES; i++) wv.push(new THREE.Vector4(0, 0, 1, 0));
-    this.slabU = Object.assign({ uWave: { value: wv }, uShiftZ: { value: 0 }, uRow: { value: 0 }, uNear: { value: 0.22 }, uRise: { value: 0 }, uBeatK: { value: 0 }, uMeter: { value: -1 }, uShockCol: { value: new THREE.Color() }, uBody: this.barU.uBody }, this.lightU);
+    this.slabU = Object.assign({ uWave: { value: wv }, uShiftZ: { value: 0 }, uRow: { value: 0 }, uNear: { value: 0.22 }, uRise: { value: 0 }, uBeatK: { value: 0 }, uMeter: { value: new THREE.Vector4(0, 0, 0, -1) }, uShockCol: { value: new THREE.Color() }, uBody: this.barU.uBody }, this.lightU);
     const cols = new Float32Array(WALL_N * 3);
     for (let i = 0; i < WALL_N; i++) { const k = i - (WALL_N - 1) / 2, d = Math.abs(k) / ((WALL_N - 1) / 2); cols.set([k * SLAB, 1 - d, 3.9 + 1.1 * hash(i + 0.5) - 0.8 * d], i * 3); }
     this.wallMesh = this.add(instanced(box, { aCol: [cols, 3] }), { uniforms: Object.assign({}, this.slabU, { uMeter: this.meter }), vertexShader: WALL_VS, fragmentShader: SLAB_FS }, 0);
@@ -2402,7 +2416,8 @@ export class Letters extends Base {
     this.rips.forEach(function (r) { r.amt = 0; r.at = -99; });
     this.waves.forEach(function (w) { w.h = 0; w.at = -99; });
     (this.ghostU.uMissing.value as number[]).fill(0);
-    this.blast = this.whirl = this.wall = this.meter.value = 0;
+    this.blast = this.whirl = this.wall = 0;
+    this.meter.value.set(0, 0, 0, 0);
     this.shake = this.knock = this.lift = this.pace = this.dist = this.gateD = this.gateLit = this.hallD = this.stride = 0;
     this.knockAt = this.dropAt = this.sweepAt = -99;
     this.slot = this.rip = this.wave = 0;
@@ -2770,8 +2785,8 @@ export class Letters extends Base {
     this.wall += Math.max(-pace, Math.min(pace, rise - this.wall));
     this.slabU.uRise.value = this.wall * mv.home;
     // (the meter climbs over a few frames: the wall is across the whole picture, and must not light up at once)
-    this.meter.value += (beat - this.meter.value) * (1 - Math.exp(-dt * 16));
-    this.slabU.uBeatK.value = this.meter.value;
+    this.meter.value.lerp(this.heard.set(clamp01(m.bass), clamp01(m.mid), clamp01(m.high), beat), 1 - Math.exp(-dt * 11));
+    this.slabU.uBeatK.value = this.meter.value.w;
     this.wallMesh.visible = this.slabU.uRise.value > 0.002;
     this.slabU.uRow.value = Math.floor(dist / SLAB);
     glowNorm((this.slabU.uShockCol.value as THREE.Color).copy(edge), 0.4);
@@ -2879,6 +2894,10 @@ export class Letters extends Base {
     shotFor(s, variant, t, this.bars.orbit * this.bars.side, cam.aspect, w);
     const key = passing(s) ? PASS : s.chapter === 'groove' || s.chapter === 'peak' ? mod(variant, 8) : 0;
     const first = this.lastShotKey < 0;
+    // (past the word on the side it is on)
+    if (key === PASS && this.lastShotKey !== PASS) this.passSide = !first && o.x < 0 ? -1 : 1;
+    if (key !== this.lastShotKey) this.afterPass = !first && !turned && this.lastShotKey === PASS;
+    if (key === PASS || (this.afterPass && w.x * this.passSide < 0)) { w.x *= key === PASS ? this.passSide : -1; w.lx *= key === PASS ? this.passSide : -1; }   // (and back on the same)
     const jumped = !turned && Math.abs(s.beatsIn - this.lastIn - db) > 0.6;
     if (!first && (turned || jumped || key !== this.lastShotKey)) {
       for (let i = 0; i < SHOT_KEYS.length; i++) this.off[SHOT_KEYS[i]] = o[SHOT_KEYS[i]];
@@ -2888,6 +2907,7 @@ export class Letters extends Base {
     this.lastShotKey = key;
     const left = first ? 0 : 1 - glideIn(this.runShot / this.runShotLen);
     for (let i = 0; i < SHOT_KEYS.length; i++) o[SHOT_KEYS[i]] = mix(w[SHOT_KEYS[i]], this.off[SHOT_KEYS[i]], left);
+    if (key === PASS || (this.afterPass && this.runShot < this.runShotLen)) o.x = mix(this.passSide * Math.max(this.passSide * o.x, ROUND), o.x, smooth(3, 14, Math.abs(o.z)));   // (round it, while it is near)
 
     this.shake *= Math.exp(-db * 3);
     const shake = this.shake * mv.home;

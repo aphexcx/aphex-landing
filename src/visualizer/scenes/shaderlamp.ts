@@ -784,6 +784,10 @@ void main() {
     // where this is on the skin: round the torus, round the tube
     vec2 uv = vec2(atan(q.x, q.z + 1e-6) / TAU, atan(q.y, rho - 1.0 + 1e-6) / TAU);
     vec2 texel = vec2(max(rho, 0.15) * TAU / 2048.0, max(length(vec2(rho - 1.0, q.y)), 0.1) * TAU / 1024.0);
+    if (leaf > 0.0) {                                        // on the valve the veins lie flat, as fine as on the walls
+      uv = vec2(dot(p - uCamPos, uLogoRot[0]), dot(p - uCamPos, uLogoRot[1])) / vec2(3.4, 2.3) + vec2(0.31, 0.47);
+      texel = vec2(3.4 / 2048.0, 2.3 / 1024.0);
+    }
     float lod = clamp(log2(max(foot, 1e-6) / min(texel.x, texel.y)), 0.0, 9.0);
     float sunk = uSmall.w;                                   // how deep the veins lie: out of focus, no relief
     float l1od = max(lod, sunk * 3.2), l2od = max(lod + 1.3, sunk * 3.0);
@@ -799,13 +803,14 @@ void main() {
     vec3 er = vec3(q.x, 0.0, q.z) / max(rho, 1e-3);
     vec3 ev = cross(er, eu) * (rho - 1.0) - er * q.y;
     ev /= max(length(ev), 1e-4);
+    if (leaf > 0.0) { eu = uLogoRot[0]; ev = uLogoRot[1]; }
     vec3 nb = n - (eu * h.x + ev * h.y) * 4.5 - (eu * g2.x + ev * g2.y) * 0.22;
     nb /= max(length(nb), 1e-4);
 
     float ao = clamp(0.14 + map(p + n * 0.15) * 5.2, 0.0, 1.0);
     float ndv = clamp(dot(nb, -d), 0.0, 1.0);
     // how far down a side vessel
-    float down_ = uMore.y > 0.01 ? smoothstep(0.12, 1.1, length(vec2(rho - 1.0, q.y)) - uBody.x) * smoothstep(-0.12, 0.02, vessels(q)) : 0.0;
+    float down_ = uMore.y > 0.01 && leaf < 0.5 ? smoothstep(0.12, 1.1, length(vec2(rho - 1.0, q.y)) - uBody.x) * smoothstep(-0.12, 0.02, vessels(q)) : 0.0;
 
     float tr = trapAt(p);
     vec3 objcol = objColor(tr);
@@ -851,7 +856,7 @@ void main() {
     // the veins: a dark thread at rest, and the light in them: white hot only where it runs, in the middle
     float aa = max(foot * 0.6, 0.45 * max(texel.x, texel.y)) / 0.08 + 0.1 * sunk;
     // (in the room the map runs together at the two poles: it fades there)
-    float skinOnly = (1.0 - down_) * smoothstep(0.06, 0.4, rho) * mix(1.0, smoothstep(0.25, 1.15, rho), smoothstep(0.95, 1.3, uBody.x));
+    float skinOnly = leaf > 0.0 ? 1.0 : (1.0 - down_) * smoothstep(0.06, 0.4, rho) * mix(1.0, smoothstep(0.25, 1.15, rho), smoothstep(0.95, 1.3, uBody.x));
     float c1 = smoothstep(0.5 - aa, 0.5 + aa, v1.r) * skinOnly, core = smoothstep(0.52, 0.72, v1.r) * skinOnly;
     float c2 = smoothstep(0.5 - aa * 2.0, 0.5 + aa * 2.0, v2.r) * (1.0 - smoothstep(0.6, 2.4, lod)) * (1.0 - 0.7 * sunk) * skinOnly;
     float g1 = v1.r * v1.r * 1.5 * skinOnly;          // the glow round a vein, under the skin
@@ -878,7 +883,8 @@ void main() {
     if (leaf > 0.0) {                                        // the lamp behind the valve: through its flesh, and white hot in its seams
       float seam = clamp((vl.y / uValve.z / (0.3 + 0.7 * smoothstep(0.0, 0.16, vl.z)) - 0.25) / 0.75, 0.0, 1.0), rim = exp(-max(vl.z, 0.0) * 26.0);
       float near_ = 1.0 / (1.0 + ld * ld * uLight.z * 0.3);    // (it hangs in the lamp's own light, however far that reaches along the walls)
-      col += lampPow * near_ * gain * (flesh * (0.9 * exp(-seam * 1.6) + 1.2 * rim) + lampC * (0.7 * exp(-seam * seam * 36.0) * (0.4 + 0.6 * smoothstep(0.0, 0.2, vl.z)) + 0.12 * rim));
+      float lit = 1.0 - 0.85 * smoothstep(0.35, 1.0, uValve.y);              // (wide open it is a part of the wall)
+      col += lampPow * near_ * gain * lit * (0.5 * veinC * (c1 * (0.4 + 0.6 * v1.b) + 0.35 * g1) * round_ + flesh * (0.9 * exp(-seam * 1.6) + 1.2 * rim) + lampC * (0.7 * exp(-seam * seam * 36.0) * (0.4 + 0.6 * smoothstep(0.0, 0.2, vl.z)) + 0.12 * rim));
     }
 
     // the colour drains out of what is not awake

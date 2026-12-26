@@ -508,16 +508,20 @@ test('Letters: held for four minutes, a breakdown keeps the camera clear of ever
 });
 
 test('Letters: in a long groove the camera leaves the word behind in its sixth phrase, whatever the page counts, and is back in front of it', () => {
-  for (const [len, times] of [[272, 2], [128, 1], [104, 1], [96, 0], [64, 0], [32, 0]]) for (const variant of [0, 3, 7]) {
+  for (const [len, times] of [[272, 2], [128, 1], [104, 1], [96, 0], [64, 0], [32, 0]]) for (const variant of len > 128 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 3, 7]) {
     const s = new Letters();
     s.resize(1920, 1080);
     s.enter();
     let last: Story | null = null, away = 0, was = false, lost = 0;
+    const where = new THREE.Vector3();
     for (let b = 0; b < len; b += DT * 2 * 140 / 60) {
       const st: Story = { chapter: 'groove', p: b / len, beatsIn: b, beatsLeft: len - b, toDrop: null, drops: 0, vocal: 0, source: 'decks', entered: b === 0, from: null };
       s.update(Object.assign(frameOf(st, b, b ? DT * 2 : 0, 140, 1), { variant: variant + Math.floor(b / 16) }));
       last = st;
-      const gone = s.camera.position.z < 0;
+      const gone = s.camera.position.z < 0, c = s.camera.position;
+      if (Math.abs(c.z) < 8) { const near = nearestBar(s); assert.ok(near.d > 2, 'a groove of ' + len + ', the page at phrase ' + variant + ', beat ' + b.toFixed(1) + ': ' + near.d.toFixed(2) + ' from bar ' + near.i); }
+      if (b > 1) assert.ok(c.distanceTo(where) < 1.6, 'beat ' + b.toFixed(1) + ': the camera goes ' + c.distanceTo(where).toFixed(2) + ' in a frame');
+      where.copy(c);
       if (gone && !was) { away++; assert.ok(passing(st), 'it goes by in its own phrase: beat ' + b.toFixed(1)); }
       if (gone) lost += DT * 2 * 140 / 60;
       was = gone;
