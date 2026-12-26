@@ -497,7 +497,7 @@ const finite = function (s: WireEcho, say: string): void {
 function shown(s: WireEcho): { [k: string]: number } {
   const m = s as unknown as { w: { [k: string]: { value: THREE.Vector4 } }; pose: { [k: string]: { value: THREE.Vector4 } }; camera: THREE.PerspectiveCamera; camPos: THREE.Vector3; look: Look };
   const we = m.w.uWeather.value, st = m.w.uStreet.value, tr = m.pose.uTrail.value;
-  return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: m.look.lit, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w,
+  return { rain: we.x, storm: we.y, water: we.z, mist: we.w, rise: st.x, lit: m.look.lit, poles: st.w, trail: tr.x, smoke: tr.z, stack: tr.w, sunk: m.look.sunk,
     over: m.w.uAway.value.x, shore: m.w.uAway.value.y, tilt: (m.pose.uPitchX as unknown as { value: number }).value,
     size: (m.w.uHeadScale as unknown as { value: number }).value, headY: m.w.uHead.value.y / 8, camX: m.camPos.x / 20, camY: m.camPos.y / 20, camZ: m.camPos.z / 20, fov: m.camera.fov / 60 };
 }
@@ -1154,7 +1154,7 @@ test('Neon Echo, a breakdown\'s first two phrases, and all of a short one, are w
     // as told before it went anywhere: the numbers of the look a breakdown changes with its progress, and the ones it holds
     for (const [len, upTo] of [[16, 16], [32, 32], [64, 64], [112, 112], [240, 32], [272, 32]]) for (let t = 0; t <= upTo; t += 4) {
       const l = look(calm(t, len, d)), p = t / len;
-      const was = { rain: 0.32 + 0.3 * p, storm: 0.4 + 0.3 * p, mist: 0.8, chop: 0.1, trail: 1 - 0.45 * p, lift: 0.45, flow: 0.7, water: 1, smoke: 1, poles: d ? 0 : 0.84 - 0.34 * p };
+      const was = { rain: 0.32 + 0.3 * p, storm: 0.4 + 0.3 * p, mist: 0.8, chop: 0.1, trail: 1 - 0.45 * p, lift: 0.45, flow: 0.7, water: 1, smoke: 1, poles: d ? 0 : 0.84 - 0.34 * p, sunk: 0, fog: 0 };
       for (const k of Object.keys(was) as Array<keyof typeof was>) assert.ok(Math.abs(l[k] - was[k]) < 1e-12, len + ' beats, at ' + t + ': ' + k + ' is ' + l[k] + ', it was ' + was[k]);
       assert.ok(l.over === 0 && l.shore === 0);
     }
@@ -1182,10 +1182,11 @@ test('Neon Echo, a long breakdown lights the night less often than one that stay
   for (const len of [128, 160, 240, 272]) assert.deepEqual(strikes(len, len), [], 'a breakdown of ' + len + ' beats');
   assert.deepEqual(strikes(null, 300), [32, 240, 256, 272], 'one that goes round: at home alone');
 });
-test('Neon Echo, a long breakdown: the whole word is in the picture all the way, and never small', function () {
+test('Neon Echo, a long breakdown: where the sign is out of the water the whole word is in the picture, and never small', function () {
   for (const len of [128, 240, 272, null]) for (const d of [0, 1]) {
     const v = new THREE.Vector3(), least = { wide: 9 }, say = 'a breakdown of ' + len + ' beats after ' + d + ' drops';
     drift(scene(), len, 0, len || 300, d, 64, function (s, t) {
+      if ((s as unknown as { look: Look }).look.sunk > 0.05) return;
       const m = (s as unknown as { body: THREE.Mesh }).body.matrix;
       const [l, r] = [-5, 5].map(function (x) { return v.set(x, 0, 0).applyMatrix4(m).project(s.camera).toArray(); });
       for (const e of [l, r]) assert.ok(Math.abs(e[0]) < 0.8 && Math.abs(e[1]) < 0.6, say + ' at ' + t.toFixed(1) + ': an end of the word is at ' + e[0].toFixed(2) + ', ' + e[1].toFixed(2));

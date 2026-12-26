@@ -1,14 +1,14 @@
 // Iso City on the decks (cdj.ts: a player's packets, Decks, the Director): whatever stands, drives, floats, flies or dances in
 // the city stays where it is from one frame to the next, while a track plays through every change of chapter, and after ONE hot
 // cue: from inside a peak back onto its first beat, onto a drop's first beat, from the one breakdown into the other, and so on.
-// Nothing leaps (15 pixels a frame over the ground, the camera's own way left out; the plane, which flies with the picture, 30 in
-// it), nothing is gone and nothing is there in one frame. Where a body is, is worked out here as its shader does.
+// Nothing leaps (15 pixels a frame over the ground, the camera's own way left out; the plane, the clouds and their shadows, which fly
+// with the picture, 30 in it), nothing is gone and nothing is there in one frame. Where a body is, is worked out here as its shader does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Frame } from '../src/visualizer/scene';
-import { CITY, IsoCity } from '../src/visualizer/scenes/iso-city';
+import { CITY, IsoCity, SHADE_SIZE } from '../src/visualizer/scenes/iso-city';
 import { BASE, BEAT, Cdj, MAP, ms, Rig } from './cdj';
 
 const TAU = 2 * Math.PI, W = 1920, H = 1080;
@@ -20,8 +20,10 @@ const list = function (g: THREE.BufferGeometry, name: string): ArrayLike<number>
 class Bodies {
   names: string[] = [];
   x: Float32Array; y: Float32Array; size: Float32Array; ground: Float32Array;
-  private meshes: Array<{ kind: 'car' | 'run' | 'tree' | 'crowd'; g: THREE.BufferGeometry }> = [];
+  private meshes: Array<{ kind: 'car' | 'run' | 'tree' | 'crowd' | 'cloud'; g: THREE.BufferGeometry }> = [];
   private n = 0; private naming = true;
+  /** The first so many of them fly with the picture. */
+  flown = 1;
   private there: (seed: number, w: number) => number; private come: (s: number, x: number) => number;
   constructor(private s: IsoCity) {
     const people: string[] = [];
@@ -31,6 +33,7 @@ class Bodies {
       if (mat.uniforms.uToy && g.attributes.iCar) this.meshes.push({ kind: 'car', g });
       if (mat.uniforms.uToy && g.attributes.iRun) this.meshes.push({ kind: 'run', g });
       if (g.attributes.iPut) this.meshes.push({ kind: 'tree', g });
+      if (g.attributes.iCloud && !/#define FLUFF/.test(mat.fragmentShader)) this.meshes.push({ kind: 'cloud', g });
       if (g.attributes.iMan && !g.attributes.iWho) this.meshes.push({ kind: 'crowd', g });
       if (g.attributes.iMan) people.push(mat.vertexShader.replace(/\/\/[^\n]*/g, ''));
     });
@@ -68,7 +71,19 @@ class Bodies {
     this.n = 0;
     const m = u.uPlane.value.elements;
     this.put('the plane', m[12], m[13], m[14], 1);
+    for (const { kind, g } of this.meshes) if (kind === 'cloud') { // (they fly with the picture, as the plane does)
+      const a = list(g, 'iCloud'), b = u.uBank.value, i0 = this.n;
+      for (let i = 0; i < a.length; i += 4) { this.put('a cloud', 0, 0, 0, Math.abs(b.x) > 1.2 ? 0 : 1); this.x[i0 + i / 4] = (b.x + a[i]) * W; this.y[i0 + i / 4] = (b.y + a[i + 1]) * H; }
+      // and the shadows they throw on the city: they fall beside their clouds, some in the picture while these are still out of it
+      const e = Math.max(0, Math.min(1, (1.2 - Math.abs(b.x)) / 0.25)), grown = Math.abs(b.x) > 1.2 ? 0 : e * e * (3 - 2 * e), F = u.uView.value, sun = u.uSunDir.value, U = u.uUp.value, R = u.uRight.value;
+      for (let i = 0; i < a.length; i += 4) {
+        const across = (b.x + a[i]) * b.z * b.w, up = (b.y + a[i + 1]) * b.z, c = [t.x + R.x * across + U.x * up, U.y * up, t.y + R.z * across + U.z * up], high = 0.42 * u.uBankH.value, k = (high - c[1]) / F.y, d = high / Math.max(sun.y, 0.05);
+        this.put('the shadow of a cloud', c[0] + F.x * k - sun.x * d, 0, c[2] + F.z * k - sun.z * d, grown);
+      }
+      this.flown = this.n;
+    }
     for (const { kind, g } of this.meshes) {
+      if (kind === 'cloud') continue;
       if (kind === 'car') {
         const a = list(g, 'iCar');
         for (let i = 0; i < a.length; i += 4) {
@@ -115,13 +130,13 @@ class Bodies {
 }
 
 /** The page plays the made-up track from beat `from` to `to`; at beat `cue[0]` the DJ hits a hot cue at beat `cue[1]`. What went wrong, and how much was seen. */
-function watch(from: number, to: number, cue: [number, number] | null): { wrong: string[]; seen: number; far: number } {
+function watch(from: number, to: number, cue: [number, number] | null): { wrong: string[]; seen: number; far: number; clouds: number } {
   const dice = Math.random; Math.random = function () { return 0.3; };
   const s = new IsoCity(); s.resize(W, H); s.enter(); Math.random = dice;
   const rig = new Rig({}, ['Iso City']), deck = new Cdj(1), b = new Bodies(s), wrong: { [what: string]: number } = {};
   (rig.director.cur.scene as unknown as { story: unknown }).story = s.story;
   deck.load(BASE, 0.05, ms(from), true); deck.onAir = deck.master = true; rig.cdjs.push(deck);
-  let was: { x: Float32Array; y: Float32Array; size: Float32Array; ground: Float32Array } | null = null, cued = cue === null, seen = 0, far = 0;
+  let was: { x: Float32Array; y: Float32Array; size: Float32Array; ground: Float32Array } | null = null, cued = cue === null, seen = 0, far = 0, clouds = 0;
   rig.each = function () {
     if (!rig.lead) return;
     const f = rig.director.cur.frame as Frame & { audio: AudioFrame }, beat = (deck.ms - BASE.beats[0].ms) / BEAT;
@@ -132,8 +147,8 @@ function watch(from: number, to: number, cue: [number, number] | null): { wrong:
       if (!inside) continue;
       const a = was.size[i], z = b.size[i];
       if (Math.max(a, z) < 0.05) continue;
-      seen++;
-      const px = Math.min(a, z) < 0.1 ? 0 : i === 0 ? Math.hypot(b.x[i] - was.x[i], b.y[i] - was.y[i]) : b.step(i, was.ground), most = i === 0 ? 30 : 15; // (the plane flies with the picture, all else over the ground)
+      seen++; if (b.names[i] === 'a cloud' && b.x[i] !== was.x[i]) clouds++;
+      const px = Math.min(a, z) < 0.1 ? 0 : i < b.flown ? Math.hypot(b.x[i] - was.x[i], b.y[i] - was.y[i]) : b.step(i, was.ground), most = i < b.flown ? 30 : 15; // (the plane, the clouds and their shadows fly with the picture, all else over the ground)
       far = Math.max(far, px);
       const how = px > most ? 'leaps' : a > 0.4 && z < 0.05 ? 'is gone in one frame' : a < 0.05 && z > 0.4 ? 'is there in one frame' : '';
       if (how) { const k = b.names[i] + ' ' + how + ' (' + ch.split(' ')[0] + ', beat ' + ch.split(' ')[1] + (px > most ? ', ' + px.toFixed(0) + ' pixels' : '') + ')', key = Object.keys(wrong).find(function (w) { return w.startsWith(b.names[i] + ' ' + how); }) || k; wrong[key] = (wrong[key] || 0) + 1; }
@@ -144,13 +159,28 @@ function watch(from: number, to: number, cue: [number, number] | null): { wrong:
   };
   rig.run((cue ? cue[0] - from + to - cue[1] : to - from) * BEAT / 1000);
   assert.ok(cued, 'the cue was hit');
-  return { wrong: Object.keys(wrong).map(function (k) { return k + (wrong[k] > 1 ? ', ' + wrong[k] + ' times' : ''); }), seen, far };
+  return { wrong: Object.keys(wrong).map(function (k) { return k + (wrong[k] > 1 ? ', ' + wrong[k] + ' times' : ''); }), seen, far, clouds };
 }
 const CH = MAP.chapters, first = function (name: string, n = 0): { from: number; to: number } { const c = CH.filter(function (q) { return q.chapter === name; })[n], next = CH[CH.indexOf(c) + 1]; return { from: Math.round(c.fromBeat), to: Math.round(next ? next.fromBeat : c.fromBeat + 32) }; };
 
 for (const c of CH.slice(1)) test('Iso City, on the decks: into the ' + c.chapter + ' at beat ' + Math.round(c.fromBeat) + ' of the track, no body in the picture leaps, goes or comes in one frame', function () {
   const r = watch(Math.max(0, Math.round(c.fromBeat) - 8), Math.round(c.fromBeat) + 14, null);
   assert.ok(r.seen > 20000, 'bodies were seen: ' + r.seen);
+  assert.deepEqual(r.wrong, []);
+});
+
+const GROOVE = first('groove');
+test('Iso City, on the decks: a bank of clouds goes over the city with its shadows, and none of them leaps, goes or comes in one frame', function () {
+  const s = new IsoCity(); let shade = '';
+  s.passScenes().forEach(function (o) { o.traverse(function (m) { const mat = (m as THREE.Mesh).material as THREE.ShaderMaterial | undefined; if (mat && /#define SHADE/.test(mat.vertexShader)) shade = mat.vertexShader; }); });
+  assert.ok(SHADE_SIZE === 'sdown(0.95, 1.2, abs(uBank.x))' && shade.includes('#define COTTON_SIZE ' + SHADE_SIZE) && /iCloud\.z \* uBank\.z \* COTTON_SIZE/.test(shade), 'the shadows grow as this test has it');
+  const r = watch(GROOVE.from + 12, GROOVE.from + 52, null);
+  assert.ok(r.clouds > 3000, 'clouds were seen to move: ' + r.clouds);
+  assert.deepEqual(r.wrong, []);
+});
+for (const [what, to] of [['the breakdown', first('breakdown').from], ['the groove\'s first beat', GROOVE.from]] as Array<[string, number]>) test('Iso City, on the decks: a cue from among the clouds onto ' + what + ': they drift on and out, and none leaps, goes or comes in one frame', function () {
+  const r = watch(GROOVE.from + 14, to + 10, [GROOVE.from + 31, to]);
+  assert.ok(r.clouds > 1500, 'clouds were seen to move: ' + r.clouds);
   assert.deepEqual(r.wrong, []);
 });
 

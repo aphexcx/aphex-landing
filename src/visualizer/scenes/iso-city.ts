@@ -6,6 +6,10 @@
 // that runs out from it turns every roof to neon (drop); every roof is a dance floor, with fireworks over the towers
 // (peak); before dawn the smoke drifts and the windows go dark street by street (outro).
 //
+// The logo is one of the city's things, and others go before it: a bank of cotton-wool clouds drifts over it once in the
+// groove, the party and the dawn (bankFor), the plane crosses it on every other round, and the towers of a build climb
+// until it is behind them: the drop throws it up over their roofs.
+//
 // It began as a port of 'Genuary 2025 day 5' by Kali, shadertoy.com/view/X3KcWR: an isometric fractal city. His fractal
 // (cir1, his maths) is the plan this city stands on: its lines are etched in the bare ground and the square, and it says where the city stands high.
 //
@@ -576,8 +580,9 @@ vec3 finish(vec3 col, vec3 w) {
   vec2 q = shipPlane();
   float d = sdLogo(q);
   float r = length(q * vec2(0.8, 2.0));
-  col *= 1.0 - uShipAt.z * sdown(0.35, 1.5, r);
-  col *= 1.0 - 0.55 * sdown(0.0, 0.1, d);
+  float back = smoothstep(-0.3, 0.1, dot(w - uShip.xyz, uView)); // (what stands or flies before the logo keeps its light)
+  col *= 1.0 - uShipAt.z * sdown(0.35, 1.5, r) * back;
+  col *= 1.0 - 0.55 * sdown(0.0, 0.1, d) * back;
   return min(max(col, 0.0), vec3(24.0));
 }
 `;
@@ -1294,6 +1299,56 @@ const FIRE_FS = /* glsl */ `
 varying vec2 vQ; varying vec3 vCol;
 void main() { float r = 1.0 - vQ.y * vQ.y, h = smoothstep(-1.0, 1.0, vQ.x); gl_FragColor = vec4(vCol * r * r * h * (1.0 - vQ.x * vQ.x * 0.6), 1.0); }`;
 
+/** How large the clouds that throw the shadows are: these lie before their clouds in the picture, so they grow as the bank comes in, and go as it leaves. */
+export const SHADE_SIZE = 'sdown(0.95, 1.2, abs(uBank.x))';
+/** The clouds: cotton wool on threads, as over a model railway. A bank of them drifts across the picture, higher than the logo and the plane. */
+const COTTON_VS = SHARED + /* glsl */ `
+attribute vec4 iCloud; // its place in the bank (across, in picture widths; up, in heights), its size, its seed
+attribute float iShell; // 0 the wool itself, up to 1 the fluff round it
+uniform vec3 uRight, uUp, uView;
+uniform vec4 uBank; // where the bank's middle is (across, in picture widths; up, in heights), the picture's height, its shape
+uniform float uBankH; // how high it hangs
+varying vec3 vL, vN, vW; varying vec4 vSh; flat varying float vShell, vSeed;
+void main() {
+  float s = iCloud.z * uBank.z * COTTON_SIZE, a = iCloud.w * TAU + 0.3 * sin((uClock / 32.0 + iCloud.w * 3.0) * TAU);
+  vec3 c = vec3(uTile.x, 0.0, uTile.y) + uRight * ((uBank.x + iCloud.x) * uBank.z * uBank.w) + uUp * ((uBank.y + iCloud.y + 0.006 * sin((uClock / 16.0 + iCloud.w * 5.0) * TAU)) * uBank.z);
+  #ifdef SHADE
+    float high = 0.42 * uBankH; // (so low that the shadow lies on the streets beside the cloud, in the picture)
+  #else
+    float high = uBankH + iCloud.w * 1.5;
+  #endif
+  c += uView * ((high - c.y) / min(uView.y, -0.05));
+  vec3 p = position + normal * (iShell * 0.075), n = normal;
+  p.xz = rot(a) * p.xz; n.xz = rot(a) * n.xz;
+  vec3 w = c + p * s;
+  vL = position; vN = n; vW = w; vShell = iShell; vSeed = iCloud.w; vSh = uSunMat * vec4(w + n * 0.05, 1.0);
+  gl_Position = abs(uBank.x) > 1.2 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+const COTTON_FS = /* glsl */ `
+uniform sampler2D uSdf;
+varying vec3 vL, vN, vW; varying vec4 vSh; flat varying float vShell, vSeed;
+` + SHARED + LIGHT + /* glsl */ `
+void main() {
+  bool thread = vL.y > 1.1;
+  vec2 g = vec2(vL.x + vL.z * 0.73, vL.y - vL.z * 0.41) + vSeed * 17.0;
+  float strand = vnoise(g * vec2(31.0, 17.0) + 2.0 * vnoise(g * 9.0)) * 0.6 + vnoise(g.yx * vec2(53.0, 23.0)) * 0.4;
+  float a = 1.0;
+  #ifdef FLUFF
+    a = thread ? 0.0 : 0.6 * (1.0 - vShell) * clamp((strand - 0.30 - 0.35 * vShell) * 3.0, 0.0, 1.0);
+    if (a < 0.01) discard;
+  #endif
+  vec3 n = vN * inversesqrt(max(dot(vN, vN), 1e-4));
+  float dark = max(uMood.x, uMood.z), sun = sunlit(vSh), low = 1.0 - smoothstep(0.0, 0.55, vL.y);
+  vec3 alb = thread ? vec3(0.3) : vec3(0.60, 0.59, 0.58) * (0.70 + 0.55 * strand);
+  vec3 col = lit(alb, n, vW, sun, 1.0 - 0.6 * low);
+  col += alb * uSunCol * 0.12 * (0.5 + 0.5 * dot(n, uSunDir)); // the light goes into the wool and comes out again
+  vec2 q = shipPlane();
+  float beat = exp(-uPhase * 4.0), under = max(0.55 - 0.6 * n.y, 0.0);
+  col += alb * under * (mix(uHb, uHc, 0.4) * (0.10 * dark + 0.30 * uMood.z) // the city under it, and the logo it hides
+    + uHa * sdown(0.3, 1.5, length(q * vec2(0.8, 2.0))) * (0.10 + 0.55 * dark) * (0.6 + 0.4 * beat));
+  gl_FragColor = vec4(0.72 * (1.0 - exp(-1.15 * min(max(col, 0.0), vec3(6.0)))), a); // (under the light where the page's bloom begins: white wool, no lamp)
+}`;
+
 /** Smoke: from the chimneys at any hour, and from the roofs after the party. */
 const SMOKE_VS = SHARED + /* glsl */ `
 attribute vec4 iLot; attribute vec4 iPuff; // offset x, z, height over the roof line, seed
@@ -1332,6 +1387,7 @@ export const RANGE = CITY * 16;
 function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }   // NaN: 0
 function ease(x: number): number { const c = clamp01(x); return c * c * (3 - 2 * c); }
 function lerp(a: number, b: number, k: number): number { return a + (b - a) * k; }
+function mod64(x: number): number { return x - 64 * Math.floor(x / 64); }
 function wrap(d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); }
 function approach(cur: number, target: number, rate: number, dt: number): number { return cur + (target - cur) * (1 - Math.exp(-dt * rate)); }
 function hash(n: number): number { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); }
@@ -1365,6 +1421,40 @@ function tubeGeometry(): THREE.BufferGeometry {
   g.deleteAttribute('uv');
   return g;
 }
+/** A cloud of cotton wool: balls of it pressed together, flat underneath, half its width 1; and the thread it hangs on. */
+function cotton(): THREE.BufferGeometry {
+  const balls = [[0, 0.3, 0, 0.46], [-0.42, 0.2, 0.05, 0.36], [0.42, 0.22, -0.04, 0.37], [-0.74, 0.12, 0, 0.24], [0.74, 0.13, 0.04, 0.25], [0.14, 0.52, 0.05, 0.3], [-0.2, 0.5, -0.08, 0.28],
+    [0, 0.2, 0.32, 0.3], [-0.3, 0.18, -0.3, 0.28], [0.36, 0.16, 0.3, 0.27], [0.32, 0.18, -0.32, 0.28], [-0.56, 0.14, 0.24, 0.2], [0.58, 0.3, 0.16, 0.22]];
+  const at = function (x: number, y: number, z: number): number { return hash(x * 1.7 + y * 57.3 + z * 131.9); };
+  const noise = function (x: number, y: number, z: number): number {
+    const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), u = ease(x - i), v = ease(y - j), w = ease(z - k);
+    const side = function (d: number): number { return lerp(lerp(at(i, j, k + d), at(i + 1, j, k + d), u), lerp(at(i, j + 1, k + d), at(i + 1, j + 1, k + d), u), v); };
+    return lerp(side(0), side(1), w);
+  };
+  const pos: number[] = [], nor: number[] = [], ball = new THREE.IcosahedronGeometry(1, 6).attributes.position;
+  balls.forEach(function (b, n) {
+    for (let i = 0; i < ball.count; i += 3) {
+      const p: number[] = [], q: number[] = [];
+      let hidden = true;
+      for (let c = i; c < i + 3; c++) {
+        const x = ball.getX(c), y = ball.getY(c), z = ball.getZ(c), m = 0.72 + 0.36 * noise(x * 2.3 + n * 9, y * 2.3, z * 2.3) + 0.2 * noise(x * 5.5, y * 5.5 + n * 7, z * 5.5);
+        const px = b[0] + x * b[3] * m, py = b[1] + y * b[3] * m, pz = b[2] + z * b[3] * m;
+        if (!balls.some(function (o, k) { return k !== n && Math.hypot(px - o[0], py - o[1], pz - o[2]) < o[3] * 0.72; })) hidden = false;
+        // its light turns softly over the whole cloud, not ball by ball
+        const nx = x + 0.45 * px, ny = y + 0.45 * (py - 0.15), nz = z + 0.45 * pz, l = Math.hypot(nx, ny, nz) || 1;
+        p.push(px, py < 0.02 ? 0.02 + (py - 0.02) * 0.3 : py * 0.8, pz * 0.8); q.push(nx / l, ny / l, nz / l);
+      }
+      if (!hidden) { pos.push.apply(pos, p); nor.push.apply(nor, q); }
+    }
+  });
+  for (let k = 0; k < 3; k++) { // the thread, a prism of three sides
+    const a = [k, k + 1].map(function (i) { return [0.006 * Math.cos(i * 2.0944), 0.006 * Math.sin(i * 2.0944)]; });
+    for (const [e, y] of [[0, 0.5], [1, 0.5], [1, 14], [0, 0.5], [1, 14], [0, 14]]) { pos.push(a[e][0], y, a[e][1]); nor.push(Math.cos((k + 0.5) * 2.0944), 0, Math.sin((k + 0.5) * 2.0944)); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return g;
+}
 function instanced(base: THREE.BufferGeometry, attrs: { [name: string]: [ArrayLike<number>, number] }, count: number): THREE.InstancedBufferGeometry {
   const g = new THREE.InstancedBufferGeometry();
   g.setIndex(base.index);
@@ -1393,6 +1483,19 @@ export function onRoof(plan: Plan, r: Roof): number[][] {
 
 /** How many people there are to choose from (folk.bin.gz). */
 const FIGURES = 8;
+
+/** The bank of clouds: each one's place in it (across, in picture widths; up, in heights), its size, its seed. Its middle is as wide as the logo and hides it; some hang higher and lower. */
+const BANK = [[-0.47, 0.04, 0.13, 0.13], [-0.3, -0.07, 0.22, 0.71], [-0.13, 0.0, 0.28, 0.37], [0.0, -0.1, 0.24, 0.05], [0.09, -0.02, 0.3, 0.92], [0.27, -0.08, 0.23, 0.55], [0.4, 0.02, 0.15, 0.24], [0.53, -0.04, 0.09, 0.83],
+  [-0.6, 0.2, 0.1, 0.62], [-0.38, -0.36, 0.13, 0.29], [-0.16, 0.27, 0.11, 0.47], [0.2, -0.38, 0.1, 0.77], [0.31, 0.24, 0.13, 0.08], [0.6, -0.27, 0.12, 0.41]];
+/** It sets out from the left edge on these beats of a chapter, and again every PASS_EVERY; PASS beats later it has gone out over the right one. */
+const PASS_AT: { [c in Chapter]?: number } = { groove: 16, peak: 64, outro: 24 }, PASS_EVERY = 96, PASS = 32, OUT = 1.2;
+/** How far a bank is on its way across, 0 to 1 (-1: none is on its way): not where the chapter is known to end before it is out. */
+export function bankFor(s: { chapter: Chapter; beatsIn: number; beatsLeft: number | null }): number {
+  const from = PASS_AT[s.chapter];
+  if (from === undefined || s.beatsIn < from) return -1;
+  const x = (s.beatsIn - from) % PASS_EVERY;
+  return x > PASS || (s.beatsLeft !== null && s.beatsLeft < PASS - x) ? -1 : x / PASS;
+}
 
 /** What a chapter asks of the picture: every value is glided to, so any chapter can follow any other. */
 interface Look {
@@ -1489,6 +1592,8 @@ export class IsoCity implements Scene {
     uShell: { value: Array.from({ length: SHELLS }, function () { return new THREE.Vector4(0, 0, 0, 99); }) },
     uShellCol: { value: Array.from({ length: SHELLS }, function () { return new THREE.Vector4(); }) },
     uSmoke: { value: new THREE.Vector2() },
+    uBank: { value: new THREE.Vector4(OUT + 0.1, 0, 10, 16 / 9) },
+    uBankH: { value: 10 },
   };
   private logo: THREE.Mesh;
   private fall: THREE.Mesh;
@@ -1527,6 +1632,9 @@ export class IsoCity implements Scene {
   private square = { x: 0, z: 0, yaw: 0 };
   private quarter = 0;            // the side the camera looks from; held while the logo is down on its square, and through a drop
   private azV = 0;
+  private swallow = 0;            // how far the towers of a build may stand before the logo
+  private bank = { x: OUT + 0.1, v: 0 }; // the clouds: where their bank is across the picture, and how fast it drifts (a beat)
+  private round = 0;              // the beat of its rounds the plane is on, less the music's running beat
   private away = 1;               // how far the plane is off: 0 on its round over the roofs, 1 out of the picture
   private veer = 0;               // how fast its round grows as it flies off (a second)
   private dip = 0;
@@ -1684,6 +1792,13 @@ export class IsoCity implements Scene {
     toy('plane', PLANE_VS, '', [], '#define PLANE\n');
     stock.model('toys.bin.gz', function (p) { models.forEach(function (m) { p.into(m[0], m[1]); if (kept[m[1]]) same(kept[m[1]], m[0]); }); });
 
+    // the clouds, their fluff, and their shadows on the city
+    const wool = cotton(), put: number[] = [], shell: number[] = [], LAYERS = 5;
+    for (let k = 1; k <= LAYERS; k++) for (const b of BANK) { put.push.apply(put, b); shell.push(k / (LAYERS + 1)); }
+    const clouds = instanced(wool, { iCloud: [BANK.reduce(function (a, b) { return a.concat(b); }, []), 4], iShell: [BANK.map(function () { return 0; }), 1] }, BANK.length);
+    add(clouds, material('#define COTTON_SIZE 1.0\n' + COTTON_VS, COTTON_FS), 6); add(clouds, material('#define SHADE\n#define COTTON_SIZE ' + SHADE_SIZE + '\n' + COTTON_VS, SHADOW_FS), 4, shadowScene);
+    add(instanced(wool, { iCloud: [put, 4], iShell: [shell, 1] }, shell.length), material('#define COTTON_SIZE 1.0\n' + COTTON_VS, '#define FLUFF\n' + COTTON_FS, { transparent: true, depthWrite: false }), 8);
+
     // the logo, lying flat over the city
     const letters = logoGeometry({ depth: 0.62, bevel: 0.04 });
     this.logo = add(letters, material(LOGO_VS, LOGO_FS), 5);
@@ -1804,7 +1919,7 @@ export class IsoCity implements Scene {
     L.lit = g(L.lit, T.lit, 1.2); L.tall = g(L.tall, T.tall, 9);
     L.sx = g(L.sx, T.sx, 1.2 * fast); L.sy = g(L.sy, T.sy, 1.0 * fast);
     const landWas = L.land, down = T.land > 0;
-    L.land = g(L.land, T.land, T.land > 0 ? 0.5 : 9);
+    L.land = g(L.land, T.land, T.land > 0 ? 0.5 : ch === 'drop' ? 9 : 2.5);   // (only a drop throws it up)
     L.beams = g(L.beams, T.beams, 1.2); L.drive = g(L.drive, T.drive, 1.5); L.pan = g(L.pan, T.pan, 0.8); L.mist = g(L.mist, T.mist, 0.35);
     const wantNeon = ch === 'drop' || ch === 'peak' ? 1 : ch === 'outro' ? 0.12 : 0;
     this.neon = g(this.neon, wantNeon, wantNeon > 0.5 ? 12 : 0.5);
@@ -1937,16 +2052,29 @@ export class IsoCity implements Scene {
       u.uFrontC.value.set(tx, tz, e * (reach + width), width);
     } else u.uFrontC.value.set(0, 0, 0, 0);
 
-    // ---- The plane: once round the picture in eight bars, outside the letters; it clears off before a drop ----
+    // ---- The plane: once round the picture in eight bars, under the letters and the next time across them; it clears off before a drop ----
+    // (its rounds are the chapter's own beats: where these begin anew, at a chapter's line or a cue, it flies off over the edge and comes back on its place)
+    const astray = mod64(s.beatsIn - a.beatPos - this.round + 32) - 32, lost = Math.abs(astray) > 0.5;
+    if (first || (lost && this.away > 0.93)) this.round = mod64(s.beatsIn - a.beatPos);
+    else if (!lost) this.round += Math.max(-dt * bps / 8, Math.min(dt * bps / 8, astray));
     const wantAway = ch === 'drop' ? 1 : ch === 'build' ? ease((p - 0.6) / 0.3) : ch === 'intro' ? 1 - ease((p - 0.55) / 0.35) : ch === 'outro' ? ease((p - 0.35) / 0.4) : 0;
-    // while the word is on its way down to its square, and as long as the camera has not brought the square to the middle, the plane
-    // makes room: it flies off over the picture's edge, and comes back when the word stands
-    const w = u.uShipAt.value, lands = down && (L.land < 0.98 || Math.abs(w.x) > 0.24 || Math.abs(w.y) > 0.16);
-    const want = Math.max(wantAway, lands ? 0.4 : 0), speed = (D ? 1.5 : 0.55) * dt, way = g(this.away, want, D ? 14 : lands ? 5 : 1.1) - this.away;
-    const was = this.away;
+    const speed = (D ? 1.5 : 0.55) * dt, way = g(this.away, lost ? 1 : wantAway, D ? 14 : lost ? 5 : 1.1) - this.away, was = this.away;
     this.away += first ? way : Math.max(-speed, Math.min(speed, way)); // (in a drop at its fastest: out of the picture in a fifth of a second)
     this.veer = first || dt <= 0 ? 0 : g(this.veer, 1.3 * (this.away - was) / dt, 6);
-    this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom, bps); // (over the airship and over every roof, whatever they do)
+    this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom, bps, u.uShipAt.value.y, mod64(a.beatPos + this.round)); // (over the airship and over every roof, whatever they do)
+
+    // ---- The clouds: a bank of them drifts over the logo and on, by the chapter's beats ----
+    const pass = bankFor(s), want = pass < 0 ? NaN : lerp(-OUT, OUT, pass), C = this.bank, beats = dt * bps, pace = 2 * OUT / PASS;
+    if (first) { C.x = pass < 0 ? OUT + 0.1 : want; C.v = pace; }
+    else if (Math.abs(C.x) >= OUT) { if (pass >= 0 && pass < 0.06) { C.x = Math.min(want, -OUT + 0.02); C.v = pace; } } // (a new one begins at the edge, never in the picture)
+    else {
+      // with its beats; where the music has gone elsewhere, on and out ahead of the wind, in a drop within a beat
+      const off = want - C.x, vT = off > -0.15 && off < 0.15 ? pace + Math.max(-pace, Math.min(pace, off * 2)) : D ? 2.4 : 0.35;
+      C.v += (vT - C.v) * (1 - Math.exp(-beats * (D ? 9 : 2)));
+      C.x = Math.min(OUT + 0.1, C.x + C.v * beats);
+    }
+    u.uBank.value.set(C.x, L.sy + 1.3 * ease(fallen), zoom, this.aspect); // (as the city goes or comes they are drawn up on their threads, or let down)
+    u.uBankH.value = 10.6 + 9 * Math.min(1, L.tall * 1.6); // (over the plane)
 
     // ---- The last beat before a drop that is known: the city holds its breath, only the logo is lit ----
     const breath = ch === 'build' && s.toDrop !== null && s.toDrop < 1 ? ease((1 - s.toDrop) * 6) : 0;
@@ -2005,10 +2133,11 @@ export class IsoCity implements Scene {
     });
   }
 
-  /** The plane's place on its round (the music's clock: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. */
-  private fly(out: number, high: number, sE: number, zoom: number, bps: number): void {
-    const an = this.u.uClock.value / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, ry = 0.54 * zoom * out; // (under the letters, up the sides, out over the top edge)
-    const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, Math.cos(an) * ry + 0.16 * zoom);
+  /** The plane's place on its round (`beat`: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. Every other round it takes the short way, over the letters at the height `word` of the picture. */
+  private fly(out: number, high: number, sE: number, zoom: number, bps: number, word: number, beat: number): void {
+    const an = beat / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, across = beat >= 32; // (the two ways part and meet over the top edge)
+    const ry = (across ? lerp(Math.max(0.1, 0.35 - word / 2), 0.54, clamp01((out - 1) * 2)) : 0.54) * zoom * out; // (under the letters or over them, up the sides, out over the top edge; where it flies off, always the long way)
+    const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, (0.54 * out + 0.16) * zoom - ry * (1 - Math.cos(an)));
     at.addScaledVector(this.F, (at.y - high) / -this.F.y);
     const grows = this.veer / out / (bps * Math.PI / 16); // (as the round grows it flies outward too: per radian of its way)
     const vx = Math.cos(an) * rx + Math.sin(an) * rx * grows, vy = (Math.sin(an) * ry - Math.cos(an) * ry * grows) / sE, sA = Math.sin(this.az), cA = Math.cos(this.az); // along the ground: to the right, and toward the camera
@@ -2043,7 +2172,8 @@ export class IsoCity implements Scene {
       if (Math.abs(ss) > 1e-3) { const p = (l * cs + hw) / ss, q = (l * cs - hw) / ss; hi = Math.min(hi, Math.max(p, q)); lo = Math.max(lo, Math.min(p, q)); } else if (Math.abs(l * cs) > hw) return -99;
       return hi < lo ? -99 : hi;
     };
-    const fr = this.u.uFrontC.value;
+    const fr = this.u.uFrontC.value, before = ch === 'build' ? ease((this.climb - 0.42) / 0.45) : 0; // (a step a bar, as the towers climb)
+    const swallow = this.swallow = first ? before : approach(this.swallow, before, before > this.swallow ? 9 : 3, dt);
     if (ch !== 'outro') this.dark = 0; else if (step) this.dark = Math.max(anew ? 0 : this.dark, Math.floor(clamp01(this.p * 1.08 + s.beatsIn / 256) * 24));
     const dark = this.dark;
     const phrase = Math.floor(a.beatIndex / 16) % 4096, share = s.drops > 1 ? 0.42 : 0.3, kP = 1 - Math.exp(-dt * 2.5);
@@ -2055,7 +2185,7 @@ export class IsoCity implements Scene {
       const up = b.turn < this.grown ? 1 : 0;
       const ring = b.climb > 0.2 && L.tall > 0 ? ease((16 - Math.hypot(wrap(b.x - sq.x), wrap(b.z - sq.z))) / 9) : 0; // round the square they climb highest
       let h = b.h * up * (1 + L.tall * (b.climb * 1.2 + ring * 0.25)) + up * L.tall * ring * (1.3 + 1.3 * b.order);
-      // the square the logo comes down on, and nothing in front of it that would hide it
+      // the square the logo comes down on, and nothing in front of it that would hide it: until a build's towers climb before it
       if (land > 0.001) {
         const ox = wrap(b.x - sq.x), oz = wrap(b.z - sq.z);
         const ax = Math.abs(ox * cq - oz * sqn) - hw, ay = Math.abs(ox * sqn + oz * cq) - hd;
@@ -2064,9 +2194,9 @@ export class IsoCity implements Scene {
         else {
           const l = ox * this.R.x + oz * this.R.z, front = ox * vx + oz * vz;
           const n = Math.max(near(l), near(l - b.r), near(l + b.r));
-          if (n > -99 && front > n) cap = Math.max(0.12, Math.max(0.3, (front - b.r - n + 0.5) * tan) - b.top);
+          if (n > -99 && front > n) { if (front - n < 9) h = lerp(h, Math.max(h, (front - n + 2 * hd + 0.6) * tan), swallow * land * up); cap = Math.max(0.12, Math.max(0.3, (front - b.r - n + 0.5) * tan) - b.top); }
         }
-        if (cap < h) h = lerp(h, cap, land);
+        if (cap < h) h = lerp(h, cap > 0 ? lerp(cap, h, swallow) : 0, land);
       }
       // the city keeps clear of an airship that hangs low
       if (land < 0.5 && h > hover - 0.7 && hover < 8) {

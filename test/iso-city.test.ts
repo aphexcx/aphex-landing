@@ -267,37 +267,39 @@ test('Iso City, breakdown: night falls, the windows light up, the logo comes dow
   assert.ok(logoShare(s) < 0.45, 'and small');
 });
 
-test('Iso City, build: the towers climb on every bar, and never stand between the camera and the logo', function () {
+test('Iso City, build: the towers climb on every bar, first clear of the logo, and before the drop they stand before it', function () {
   for (const variant of [0, 1, 2, 5]) {
     const s = city();
     let beat = play(s, 'breakdown', 0, 24, { variant });
-    const bars: number[] = [];
-    let hidden = 0;
+    const bars: number[] = [], hides: number[] = []; // how many places of the word stand behind a roof, 0 to 1, beat by beat
     beat = play(s, 'build', beat, 32, { variant, each: function (at) {
       if (at % 4 > 3.95 && at % 4 < 3.99) bars.push(mean(heights(s)));
       if (at < 1) return;
       // each building's roof line against the letters lying on the square, as the camera sees them
       const cam = s.camera, R = new THREE.Vector3(), U = new THREE.Vector3(), F = new THREE.Vector3();
       cam.matrixWorld.extractBasis(R, U, F);
-      const ship = s.u.uShip.value, sq = s.u.uSquareB.value, deep = s.u.uSquareD.value * 0.8;
+      const ship = s.u.uShip.value, sq = s.u.uSquareB.value, deep = s.u.uSquareD.value * 0.8, flat = Math.hypot(F.x, F.z);
       if (Math.round(at * 25) % 25 !== 0) return;
+      const covered = new Set<number>();
       for (let i = 0; i < B.length; i++) {
         const w = function (d: number): number { return d - CITY * Math.floor(d / CITY + 0.5); };
-        const dx = w(B[i].x - ship.x), dz = w(B[i].z - ship.z), roof = s.state[i * 4], h = roof + 0.7 * B[i].top * Math.min(1, roof * 2.5); // (and its chimneys, but for the thin tips)
-        if (roof < 0.05) continue;
-        const front = (dx * F.x + dz * F.z) / Math.hypot(F.x, F.z);
-        if (front < 0) continue;
-        // its roof covers the ground this far behind it; is a letter there?
-        const back = h / Math.tan(Math.asin(-F.y * -1));
-        for (let k = 0; k <= 8; k++) {
-          const q = back * k / 8, px = dx - F.x / Math.hypot(F.x, F.z) * q, pz = dz - F.z / Math.hypot(F.x, F.z) * q;
-          if (Math.abs(px * sq.x + pz * sq.y) < ship.w * 0.96 && Math.abs(-px * sq.y + pz * sq.x) < deep * 0.9) { hidden++; break; }
+        const dx = w(B[i].x - ship.x), dz = w(B[i].z - ship.z), roof = s.state[i * 4];
+        if (roof < 0.05 || (dx * F.x + dz * F.z) / flat < 0) continue;
+        // its roof covers the ground this far behind it, half as wide as it stands: which places of the word are there?
+        const back = roof / Math.tan(Math.asin(F.y)), half = B[i].r * 0.7;
+        for (let a = 0; a < 15; a++) for (let c = 0; c < 3; c++) {
+          const lx = (a / 7 - 1) * ship.w * 0.96, ly = (c - 1) * deep * 0.8, px = sq.x * lx - sq.y * ly - dx, pz = sq.y * lx + sq.x * ly - dz;
+          const behind = -(px * F.x + pz * F.z) / flat, aside = px * R.x + pz * R.z;
+          if (behind > 0 && behind < back && Math.abs(aside) < half) covered.add(a * 3 + c);
         }
       }
+      hides.push(covered.size / 45);
     } });
     for (let i = 1; i < bars.length; i++) assert.ok(bars[i] > bars[i - 1] * 1.005, 'bar ' + i + ' stands higher: ' + bars.map(function (x) { return x.toFixed(2); }));
     assert.ok(bars[bars.length - 1] > bars[0] * 1.3, 'the city has grown: ' + bars);
-    assert.equal(hidden, 0, 'variant ' + variant + ': a building stood before the logo');
+    const say = 'variant ' + variant + ': ' + hides.map(function (x) { return x.toFixed(2); }).join(' ');
+    assert.ok(Math.max.apply(null, hides.slice(0, 11)) < 0.05, 'the logo stands clear as the build begins. ' + say);
+    assert.ok(Math.min.apply(null, hides.slice(-3)) > 0.9, 'and is behind the towers before the drop. ' + say);
   }
 });
 
@@ -714,26 +716,28 @@ function planeAt(s: IsoCity): { mid: number[]; screen: number[][]; letters: numb
   for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) for (const y of [0.1, P[3]]) screen.push(see((i / 2 - 1) * P[2], y, (j / 2 - 1) * P[1]));
   return { mid: see(0, 0, 0), screen, letters: screen.map(function (p) { const x = p[0] - at.x, y = p[1] - at.y; return [q.x * x + q.y * y, q.z * x + q.w * y]; }) };
 }
-test('Iso City: the plane flies its round in the picture, never before the letters, and is gone when they fill it', function () {
+test('Iso City: the plane flies its round in the picture, every other one across the letters, and is gone when they fill it', function () {
   const share: { [c: string]: number } = {};
   for (const ch of CHAPTERS) {
     const s = city(), aspect = 16 / 9;
     let n = 0, seen = 0;
+    const over = new Set<number>(); // the rounds on which it was before the letters
     play(s, ch, 0, 72, { length: 72, each: function (b) {
       const p = planeAt(s), inside = p.screen.some(function (q) { return Math.abs(q[0]) < aspect / 2 && Math.abs(q[1]) < 0.5; });
       n++; if (inside) seen++;
-      assert.ok(!inside || !p.letters.some(function (q) { return Math.abs(q[0]) < 1.01 && Math.abs(q[1]) < 0.26; }), ch + ', beat ' + b.toFixed(1) + ': the plane is before the letters');
+      if (inside && p.letters.some(function (q) { return Math.abs(q[0]) < 0.9 && Math.abs(q[1]) < 0.2; })) over.add(Math.floor(b / 32));
       if (ch === 'drop') assert.ok(!inside, 'a plane in the drop, at beat ' + b.toFixed(1));
     } });
     share[ch] = seen / n;
+    if (ch === 'groove' || ch === 'peak' || ch === 'breakdown') assert.deepEqual(Array.from(over), [1], ch + ': before the letters on the second of its rounds');
   }
-  assert.ok(share.groove > 0.7 && share.peak > 0.7 && share.breakdown > 0.7, 'it is there by day and at the party: ' + JSON.stringify(share));
+  assert.ok(share.groove > 0.65 && share.peak > 0.65 && share.breakdown > 0.65, 'it is there by day and at the party: ' + JSON.stringify(share));
   assert.ok(share.build > 0.3 && share.build < 0.8, 'and leaves before the drop: ' + share.build);
 });
 
-test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies the way its nose points, leaning into the turn', function () {
+test('Iso City: the plane keeps to the chapter\'s beats, never leaps in the picture, and flies the way its nose points, leaning into the turn', function () {
   const s = city();
-  let last: THREE.Vector3 | null = null, way: THREE.Vector3 | null = null, beat = 0;
+  let last: THREE.Vector3 | null = null, way: THREE.Vector3 | null = null, beat = 0, shown = true;
   for (const ch of ['groove', 'breakdown', 'build', 'peak', 'outro'] as Chapter[]) beat = play(s, ch, beat, 33, { length: 33, each: function (b) {
     const m = s.u.uPlane.value, X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), t = s.u.uTile.value;
     m.extractBasis(X, Y, Z);
@@ -741,7 +745,10 @@ test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies th
     for (const v of [X, Y, Z]) assert.ok(Math.abs(v.length() - k) < 1e-3 * k, 'it keeps its size');
     assert.ok(Math.abs(X.dot(Y)) + Math.abs(Y.dot(Z)) + Math.abs(Z.dot(X)) < 1e-3 && m.determinant() > 0, 'square, and no mirror image');
     const at = new THREE.Vector3(m.elements[12] - t.x, 0, m.elements[14] - t.y);
-    if (last && b > 0.1) {
+    // (out of the picture it may take another place on its round: there it waits for its beat)
+    const here = planeAt(s).screen.some(function (q) { return Math.abs(q[0]) < 8 / 9 && Math.abs(q[1]) < 0.5; });
+    if (!here && !shown) way = null;
+    if (last && b > 0.1 && (here || shown)) {
       const step = at.clone().sub(last);
       assert.ok(step.length() < 0.5, ch + ', beat ' + b.toFixed(2) + ': it leapt ' + step.length().toFixed(2));
       if (ch === 'groove' && b > 8) {
@@ -750,7 +757,7 @@ test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies th
       }
       way = step;
     }
-    last = at;
+    last = at; shown = here;
   } });
 });
 
