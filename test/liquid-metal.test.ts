@@ -1128,6 +1128,21 @@ test('horses: none jumps from one frame to the next, at any tempo, when the stor
     } });
   }); });
 });
+test('horses: whichever look the storm begins with, a herd rides in on every second phrase of it, in a look that shows them whole, and every look comes', function () {
+  [0, 16, 32, 48].forEach(function (from) { [false, true].forEach(function (mic) {
+    const s = liquidMetal(), was = s.herd.horses.map(function (): boolean { return false; }), herds: { [phrase: number]: number } = {}, pitch: { [phrase: number]: number } = {};
+    play([['drop', 16], ['peak', 128]], { from, mic, scene: s, each: function (u, f) {
+      const phrase = Math.floor(f.story.beatsIn / 16);
+      if (f.story.chapter !== 'peak') return;
+      if (f.story.beatsIn % 16 > 12) pitch[phrase] = u.lmCam[0]; // (the look has arrived)
+      s.herd.horses.forEach(function (h, i) { const o = outOf(h) > 0; if (o && !was[i] && f.story.beatsIn % 16 < 4) herds[phrase] = (herds[phrase] || 0) + 1; was[i] = o; });
+    } });
+    const label = 'from variant ' + from / 16 + (mic ? ', microphone' : '') + ': ', at = Object.keys(herds).map(Number);
+    assert.ok(at.length === 4 && at.every(function (p, i) { return herds[p] === 3 && (i === 0 || p - at[i - 1] === 2); }), label + 'herds ' + JSON.stringify(herds));
+    at.forEach(function (p) { assert.ok(pitch[p] > 1.2, label + 'phrase ' + p + ' is seen from above: ' + pitch[p].toFixed(2)); });
+    assert.equal(Object.values(pitch).filter(function (p) { return p < 1.1; }).length, 2, label + 'the look from above: ' + JSON.stringify(pitch));
+  }); });
+});
 test('horses: on real decks a loop held over the beat they come on brings them once, not at every turn', function () {
   // the deck model's track: its drop on beat 160, the storm from 176; a herd on 177, single ones on 184 and 187
   ([[176.5, 1], [183.5, 1], [176.75, 0.5]] as Array<[number, number]>).forEach(function ([from, long]) {

@@ -537,18 +537,20 @@ float splash(vec3 p, vec4 f){
     if(off > .8*S) return off; // (past where it blends into the pool, .45/.6 of S: else a step runs round it)
     const float N = 17.;
     float th = atan(d.y, d.x + 1e-7), c = th/TAU*N + f.x*7., id = floor(c), u = fract(c) - .5;
-    float rnd = h21(vec2(mod(id, N), 3.1 + f.x*9.));
-    float top = H*(.62 + .12*sin(th*3. + f.y*20.) + .06*sin(th*7. + f.x*30.)), tip = top*(1.18 + .62*rnd);
+    float top = H*(.62 + .12*sin(th*3. + f.y*20.) + .06*sin(th*7. + f.x*30.));
     float z = max(p.z, 0.), k = z/max(H, .2*S), rc = R + S*.55*k*k;
     r += S*.035*sin(th*31. + k*2.)*k; // the wall runs in folds
     float thick = S*mix(.13, .045, min(z/max(top, .01*S), 1.));
     vec2 w = vec2(abs(r - rc) - thick, p.z - top);
     float wall = min(max(w.x, w.y), 0.) + length(max(w, 0.));
-    float wide = TAU*rc/N, side = u*wide, rt = R + S*.55*pow(tip/max(H, .2*S), 2.);
-    float q = clamp((z - top*.75)/max(tip - top*.75, .01*S), 0., 1.);
-    float rf = r - mix(rc, rt, q*q);
-    float finger = length(vec3(rf, side, p.z - clamp(p.z, 0., tip))) - S*mix(.15, .05, sqrt(q));
-    float bead = length(vec3(r - rt, side, p.z - tip)) - S*(.075 + .06*fract(rnd*9.1));
+    float wide = TAU*rc/N, finger = 1e3, bead = 1e3;
+    for(int j = 0; j < 2; j++){ // this point of it and the nearest one beside it (it may be the higher one: a ray would step through it)
+        float to = j == 0 ? 0. : (u < 0. ? -1. : 1.), rnd = h21(vec2(mod(id + to, N), 3.1 + f.x*9.));
+        float side = (u - to)*wide, tip = top*(1.18 + .62*rnd), rt = R + S*.55*pow(max(tip, 0.)/max(H, .2*S), 2.);
+        float q = clamp((z - top*.75)/max(tip - top*.75, .01*S), 0., 1.);
+        finger = min(finger, length(vec3(r - mix(rc, rt, q*q), side, p.z - clamp(p.z, 0., tip))) - S*mix(.15, .05, sqrt(q)));
+        bead = min(bead, length(vec3(r - rt, side, p.z - tip)) - S*(.075 + .06*fract(rnd*9.1)));
+    }
     float grown = smoothstep(.0, .25, H/S);
     return smin(smin(wall, finger, S*.16), bead, S*.10) + S*.9*(1. - grown); // (nothing of it at either end of its time)
 }
@@ -1119,6 +1121,12 @@ const ROGUE = 0.1; // how much higher the great wave of a phrase is
 
 function at(list: Shot[], i: number): Shot { return list[((i % list.length) + list.length) % list.length]; }
 
+/** The storm's look in a phrase: a herd rides in on every second one, and the look from above (2), whose picture ends under
+ *  their heads, falls on a phrase between. Each look comes once in four phrases, whichever variant the storm begins with. */
+export function stormLook(variant: number, herd: boolean): number {
+  const second = ((variant % 4) + 4) % 4 > 1;
+  return herd ? (second ? 3 : 0) : second ? 2 : 1;
+}
 /** How far down the great drop is by the beats left to the drop: 0 it hangs (or nobody knows the beat), 1 it hits. */
 function fallOf(s: Story): number { return s.chapter === 'build' && s.toDrop !== null ? clamp01(1 - s.toDrop / FALL) : 0; }
 /** What a chapter asks of the picture at this moment of the story; `shot` tells one camera look from another. `fallen`:
@@ -1403,6 +1411,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
 
   let pushes = 0, beads = 0;
   const spot = { x: 0, y: 0 };
+  let stormy = 0, lastVariant = 0;
   let rode = -Infinity, reared = -Infinity; // the beats (beatPos) the last herd and the last single horse came on
   function push(x: number, y: number, hard: number, wide: number): void {
     if (pushes < PUSHES && hard > 0) u.lmPush.value[pushes++].set(x, y, hard, wide);
@@ -1451,7 +1460,10 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       lastBar = a.barPhase;
       const bars = barLines + a.barPhase;
       const count = a.beatIndex + a.beatPhase; // beats the engine counts its phrases by: from the drop, or a deck's chapter
-      const turned = glide(s, f.variant, db, entered, bars);
+      // (the storm's look is chosen as its phrase begins)
+      if (next || f.variant !== lastVariant) stormy = stormLook(f.variant, Math.floor((a.beatIndex - (s.source === 'decks' ? 16 : 0) + 2) / 16) % 2 !== 0);
+      lastVariant = f.variant;
+      const turned = glide(s, s.chapter === 'peak' ? stormy : f.variant, db, entered, bars);
       const o = shown, b = Math.max(0, s.beatsIn), t = f.t;
       pushes = 0; beads = 0;
 
@@ -1634,7 +1646,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
         };
         // (once each, however short a loop the DJ holds over their beat)
         // (none in the look from above: its picture ends under their heads)
-        const room = at(PEAK, f.variant).pitch! > 1.2;
+        const room = at(PEAK, stormy).pitch! > 1.2;
         if (room && at16 === 1 && !strikes && a.beatPos - rode >= 7.5) {
           rode = Math.floor(a.beatPos);
           const side = k % 4 < 2 ? 1 : -1, len = 5.4;
