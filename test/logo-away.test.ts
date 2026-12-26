@@ -88,7 +88,7 @@ interface Show {
 }
 const SHOWS: Show[] = [
   { name: 'Dancing Cubes', make: function () { return new DancingCubes(); }, seen: function (s) { return behindCubes(s as DancingCubes); },
-    away: [['groove', 44, 0.6], ['breakdown', 29, 0.6], ['peak', 56, 0.9], ['outro', 55, 0.9]], cover: 0.3, far: 60 },
+    away: [['groove', 44, 0.6], ['breakdown', 29, 0.6], ['peak', 56, 0.9], ['outro', 55, 0.9]], cover: 0.36, far: 60 }, // (a near cube that grows on the kick covers up to 0.33 of it in a frame of plain play)
   { name: 'Sign', make: function () { return new Sign(); }, seen: function (s) { return onPole(s as Sign); },
     away: [['groove', 22, 0.5], ['breakdown', 36, 0.8], ['outro', 68, 0.8]], cover: 0.4, far: 60 }, // (left early it is lifted in a second, past their heads in a few frames)
   { name: 'Logo Tunnel', make: function () { return new LogoTunnel(); }, seen: function (s) { return inTunnel(s as LogoTunnel); },
@@ -204,6 +204,22 @@ for (const show of SHOWS) for (const [chapter, beat] of show.away) test(show.nam
       return Object.assign(st, { p: then ? Math.min(1, p0 + (1 - p0) * (b - at) / Math.max(1, then - at)) : Math.max(p0, st.p) });
     });
     if (r.bad.length) bad.push((first || 'by ear') + ' to ' + (then || 'by ear') + ' beats at beat ' + at + ': ' + r.bad[0]);
+  }
+  assert.deepEqual(bad, []);
+});
+for (const show of SHOWS) for (const [chapter, beat] of show.away) test(show.name + ', on the decks: one hot cue forward inside the ' + chapter + ', by 8 and by 16 beats, from before its moment at beat ' + beat + ' and from inside it, pops nothing', function () {
+  const bad: string[] = [], length = CHAPTERS.filter(function (x) { return x.chapter === chapter; }).map(function (x) { return x.toBeat - x.fromBeat; })[0];
+  for (const from of [beat - 18, beat - 10, beat - 3, beat, beat + 4]) for (const by of [8, 16]) {
+    if (from + by > length - 4) continue; // (that is no longer inside it)
+    let was: Seen | null = null, cued = false, seen = 0;
+    const { rig, deck } = onDeck(show, start(chapter) + from - (chapter === 'groove' ? 28 : 8), function (now, _s, r) {
+      const st = r.director.cur.clock.story;
+      if (was && cued && st.chapter === chapter) { seen++; const what = pop(show, was, now); if (what && bad.length < 12) bad.push('from beat ' + from + ' by ' + by + ', at ' + st.beatsIn.toFixed(2) + ': ' + what); }
+      was = now;
+    });
+    while (deck.ms < ms(start(chapter) + from)) rig.step();
+    cued = true; deck.ms = ms(start(chapter) + from + by); rig.run(6 * BEAT / 1000);
+    assert.ok(seen > 30, 'looked at ' + seen + ' frames after the cue');
   }
   assert.deepEqual(bad, []);
 });
