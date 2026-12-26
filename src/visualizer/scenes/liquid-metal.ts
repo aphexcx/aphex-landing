@@ -1512,7 +1512,7 @@ export function liquidMetal(): ShadertoyScene & { moves: Moves; story: { drop: '
       }
       // its flash and its push into the ripples: one a strike, and never two within a beat, however short a loop the
       // DJ rolls on the drop
-      if (lined || (inDrop && turned && b < 1 && struck >= 1)) { struck = 0; flash = inDrop ? 3.6 : 1; push(0, 0, 0.5 * met, 90); }
+      if (lined || (inDrop && turned && b < 1 && struck >= 1)) { struck = 0; flash = inDrop ? 3.6 : 0.6; push(0, 0, 0.5 * met, 90); }
 
       // ---- drops that fall by themselves: on a bar line, one at a time, somewhere the camera looks ----
       const quiet = s.chapter === 'intro' || s.chapter === 'breakdown' || s.chapter === 'outro';
