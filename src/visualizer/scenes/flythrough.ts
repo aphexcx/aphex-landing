@@ -61,6 +61,7 @@ const BURSTS = 6, BURST_N = 150;
 const RIVALS = 5, RIV_N = 40;
 const RIV_W = 4.4, RIV_H = 5.2;    // the glow behind a car: half its width, its height
 const WHEEL_R = 0.845;            // a car's wheels
+export const CAR_LANE = 8.6;      // a car keeps this near the road's middle: its flanks inside the lines
 const RIV_COL = [1.0, 0.25, 1.5, 0.8, 1.9];   // the cars' colours (0..3 round the palette)
 const BEAMS = 9;
 
@@ -754,6 +755,7 @@ void main() {
 
 export const ROAD_FS = WORLD_FS + /* glsl */ `
 uniform float uRoad, uRoadEnd, uLineZ, uLine, uStreakR, uRamp;
+uniform vec4 uCars[${RIVALS}];    // the cars on it: how far from its middle, where, how much of one, its colour
 varying vec3 vW;
 varying float vU, vS, vD, vAir;
 void main() {
@@ -823,6 +825,15 @@ void main() {
     // in the air it is glass: only its lines and the ribs under it, over the city
     col += ec * line(fract(vS / 17.0) * 17.0 - 8.5, 0.16) * vAir * 0.35 * on;
     a = mix(a, clamp(0.16 + 1.5 * max(col.r, max(col.g, col.b)), 0.0, 1.0), vAir);
+    // the cars stand on it: dark under each, its light round it
+    for (int i = 0; i < ${RIVALS}; i++) {
+      vec4 k = uCars[i];
+      if (k.z < 0.004) continue;
+      vec2 d = vec2(max(abs(vU - k.x) - 1.7, 0.0), max(abs(vW.z - k.y) - 3.7, 0.0));
+      float q = dot(d, d), under = exp(-q * 1.3) * k.z;
+      col = col * (1.0 - 0.85 * under) + palCol(k.w) * exp(-q * 0.3) * (1.0 - 0.7 * under) * k.z * (0.16 + 0.1 * uBeat) * on;
+      a = mix(a, 1.0, 0.8 * under);
+    }
   }
   col = mix(col, haze(V), 1.0 - exp(-dist * uFog)) * veil(vW);
   a *= (1.0 - smoothstep(700.0, 920.0, dist)) * mix(litBase(ahead), 1.0, uLow);   // (a raised road goes out with its lights: nothing dark is left before the far logo)
@@ -1127,7 +1138,7 @@ void main() {
   float pick = fract(aU.y * 41.37 + aU.w * 0.013);
   vFac = aU.z > 4.5 ? (pick < 0.5 ? 4.0 : 3.0)
     : abs(aT.x) < 95.0 ? (pick < 0.4 ? 1.0 : pick < 0.68 ? 0.0 : 4.0)
-    : (pick < 0.32 ? 2.0 : pick < 0.64 ? 3.0 : pick < 0.84 ? 0.0 : 4.0);
+    : (pick < 0.25 ? 2.0 : pick < 0.45 ? 3.0 : pick < 0.78 ? 0.0 : 4.0);
   float span = ${SPAN.toFixed(1)};
   float z = 64.0 - mod(aT.y * span - uRun, span);   // toward the camera, as the gates
   float up = smoothstep(-1010.0, -800.0, z);        // they rise out of the haze far ahead
@@ -1200,10 +1211,11 @@ void main() {
   vec2 into = vec2(mix(V.x, V.z, side), -V.y) / max(ndv, 0.12) * D.x;
   into = clamp(into, vec2(-2.4, -0.7), vec2(2.4, 0.7)) / tile;
   vec3 rooms, wall;
-  facade(fac, at + into, at, dx, dy, rooms, wall);
+  float thin = 1.0 + 1.6 * smoothstep(0.1, 0.3, max(abs(dx.y), abs(dy.y)) * F.x);      // (floors a few pixels high would shimmer: they run together)
+  facade(fac, at + into, at, dx * thin, dy * thin, rooms, wall);
   float solid = 1.0 - (1.0 - top) * step(abs(u), wide) * step(y, vSize.y - 1.6);
   float fine = 1.0 - smoothstep(0.35, 1.2, max(length(dx), length(dy)) * F.y);   // far off its bays run together
-  float glass = wall.g * (1.0 - solid);
+  float glass = mix(wall.g, 1.0, fac < 2 ? 0.35 : 0.0) * (1.0 - solid);      // (thin frames of a wall of glass: not black bars)
   float alb = mix(wall.r * wall.r, D.z, solid);
   // Each group of rooms has a colour of the palette, each tower more of one than of another; one group trembles with the highs
   vec3 lean = 0.55 + 0.9 * fract(vSeed * vec3(17.3, 29.7, 53.1));
@@ -1473,13 +1485,13 @@ void main() {
   vec3 c = palCol(vR.z);
   vec3 col;
   if (vR.x < -0.5) {
-    // the glow behind a car: round its two bars of light, and low between its wheels, where its engine beats
+    // the glow behind a car: round its bar of light, and low between its wheels, where its engine beats
     vec2 p = vec2((fract(vR.w) * 4.0 - 2.0) * RIV_W, (vR.y * 0.5 + 0.5) * RIV_H);
     // (the lamps lie a little further off than this quad: their glow is moved along our line of sight onto them)
     vec3 see = vW - cameraPosition;
     vec2 l = p + see.xy * vec2(1.0, 1.0 - 2.0 * uMirror) * (1.04 / max(-see.z, 4.0)) * (1.0 - uAloft);
-    vec2 t = vec2(max(abs(abs(l.x) - 0.85) - 0.4, 0.0), (l.y - 2.1) * 1.6), e = vec2(p.x * 0.62, (p.y - 0.25) * 2.4);
-    col = mix(c, vec3(1.0), 0.3) * (exp(-dot(t, t) * 14.0) * 0.4 + exp(-length(t) * 3.4) * 0.14) * (1.0 + uAloft)
+    vec2 t = vec2(max(abs(l.x) - 1.5, 0.0), (l.y - 2.1) * 1.6), e = vec2(p.x * 0.62, (p.y - 0.25) * 2.4);
+    col = mix(c, vec3(1.0), 0.1) * (exp(-dot(t, t) * 14.0) * 0.4 + exp(-length(t) * 3.4) * 0.14) * (1.0 + uAloft)
       + c * exp(-dot(e, e)) * (0.14 + (0.2 + 0.4 * uIdle) * uBeat);
     vec2 q = abs(vec2(fract(vR.w) * 4.0 - 2.0, vR.y));
     col *= 1.0 - smoothstep(0.6, 1.0, max(q.x, q.y));
@@ -1487,7 +1499,7 @@ void main() {
     float along = 1.0 - vR.x;
     float e = exp(-abs(vR.y - 0.08) * 16.0) + 0.16 * (1.0 - vR.y) + 0.35 * exp(-abs(vR.y - 0.96) * 30.0);
     float pulse = exp(-abs(vR.x - uPhase) * 9.0) * uInt;
-    col = mix(c, vec3(1.0), 0.2 * along) * e * along * along * (0.8 + 1.2 * pulse) * (1.0 - uIdle);
+    col = mix(c, vec3(1.0), 0.2 * along) * e * along * along * (0.8 + 1.2 * pulse) * (1.0 - uIdle) * smoothstep(0.03, 0.17, vR.x);   // (it begins behind the car)
   }
   col *= uRiv * lightsOn(-vW.z) * exp(-dist * 0.0028) * (1.0 - 0.45 * uMirror) * vV;
   gl_FragColor = vec4(safe(col), 1.0);
@@ -1501,6 +1513,7 @@ uniform float uMirror, uRoll, uAloft;
 attribute vec4 aKind;   // what it is made of, and which wheel it belongs to (0: none)
 attribute vec4 aAt;     // a car: the middle of its rear end on the road, and its colour (0..3 round the palette)
 attribute vec4 aTurn;   // its heading (yaw, pitch, roll), and how much of it stands (its own exit and entrance: it sinks as the towers do)
+attribute float aSolid; // 1, or less where it would hide the far logo
 varying vec3 vP;
 varying vec3 vN;
 varying vec3 vW;
@@ -1508,6 +1521,7 @@ varying float vX;       // how far it is from the road's middle
 varying float vV;
 flat varying float vKind;
 flat varying float vCol;
+flat varying float vSolid;
 const vec3 HUB[5] = vec3[5](${HUBS.map(function (h) { return 'vec3(' + h.map(function (x) { return x.toFixed(3); }).join(', ') + ')'; }).join(', ')});
 void main() {
   vec3 p = position, n = normal;
@@ -1529,6 +1543,7 @@ void main() {
   vV = veil(w);
   vKind = aKind.x;
   vCol = aAt.w;
+  vSolid = aSolid;
   if (uMirror > 0.5) { w.y = -w.y; vN.y = -vN.y; }
   vW = w;
   gl_Position = aTurn.w < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -1544,6 +1559,7 @@ varying float vX;
 varying float vV;
 flat varying float vKind;
 flat varying float vCol;
+flat varying float vSolid;
 // What a car sees along r, blurred by b: the sky's glow, the road's edges, the frames of light over the road, lit windows
 vec3 sees(vec3 r, float b) {
   float h = max(vP.y, 0.05);
@@ -1583,24 +1599,27 @@ void main() {
   float up = N.y * (uMirror > 0.5 ? -1.0 : 1.0);
   float shade = mix(1.0, smoothstep(-0.1, 1.3, vP.y), 0.75 * smoothstep(0.3, -0.5, up));   // dark underneath
   float on = uRiv * lightsOn(-vW.z);
-  if (vKind < 0.5) col = sees(R, 0.0) * (0.05 + 0.95 * fr) * clear + sees(R, 0.09) * c * (0.3 + 0.35 * c) + c * c * 0.018 * (0.6 + 0.4 * up);
+  if (vKind < 0.5) col = sees(R, 0.0) * (0.05 + 0.95 * fr) * clear + sees(R, 0.09) * c * (0.45 + 0.45 * c) + c * (0.03 + 0.02 * up + 0.22 * pow(1.0 - ndv, 3.0) * clear) * on;
   else if (vKind < 1.5) col = sees(R, 0.02) * (0.05 + 0.95 * fr) * clear + uColC * 0.004;
   else if (vKind < 2.5) col = sees(R, 0.2) * (0.02 + 0.3 * fr);
   else if (vKind < 3.5) col = sees(R, 0.0) * (0.09 + 0.91 * fr) * clear;
-  else if (vKind < 4.5) col = mix(c, vec3(1.0), 0.45) * (2.6 + 2.0 * uAloft) * on;
+  else if (vKind < 4.5) col = mix(c, vec3(1.0), 0.18) * (2.4 + 2.0 * uAloft) * on;
   else if (vKind < 5.5) col = c * (0.9 + 1.6 * uAloft) * on;
   else if (vKind < 6.5) col = sees(R, 0.3) * (0.03 + 0.12 * fr);
   else if (vKind < 7.5) {
     float face = smoothstep(0.35, 0.95, abs(N.x) + uAloft);
     col = sees(R, 0.04) * 0.7 * clear + c * on * (0.012 + face * (0.02 + 0.06 * uBeat) + 1.4 * uAloft);
   }
-  else col = mix(uColA, vec3(1.0), 0.5) * 2.0 * on;
-  if (vKind < 3.5 || vKind > 5.5) col *= shade * (0.35 + 0.65 * uRiv);
+  else if (vKind < 8.5) col = mix(uColA, vec3(1.0), 0.5) * 2.0 * on;
+  else col = c * (0.75 + 1.2 * uAloft) * on;
+  bool lamp = vKind > 7.5 || (vKind > 3.5 && vKind < 5.5);
+  if (!lamp) col *= shade * (0.35 + 0.65 * uRiv);
   col += gateLight(vW.z) * max(up, 0.0) * c * 0.05;
   col += titanLight(vW, N) * (0.03 + 0.1 * c);
   col = mix(haze(V), col, exp(-dist * 0.0022) * vV);
-  if (uMirror > 0.5) col *= 0.55;
-  gl_FragColor = vec4(safe(col), 1.0);
+  float a = lamp ? 0.4 + 0.6 * vSolid : vSolid;
+  if (uMirror > 0.5) a *= 0.6 * exp(-max(vP.y, 0.0) * (lamp ? 0.3 : 0.9));      // (its image in the wet road breaks up, as the logo's does)
+  gl_FragColor = vec4(safe(col), clamp(a, 0.0, 1.0));
 }`;
 
 // ---------------------------------------------------------------------------
@@ -1835,7 +1854,7 @@ export class Flythrough extends Base {
   kind: Kind = 'peak';
   bloom = 0.85;
   /** A city of small lit windows: the page's colour split would tear each into three. */
-  split = 0.25;
+  split = 0.15;
   camera = persp(74);
   /** It tells its own story, and draws its drop's whole bang itself. */
   story = { drop: 'own' as const };
@@ -1883,7 +1902,7 @@ export class Flythrough extends Base {
     uAurora: { value: 0 },
     uDestLod: { value: 2 },
   };
-  private roadU = { uRoad: { value: 1 }, uRoadEnd: { value: -1e5 }, uRamp: { value: 0 }, uLineZ: { value: -40 }, uLine: { value: 0 }, uStreakR: { value: 1 } };
+  private roadU = { uCars: { value: RIV_COL.map(function (c) { return new THREE.Vector4(0, 0, 0, c); }) }, uRoad: { value: 1 }, uRoadEnd: { value: -1e5 }, uRamp: { value: 0 }, uLineZ: { value: -40 }, uLine: { value: 0 }, uStreakR: { value: 1 } };
   private floorU = { uRing: { value: new THREE.Vector4() }, uRoadLow: { value: 1 } };
   private shellU = { uTunnel: { value: 0 } };
   private streakU = { uLen: { value: 1 }, uCamXY: { value: new THREE.Vector2() }, uStreakGain: { value: 1 } };
@@ -1921,6 +1940,7 @@ export class Flythrough extends Base {
   private rivPos: THREE.BufferAttribute;
   private carAt: THREE.InstancedBufferAttribute;
   private carTurn: THREE.InstancedBufferAttribute;
+  private carSolid: THREE.InstancedBufferAttribute;
   private aloftYaw = new Float64Array(RIVALS).fill(NaN);   // how far round from the road's way each car would fly
   private gates: THREE.Mesh[] = [];
   private gateU: Uni[] = [];
@@ -2210,9 +2230,10 @@ export class Flythrough extends Base {
     });
     cg.setAttribute('aAt', this.carAt = inst(RIVALS, 4));
     cg.setAttribute('aTurn', this.carTurn = inst(RIVALS, 4));
+    cg.setAttribute('aSolid', this.carSolid = inst(RIVALS, 1));
     for (let i = 0; i < RIVALS; i++) this.carAt.setW(i, RIV_COL[i]);
     cg.instanceCount = RIVALS;
-    twice(cg, CAR_VS, CAR_FS, Object.assign({}, this.rivU, this.carU), 0, -5, {});
+    twice(cg, CAR_VS, CAR_FS, Object.assign({}, this.rivU, this.carU), 0, -5, { transparent: true });
 
     // Speed lines
     const sg = new THREE.InstancedBufferGeometry();
@@ -2996,9 +3017,9 @@ export class Flythrough extends Base {
     const reach = mix(6, 110, S.go);
     for (let i = 0; i < RIVALS; i++) {
       const at0 = i * (RIV_N * 2 + 4) * 3;
-      const lane = [-7.5, 7, -2.2, 9.5, -10][i];
+      const lane = [-6.4, 6, -2, 7.2, -7.4][i];
       const grid = [-6.2, 6.2, -6.2, 6.2, -6.2][i], gridZ = [14, 29, 44, 59, 74][i];
-      const latAt = (b: number): number => clamp(lane + 5.5 * Math.sin(b * 0.23 + i * 2.1) + 2 * Math.sin(b * 0.61 + i), -11, 11);
+      const latAt = (b: number): number => clamp(lane + 4.4 * Math.sin(b * 0.23 + i * 2.1) + 1.6 * Math.sin(b * 0.61 + i), -CAR_LANE, CAR_LANE);
       const ahead = mix(gridZ, 62 + 36 * i + 34 * Math.sin(flow * 0.09 + i * 1.7), S.go);
       // on the road, `back` behind its place: where it was when it passed there
       const roadX = (back: number): number => this.pathAt(back - ahead, 0) + mix(grid, latAt(flow - back / Math.max(SP, 10)), S.go);
@@ -3029,8 +3050,14 @@ export class Flythrough extends Base {
       this.carAt.setXYZ(i, cx, cy, cz);
       this.carTurn.setXYZW(i, way, mix(pitch, Math.atan2(vy, Math.hypot(vx, vz)), S.fly), Math.atan(this.pathAt(-ahead, 3)) * (1 - S.fly),
         litBase(Lt, Lw, -cz) * smooth(0.01, 0.05, S.rivals));
+      // before the far logo it is seen through (its lights stay): the logo's place as destP() has it, its foot on the horizon
+      const g = this.u.uLights.value.w, wide = mix(S.dest, DEST_FULL, g), L = this.u.uLight.value, eye = this.camera.position, d = Math.max(-cz, 8);
+      const beside = Math.abs((cx - eye.x) / d - (L.x - eye.x) / CORE_Z) - wide - 2.8 / d, top = (cy + 2.6 - eye.y) / d, foot = (cy - eye.y) / d;
+      const hides = mix(S.destOn, 1, g) * smooth(0.03, 0, beside) * smooth(-0.004, 0.016, top) * smooth(0.45 * wide + 0.015, 0.45 * wide - 0.005, foot);
+      this.carSolid.setX(i, 1 - 0.94 * hides);
+      this.roadU.uCars.value[i].set(cx - this.pathAt(cz, 0), cz - 4.8 * Math.cos(way), (1 - S.fly) * this.carTurn.getW(i) * (1 - 0.7 * hides), RIV_COL[i]);
     }
-    this.rivPos.needsUpdate = this.carAt.needsUpdate = this.carTurn.needsUpdate = true;
+    this.rivPos.needsUpdate = this.carAt.needsUpdate = this.carTurn.needsUpdate = this.carSolid.needsUpdate = true;
   }
   private rivRow(pos: Float32Array, at: number, k: number, x: number, y: number, z: number, h: number): void {
     const o = at + k * 6;

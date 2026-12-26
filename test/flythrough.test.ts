@@ -16,7 +16,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import * as THREE from 'three';
-import { CAR_FS, CLOUD_FS, CLOUD_HI, DUST_VS, FLOOR_FS, Flythrough, HUBS, ROAD_FS, RUN_WRAP, SHELL_FS, SPARK_VS, STREAK_VS, TOWER_VS, leapY, lightsOn, litBase, stateOf, warp } from '../src/visualizer/scenes/flythrough';
+import { CAR_FS, CAR_LANE, CLOUD_FS, CLOUD_HI, DUST_VS, FLOOR_FS, Flythrough, HUBS, ROAD_FS, RUN_WRAP, SHELL_FS, SPARK_VS, STREAK_VS, TOWER_VS, leapY, lightsOn, litBase, stateOf, warp } from '../src/visualizer/scenes/flythrough';
 import { AT_REST, Frame, Kind, Moment, Moves, Scene } from '../src/visualizer/scene';
 import { CHAPTERS, Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { plan } from '../src/visualizer/transitions';
@@ -51,7 +51,7 @@ type Internals = {
   fOff: THREE.InstancedBufferAttribute; fInfo: THREE.InstancedBufferAttribute; fRot: THREE.InstancedBufferAttribute;
   rOff: THREE.InstancedBufferAttribute; rInfo: THREE.InstancedBufferAttribute; rRot: THREE.InstancedBufferAttribute;
   flInfo: THREE.InstancedBufferAttribute; roofT: THREE.InstancedBufferAttribute; roofU: THREE.InstancedBufferAttribute; rivPos: THREE.BufferAttribute;
-  carAt: THREE.InstancedBufferAttribute; carTurn: THREE.InstancedBufferAttribute;
+  carAt: THREE.InstancedBufferAttribute; carTurn: THREE.InstancedBufferAttribute; carSolid: THREE.InstancedBufferAttribute;
   u: { uLights: U1<THREE.Vector4>; uLitW: U1<THREE.Vector2>; uOpen: U1<number>; uGap: U1<number>; uRun: U1<number>; uTitan: U1<THREE.Vector4> };
 };
 function inner(s: Flythrough): Internals { return s as unknown as Internals; }
@@ -535,7 +535,7 @@ test('Flythrough: the cars stand on the road with their noses the way they go, i
         const f = (40 - p[2]) / 4, k = Math.floor(f), m = function (o: number): number { return I.path[k * 4 + o] + (I.path[k * 4 + 4 + o] - I.path[k * 4 + o]) * (f - k); };
         const road = m(1) + (p[0] - m(0)) * m(3);
         if (p[1] < road - 0.12 || p[1] > road + (s.look.leap > 0 ? 6 : 0.12)) bad.push(tag + ': car ' + i + ' ' + (p[1] - road).toFixed(2) + ' over the road');
-        if (Math.abs(p[0] - m(0)) > 11.1) bad.push(tag + ': car ' + i + ' is off the road');
+        if (Math.abs(p[0] - m(0)) > CAR_LANE + 0.01) bad.push(tag + ': car ' + i + ' is off the road');
         if (Math.abs(t[0]) > 1.2) bad.push(tag + ': car ' + i + ' stands across the road, ' + t[0].toFixed(2));
         // its nose, 9.6 units on (yaw and pitch as the shader turns it): in the same lane of the same road, at its height
         const nz = p[2] - 9.6 * Math.cos(t[0]) * Math.cos(t[1]), nx = p[0] - 9.6 * Math.sin(t[0]) * Math.cos(t[1]), ny = p[1] + 9.6 * Math.sin(t[1]);
@@ -553,6 +553,34 @@ test('Flythrough: the cars stand on the road with their noses the way they go, i
     }
   });
   assert.deepEqual(Array.from(new Set(bad)).slice(0, 12), []);
+});
+
+test('Flythrough: no car hides the far logo: where one stands before its letters it is seen through', function () {
+  const bad: string[] = [];
+  let before = 0;
+  const s = new Flythrough();
+  s.enter();
+  s.resize(1920, 1080);
+  const v = new THREE.Vector3();
+  const chapters: Chapter[] = ['groove', 'peak', 'outro'];
+  tell(s, 145, chapters.map(function (ch) { return { ch, beats: 96, drops: DROPS[ch] }; }), function (x) {
+    const I = inner(s), D = I.bgU.uDest.value, L = (s as unknown as { u: { uLight: { value: THREE.Vector3 } } }).u.uLight.value, eye = s.camera.position;
+    if (D.y < 0.9 || I.barrel > 0) return;
+    // the logo on the screen at the road's end: its foot's middle, and its own two axes (the camera rolls)
+    const at = function (side: number, up: number): THREE.Vector3 { return new THREE.Vector3(L.x + side * D.x * 900, eye.y + up * 0.43 * D.x * 900, -900).project(s.camera); };
+    const o = at(0, 0), ax = at(1, 0).sub(o), ay = at(0, 1).sub(o), det = ax.x * ay.y - ax.y * ay.x;
+    for (let i = 0; i < I.carAt.count; i++) {
+      if (I.carTurn.getW(i) < 0.5) continue;
+      v.set(I.carAt.getX(i), I.carAt.getY(i) + 2.4, I.carAt.getZ(i)).project(s.camera);      // the car's roof
+      v.sub(o);
+      const across = (v.x * ay.y - v.y * ay.x) / det, up = (ax.x * v.y - ax.y * v.x) / det;      // -1 to 1 over the word, 0 to 1 up it
+      if (Math.abs(across) > 1 || up < 0.2 || up > 0.95) continue;
+      before++;
+      if (I.carSolid.getX(i) > 0.35) bad.push(x.ch + ' ' + x.inside.toFixed(2) + ': car ' + i + ' stands before the logo, ' + I.carSolid.getX(i).toFixed(2) + ' solid');
+    }
+  });
+  assert.ok(before > 50, 'cars do come before the logo in these chapters: ' + before);
+  assert.deepEqual(Array.from(new Set(bad)).slice(0, 10), []);
 });
 
 test('Flythrough: the car in its file stands on its wheels, its rear at 0 and its nose ahead, and its wheels turn about their own hubs', function () {
