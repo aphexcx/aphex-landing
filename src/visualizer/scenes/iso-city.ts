@@ -794,7 +794,7 @@ void main() {
   vec3 cop = vec3(0.3, 0.17, 0.11) * mix(vec3(1.0), 0.3 + 0.7 * uHb, 0.35);
   vec3 paper = texture2D(uBase, w / 3.0).rgb * 2.0, felt = texture2D(uBase, w / 2.5 + 0.37).rgb * 2.0, ply = texture2D(uBase, w.yx / 5.0).rgb * 2.0;
   vec3 board = texture2D(uTable, w / 12.0).rgb;
-  vec3 bare = mix(mix(cop, vec3(0.1, 0.11, 0.13), 0.6) * dot(board, vec3(4.0)), board * 1.6, 0.6) * (0.8 + 0.5 * etched);
+  vec3 bare = mix(mix(cop, vec3(0.1, 0.11, 0.13), 0.6) * dot(board, vec3(4.0)), board * 2.6 * mix(vec3(1.0), 0.4 + 0.8 * uHa, 0.4), 0.8) * (0.85 + 0.4 * etched);
   // a street: asphalt, a curb, a dashed line, crossings
   vec3 road = vec3(0.055, 0.057, 0.066) * paper.r;
   bool alongZ = s.x < s.y;
@@ -828,7 +828,7 @@ void main() {
     waves = vnoise(vec2(w.x * 9.0 + uTime * 0.5, w.y * 2.6 - uTime * 0.35)) * 0.6 + vnoise(vec2(w.x * 21.0 - uTime * 0.7, w.y * 6.0 + uTime * 0.3)) * 0.4;
     alb = mix(alb, uHb * 0.035 + vec3(0.008, 0.02, 0.035), water);
   }
-  alb *= 1.0 - 0.62 * uSquareB.w * bare1 * min(night * 1.4, 1.0);
+  alb *= 1.0 - 0.3 * uSquareB.w * bare1 * min(night * 1.4, 1.0);
   float sun = sunlit(vSh);
   vec3 glow = vec3(0.0);
   float ring = rings(w), beat = exp(-uPhase * 3.5);
