@@ -744,6 +744,26 @@ test('Iso City: the plane keeps to the music\'s clock, never leaps, and flies th
   } });
 });
 
+test('Iso City: a DJ holds a loop of two beats, or cues away, and the plane flies on: no leap, never back, and on the beat again after it', function () {
+  const s = city(), per = 140 / 3600;
+  let last: THREE.Vector3 | null = null, n = 0;
+  const go = function (beat: number, what: string): void {
+    s.update(Object.assign({ audio: clock(140, beat, 1 / 60, false), t: n / 60, beats: n * per, travel: n * per, dt: 1 / 60, colors, variant: 0, story: tell('groove', 20, 64) }, AT_REST));
+    const m = s.u.uPlane.value, t = s.u.uTile.value, at = new THREE.Vector3(m.elements[12] - t.x, 0, m.elements[14] - t.y), nose = new THREE.Vector3(m.elements[8], 0, m.elements[10]).normalize();
+    if (last) { const step = at.clone().sub(last); assert.ok(step.length() < 0.8, what + ': it leapt ' + step.length().toFixed(2)); assert.ok(n < 60 || step.dot(nose) > 0, what + ': it flew back'); }
+    last = at; n++;
+  };
+  let beat = 0;
+  for (let i = 0; i < 400; i++, beat += per) go(beat, 'before');
+  for (let i = 0; i < 700; i++) go(beat + (i * per) % 2, 'in the loop');
+  beat += 45;                                          // a cue
+  for (let i = 0; i < 1500; i++, beat += per) go(beat, 'after the cue');
+  const a = s.u.uPlane.value.elements, b = city();
+  b.update(Object.assign({ audio: clock(140, beat - per, 1 / 60, false), t: (n - 1) / 60, beats: 0, travel: 0, dt: 1 / 60, colors, variant: 0, story: tell('groove', 20, 64) }, AT_REST));
+  const c = b.u.uPlane.value.elements, turn = function (e: number[], o: IsoCity): number { const R = o.u.uRight.value, U = o.u.uUp.value; return Math.atan2(e[8] * R.x + e[10] * R.z, e[8] * U.x + e[10] * U.z); };
+  assert.ok(Math.abs(Math.sin((turn(a, s) - turn(c, b)) / 2)) < 0.02, 'on the beat again');
+});
+
 test('Iso City, intro: no train runs before its track stands', function () {
   const s = city();
   const beat = play(s, 'intro', 0, 32, { each: function (at) { assert.equal(s.u.uRun.value.z, 0, 'a train at beat ' + at.toFixed(1)); } });

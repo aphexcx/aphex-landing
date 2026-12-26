@@ -1492,6 +1492,7 @@ export class IsoCity implements Scene {
   private square = { x: 0, z: 0, yaw: 0 };
   private quarter = 0;            // the side the camera looks from; held while the logo is down on its square, and through a drop
   private azV = 0;
+  private round = 0;              // how far the plane is on its round, in beats of 32
   private away = 1;               // how far the plane is off: 0 on its round over the roofs, 1 out of the picture
   private dip = 0;
   private ring = [99, 99]; private ringPow = [0, 0];
@@ -1889,6 +1890,11 @@ export class IsoCity implements Scene {
     // ---- The plane: once round the picture in eight bars, outside the letters; it clears off before a drop ----
     const wantAway = ch === 'drop' ? 1 : ch === 'build' ? ease((p - 0.6) / 0.3) : ch === 'intro' ? 1 - ease((p - 0.55) / 0.35) : ch === 'outro' ? ease((p - 0.35) / 0.4) : 0;
     this.away = g(this.away, wantAway, D ? 14 : 1.1);
+    { // it follows the music's clock; when that jumps (a cue, a loop) it flies on, faster or slower, until it is back on the beat
+      const on = dt * bps, off = (first ? 0 : this.round + on) - u.uClock.value, late = off - 32 * Math.floor(off / 32 + 0.5);
+      this.round = first ? u.uClock.value : this.round + on - Math.max(-2 * on, Math.min(0.7 * on, late));
+      this.round -= 32 * Math.floor(this.round / 32);
+    }
     this.fly(1 + 1.3 * Math.max(this.away, fallen), 8 + 9 * Math.min(1, L.tall * 1.6), sE, zoom); // (over the airship and over every roof, whatever they do)
 
     // ---- The last beat before a drop that is known: the city holds its breath, only the logo is lit ----
@@ -1946,7 +1952,7 @@ export class IsoCity implements Scene {
 
   /** The plane's place on its round (the music's clock: a round is 32 beats), `out` times as wide as the round over the roofs; its nose along the way, leaning into the turn. */
   private fly(out: number, high: number, sE: number, zoom: number): void {
-    const an = this.u.uClock.value / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, ry = 0.54 * zoom * out; // (under the letters, up the sides, out over the top edge)
+    const an = this.round / 32 * 2 * Math.PI, rx = 0.42 * zoom * this.aspect * out, ry = 0.54 * zoom * out; // (under the letters, up the sides, out over the top edge)
     const at = this.tmp.set(this.panX, 0, this.panZ).addScaledVector(this.R, Math.sin(an) * rx).addScaledVector(this.Up, Math.cos(an) * ry + 0.16 * zoom);
     at.addScaledVector(this.F, (at.y - high) / -this.F.y);
     const vx = Math.cos(an) * rx, vy = Math.sin(an) * ry / sE, sA = Math.sin(this.az), cA = Math.cos(this.az); // along the ground: to the right, and toward the camera
