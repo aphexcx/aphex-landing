@@ -1265,9 +1265,9 @@ export class Shaderlamp extends ShaderScene {
     this.uSwell.value.set(L.swell * (1 - phase) * (1 - phase) * inten, 0.15 + 1.7 * phase, L.clear);
     // the great swallow: a bar long, from the deep to the eye, on the first bar of every phrase (in a build, on every bar)
     // (it comes and goes where a bar begins, when there is nothing of it; a cue in the middle of one lets it fade in or out,
-    // and one that is on its way as the music's bar jumps runs on from where it is: only then is it told by that bar again)
+    // and one that is on its way as the music's bar jumps runs on from where it is, and only then is it told by that bar again; a drop takes it at once)
     const on = this.gulpAt + passed, off = Math.abs(mod(inBar - on + 2, 4) - 2) > 0.2;
-    if (off && this.gulps > 0 && on < 4 && Math.sin(Math.PI * on / 4) >= 0.12) this.gulpAt = on;
+    if (off && !comes && this.gulps > 0 && on < 4 && Math.sin(Math.PI * on / 4) >= 0.12) this.gulpAt = on;
     else { if (off) this.gulps = 0; this.gulpAt = inBar; }
     const gone = this.gulpAt / 4, swell = Math.sin(Math.PI * gone), due = inPhrase < 4 ? 1 : Math.min(1, up * 4), most = swell < 0.12 ? 1 : 1.5 * dt * bps;
     this.gulps += Math.max(-most, Math.min(most, due - this.gulps));
