@@ -321,7 +321,8 @@ export function laid(p: number): number { return Math.pow(clamp01(p / 0.93), 1.2
 export function awayRound(chapter: Chapter, b: number): { round: number; first: number; end: number } | null {
   if (chapter === 'outro') return { round: 0, first: 44, end: 96 };
   if (chapter !== 'intro' && chapter !== 'groove' && chapter !== 'peak') return null;
-  const from = chapter === 'intro' ? FILLED : 0, round = Math.floor((b - from) / 64), x = from + 64 * round;
+  // (a peak's round is a beat longer: its logo is up half a beat after the line, and a new round has it up at once)
+  const from = chapter === 'intro' ? FILLED : 0, round = Math.floor((b - from - (chapter === 'peak' ? 1 : 0)) / 64), x = from + 64 * round;
   return round < 0 ? null : chapter === 'peak' ? { round, first: x + 45, end: x + 66 } : { round, first: x + 34, end: x + 56 };
 }
 /** How far away it is then: `lost` in the flight, `under` in the peak and the outro. It goes and comes back over beats. */
