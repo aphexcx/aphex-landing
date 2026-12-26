@@ -1190,8 +1190,8 @@ void main() {
 // What the crater throws: eight throws in the air at once, one on each beat; a stone's way is worked out from its age
 const THROWN = PLACE + /* glsl */ `
 attribute vec4 aSeed;    // xyz random, w which of the eight throws
-uniform vec4 uThrow;     // x beats, as the bars count them (wrapped at 64), y seconds a beat, z heat, w how many
-uniform vec4 uThrowB;    // x beats since the mountain blew: nothing in the air is older; y the side vent's share, z its height
+uniform vec4 uThrow;     // x beats, by the throws' own count (wrapped at 64), y seconds a beat, z heat, w how many
+uniform vec4 uThrowB;    // x beats since the mountain blew: nothing in the air is older; y the side vent's share, z its height, w the last throw that goes higher
 // Where it is and how fast it goes; how: x is it in the air, y the life it has left, z and w its own numbers; t: its seconds
 void thrown(out vec3 p, out vec3 vel, out vec4 how, out float t) {
   float slot = aSeed.w, born = floor((uThrow.x - slot) / 8.0) * 8.0 + slot, age = uThrow.x - born;
@@ -1200,7 +1200,7 @@ void thrown(out vec3 p, out vec3 vel, out vec4 how, out float t) {
   t = max(age * uThrow.y - s3 * 0.12, 0.0);
   bool side = aSeed.x > 1.0 - uThrowB.y;
   // the first throw, and the one of every eighth bar, go higher
-  float big = max(step(abs(uThrowB.x - age), 0.6), step(mod(bn, 32.0), 0.5));
+  float big = max(step(abs(uThrowB.x - age), 0.6), step(abs(bn - uThrowB.w), 0.5));
   float a = seed * TAU, wide = pow(s2, 0.7) * (side ? 7.0 : 15.0);
   vec3 v0 = vec3(sin(a) * wide, (0.42 + 0.58 * s3) * (side ? 17.0 : 27.0) * (1.0 + 0.28 * big), cos(a) * wide);
   vec3 c = side ? vec3(${VENT[0].toFixed(2)}, uThrowB.z, CZ + ${VENT[1].toFixed(2)}) : vec3(0.0, SUMMIT, CZ);
@@ -2151,7 +2151,9 @@ export class CyberFuji extends Base {
   private look = { value: new THREE.Vector3(0, 0, -1) };
   private throwU = v4();
   private throwB = v4(1e3, 0, 0, 0);
-  private great: Array<{ mesh: THREE.Mesh; to: { value: THREE.Vector4 }; fly: { value: THREE.Vector4 }; hot: { value: number }; k: number; lit: THREE.Vector4 }> = [];
+  private great: Array<{ mesh: THREE.Mesh; to: { value: THREE.Vector4 }; fly: { value: THREE.Vector4 }; hot: { value: number }; lit: THREE.Vector4; k: number; age: number; on: number }> = []; // age: beats since it was thrown (APART: none is there), on: how much of it there is
+  private thrown = 0;        // beats, as those in the air count them: it goes on through a cue
+  private high = 0;          // the last throw that goes higher, by that count
   private lampU = v4();
   private outU = { value: 0 };
   private wordU = v4();
@@ -2300,7 +2302,7 @@ export class CyberFuji extends Base {
       const mesh = add(rock(this.stock, new THREE.BufferGeometry(), i, 'near'), 0, ROCK_VS, STONE_FS, { uRockHot: hot });
       mesh.visible = false;
       add(swarm(1100, 70 + i), 7, WAKE_VS, WAKE_FS, { uTo: to, uFly: fly }, OVER);
-      this.great.push({ mesh, to, fly, hot, k: NaN, lit: this.floorU.uStone.value[i] });
+      this.great.push({ mesh, to, fly, hot, lit: this.floorU.uStone.value[i], k: 0, age: APART, on: 0 });
     }
     [900, 1700, 900].forEach((n, i) => {
       const f = { field: v4(), kind: v4(i - 1, 1, 0, 1) }, over = Object.assign({}, OVER, { side: THREE.DoubleSide });
@@ -2508,7 +2510,9 @@ export class CyberFuji extends Base {
 
     // ---- the camera ----
     this.glide(s, beats, fresh);
+    const eye = this.cam.slice(0, 3);
     const cut = this.fly(s, Math.floor(f.variant || 0), t, beats, hit, more), c = this.cam;
+    const elsewhere = fresh || (cut && Math.hypot(c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]) > 6); // another picture (a drop's cut can lead to the view we were in)
     // When we leave from the way round the mountain into a chapter that has the logo on the shore, it waits over the summit
     // until we have its place there before us, and we look up at it. Both are states that glide: the story can change again
     // at any moment of that way, which then begins anew
@@ -2618,22 +2622,46 @@ export class CyberFuji extends Base {
     this.beams[0].beam.value.set((bang.pillar + 0.75 * surge) * (1 + 0.10 * pump), bang.width + 0.9 * surge, bang.ring * 0.8, bang.ringLight);
     this.beams[1].beam.value.set((Math.max(0, bang.pillar - 0.1) + 0.6 * surge) * 0.55 * more, bang.width * 0.5, 0, 0);
     this.ashU.value.set(l.ash, this.ashRise, 0.45 + 0.5 * Math.sin(t * 0.021 + this.seed), ramp(l.ash, 0.2, 0.8));
-    this.throwU.value.set(mod(count, 64), spb, 0.85 + 0.5 * bang.flash + 0.2 * more, l.throwN * (0.4 + 0.6 * lvl));
-    this.throwB.value.set(this.sinceHit, 0.28 * more, this.ventY, 0);
+    // The throws: a beat's stones are worked out from its number, and a cue or a new chapter begins the bars' count anew. So they
+    // have a count of their own, which goes on; it keeps to the music's beat, and takes its number where the picture changes
+    this.thrown += beats;
+    const apart = count - this.thrown, whole = Math.round(apart);
+    this.thrown = elsewhere ? count : this.thrown + Math.max(-0.5 * beats, Math.min(0.5 * beats, apart - whole));
+    if (elsewhere) this.high = mod(32 * Math.floor(count / 32), 64); // every eighth bar's goes higher
+    else if (mod(Math.floor(count), 32) === 0) this.high = mod(Math.floor(count) - whole, 64);
+    this.throwU.value.set(mod(this.thrown, 64), spb, 0.85 + 0.5 * bang.flash + 0.2 * more, l.throwN * (0.4 + 0.6 * lvl));
+    this.throwB.value.set(this.sinceHit, 0.28 * more, this.ventY, this.high);
 
-    // the great stones: one on its way in every second bar (after a second drop one in every bar), into the lake on a bar's first beat
+    // the great stones: one on its way in every second bar (after a second drop one in every bar), into the lake on a bar's first beat.
+    // The bars say when one is thrown; from then on it has its own count: whatever the music does (a cue, a loop, the peak's
+    // end), it flies on to where it was going and lands. Only another picture (elsewhere) has the stones the bars give it
+    const burns = drop || s.chapter === 'peak';
     this.great.forEach((q, i) => {
-      const n = count + APART - FLIGHT - 2 + i * APART / 2, k = Math.floor(n / APART) * 2 + i, age = mod(n, APART), u = age / FLIGHT;
-      if (k !== q.k || cut) { q.k = k; const p = stoneTo(this.shot === 'round' ? ringOf(s.beatsIn + FLIGHT - 1) : c, k); q.to.value.set(p.x, p.y, p.z, p.w); }
-      const on = ramp(l.fire, 0.5, 0.8) * (i ? more : 1) * (age - this.sinceHit < 1.2 ? 1 : 0), size = 1.0 + 0.55 * hash2(k, 25), p = q.to.value;
-      const y = SUMMIT + (p.y - SUMMIT) * u + p.w * 4 * u * (1 - u), x = p.x * u, z = CENTRE_Z + (p.z - CENTRE_Z) * u;
+      const n = count + APART - FLIGHT - 2 + i * APART / 2, due = mod(n, APART), p = q.to.value;
+      const thrown = (age: number): void => {
+        const k = q.k = Math.floor(n / APART) * 2 + i, to = stoneTo(this.shot === 'round' ? ringOf(s.beatsIn + FLIGHT - 1) : c, k);
+        q.age = age; q.on = 0; p.set(to.x, to.y, to.z, to.w);
+      };
+      if (elsewhere || (hit && q.age >= APART)) { if (burns && due - this.sinceHit < 1.2) thrown(due); else q.age = APART; }
+      else if (q.age < APART) {
+        q.age += beats;
+        const off = mod(due - q.age + APART / 2, APART) - APART / 2; // (the music's own small corrections, gently)
+        if (Math.abs(off) < 0.75) q.age += Math.max(-0.5 * beats, Math.min(0.5 * beats, off));
+      }
+      if (q.age >= APART) { q.age = APART; if (burns && due < 0.5) thrown(0); }
+      // one thrown under a high camera (stoneTo) comes down with it, and falls to the lake when the peak is over: the word comes down then too
+      p.y = burns ? Math.min(p.y, Math.max(0, c[1] - 11)) : p.y * Math.exp(-beats / 0.8);
+      q.on = q.age < APART ? Math.max(q.on, ramp(l.fire, 0.5, 0.8) * (i ? more : 1)) : 0;
+      const age = q.age, u = age / FLIGHT, down = Math.min(u, 1), on = q.on, left = on * (1 - ramp(age, APART - 1.5, APART)), size = 1.0 + 0.55 * hash2(q.k, 25);
+      const x = p.x * u, y = SUMMIT + (p.y - SUMMIT) * u + p.w * 4 * u * (1 - u), z = CENTRE_Z + (p.z - CENTRE_Z) * u;
       q.mesh.visible = on > 0.01 && u < 1.12;
       q.mesh.position.set(x, y, z);
       q.mesh.scale.setScalar(size * Math.min(1, on * 1.5) * ramp(u, 0, 0.12));
-      q.mesh.rotation.set(age * (0.9 + 0.8 * hash2(k, 26)), 6 * hash2(k, 27) + age * 0.5, age * (0.5 + 0.9 * hash2(k, 28)));
+      q.mesh.rotation.set(age * (0.9 + 0.8 * hash2(q.k, 26)), 6 * hash2(q.k, 27) + age * 0.5, age * (0.5 + 0.9 * hash2(q.k, 28)));
       q.hot.value = 1.15 - 0.5 * u;
-      q.fly.value.set(u, FLIGHT * spb, on, size);
-      q.lit.set(x, z, u < 1 ? Math.max(0, y) : -(age - FLIGHT) * spb, on * ramp(u, 0.3, 0.8));
+      q.fly.value.set(u, FLIGHT * spb, left, size);
+      // its light on the lake; once it is down, the wave it made, which stays where it went in, as the fountain does
+      q.lit.set(p.x * down, CENTRE_Z + (p.z - CENTRE_Z) * down, u < 1 ? Math.max(0, y) : -(age - FLIGHT) * spb, left * ramp(u, 0.3, 0.8));
     });
 
     // in the air
