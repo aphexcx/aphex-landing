@@ -474,7 +474,7 @@ vec3 sky(vec3 rd) {
     col += stars(w, rd) * st;
     // the Milky Way, a photograph of it, climbing out from behind the mountain; what the air was glowing that night is taken out
     vec2 q = rot(-0.62) * (vec2(az * cos(asin(up)), asin(up)) - vec2(0.16, 0.36)), g = vec2(q.x / 1.38 + 0.5, 0.5 - q.y / 0.56);
-    float in1 = smoothstep(0.0, 0.16, g.x) * smoothstep(1.0, 0.84, g.x) * smoothstep(0.0, 0.26, g.y) * smoothstep(1.0, 0.74, g.y);
+    float in1 = smoothstep(0.0, 0.16, g.x) * fall(1.0, 0.84, g.x) * smoothstep(0.0, 0.26, g.y) * fall(1.0, 0.74, g.y);
     vec3 far = texture2D(uMilky, g).rgb;
     float l = dot(far, vec3(0.3, 0.5, 0.2)), cloud = dot(texture2D(uMilky, g, 5.0).rgb, vec3(0.3, 0.5, 0.2)), point = smoothstep(0.04, 0.30, l - cloud);
     col += (mix(mix(uCool, uMidc, 0.5), uPale, smoothstep(0.05, 0.30, l)) * max(l - 0.035, 0.0) * 1.7 + white(uPale, 0.6) * point * l * 1.1) * in1 * st;
@@ -1279,7 +1279,7 @@ varying vec3 vK;         // x heat, y how much it hides, z its light when cold
 varying float vOwn;
 void main() {
   bool wet = aSeed.z > 0.62; // of the fountain
-  float own = fract(aSeed.x * 7.13 + aSeed.y * 3.7), puff = step(0.72, own);
+  float own = fract(aSeed.x * 7.13 + aSeed.y * 3.7), puff = step(wet ? 0.93 : 0.72, own);
   float at = wet ? 1.0 : mix(0.06, 0.34, puff) + mix(0.94, 0.66, puff) * aSeed.w, s = (uFly.x - at) * uFly.y;
   vec3 p = mix(vec3(0.0, SUMMIT, CZ), uTo.xyz, at) + vec3(0.0, uTo.w * 4.0 * at * (1.0 - at), 0.0);
   vec3 r = vec3(aSeed.x, aSeed.y, fract(aSeed.x * 17.0 + aSeed.w * 9.0)) * 2.0 - 1.0;
@@ -1289,12 +1289,12 @@ void main() {
     p.y = 0.0;
     // a crown: what flies steeply flies high, the rest falls wide of it
     float a = aSeed.x * TAU, steep = aSeed.w * aSeed.w;
-    vec3 v = vec3(sin(a), 0.0, cos(a)) * mix(4.6 - 3.4 * steep + own, 1.7 * aSeed.y, puff) + vec3(0.0, mix(4.0 + 9.5 * steep, 1.0 + 2.6 * aSeed.w, puff), 0.0);
+    vec3 v = vec3(sin(a), 0.0, cos(a)) * mix(4.6 - 3.4 * steep + own, 0.6 + 2.6 * aSeed.y, puff) + vec3(0.0, mix(4.0 + 9.5 * steep, 1.0 + 2.6 * aSeed.w, puff), 0.0);
     p += v * s - vec3(0.0, mix(7.0, 0.5, puff) * s * s, 0.0);
     vel = v - vec3(0.0, 14.0 * s, 0.0);
     life = clamp(1.0 - s / mix(1.5, 1.7, puff), 0.0, 1.0) * step(-0.3, p.y);
-    size = mix(0.022 + 0.04 * own * own, 0.7 + 1.7 * s, puff);
-    vK = vec3(mix(1.25, 0.30, puff) * life, puff * 0.26 * life, mix(0.9, 0.11, puff) * life);
+    size = mix(0.022 + 0.04 * own * own, 0.5 + 1.5 * s, puff);
+    vK = vec3(mix(1.25, 0.26, puff) * life, puff * 0.30 * life, mix(0.9, 0.10, puff) * life);
   } else {
     p += r * mix(0.55, 0.35, puff) * uFly.w + r * s * mix(0.7, 0.3, puff) + vec3(0.0, mix(-1.6, 0.5, puff) * s, 0.0);
     life = exp(-s * mix(1.7, 1.3, puff)) * (1.0 - smoothstep(1.2, 1.7, uFly.x));
@@ -1304,7 +1304,7 @@ void main() {
   float on = step(0.0, s) * step(0.01, life) * uFly.z;
   vK *= uFly.z;
   vec4 v = viewMatrix * vec4(p, 1.0);
-  vK *= smoothstep(1.0, 4.0, -v.z);
+  vK *= smoothstep(mix(1.0, 7.0, puff), mix(4.0, 18.0, puff), -v.z); // no puff of steam lies on the lens
   vec2 dv = (mat3(viewMatrix) * vel).xy, d = dir2(dv);
   v.xy += puff > 0.5 || !wet ? position.xy * size : d * position.y * (size + length(dv) * 0.022) + vec2(d.y, -d.x) * position.x * size;
   vOwn = own;
@@ -1964,9 +1964,9 @@ function swarm(count: number, seed: number, slots = 0): THREE.InstancedBufferGeo
   return g;
 }
 
-/** Fills `g` with one of the lava rocks (assets of live/cyber-fuji), as soon as it is in. */
-function rock(stock: Stock, g: THREE.BufferGeometry, name: string): THREE.BufferGeometry {
-  stock.model('lava.bin.gz', function (p) { p.into(g, name); g.setAttribute('aRock', new THREE.BufferAttribute(p.numbers(name + '.k') as Uint8Array, 4, true)); });
+/** Fills `g` with one of the two scanned lava stones, whole ('near') or light ('far'), as soon as it is in. */
+function rock(stock: Stock, g: THREE.BufferGeometry, which: number, name: 'near' | 'far'): THREE.BufferGeometry {
+  stock.model('lava-' + (which + 1) + '.bin.gz', function (p) { p.into(g, name); g.setAttribute('aRock', new THREE.BufferAttribute(p.numbers(name + '.k') as Uint8Array, 4, true)); });
   return g;
 }
 
@@ -2062,7 +2062,7 @@ const FLIGHT = 5, APART = 8;
 export function stoneTo(c: number[], k: number): { x: number; y: number; z: number; w: number } {
   const lx = c[3] - c[0], lz = c[5] - c[2], l = Math.sqrt(lx * lx + lz * lz) + 1e-6, fx = lx / l, fz = lz / l, high = c[1] > 14;
   const past = high || hash2(k, 22) < 0.3, far = past ? 5 : 18 + 9 * hash2(k, 23), side = (hash2(k, 21) < 0.5 ? -1 : 1) * (past ? 7.5 : far * (0.30 + 0.17 * hash2(k, 24)));
-  return { x: c[0] + fx * far - fz * side, y: high ? c[1] - 7 : past ? 0.4 : 0, z: c[2] + fz * far + fx * side, w: 3 };
+  return { x: c[0] + fx * far - fz * side, y: high ? c[1] - 11 : past ? 0.4 : 0, z: c[2] + fz * far + fx * side, w: high ? -3 : 1 };
 }
 
 /** Where the pill clouds hang: x, y, z, size, seed, shape; some before the mountain, some behind it. */
@@ -2280,9 +2280,9 @@ export class CyberFuji extends Base {
       for (let j = 0; j < n; j++) { s[j * 4] = R(); s[j * 4 + 1] = R(); s[j * 4 + 2] = R(); s[j * 4 + 3] = j % 8; }
       g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(s, 4));
       g.instanceCount = n;
-      add(rock(this.stock, g, 'far' + i), 0, STONE_VS, STONE_FS, { uThrow: this.throwU, uThrowB: this.throwB });
+      add(rock(this.stock, g, i, 'far'), 0, STONE_VS, STONE_FS, { uThrow: this.throwU, uThrowB: this.throwB });
       const to = v4(), fly = v4(), hot = { value: 0 };
-      const mesh = add(rock(this.stock, new THREE.BufferGeometry(), 'near' + i), 0, ROCK_VS, STONE_FS, { uRockHot: hot });
+      const mesh = add(rock(this.stock, new THREE.BufferGeometry(), i, 'near'), 0, ROCK_VS, STONE_FS, { uRockHot: hot });
       mesh.visible = false;
       add(swarm(760, 70 + i), 7, WAKE_VS, WAKE_FS, { uTo: to, uFly: fly }, OVER);
       this.great.push({ mesh, to, fly, hot, k: NaN, lit: this.floorU.uStone.value[i] });
