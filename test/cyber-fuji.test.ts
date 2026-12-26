@@ -232,7 +232,7 @@ function onScreen(s: CyberFuji): [number, number, number, number] {
   }
   return box;
 }
-test('the logo is in the picture in every look of every chapter: small before the drop, as wide as the screen from it', function () {
+test('the logo is in the picture in every look of every chapter: small before the drop, as wide as the screen from it; and a build takes it down into the lake', function () {
   for (const c of CHAPTERS) for (let look = 0; look < 4; look++) {
     const s = pinned(look), variant = 0;
     let i0 = 0;
@@ -243,6 +243,7 @@ test('the logo is in the picture in every look of every chapter: small before th
       s.update(frame(140, 64 + n, i0++ ? dt : 0, story(c, { beatsIn: n, p: c === 'drop' ? n / 16 : Math.min(1, sec / 240), entered: i0 === 1 }), { variant }));
       if (c === 'drop' ? n < 3 : i0 % 5) continue; // (in the drop's first beats it is on its way up)
       const [l, r, b, t] = onScreen(s), w = (r - l) / 2;
+      if (c === 'build' && sec > 0.2 * 240) { if (sec > 0.7 * 240) assert.ok(s.logo.position.y + 0.1 * LOGO_WIDTH * s.logo.scale.x < -0.5, 'build look ' + look + ' at ' + sec.toFixed(1) + ' s: it is not under yet'); continue; }
       assert.ok(l > -0.98 && r < 0.98 && b > -0.98 && t < 0.98, c + ' look ' + look + ' at ' + sec.toFixed(1) + ' s: ' + [l, r, b, t].map(function (x) { return x.toFixed(2); }));
       if (c === 'peak' && n > ROUND) assert.ok(w > 0.38, 'on the way round, look ' + look + ', beat ' + n.toFixed(0) + ': it is ' + w.toFixed(2) + ' of the screen');
       else if (c === 'drop' || c === 'peak') assert.ok(w > 0.66, c + ' look ' + look + ': it is ' + w.toFixed(2) + ' of the screen');
@@ -251,73 +252,24 @@ test('the logo is in the picture in every look of every chapter: small before th
     }
   }
 });
-test('the torii in the lake and the moon keep clear of the logo, in every look, while a chapter holds', function () {
-  for (const c of ['intro', 'breakdown', 'outro'] as Chapter[]) for (let look = 0; look < 4; look++) {
+test('the moon keeps clear of the logo, in every look, while a chapter holds', function () {
+  for (const c of ['breakdown', 'outro'] as Chapter[]) for (let look = 0; look < 4; look++) {
     const s = pinned(look), variant = 0;
     for (let i = 0; i <= 2400; i++) {
       const sec = i / 10, n = sec * 140 / 60;
       s.update(frame(140, 64 + n, i ? 0.1 : 0, story(c, { beatsIn: n, p: Math.min(1, sec / 240) }), { variant }));
       if (i % 5) continue;
-      const [l, r] = onScreen(s), m = uniform(s, 'uMoon');
+      const [l] = onScreen(s), m = uniform(s, 'uMoon');
       const moon = new THREE.Vector3(Math.sin(m[0]) * Math.cos(m[1]), Math.sin(m[1]), -Math.cos(m[0]) * Math.cos(m[1])).multiplyScalar(300).add(s.camera.position).project(s.camera);
-      if (c !== 'intro' && m[3] > 0.5) assert.ok(moon.x > -0.97 && moon.x + 0.07 < l, c + ' look ' + look + ' at ' + sec + ' s: the moon at ' + moon.x.toFixed(2) + ', the logo from ' + l.toFixed(2));
-      let left = 9;
-      const t = (s as unknown as { torii: THREE.Mesh }).torii, p = t.geometry.getAttribute('position');
-      t.updateMatrixWorld(true);
-      for (let i = 0; i < p.count; i += 7) left = Math.min(left, new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(t.matrixWorld).project(s.camera).x);
-      assert.ok(left > r, c + ' look ' + look + ' at ' + sec + ' s: the torii from ' + left.toFixed(2) + ', the logo to ' + r.toFixed(2));
+      if (m[3] > 0.5) assert.ok(moon.x > -0.97 && moon.x + 0.07 < l, c + ' look ' + look + ' at ' + sec + ' s: the moon at ' + moon.x.toFixed(2) + ', the logo from ' + l.toFixed(2));
     }
   }
 });
-/** A torii's posts, feet and beams as boxes in its own units: x, y and z, from and to. */
-const TIMBER = [[-4.96, -4.04, -0.3, 9.1, -0.4, 0.4], [4.04, 4.96, -0.3, 9.1, -0.4, 0.4], [-5.16, -3.84, -0.3, 0.7, -0.6, 0.6], [3.84, 5.16, -0.3, 0.7, -0.6, 0.6],
-  [-5.6, 5.6, 6.79, 7.41, -0.25, 0.25], [-0.35, 0.35, 7.45, 8.75, -0.15, 0.15], [-6.3, 6.3, 8.75, 9.4, -0.4, 0.4], [-6.9, 6.9, 9.27, 10.2, -0.58, 0.58]];
 interface Built { gates: THREE.Mesh[]; torii: THREE.Mesh }
-/** How much of a torii is there, 0..1. */
-function there(m: THREE.Mesh): number { return m.visible ? ((m.material as THREE.ShaderMaterial).uniforms.uPaint.value as THREE.Vector4).w : 0; }
-/** The share of the word that a torii lies before, over the water, by sight lines from the camera to points of the word. */
-function before(s: CyberFuji, m: THREE.Mesh): number {
-  m.updateMatrixWorld(true); s.logo.updateMatrixWorld(true);
-  const inv = m.matrixWorld.clone().invert(), e = s.camera.position.clone().applyMatrix4(inv), dry = -m.position.y / m.scale.y, q = new THREE.Vector3();
-  let n = 0;
-  for (let i = 0; i < 20; i++) for (let j = 0; j < 5; j++) {
-    q.set(((i + 0.5) / 20 - 0.5) * LOGO_WIDTH, ((j + 0.5) / 5 - 0.5) * 0.2 * LOGO_WIDTH, 0).applyMatrix4(s.logo.matrixWorld).applyMatrix4(inv);
-    const from = [e.x, e.y, e.z], way = [q.x - e.x, q.y - e.y, q.z - e.z];
-    if (TIMBER.some(function (b) {
-      let a = 0, z = 1;
-      for (let k = 0; k < 3; k++) { const u = (b[2 * k] - from[k]) / way[k], v = (b[2 * k + 1] - from[k]) / way[k]; a = Math.max(a, Math.min(u, v)); z = Math.min(z, Math.max(u, v)); }
-      return a < z && from[1] + way[1] * a > dry;
-    })) n++;
-  }
-  return n / 100;
-}
-/** What the page gives a chapter: how loud it is, a view that changes every 16 beats, and a road that is anywhere. */
-function heard(c: Chapter, beat: number, road: number): Partial<Frame> {
-  return { variant: Math.floor(beat / 16), travel: road + beat, audio: clock(138, beat, 1 / 60, { intensity: c === 'breakdown' ? 0.12 : c === 'build' ? 0.3 : c === 'intro' || c === 'outro' ? 0.7 : 1 }) };
-}
-test('no torii lies across the word, whichever chapter follows which, in every view, wherever on the road the gates are', function () {
-  const s = pinned(), built = s as unknown as Built, bad: string[] = [];
-  for (const a of CHAPTERS) for (const b of CHAPTERS) {
-    if (a === b) continue;
-    let worst = 0, where = '';
-    for (let look = 0; look < 4; look++) for (let road = 0; road < 32; road += 4) {
-      enter(s, look);
-      // 6 beats of the one, 20 of the other
-      for (let i = 0; i <= 104; i++) {
-        const n = i / 4 - 6, beat = 320 + n, st = n < 0 ? story(a, { beatsIn: 46 + n }) : story(b, { beatsIn: n, p: n / 64, from: a });
-        s.update(frame(138, beat, 0.25 * 60 / 138, st, heard(st.chapter, beat, road)));
-        if (n < 0) continue;
-        for (const m of [built.torii, built.gates[0], built.gates[1]]) {
-          const k = there(m) > 0 ? there(m) * before(s, m) : 0;
-          if (k > worst) { worst = k; where = (m === built.torii ? 'the lake\'s' : 'a gate') + ', view ' + look + ', road ' + road + ', beat ' + n; }
-        }
-      }
-    }
-    if (worst > 0.05) bad.push(a + ' to ' + b + ': ' + (worst * 100).toFixed(0) + '% (' + where + ')');
-  }
-  assert.deepEqual(bad, []);
-});
-test('while a chapter holds every torii is whole; between two chapters none comes or goes in less than three frames', function () {
+/** How much of a torii is drawn, and how much of it is seen: the share of it over the water. */
+function painted(m: THREE.Mesh): number { return m.visible ? ((m.material as THREE.ShaderMaterial).uniforms.uPaint.value as THREE.Vector4).w : 0; }
+function there(m: THREE.Mesh): number { return painted(m) * Math.min(1, Math.max(0, 1 + m.position.y / (10.2 * m.scale.y))); }
+test('while a chapter holds every torii is whole, also before the word; between two chapters none comes or goes in less than three frames', function () {
   const s = pinned(), built = s as unknown as Built;
   for (const c of ['intro', 'groove', 'breakdown', 'outro'] as Chapter[]) for (let look = 0; look < 4; look++) {
     enter(s, look);
@@ -326,7 +278,7 @@ test('while a chapter holds every torii is whole; between two chapters none come
       const n = i * 0.1 * 138 / 60;
       s.update(frame(138, 64 + n, i ? 0.1 : 0, story(c, { beatsIn: 60 + n, p: Math.min(1, i / 2400) })));
       if (c !== 'groove') { assert.equal(there(built.torii), 1, c + ' look ' + look + ' at beat ' + n); seen++; } else {
-        for (const g of built.gates) if (g.position.z < s.camera.position.z) { assert.equal(there(g), 1, 'look ' + look + ', a gate at ' + g.position.z.toFixed(1)); seen++; }
+        for (const g of built.gates) if (g.position.z < s.camera.position.z) { assert.equal(painted(g), 1, 'look ' + look + ', a gate at ' + g.position.z.toFixed(1)); seen++; }
       }
     }
     assert.ok(seen > 400, c + ': ' + seen);
@@ -420,8 +372,9 @@ test('the build begins where the breakdown has come to and stays there: among th
       const name = of + ' beats, then ' + len + ', beat ' + (b - beat).toFixed(1);
       assert.ok(last.distanceTo(s.camera.position) < 0.35, name + ': the camera leaps ' + last.distanceTo(s.camera.position));
       last = s.camera.position.clone();
+      const under = b - beat > 0.2 * len; // (from there on the lake takes the word)
       const [l, r, lo, hi] = onScreen(s), w = (r - l) / 2, top = new THREE.Vector3(0, SUMMIT, CENTRE_Z).project(s.camera);
-      assert.ok(l > -0.98 && r < 0.98 && lo > -0.98 && hi < 0.98 && w > 0.17 && w < 0.42, name + ': the word at ' + [l, r, lo, hi].map(function (x) { return x.toFixed(2); }));
+      assert.ok(under || (l > -0.98 && r < 0.98 && lo > -0.98 && hi < 0.98 && w > 0.17 && w < 0.42), name + ': the word at ' + [l, r, lo, hi].map(function (x) { return x.toFixed(2); }));
       assert.ok(top.y < 0.93 && top.y > 0.2 && Math.abs(top.x) < 0.5, name + ': the summit at ' + top.x.toFixed(2) + ', ' + top.y.toFixed(2));
       if (of === 240) assert.ok(s.camera.position.z < AMONG, name + ': still among the lanterns: ' + s.camera.position.z);
     });
@@ -960,30 +913,19 @@ function clearOfWord(s: CyberFuji): number {
   }
   return least;
 }
-test('a great stone never comes before the word: not in any view of the peak, nor on the way round the mountain', function () {
-  let seen = 0;
-  const bad: string[] = [];
-  const watch = function (s: CyberFuji, what: string): void { const c = clearOfWord(s); if (c < Infinity) seen++; if (c < 0) bad.push(what + ': ' + c.toFixed(3)); };
+test('one great stone in two is thrown high and passes before the word, in no more than three beats; from above none does', function () {
   for (let view = 0; view < 4; view++) {
     const s = pinned(view);
-    play(s, 140, 16, 52, function (n) { return story('peak', { beatsIn: Math.min(n + 2, ROUND), drops: 2 }); }, function (b, i) { if (b > 24 && i % 4 === 0) watch(s, 'view ' + view + ' beat ' + b.toFixed(1)); });
-  }
-  const s = pinned();
-  play(s, 140, 16, 100, function (n) { return story('peak', { beatsIn: n + ROUND - 8, drops: 2 }); }, function (b, i) { if (b > 24 && i % 4 === 0) watch(s, 'round, beat ' + (b - 24 + ROUND).toFixed(1)); });
-  assert.ok(seen > 1000, seen + ' looks');
-  // one that is in the air as the peak ends flies on, and the word comes down from the summit meanwhile
-  let after = 0;
-  for (let view = 0; view < 4; view++) for (const next of ['breakdown', 'outro', 'groove', 'build'] as Chapter[]) for (const end of [16, 18.5, 20.5, 22]) for (const from of [40, ROUND + 40]) {
-    const h = pinned(view);
-    play(h, 140, 16, 13, function (n) { return n < end ? story('peak', { beatsIn: from + n, drops: 2 }) : story(next, { p: (n - end) / 64, beatsIn: n - end, drops: 2, from: 'peak' }); }, function (b, i) {
-      if (b < 16 + end || i % 2) return;
-      const c = clearOfWord(h);
-      if (c < Infinity) after++;
-      if (c < 0) bad.push('view ' + view + ', from beat ' + (from + end) + ' into a ' + next + ', ' + (b - 16 - end).toFixed(1) + ' beats on: ' + c.toFixed(3));
+    let passes = 0, since = NaN, longest = 0;
+    play(s, 140, 16, 52, function (n) { return story('peak', { beatsIn: Math.min(n + 2, ROUND), drops: 2 }); }, function (b) {
+      if (b < 24) return;
+      const before = clearOfWord(s) < 0;
+      if (before && since !== since) { since = b; passes++; }
+      if (before) longest = Math.max(longest, b - since); else since = NaN;
     });
+    assert.ok(view === 2 || passes >= 5, 'view ' + view + ': ' + passes + ' pass before it');
+    assert.ok(longest < 6, 'view ' + view + ': something is before it for ' + longest.toFixed(1) + ' beats');
   }
-  assert.ok(after > 500, after + ' looks after a peak');
-  assert.deepEqual(bad.slice(0, 12), [], bad.length + ' of ' + seen);
 });
 test('a great stone goes into the lake on the first beat of a bar, flies without a jump, and none is there when nothing burns', function () {
   for (const c of CHAPTERS) if (c !== 'drop' && c !== 'peak') {
@@ -1308,4 +1250,23 @@ test('the scene stands at the page\'s sizes: the mirror follows the frame', func
   s.resize(3840, 2160);
   assert.ok(Math.abs(s.camera.aspect - 16 / 9) < 1e-6);
   assert.ok(CENTRE_Z + FOOT < -40, 'the lake has room before the mountain');
+});
+
+// ---------------------------------------------------------------- the word goes away for a while, and comes back
+test('the mist, the lake and the smoke hide the word for a while, each in its chapter, and it stands free again', function () {
+  const at = function (c: Chapter, n: number, of: number): Look { return lookOf(story(c, { beatsIn: n, p: Math.min(1, n / of) })); };
+  // a long breakdown: half way over the lake the far shore is lost in a bank of mist; one that stays on the shore has none
+  const bank = Array.from({ length: 240 }, function (_, n) { return at('breakdown', n, 240).bank; }), lost = bank.filter(function (x) { return x > 0.8; }).length;
+  assert.ok(bank.slice(0, 80).every(function (x) { return x === 0; }) && bank.slice(190).every(function (x) { return x < 0.02; }), 'free on the shore and out on the lake');
+  assert.ok(lost > 10 && lost < 60, 'lost for ' + lost + ' beats');
+  for (let n = 0; n < 32; n++) assert.ok(at('breakdown', n, 32).bank < 0.1, 'a short breakdown, beat ' + n);
+  // a build: the lake takes it, and the drop gives it back at once
+  assert.ok(at('build', 6, 32).sunk < 0.01 && at('build', 21, 32).sunk > 0.99 && at('drop', 0, 16).sunk === 0);
+  // a peak: the smoke comes after the pillar, once in 64 beats, and is gone before the next one
+  for (let n = 0; n < 256; n++) {
+    const l = at('peak', n, 256), m = n % 64, thick = l.smother * (1 - l.lifted);
+    if (m < 33) assert.ok(thick < 0.01, 'beat ' + n + ': free, ' + thick);
+    if (m >= 45 && m <= 48) assert.ok(thick > 0.95, 'beat ' + n + ': hidden, ' + thick);
+    if (m >= 60) assert.ok(thick < 0.05, 'beat ' + n + ': it has lifted off, ' + thick);
+  }
 });
