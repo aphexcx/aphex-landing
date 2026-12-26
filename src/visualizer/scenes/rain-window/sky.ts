@@ -155,7 +155,7 @@ float apart;                                              // (how far we are in 
 float skin, swell, full, lets;                            // (the same outline, uneven: under 0 we are outside; by how much; how close its masses stand together; how much light the clouds over it let through)
 float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   // (deep inside nobody sees how uneven it is)
-  swell = out_ < 1.8 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 2.6 : 0.0; skin = 0.7 * out_ + swell;
+  swell = out_ < 1.2 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 2.6 * smoothstep(1.2, 0.8, out_) : 0.0; skin = 0.7 * out_ + swell;
   vec2 wide = textureLod(uTowers, m.xz * 0.055 + 0.3, 0.0).rg;
   full = 0.06 - 0.16 * uDeck.w * apart + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
   float n = textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62, x = min(skin, n * 2.4 + full);
@@ -209,6 +209,7 @@ void main() {
         continue;
       }
     }
+    // (the less of the ray is left, the longer its strides)
     float lod = log2(max(t * 0.14, 1.0)), out_ = outline(p), x = -9.0, thick = 0.0; bool mass = false;
     bool decks = uDeck.w > 0.0 && p.y < uDeck.y + 1.0;     // (in the deck, not in the cloud in our way)
     vec3 m = decks ? w : w + uMoved.xyz;
@@ -216,7 +217,7 @@ void main() {
     vec2 lean = vec2(0.0);
     if (out_ < 0.0 && p.y > uDeck.y) {               // (the towers stand on the deck; and none stands in the cloud we go through)
       float c2; lean = leanAt(w);
-      float y = deepAt(w, p.xz, lean, lod, 2, c2) - 1.6 * exp(-t * t * 1.6) * uAloft.x - mix(3.0, 0.75, uHeads) * clear * smoothstep(at + 1.2, at - 0.4, t);   // (what is right before us opens. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
+      float y = deepAt(w, p.xz, lean, lod, 2, c2) - 1.6 * exp(-t * t * 1.6) * uAloft.x - mix(3.0, 0.75, uHeads) * clear * (2.0 - 1.7 * c2) * smoothstep(at + 1.2, at - 0.4, t);   // (what is right before us opens, and round the word they are bitten back, not cut. Where we go slowly nothing hangs before the word; where we fly their heads go by before it)
       if (y > x) { x = y; crease = c2; mass = false; }
     }
     float seen = decks ? uDeck.z * smoothstep(15.0, 8.0, t) : 1.0;   // (far off the deck goes into the light over the horizon)
@@ -230,7 +231,7 @@ void main() {
       if (clear > 0.0 && t < at + deep) go = min(go, max(at - 0.98 * deep - t, 0.015 * wide));   // (never past the word unseen)
     } else if (mass) {
       // near by it is thin: one sees into it, and how it goes past; from afar it is as dense as they all are
-      go = (0.095 + 0.019 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * seen * mix(0.5, 17.0, smoothstep(0.4, 4.5, t)));
+      go = (0.095 + 0.019 * t) * (0.7 + 0.6 * j) * (2.2 - 1.2 * T); a = 1.0 - exp(-clamp(x * 5.0, 0.0, 1.0) * (0.10 + 2.2 * crease * crease) * go * seen * mix(0.5, 17.0, smoothstep(0.4, 4.5, t)));
       c = air;
       if (T * a > 0.008 && t > 0.2) {
         if (known) known = false; else {                   // (the light that one step finds does for the next one too)
@@ -244,10 +245,10 @@ void main() {
         c = mix(air, shone * (0.10 + 1.55 * crease * crease), 0.25 + 0.75 * smoothstep(0.10, 1.3, t));   // (what is right before us is all round us: as light as the air in there is. It goes past in a few frames, and light and dark in turn would be a strobe)
       }
     } else {
-      go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
+      go = (0.016 + 0.012 * t) * (0.7 + 0.6 * j) * (2.2 - 1.2 * T); a = 1.0 - exp(-clamp(x * 6.0, 0.0, 1.0) * go * 17.0);
       // the light that gets here: through the heads right before it, and past the towers further off (not where the deck hides most of them)
       float dim = roof, od = 0.0, no, k = 0.09;
-      for (int s = 0; s < (T > 0.3 ? 4 : 2); s++) { vec3 o = key * k; od += clamp(deepAt(w + wk * k, p.xz + o.xz, lean, lod, s < 2 ? 1 : 0, no) * 4.0, 0.0, 1.0) * k; k *= 2.5; }
+      for (int s = 0; s < (T > 0.3 && uDeck.w < 0.5 ? 4 : 2); s++) { vec3 o = key * k; od += clamp(deepAt(w + wk * k, p.xz + o.xz, lean, lod, s < 2 ? 1 : 0, no) * 4.0, 0.0, 1.0) * k; k *= 2.5; }
       float lit_ = 0.86 * exp(-od * 8.0) + 0.14 * exp(-od * 1.6), open_ = clamp(1.0 - 1.1 * deepAt(w + vec3(0.0, 0.45, 0.0), p.xz, lean, lod, 0, no), 0.0, 1.0);
       float heads = (0.15 + 1.25 * crease * crease) * (1.0 - 0.45 * clear * step(at, t));
       lit_ *= textureLod(uTowers, w.xz * 0.055 + 0.3, 0.0).g * (1.0 - 0.80 * dim); open_ *= 1.0 - 0.75 * dim;   // (the deck over them lets it through in places)
