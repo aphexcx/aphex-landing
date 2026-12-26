@@ -88,8 +88,9 @@ export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE, 
     const end = len ? Math.max(from.p + 0.02, 1 + tease / len) : 1;
     w = c01((p - from.p) / (end - from.p)); if (len) beats = len * (end - from.p);
   } else { beats = tease > 0 ? tease : Math.min(24, Math.max(3, 0.2 * (len || 48))) * c01((1 - from.at) / (1 - OVER_THE_LAKE)); w = c01(s.beatsIn / Math.max(0.01, beats)); }
-  const a = Math.min(2, from.by * beats / Math.max(1e-6, 1 - from.at));   // (it goes on as fast as it went)
-  return from.at + (1 - from.at) * (a * w + (1 - a) * w * w);
+  // (it goes on as fast as it went. Where that is too fast for so long a groove it slows down soon, and then takes all of it: never long behind the window before the tease)
+  const a = Math.min(4, from.by * beats / Math.max(1e-6, 1 - from.at));
+  return from.at + (1 - from.at) * (a > 1 ? w + (a - 1) * w * Math.pow(1 - w, 3) : a * w + (1 - a) * w * w);
 }
 /** On that way: how far up in the clouds we are (1 in them, 0 out of them); how high over where we stand at the window (m); how far behind it (m; under 0: before it). */
 export function sinkAt(u: number): number { return 1 - ease((u - 0.02) / 0.38); }
