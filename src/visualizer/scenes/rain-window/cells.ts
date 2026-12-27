@@ -212,7 +212,7 @@ export class Cells implements Part {
     if (!up) {
       // under the clouds: they are over the hills, ten units off, where we see the sky, and softer than up there
       const x = (h(1) - 0.5) * 1.5, y = lerp(0.05, Math.max(0.08, Math.min(0.28, o.top)), h(2));
-      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.70 : 0.38) * (0.7 + 0.3 * h(4)), 1, wait);
+      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.70 : o.story.drops ? 0.20 : 0.38) * (0.7 + 0.3 * h(4)), 1, wait);
       return;
     }
     if (o.within) {

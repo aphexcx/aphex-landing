@@ -257,7 +257,7 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   // light up behind the hills, or nothing comes
   if (s.chapter === 'peak') {
     const near = hash(phrase * 5.3 + 2) < 0.5 ? 1 : 3;
-    if (bar === near) return { near: 0.55 + 0.45 * hash(beat * 0.7), gain: 0.85, bolt: true };
+    if (bar === near) return { near: 0.55 + 0.45 * hash(beat * 0.7), gain: 0.78, bolt: true };
     return bar === 4 - near && hash(beat * 1.9) > 0.14 ? { near: 0.15 + 0.15 * h, gain: 0.8, bolt: false, rise: 0.16 } : null;
   }
   // the first drop's build: the storm comes back, each strike nearer than the one before, the last of them well before the drop's own
@@ -738,7 +738,7 @@ export class RainWindow extends Base {
     const through = this.glass.uThrough.value = ease((this.at.z - 0.3) / 2.2);
     this.room.visible = this.at.z > 0.9;
     this.glass.uniforms.uGlass.value.set(L.mist, L.soft < 0.03 ? 0 : L.soft, L.open, 0.35 * story.vocal * L.soft);
-    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * (1 - flash) * sunny * (swell - 0.5) + L.burn * (0.18 * strokeAt(a.beatPhase) - 0.04)) * int);
+    this.glass.uniforms.uWord.value.set(L.write, L.ink * this.penInk, L.blaze * (1 + 0.5 * burst), 1 + (0.35 * (1 - flash) * sunny * (swell - 0.5) + L.burn * (0.11 * strokeAt(a.beatPhase) - 0.025)) * int);
     this.glass.uniforms.uBurn.value = (L.burn < 0.002 ? 0 : L.burn) * (1 + 0.15 * burst + 0.15 * W.uBolt.value.z);
     this.burn(day, through);
     this.inside.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
