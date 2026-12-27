@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { Frame } from '../src/visualizer/scene';
 import { Chapter, Story } from '../src/visualizer/story';
 import { FINALE } from '../src/visualizer/scenes/rain-window';
-import { WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
+import { LAKE, shoreAt, WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
 import { at as toldAt, dry, inside, length, Part, Player, seen, standing, Thing, v4 } from './rain-window-player';
 import { BASE, BEAT, Cdj, ms, Rig } from './cdj';
 
@@ -189,8 +189,13 @@ function missing(p: Place): string {
   const need = function (ok: boolean, what: string): string { return ok ? '' : what + ' '; };
   if (p.chapter === 'intro') return need(look.aloft > 0.9 && inside(SCENE).at.z < -5, 'the storm\'s clouds');
   if (p.drops >= FINALE) return need(cloud.every(function (q) { return near(q); }), 'the word in the storm');
+  // the first groove is told from over the lake: we have come out of the clouds, and what we look at is the water beyond the shore
+  if (p.drops === 0 && p.chapter === 'groove') {
+    const e = (SCENE as unknown as { outside: THREE.PerspectiveCamera }).outside.position, d = SCENE.camera.getWorldDirection(new THREE.Vector3()), far = (e.y - LAKE) / Math.max(1e-6, -d.y);
+    return need(look.aloft < 0.05 && e.y > 10 && e.y < 18 && e.z < -10, 'the height over the shore') + need(-(e.z + d.z * far) > shoreAt(e.x + d.x * far) + 10, 'the lake');
+  }
   let how = need(inside(SCENE).at.z > 3 && look.aloft < 0.05, 'the room');
-  if (p.drops === 0 && (p.chapter === 'groove' || p.chapter === 'breakdown')) how += need(cloud.every(function (q) { return near(q); }), 'the word in the clouds');
+  if (p.drops === 0 && p.chapter === 'breakdown') how += need(cloud.every(function (q) { return near(q); }), 'the word in the clouds');
   else if (p.drops === 1 && p.chapter === 'build') how += need(seen(SCENE.camera, SILL[0]) > 0.97 && near(new THREE.Vector3(0, WIN[2], 1.5)), 'the photograph and the word\'s light');
   else how += need(word.every(function (q) { return near(q); }), 'the word');
   if (p.drops === 2 && p.chapter === 'drop') { const S = v4(SCENE, 'uSunAt'); how += need(near(out(S.x, S.y), 0.95) && GLARE.value.x > 0.2, 'the sun into the lens'); }

@@ -188,9 +188,13 @@ test('Rain Window: the third drop breaks the window at once, the word stands beh
   p.play('drop', 15.8, 3, { into: 0.2, len: 16 });
   assert.ok(inside(p.scene).at.z < -3 && inside(p.scene).look.aloft > 0.95, 'we are out, and up');
   assert.ok(!inside(p.scene).shards.visible);
+  // (cued back to the first groove we are out over the lake, on our way in: rain-window-way.test.ts. The window we come to at its end is a whole one)
   p.play('groove', 24, 0, { len: 64, dropAhead: 100 });
   const u = v4(p.scene, 'uAloft');
-  assert.ok(u.w === 1 && u.z < 0.01 && u.x < 0.01, 'whole, no crack, on the ground');
+  assert.ok(u.w === 1 && u.z < 0.01 && u.x < 0.01, 'whole, no crack, out of the clouds');
+  assert.ok(inside(p.scene).at.z < 0, 'before the glass: ' + inside(p.scene).at.z.toFixed(1));
+  p.play('groove', 38, 0, { into: 24, len: 64, dropAhead: 76 });
+  assert.ok(u.w === 1 && u.z < 0.01 && !inside(p.scene).shards.visible, 'whole as we go in through it');
   assert.ok(inside(p.scene).at.z > 4, 'and we are in the room: ' + inside(p.scene).at.z.toFixed(1));
 });
 
@@ -333,8 +337,8 @@ test('Rain Window: the rain on the glass never stands still: played from its fir
 test('Rain Window: the glass never simply vanishes: whoever comes from the room into the storm sees it break, whichever chapter it is', function () {
   for (const [from, d] of [['peak', 2], ['groove', 0], ['build', 2]] as Array<[Chapter, number]>) for (const to of ['peak', 'outro', 'breakdown', 'drop'] as Chapter[]) {
     const p = new Player();
-    p.play(from, 6, d, { into: 20, len: 64, dropAhead: 40 });
-    assert.ok(!inside(p.scene).shards.visible);
+    p.play(from, 6, d, { into: from === 'groove' ? 57 : 20, len: 64, dropAhead: 40 });   // (at the end of the first groove we are in the room)
+    assert.ok(!inside(p.scene).shards.visible && inside(p.scene).at.z > 4, from + ': in the room');
     p.step(told(to, 6, 64, 3));
     p.step(told(to, 6.04, 64, 3)); p.step(told(to, 6.08, 64, 3));
     assert.ok(v4(p.scene, 'uAloft').w === 1 && v4(p.scene, 'uAloft').z > 0.1 && !inside(p.scene).shards.visible, from + ' to ' + to + ': it cracks through');
@@ -500,7 +504,7 @@ test('Rain Window: the finger writes in the first breakdown and not before, not 
     let began = -1, whole = -1, last = 0;
     const p = sing(track, stabs, { mic, until: drop + 1, each: function (b, s, q) {
       const w = written(q);
-      if (s.chapter === 'intro' || s.chapter === 'groove') { if (!straight || drop - b > 16) assert.equal(w, 0, what + ': nothing on the glass in the ' + s.chapter + ', beat ' + b.toFixed(1)); if (w === 0 && (s.chapter === 'groove' ? s.beatsIn > 4 : s.p > 0.7)) assert.ok(inside(q.scene).uCloudWord.value.w > 0.03, what + ': the word is out in the clouds, ' + s.chapter + ' beat ' + s.beatsIn.toFixed(1)); }   // (in the intro once we are under them)
+      if (s.chapter === 'intro' || s.chapter === 'groove') { if (!straight || drop - b > 16) assert.equal(w, 0, what + ': nothing on the glass in the ' + s.chapter + ', beat ' + b.toFixed(1)); const inn = (q.scene as unknown as { inn: number }).inn, out = inside(q.scene).uCloudWord.value.w; if (w === 0 && inn > 0.85) assert.ok(out > 0.03, what + ': the word is out in the clouds, ' + s.chapter + ' beat ' + s.beatsIn.toFixed(1)); if (inn < 0.7) assert.ok(out < 0.01, what + ': and not before we look where it stands, ' + s.chapter + ' beat ' + s.beatsIn.toFixed(1) + ': ' + out.toFixed(3)); }   // (it lights up as the land comes under us: sooner the picture's upper edge would cut it)
       assert.ok(w >= last - 1e-9, what + ': it is never taken back, beat ' + b.toFixed(1));
       if (w > 0 && began < 0) began = b;
       if (w === 1 && whole < 0) whole = b;
@@ -587,14 +591,17 @@ test('Rain Window: slow stabs strike in the clouds, fast ones do not; never more
 test('Rain Window: the fire flares with the kick in a groove, no two flares alike; it burns through every chapter in the room, low on the beautiful day, and there is none up in the storm', function () {
   const fire = function (p: Player): number { return (inside(p.scene).w.uFire.value as THREE.Vector3).x; };
   const p = new Player(140), peaks: number[] = []; let top = 0, n = -1, on = 0, off = 0;
-  p.play('groove', 8, 0, { len: 64, dropAhead: 200 });
-  p.play('groove', 48, 0, { into: 8, len: 64, dropAhead: 192, each: function () { const ph = p.beat % 1, f = fire(p); if (Math.floor(p.beat) !== n) { if (n >= 0) peaks.push(top); top = 0; n = Math.floor(p.beat); } top = Math.max(top, f); if (ph > 0.15 && ph < 0.4) on += f; else if (ph > 0.75) off += f; } });
+  // (after an intro of 16 beats we are in the room for all of the groove; the fire is not seen from outside)
+  p.play('intro', 16, 0, { dropAhead: 200 }); p.play('groove', 8, 0, { len: 64, dropAhead: 200 });
+  p.play('groove', 48, 0, { into: 8, len: 64, dropAhead: 200, each: function () { const ph = p.beat % 1, f = fire(p); if (Math.floor(p.beat) !== n) { if (n >= 0) peaks.push(top); top = 0; n = Math.floor(p.beat); } top = Math.max(top, f); if (ph > 0.15 && ph < 0.4) on += f; else if (ph > 0.75) off += f; } });
   assert.ok(on > 1.2 * off, 'brighter after the kick: ' + (on / off).toFixed(2));
+  assert.ok(inside(p.scene).at.z > 4 && peaks.length > 40 && Math.min(...peaks) > 0.02, 'in the room, and never without it: ' + Math.min(...peaks).toFixed(3));
   const mean = peaks.reduce(function (a, x) { return a + x; }, 0) / peaks.length, spread = Math.sqrt(peaks.reduce(function (a, x) { return a + (x - mean) ** 2; }, 0) / peaks.length) / mean;
   assert.ok(spread > 0.05, 'no metronome: ' + spread.toFixed(3));
   for (const chapter of CHAPTERS) for (const drops of [0, 1, 2]) {
     if (chapter === 'intro') continue;                 // (we are outside)
     const q = new Player(); let low = 9, jump = 0, was = -1;
+    if (chapter === 'groove' && drops === 0) q.play('intro', 16, 0, { dropAhead: 90 });
     q.play(chapter, 6, drops, { into: 40, len: 64, dropAhead: drops < 2 ? 90 : null });
     q.play(chapter, 16, drops, { into: 46, len: 64, dropAhead: drops < 2 ? 90 : null, each: function () { const f = fire(q); low = Math.min(low, f); if (was >= 0) jump = Math.max(jump, Math.abs(f - was)); was = f; } });
     assert.ok(low > 0.02, chapter + ' ' + drops + ': it never goes out: ' + low.toFixed(3));

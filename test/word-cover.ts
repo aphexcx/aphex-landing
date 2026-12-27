@@ -1,13 +1,27 @@
 // How far each of seven scenes covers its word, and where the word stands in the picture, worked out as their shaders draw it:
 // Dancing Cubes, Sign and Logo Tunnel (logo-away.test.ts), Shaderlamp, Letters and Lattice (logo-covered.test.ts), Flythrough
-// (flythrough-word.test.ts), and all seven in the table of forward cues (forward-cue.test.ts).
+// (flythrough-word.test.ts), and all seven in the table of forward cues (forward-cue.test.ts). And Rain Window's clouds up in the storm (word-in-the-scene.test.ts).
 import * as THREE from 'three';
 import { Scene } from '../src/visualizer/scene';
 import { DancingCubes, NE, STRIDE } from '../src/visualizer/scenes/dancing-cubes';
 import { Flythrough } from '../src/visualizer/scenes/flythrough';
 import { Lattice } from '../src/visualizer/scenes/lattice';
 import { LogoTunnel } from '../src/visualizer/scenes/logo-tunnel';
+import { DECK, riseAt } from '../src/visualizer/scenes/rain-window/way';
 import { GEOM, Sign } from '../src/visualizer/scenes/sign';
+
+const c01 = function (x: number): number { return Math.max(0, Math.min(1, x)); };
+const fall = function (a: number, b: number, x: number): number { const t = c01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+/** Rain Window, up in the storm: how much of the word, which stands 6.5 units ahead of us, the cloud in our way hides: by how deep in it the sight line runs (its edge is soft), once the hollow it stands in has closed (sky.ts, massAt). */
+export function cloudHides(sky: { uBody: { value: THREE.Vector4 }; uHollow: { value: number } }): number {
+  const B = sky.uBody.value, deep = Math.max(0, Math.min(B.y, 6.5) - Math.max(B.x, 0));
+  return (1 - Math.exp(-1.1 * B.z * deep * deep / (deep + 0.5))) * (1 - fall(0.42, 0.67, sky.uHollow.value));
+}
+/** And the deck between the land and the storm, on the way up: from under it by how far off the sight line meets it (`up`: how steeply that rises), from over it by how far it is below us. */
+export function deckHides(aloft: number, up: number): number {
+  const under = DECK[0] - riseAt(aloft), over = DECK[1] - riseAt(aloft);
+  return aloft > 0 ? fall(16, 8, Math.max(0, under) / Math.max(0.05, up)) * fall(-0.9, 0.1, over) : 0;
+}
 
 /** What of the logo a frame shows: its middle in the picture (-1..1 both ways), its width there, and how much of it is hidden (0..1). */
 export interface Seen { x: number; y: number; wide: number; hidden: number; /** The lamps that go out with it (Logo Tunnel). */ lamps?: number }

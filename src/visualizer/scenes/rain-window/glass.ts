@@ -594,16 +594,16 @@ void main() {
       // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
       float wide_ = vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.07)), fine = vnoise(vec2(side * 6.3, 3.0 + uAir.z * 0.11)), thread = vnoise(vec2(side * 17.0, 9.0 + uAir.z * 0.15));
       float strands = 0.40 + 1.2 * smoothstep(0.18, 0.80, wide_) * (0.35 + 0.65 * smoothstep(0.20, 0.72, fine)) * (0.7 + 0.6 * thread);
-      float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = min((2.6 - x) / 1.8, 1.0);
+      float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = min((2.6 - x) / 1.3, 1.0);
       // it lets go only where it lies on the picture (the print stays clear), and is lost in the light it comes from
-      beam = uFind * exp(-1.3 * pow(abs(side), 3.0)) * strands * air * smoothstep(0.0, 0.24, x) * up * up;
+      beam = uFind * exp(-1.3 * pow(abs(side), 3.0)) * strands * air * smoothstep(0.0, 0.24, x) * up;
     }
   }
   // and the dust itself: specks that drift through the light, seen only in it
   s *= dust;
   if (s * uShaft > 0.004) s += min(s, 0.8) * (8.0 * motes(d, 3.2, 5.0) + 5.5 * motes(d, 5.5, 23.0));
   if (beam > 0.02) beam += min(beam, 0.8) * 6.0 * (motes(d, 7.4, 61.0) + motes(d, 6.1, 17.0));
-  gl_FragColor = vec4((mix(uSunC, uGlow, 0.35) * s * uShaft + mix(uSunC, vec3(lum(uSunC)), 0.14) * beam * 0.24) * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
+  gl_FragColor = vec4((mix(uSunC, uGlow, 0.35) * s * uShaft + uSunC * vec3(1.10, 0.90, 0.62) * beam * 0.24) * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0);
 }`;
 /** Uniforms the glass shares with what stands in the room (the sun through it lies on the sill): goes with the GLASS shader text. */
 export interface GlassUniforms { [name: string]: THREE.IUniform; uGlass: { value: THREE.Vector4 }; uWord: { value: THREE.Vector4 }; uGlassWarm: { value: THREE.Vector4 }; uGlassWet: { value: THREE.Vector4 } }

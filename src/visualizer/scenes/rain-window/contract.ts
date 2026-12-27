@@ -27,8 +27,8 @@ export const SHEET = [8.8, 4.4];
 export const WORD_Y = 0.5, WORD_W = 2.6;
 /** Where the window is struck. */
 export const BLOW = [0.45, 0.30];
-/** The one ray of sun that finds the photograph: which way it comes from (past the post, through the middle pane). */
-export const RAY = [1.10, 1.55, -1.0];
+/** The one ray of sun that finds the photograph: which way it comes from (past the post, through the middle pane; from where the camera then stands it points at the notch the sun comes over). */
+export const RAY = [1.0, 0.95, -1.0];
 
 // ---- The place outside (metres)
 /** The lake's level. */
@@ -40,8 +40,8 @@ export function groundAt(x: number, z: number): number {
   const s = shoreAt(x), t = Math.max(-z, 0) / s, k = c01((1.15 - t) / 0.5);
   return (t < 1 ? LAKE * Math.pow(t, 1.6) : LAKE - (t - 1) * s * 0.13) + k * (0.06 * Math.sin(x * 0.60 + z * 0.35) + 0.04 * Math.sin(x * 1.10 - z * 0.80 + 2.0));
 }
-/** Is anything on the ground seen from so high up? From 0.46 on the cloud has closed over all of it (sky.ts, AIR_FS). */
-export function groundSeen(aloft: number): boolean { return aloft < 0.5; }
+/** Is anything on the ground seen from so high up? From 0.33 on the deck of cloud has closed under us (sky.ts, AIR_FS). */
+export function groundSeen(aloft: number): boolean { return aloft < 0.34; }
 /** Where the tree stands. */
 export const TREE = [7.0, -16.0];
 

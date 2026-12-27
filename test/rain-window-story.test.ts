@@ -1,5 +1,5 @@
 // Rain Window's story in its order, told on made-up tracks through the scene's own camera and what it hands to its shaders:
-//  - the intro is one move: in the storm's clouds, down out of them, over the lake, back until we are behind the window;
+//  - the way in is one move: in the storm's clouds, down out of them, over the lake, back until we are behind the window;
 //  - until the reveal nothing that stands on the sill is in the picture: not the photograph, not a cup, not the pot;
 //  - the first breakdown: the whole window, to where the finger writes, with it; its build is one smooth move into the word;
 //  - a hand comes on the glass once the word is whole, and the mist takes it after the first drop;
@@ -11,15 +11,15 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Chapter } from '../src/visualizer/story';
 import { dayFor } from '../src/visualizer/scenes/rain-window';
-import { BAR, POST, WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
+import { BAR, LAKE, POST, shoreAt, WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
 import { CUPS } from '../src/visualizer/scenes/rain-window/indoors';
-import { PHOTO_AT, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
+import { fewBeats, PHOTO_AT, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
 import { strokeTexture } from '../src/visualizer/scenes/rain-window/writing';
 import { begins, dry, faster, Gait, inside, length, ONE_ROUND, Part, Player, seen, show, Showing, standing, Thing, THREE_ROUNDS, v4, wordIn, written } from './rain-window-player';
 
 /** One scene for the whole file: enter() makes it a fresh one each time. */
-const SCENE = dry();
-const PRIVATE = SCENE as unknown as { outside: THREE.PerspectiveCamera; reveal: number; glass: { uHand: { value: number } } };
+const SCENE = dry(), LOOKS = new THREE.Vector3();
+const PRIVATE = SCENE as unknown as { outside: THREE.PerspectiveCamera; reveal: number; from: number | undefined; glass: { uHand: { value: number } } };
 const hand = function (): number { return PRIVATE.glass.uHand.value; };
 const EARS = [false, true];
 const by = function (ear?: boolean): string { return ear ? ', by ear' : ', by the decks'; };
@@ -44,29 +44,32 @@ test('Rain Window, the story: what stands on the sill is as large as its files s
   });
 });
 
-test('Rain Window, the story: the intro is one move, whole in 16 beats and in 32: in the clouds, down out of them, over the lake, and back into the room, where the groove finds the camera', function () {
+test('Rain Window, the story: the way in is one move, in 16 beats or in 32 and the groove after them: in the clouds, down out of them, over the lake, and back into the room, where the first breakdown finds the camera', function () {
   const at: number[][] = [];
-  for (const [len, ear] of [[16, false], [32, false], [16, true]] as Array<[number, boolean]>) {
-    const what = len + ' beats' + by(ear), eye = PRIVATE.outside.position, whole = new Gait(), line = new Gait(), places: number[] = [];
+  // (an intro of 16 beats has all of it; one of 32 only the half of it that is out there, and the groove has the other: rain-window-way.test.ts has every length)
+  for (const [len, groove, ear] of [[16, 48, false], [16, 48, true], [32, 64, false]] as Array<[number, number, boolean]>) {
+    const long = len === 32, way = long ? len + groove : len, what = 'an intro of ' + len + ' beats' + by(ear), eye = PRIVATE.outside.position, whole = new Gait(), line = new Gait(), places: number[] = [];
     let low = 99, back = -99, up = 0, away = 0, lake = false, room = false;
-    show([['intro', len], ['groove', 48]], { ear, scene: SCENE, until: len + 16 }, function (s, b) {
+    show([['intro', len], ['groove', groove], ['breakdown', 96]], { ear, scene: SCENE, until: way + 16 }, function (s, b) {
       const l = inside(SCENE).look;
-      if (b === 0) assert.ok(l.aloft > 0.99 && eye.y > 20 && inside(SCENE).at.z < -5, what + ': it begins in the clouds');
-      whole.see(eye.toArray(), 1 / 60, b.toFixed(2));
-      if (b > len - 0.5) line.see(inside(SCENE).at.toArray(), 1 / 60, b.toFixed(2));
-      low = Math.min(low, eye.y); back = Math.max(back, eye.z); up = Math.max(up, eye.y - low); away = Math.max(away, back - eye.z);
-      if (l.aloft < 0.1 && eye.y < 3 && eye.z < -5) lake = true;
-      if (s.chapter === 'intro' && s.p > 0.97 && inside(SCENE).at.z > 3 && l.aloft < 0.01) room = true;
-      while (places.length < 20 && s.p >= places.length / 20) places.push(eye.z);
+      if (b === 0) assert.ok(l.aloft > 0.99 && eye.y > 60 && inside(SCENE).at.z < -5, what + ': it begins in the clouds');
+      // (behind the glass we walk as one does, back to the whole window: that is no part of it)
+      if (b < way) { whole.see(eye.toArray(), 1 / 60, b.toFixed(2)); low = Math.min(low, eye.y); back = Math.max(back, eye.z); up = Math.max(up, eye.y - low); away = Math.max(away, back - eye.z); }
+      if (b > way - 0.5 && b < way + (long ? 0.5 : 16)) line.see(inside(SCENE).at.toArray(), 1 / 60, b.toFixed(2));
+      // over the lake: out of the clouds, high over the land and before the window, and what we look at is the water beyond the shore
+      if (l.aloft < 0.1 && eye.y > 8 && eye.z < -5) { SCENE.camera.getWorldDirection(LOOKS); const far = (eye.y - LAKE) / Math.max(1e-6, -LOOKS.y); if (-(eye.z + LOOKS.z * far) > shoreAt(eye.x + LOOKS.x * far)) lake = true; }
+      if (b > 0.97 * way && b < way && inside(SCENE).at.z > 3 && l.aloft < 0.01) room = true;
+      if (!long) while (places.length < 20 && s.chapter === 'intro' && s.p >= places.length / 20) places.push(eye.z);
     });
     assert.ok(lake, what + ': it comes by over the lake');
     assert.ok(room, what + ': it ends in the room');
-    assert.ok(up < 0.1 && away < 0.1, what + ': it only goes down, by ' + up.toFixed(2) + ' m up again, and only back, by ' + away.toFixed(2) + ' m out again');
+    assert.ok(up < 0.02 && away < 0.02, what + ': it only goes down, by ' + up.toFixed(3) + ' m up again, and only back, by ' + away.toFixed(3) + ' m out again');
     assert.ok(whole.jerk < 0.05, what + ': no jerk: its speed changes by ' + (100 * whole.jerk).toFixed(1) + ' percent in the frame at beat ' + whole.when);
-    assert.ok(line.step < 0.25 && line.top < 2, what + ': into the groove without a jump: ' + line.top.toFixed(2) + ' a second at most, ' + line.step.toFixed(2) + ' more in the frame at beat ' + line.when);
-    at.push(places);
+    assert.ok(line.step < 0.25 && line.top < 2, what + ': into what comes next without a jump: ' + line.top.toFixed(2) + ' a second at most, ' + line.step.toFixed(2) + ' more in the frame at beat ' + line.when);
+    if (!long) at.push(places);
   }
-  for (const p of at) p.forEach(function (z, i) { assert.ok(Math.abs(z - at[0][i]) < 1.5, 'told by its share alone: at ' + i / 20 + ' it is ' + z.toFixed(1) + ' m from the window, and ' + at[0][i].toFixed(1)); });
+  assert.ok(at.length === 2 && at[0].length === 20 && at[1].length === 20);
+  at[1].forEach(function (z, i) { assert.ok(Math.abs(z - at[0][i]) < 1.5, 'told by its share alone: by ear at ' + i / 20 + ' it is ' + z.toFixed(1) + ' m from the window, and by the decks ' + at[0][i].toFixed(1)); });
 });
 
 test('Rain Window, the story: until the reveal nothing that stands on the sill is in the picture, in no frame', function () {
@@ -109,16 +112,19 @@ test('Rain Window, the story: the first breakdown goes back to the whole window,
       if (s.chapter === 'groove') { groove = z; return; }
       eye.see(inside(SCENE).at.toArray(), 1 / 60, s.beatsIn.toFixed(2)); aim.see(SCENE.camera.getWorldDirection(look).toArray(), 1 / 60, s.beatsIn.toFixed(2));
       assert.ok(l.sun < 0.001 && l.ray < 0.001 && l.rain > 0.4 && l.wind > 0.3 && l.day < 0.2, what + ': fog, wind and rain at beat ' + s.beatsIn.toFixed(1) + ': sun ' + l.sun.toFixed(2) + ', rain ' + l.rain.toFixed(2) + ', day ' + l.day.toFixed(2));
-      if (first < 0) {
+      // (by ear the breakdown is noticed late, and the finger does not wait for the whole window: there it is looked for on all of the way back from it)
+      if (first < 0 || ear) {
         wide = Math.max(wide, z);
         if ([-POST, POST].every(function (x) { q.set(x, BAR, 0).project(SCENE.camera); return Math.abs(q.x) < 0.9 && Math.abs(q.y) < 0.95; })) whole++;
-        if (w > 0) { first = s.beatsIn; near = z; }
+        if (w > 0 && first < 0) first = s.beatsIn;
       }
+      if (w >= 0.3 && near === 99) near = z;
       if (w > 0 && w < 1) { q.copy(FINGER[Math.min(299, Math.floor(w * 300))]).project(SCENE.camera); const k = Math.max(Math.abs(q.x), Math.abs(q.y)); if (k > off) { off = k; when = s.beatsIn.toFixed(1); } }
     });
     assert.ok(first > 0 && off < 0.85, what + ': the finger is well in the picture all the way: at beat ' + when + ' ' + off.toFixed(2) + ' of the way to its edge');
     if (len >= 96) assert.ok(wide > groove + 2.5 && whole > 30, what + ': back to the whole window: from ' + groove.toFixed(1) + ' to ' + wide.toFixed(1) + ', its posts and its bar are in the picture for ' + whole + ' frames');
-    if (len >= 160 && !ear) assert.ok(near < 6, what + ': close to the glass before the first stroke: at ' + near.toFixed(1));
+    // (nobody hurries there: the first strokes are written while we come nearer)
+    if (len >= 160 && !ear) assert.ok(near < 6, what + ': close to the glass before a third of the word is written: at ' + near.toFixed(1));
     assert.ok(eye.jerk < 0.1 && aim.jerk < 0.1, what + ': in one frame its speed changes by ' + (100 * eye.jerk).toFixed(0) + ' percent of the most it has (beat ' + eye.when + '), how fast it turns by ' + (100 * aim.jerk).toFixed(0) + ' (beat ' + aim.when + ')');
   }
 });
@@ -129,6 +135,8 @@ test('Rain Window, the story: the build is one smooth move into the word: no jum
   TRACKS.push(['no breakdown', NO_BREAKDOWN], ['no build', NO_BUILD]);
   for (const [name, track] of TRACKS) for (const ear of EARS) for (const bpm of [124, 150, 174]) {
     const what = name + by(ear) + ', ' + bpm, drop = begins(track, 'drop'), last = track[track.findIndex(function (q) { return q[0] === 'drop'; }) - 1], begin = drop - last[1], built = last[0] === 'build';
+    // (by ear a build of eight beats is over before the walk is: the word comes up to the picture's very edge, and the drop takes what is left of the way faster. It is a slow walk, a unit and a half a second at most, and the change is a sixth of that)
+    const over = built && ear && last[1] < 16, jerk = over ? 0.16 : built ? 0.1 : 0.25, edge = over ? 1 : 0.99;
     const eye = new Gait(), aim = new Gait(), look = new THREE.Vector3();
     let near = 99, out = 0, on = 0;
     show(track, { ear, bpm, scene: SCENE, from: Math.max(0, drop - 200), until: drop + 16, stabs: faster(bpm) }, function (s, b, p) {
@@ -138,7 +146,7 @@ test('Rain Window, the story: the build is one smooth move into the word: no jum
       if (s.chapter === 'build' && s.p > 0.3) { near = Math.min(near, z); out = Math.max(out, z - near); }
       if (s.chapter === 'drop' && on++ === (built ? 0 : Math.ceil(60 * 60 / bpm * 2))) {   // (without a build it is the hit that takes us there, within two beats)
         assert.ok((w.right - w.left) / 2 > 0.75, what + ': the word takes ' + (50 * (w.right - w.left)).toFixed(0) + ' percent of the picture\'s width');
-        assert.ok(w.left > -0.99 && w.right < 0.99 && w.y < 0.9, what + ': all of it is in the picture: from ' + w.left.toFixed(2) + ' to ' + w.right.toFixed(2));
+        assert.ok(w.left > -edge && w.right < edge && w.y < 0.9, what + ': all of it is in the picture: from ' + w.left.toFixed(2) + ' to ' + w.right.toFixed(2));
         assert.equal(written(p), 1, what + ': the whole word');
       }
     });
@@ -146,7 +154,8 @@ test('Rain Window, the story: the build is one smooth move into the word: no jum
     if (built) show(track, { ear, bpm, scene: SCENE, from: drop, until: drop + 0.01, clock: drop }, function () { const w = wordIn(SCENE); assert.ok((w.right - w.left) / 2 > 0.75 && w.left > -0.99 && w.right < 0.99, what + ': and on a cue straight onto it: from ' + w.left.toFixed(2) + ' to ' + w.right.toFixed(2)); });
     assert.ok(out < 0.15, what + ': the build only goes nearer: ' + out.toFixed(2) + ' back');
     // (a build of a few beats, and the hit where there is none, pull harder: still over many frames)
-    assert.ok(eye.jerk < (built ? 0.1 : 0.25) && aim.jerk < (built ? 0.1 : 0.25), what + ': in one frame its speed changes by ' + (100 * eye.jerk).toFixed(0) + ' percent of the most it has (' + eye.when + '), how fast it turns by ' + (100 * aim.jerk).toFixed(0) + ' (' + aim.when + ')');
+    assert.ok(!over || eye.top < 1.7, what + ': a slow walk: ' + eye.top.toFixed(2) + ' a second');
+    assert.ok(eye.jerk < jerk && aim.jerk < jerk, what + ': in one frame its speed changes by ' + (100 * eye.jerk).toFixed(0) + ' percent of the most it has (' + eye.when + '), how fast it turns by ' + (100 * aim.jerk).toFixed(0) + ' (' + aim.when + ')');
   }
 });
 
@@ -246,15 +255,15 @@ test('Rain Window, the story: the second round is the reveal: the cups and the p
   const wrong: string[] = [];
   for (const [name, track, ears, from, until] of TRACKS) for (const ear of ears) for (const bpm of [124, 150]) for (const clock of [0, 19]) {
     const what = name + by(ear) + ', ' + bpm + (clock ? ', later' : '') + ': ', say = function (ok: boolean, text: string): void { if (!ok) wrong.push(what + text); };
-    let tea = -1, photo = -1, pace = 0, last = 0, ray = -1, there = -1, find = 0, day = -1, beat = Math.floor(from), worse = '', cups = 1, china = 0;
-    const early: number[][] = [];
+    let tea = -1, photo = -1, ray = -1, there = -1, find = 0, day = -1, beat = Math.floor(from), worse = '', cups = 1, china = 0;
+    let corner = 0, when = 0;
     show(track, { ear, bpm, clock, from, until, scene: SCENE }, function (s, b) {
-      const r = PRIVATE.reveal, l = inside(SCENE).look, k = SILL.map(function (t) { return seen(SCENE.camera, t); }), beats = bpm / 3600;
+      const r = PRIVATE.reveal, l = inside(SCENE).look, k = SILL.map(function (t) { return seen(SCENE.camera, t); });
       if (s.drops !== 1) return;
-      if (r < PHOTO_AT) early.push([b, k[0]]);
+      // the photograph: nothing of it (but for a hair of its frame) until it slides in: that begins some twelve beats before its moment, in a short breakdown fewer (camera.ts, revealWay)
+      if (r < Math.max(TEA_AT + 0.38 * (PHOTO_AT - TEA_AT), PHOTO_AT - 3.1 * fewBeats(s, PRIVATE.from)) && k[0] > corner) { corner = k[0]; when = b; }
       if (tea < 0 && r >= TEA_AT) tea = b;
-      if (photo < 0 && r >= PHOTO_AT) { photo = b; pace = (r - last) / beats; }
-      last = r;
+      if (photo < 0 && r >= PHOTO_AT) photo = b;
       if (tea >= 0 && photo < 0) { china = Math.min(k[1], k[2], k[3]); if (b > tea + 1) cups = Math.min(cups, china); }
       if (there < 0 && k[0] > 0.97) there = b;
       if (ray < 0 && l.find > 0.02) ray = b;
@@ -263,10 +272,10 @@ test('Rain Window, the story: the second round is the reveal: the cups and the p
     });
     say(tea > 0 && photo > tea, 'both moments come');
     say(cups > 0.9, 'from their moment on until the photograph\'s all of the cups and the pot are in the picture: ' + (100 * cups).toFixed(0) + ' percent at the least');
-    // the photograph: nothing of it (but for a hair of its frame) until some three beats before its moment
-    const free = Math.min(3.2, 0.175 / pace), first = early.find(function (q) { return q[1] > 0.03 && q[0] < photo - free; }), most = Math.max.apply(null, early.filter(function (q) { return q[0] < photo - free; }).map(function (q) { return q[1]; }));
-    say(!first, 'the photograph is in the picture ' + (first ? (photo - first[0]).toFixed(1) : '') + ' beats before its moment, ' + (100 * most).toFixed(0) + ' percent of it');
-    say(there > 0 && there <= photo + (ear ? 3.9 : 1.6), 'at its moment (' + photo.toFixed(1) + ') all of the photograph is there: ' + there.toFixed(1));
+    // (by ear, or with no breakdown, it begins in the middle of a walk through the storm's places: there a corner of the frame may come by at the picture's edge)
+    say(corner < (ear || name === 'a build straight after the peak' ? 0.06 : 0.03), 'before it slides in ' + (100 * corner).toFixed(1) + ' percent of the photograph is in the picture, ' + (photo - when).toFixed(1) + ' beats before its moment');
+    // by the decks it lies there whole at its moment, and the light comes two beats after it; by ear a chapter can begin late, and it may come some beats late itself
+    say(there > 0 && there <= photo + (ear ? 3 : 0.3), 'at its moment (' + photo.toFixed(1) + ') all of the photograph is there: ' + there.toFixed(1));
     say(ray > there, 'the ray comes after that: at ' + ray.toFixed(1) + ', the photograph is there at ' + there.toFixed(1));
     say(find > 0.6, 'and is seen before the second drop: ' + find.toFixed(2));
     say(worse === '', worse);

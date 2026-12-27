@@ -20,6 +20,7 @@ import { seaHeight, Solines } from '../src/visualizer/scenes/solines';
 import { BASE, Cdj, Rig } from './cdj';
 import { madeUp, Section } from './made-up-tracks';
 import { dry, inside } from './rain-window-player';
+import { cloudHides, deckHides } from './word-cover';
 
 const ASPECT = 16 / 9, BPM = BASE.bpm, BEAT = 60000 / BPM, FIRST = 40;
 /** How the word stands in a frame: how much of it is covered (0 to 1), and where its middle is (half pictures). */
@@ -46,15 +47,14 @@ function share(over: (x: number, y: number) => number, soft: number): number { r
 const rain = dry(), chill = chillwavePlanet(), sol = new Solines();
 
 function rainWord(): Word {
-  const s = inside(rain), W = s.uCloudWord.value, sky = (rain as unknown as { sky: Record<string, { value: THREE.Vector4 }> }).sky, bank = sky.uBank?.value, scud = sky.uScud?.value;
-  const low = scud && scud.z > 0 ? scud.z * share(function (x) { return 0.85 * scud.y - Math.abs(W.x + x * W.z - scud.x); }, 0.1) : 0;
-  const up = inside(rain).look.aloft, fall = function (a: number, b: number, x: number): number { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); }, finale = (rain as unknown as { whole: boolean }).whole === false;
-  // (the cloud on the way up: closed at a third of the way, open again near its end)
-  const rising = finale ? fall(0.245, 0.355, up) * (1 - fall(0.57, 0.81, up)) : 0;
-  const closed = bank && bank.x > 0 ? share(function (x, y) { return 2.3 * Math.pow(bank.x, 1.5) - 0.55 - W.z * Math.hypot(0.8 * x, 0.3 * y); }, 0.3) * (1 - share(function (x, y) { return 2.7 * bank.y - 0.6 - W.z * Math.hypot(0.8 * x, 0.3 * y); }, 0.5)) : 0;
+  const s = inside(rain), W = s.uCloudWord.value, sky = (rain as unknown as { sky: { uScud: { value: THREE.Vector4 }; uBody: { value: THREE.Vector4 }; uHollow: { value: number }; uHeads: { value: number } } }).sky, scud = sky.uScud.value;
+  const low = scud.z > 0 ? scud.z * share(function (x) { return 0.85 * scud.y - Math.abs(W.x + x * W.z - scud.x); }, 0.1) : 0;
+  const up = inside(rain).look.aloft, finale = (rain as unknown as { whole: boolean }).whole === false;
+  // (in the intro the deck hides it too: there it has not begun to shine)
+  const rising = finale ? deckHides(up, W.y) : 0, closed = finale ? cloudHides(sky) : 0;
   // (how much of the low cloud there is, over how much of the picture; how far the towers' heads may stand before the word)
-  const lies = scud && scud.z > 0 ? scud.z * clamp((scud.y + 0.65 - Math.abs(scud.x)) / 0.5) : 0, heads = finale ? (bank as unknown as THREE.Vector3).z ?? (rain as unknown as { sky: { uWall: { value: THREE.Vector4 } } }).sky.uWall.value.y : 0;
-  return { gone: Math.max(low, closed, rising), x: W.x, y: W.y, cover: { sky: finale, all: { 'the bank': closed, 'the low cloud': lies, 'the cloud on the way up': rising, 'the towers': heads } } };
+  const lies = scud.z > 0 ? scud.z * clamp((scud.y + 0.65 - Math.abs(scud.x)) / 0.5) : 0, heads = finale ? sky.uHeads.value : 0;
+  return { gone: Math.max(low, closed, rising), x: W.x, y: W.y, cover: { sky: finale, all: { 'the cloud in our way': closed, 'the low cloud': lies, 'the cloud on the way up': rising, 'the towers': heads } } };
 }
 
 const V = new THREE.Vector3();
@@ -95,7 +95,8 @@ const CASES: Case[] = [
   {
     name: 'Rain Window', scene: rain, word: rainWord, cuts: true, most: 0.13,
     sections: [['drums', 8], ['full', 16], ['pads', 16], ['rise', 8], ['full', 16], ['pads', 12], ['rise', 8], ['full', 16], ['pads', 8], ['rise', 8], ['full', 24], ['drums', 10]],
-    moments: [{ chapter: 'groove 0', from: 29, to: 35, least: 0.95, back: 46 }, { chapter: 'drop 3', from: 9.3, to: 10, least: 0.9, back: 13 }, { chapter: 'peak 3', from: 23, to: 25.5, least: 0.95, back: 32 }, { chapter: 'peak 3', from: 55, to: 57.5, least: 0.95, back: 64 }],
+    // (in the first groove we are on our way in: the word stands higher than the picture then, comes into it as that cloud leaves it, and is a sixth wider than it will be behind the window: the cloud leaves a hair of its ends)
+    moments: [{ chapter: 'groove 0', from: 29, to: 35, least: 0.88, back: 46 }, { chapter: 'drop 3', from: 9.3, to: 10, least: 0.9, back: 13 }, { chapter: 'peak 3', from: 24.5, to: 26.3, least: 0.95, back: 32 }, { chapter: 'peak 3', from: 56.5, to: 58.3, least: 0.95, back: 64 }],
   },
   {
     name: 'Chillwave Planet', scene: chill, word: chillWord, cuts: false, most: 0.16,
@@ -225,7 +226,7 @@ CASES.forEach(function (c, i) {
           was = w;
         }, loop);
         const part = function (x: number, y: number): number[] { return seen.filter(function (q) { return q[0] >= x && q[0] <= y; }).map(function (q) { return q[1]; }); };
-        const there = part(m.from, m.to), after = part(m.back, m.back + 3), before = !free || m.chapter.startsWith('breakdown') ? [0] : part(m.from - 18, m.from - 16);
+        const there = part(m.from, m.to), after = part(m.back, m.back + 3), before = !free || m.chapter.startsWith('breakdown') ? [0] : part(m.from - 14, m.from - 12);
         if (there.length < 30 || after.length < 30 || !before.length) wrong.push(what + ': not played: ' + there.length + ', ' + after.length + ', ' + before.length);
         else if (Math.min(...there) < m.least || Math.max(...after) > 0.12 || Math.max(...before) > 0.12) wrong.push(what + ': covered ' + Math.max(...before).toFixed(2) + ' before it, ' + Math.min(...there).toFixed(2) + ' in it, ' + Math.max(...after).toFixed(2) + ' after it');
       };

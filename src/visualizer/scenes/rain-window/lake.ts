@@ -227,10 +227,11 @@ void main() {
 
   vec3 sum = vec3(0.0);
   float jit = hash21(gl_FragCoord.xy) - 0.5;
-  const int RAYS = 4;
-  for (int k = 0; k < RAYS; k++) {
+  // (four rays to a pixel where it covers much of the water; seen from above, or near by, two do, and one where it is a hand's width: there nothing in it is finer than the pixel)
+  int rays = fz < 0.04 ? 1 : fz < mix(0.50, 0.16, fair) ? 2 : 4; float RAYS = float(rays);
+  for (int k = 0; k < rays; k++) {
     // ---- where this ray meets the water
-    vec2 o = vec2(k == 0 ? -0.375 : k == 1 ? 0.125 : k == 2 ? 0.375 : -0.125, (float(k) + 0.5 + 0.8 * jit) / float(RAYS) - 0.5);
+    vec2 o = vec2(rays == 1 ? 0.0 : k == 0 ? -0.375 : k == 1 ? 0.125 : k == 2 ? 0.375 : -0.125, (float(k) + 0.5 + 0.8 * jit) / RAYS - 0.5);
     vec2 q = q0 + o * pix;
     q.y = min(q.y, -0.00025);
     float z = (uStand.y - vP.y) / -q.y;
@@ -248,7 +249,7 @@ void main() {
       p += to * y / tan_;
     }
     // ---- its slopes there, and how rough it is below what we can see
-    float f = max(sqrt(fx * fz / float(RAYS)), fx) * 0.8;
+    float f = max(sqrt(fx * fz / RAYS), fx) * 0.8;
     vec4 w0 = textureLod(uW0, on(p, uTurn0), log2(max(f * uTurn0.z, 1.0))), w1 = textureLod(uW1, on(p, uTurn1), log2(max(f * uTurn1.z, 1.0))), w2 = textureLod(uW2, on(p, uTurn2), log2(max(f * uTurn2.z, 1.0)));
     vec2 m = w0.yz * a0 + w1.yz * a1 + w2.yz * a2 + ring;
     float v = max(w0.w - 0.5 * dot(w0.yz, w0.yz), 0.0) * a0 * a0 + max(w1.w - 0.5 * dot(w1.yz, w1.yz), 0.0) * a1 * a1 + max(w2.w - 0.5 * dot(w2.yz, w2.yz), 0.0) * a2 * a2 + 0.00012 + mix(0.0016, 0.007, storm) * a2 * a2;
@@ -264,7 +265,7 @@ void main() {
     vec3 d = normalize(vec3(q, -1.0)), across = vec3(-to.y, 0.0, to.x), us = vec3(to.x, 0.0, to.y);
     vec3 col = vec3(0.0); float F = 0.0;
     float lod = log2(max(1.0, wide * 900.0)) - 0.5;
-    float two = smoothstep(0.55, 0.92, still);            // (three looks, spread as the slopes are; on smooth water each is drawn out so far that two do: the middle one fades)
+    float two = max(smoothstep(0.55, 0.92, still), 1.0 - smoothstep(0.0, 0.15, fair));   // (three looks, spread as the slopes are; on smooth water each is drawn out so far that two do, and in the storm there is nothing but gray to be seen in it: the middle one fades)
     for (int i = 0; i < 3; i++) {
       if (i == 1 && two >= 1.0) continue;
       float side = 0.1667 + 0.3333 * two, g = float(i - 1) * inversesqrt(6.0 * side), wt = i == 1 ? 1.0 - 2.0 * side : side;
@@ -285,7 +286,7 @@ void main() {
     col += (1.0 - F) * in_;
     // ---- the lights in it
     // most of what a pixel is too coarse to show is still a handful of facets, not a cloud of them: they sparkle one by one
-    vec2 grain = exp2(ceil(log2(max(vec2(fx, fz / float(RAYS)) * 0.9, vec2(0.03, 0.05)))));
+    vec2 grain = exp2(ceil(log2(max(vec2(fx, fz / RAYS) * 0.9, vec2(0.03, 0.05)))));
     float few = 0.86 / (1.0 + 0.05 * grain.x * grain.y), vg = v * (1.0 - few) + 0.00025;
     t += sqrt(v * few) * shimmer(floor(p / grain));
     if (uSunAt.z > 0.004) col += uSunC * uSunAt.z * patchAt(p * 0.25) * min(0.11 * (0.6 + 0.9 * uWater.w) * glint(sunWay(), d, to, t, vg, seen), 13.0);
@@ -294,6 +295,7 @@ void main() {
       for (int i = max(c - 1, 0); i <= min(c + 1, LAMPS - 1); i++) { vec3 l = lampAt(i); col += lampCol(i) * l.z * mix(1.0, 0.1, min(day * 2.0, 1.0)) * min(0.0026 * glint(normalize(vec3(l.xy, -1.0)), d, to, t, vg, seen), 3.0); }
     }
     if (uBolt.w > 0.01) for (int i = 0; i < 3; i++) col += uBolt.z * vec3(0.8, 0.88, 1.0) * min(0.012 * glint(normalize(vec3(uBolt.x, uBolt.y * (0.25 + 0.4 * float(i)), -1.0)), d, to, t, vg, seen), 2.0);
+    for (int i = 0; i < uLit; i++) col += cellC(0.3) * uCell[i].w * min(0.016 * glint(unit(uCell[i].xyz), d, to, t, vg, seen), 1.6);   // (under each cell of light in the clouds a way of light lies on the water)
     // ---- the foam: where waves broke, and where they come to the shore
     float fo = textureLod(uFoam, on(p, uTurn0), log2(max(f * uTurn0.z, 1.0))).r * smoothstep(0.55, 1.15, rough) * smoothstep(0.0, 0.5, dp);
     if (fo > 0.002 || dp < 0.7) {
@@ -315,7 +317,7 @@ void main() {
       col = mix(col, white * 0.55, 0.14 * rain);
       if (len < 90.0) col += white * 1.5 * min(splashes(p, away, tan_, fx), 1.0) * rain * smoothstep(90.0, 50.0, len);
     }
-    sum += col / float(RAYS);
+    sum += col / RAYS;
   }
   vec3 mist = (vec3(0.05, 0.058, 0.068) + uHaze * 0.32) + uBolt.z * 0.10;
   sum = mix(sum, mist, rain * storm * smoothstep(30.0, 260.0, len) * 0.45);
