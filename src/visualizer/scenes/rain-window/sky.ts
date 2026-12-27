@@ -84,7 +84,7 @@ function cloudNoise(): THREE.Data3DTexture {
 const STORM = /* glsl */ `
 uniform highp sampler3D uPuffs;
 uniform float uDots;                                      // where the march's dots stand in this frame
-#define INSIDE 1.65                                       // how much more light there is in the clouds we go through than on the towers: those are the night the lightning needs, but in here one has to see something go by
+#define INSIDE 1.50                                       // how much more light there is in the clouds we go through than on the towers: those are the night the lightning needs, but in here one has to see something go by
 #define WORD_FAR 6.5                                      // how far off the word stands, and how deep it is to either side (a share of half its width)
 #define WORD_DEEP 0.075
 /** From the way the world lies to the way the storm does: we turn in it as we fly. */
@@ -97,6 +97,7 @@ varying vec2 vUv;
 uniform sampler2D uSdf, uTowers;
 uniform vec4 uCloudWord;                                  // the word in the storm: where, how wide, its light
 uniform float uHeads;                                     // how far the towers' heads may stand before the word
+uniform float uRush;                                      // how near we are to our top speed: light and dark that go by too fast are a strobe, so in a cloud its masses stand closer then
 uniform vec4 uBody;                                       // THE CLOUD IN OUR WAY (Sky.meet): how far off its near side is and its far side, along our way (under 0: behind us); how much of a cloud it is, 0..1; half its width
 uniform float uHollow;                                    // and while it is still far off the word stands clear in a hollow of it: how much
 uniform vec4 uMoved;                                      // from the storm's world to that cloud's own (it may move a little); how high over us its top is
@@ -163,7 +164,7 @@ float massAt(vec3 m, float out_, float t, float lod, out float crease) {
   // (deep inside nobody sees how uneven it is)
   swell = out_ < 1.2 ? (textureLod(uPuffs, m * vec3(0.23, 0.20, 0.23), 0.0).r - 0.62) * 2.6 * smoothstep(1.2, 0.8, out_) : 0.0; skin = 0.7 * out_ + swell;
   vec2 wide = textureLod(uTowers, m.xz * 0.055 + 0.3, 0.0).rg;
-  full = 0.06 - 0.16 * uDeck.w * apart + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
+  full = 0.06 - mix(mix(0.24, 0.02, uRush), 0.30, uDeck.w) * apart + mix(1.10 * smoothstep(1.5, 5.0, t), 0.40 * smoothstep(4.0, 9.0, t), apart) + (wide.r - 0.45) * 0.55 - 2.2 * (1.0 - max(uBody.z, uDeck.w)); lets = mix(1.0, wide.g, 0.45);
   float n = textureLod(uPuffs, m * 0.40 + 0.13, 0.0).r - 0.62, x = min(skin, n * 2.4 + full);
   if (gap > 0.0) x = min(x, 1.1 + 6.0 * n - 3.8 * gap);
   crease = 0.5;
@@ -180,7 +181,7 @@ float shadeOf(vec3 m, vec3 p) { return clamp(3.0 * min(0.7 * outline(p) + swell,
 /** What shines at p, and from which way: a strike, all along its line, and the cells of light among the towers (cells.ts). within: how far we are in the cloud with it: there it strikes near us, and what stands between takes most of its light. Under 0: so little no eye sees, and it costs as much as the rest. */
 float shineAt(vec3 p, float within, out vec3 to) {
   float s = 0.0; to = vec3(0.0);
-  if (uBolt.w > 0.002) { vec3 o = vec3(uBolt.x, 0.0, -1.0) * mix(4.6, 2.2, within) - p; o.y = sign(o.y) * max(abs(uBolt.y * 3.4 - p.y) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); s = uBolt.w * (1.2 / (1.0 + 0.6 * o2) + 0.05 / (1.0 + 0.08 * o2)) * exp(-1.2 * within * sqrt(o2)); to = o * s; }
+  if (uBolt.w > 0.002) { vec3 o = vec3(uBolt.x, 0.0, -1.0) * mix(4.6, 2.2, within) - p; o.y = sign(o.y) * max(abs(uBolt.y * 3.4 - p.y) - uBolt.y * 3.0, 0.0); float o2 = dot(o, o); s = uBolt.w * mix(1.0, 0.55, within) * (0.80 / (1.0 + 0.6 * o2) + 0.04 / (1.0 + 0.08 * o2)) * exp(-1.2 * within * sqrt(o2)); to = o * s; }
   for (int i = 0; i < uLit; i++) { vec3 o = uCell[i].xyz - p; float l = uCell[i].w / sq(1.0 + dot(o, o) / uCellOf[i].x); s += l; to += o * l; }
   to = unit(to) * 0.26;
   return s - 0.03;
@@ -274,7 +275,7 @@ void main() {
       col += T * a * c; far += T * a * t; T *= 1.0 - a;
     }
     if (thick > 0.0) {                                     // the air in there is gray
-      vec3 to; float shine = shineAt(p, apart, to), h = 1.0 - exp(-(0.10 + 0.10 * uDeck.w) * thick * seen * go);
+      vec3 to; float shine = shineAt(p, apart, to), h = 1.0 - exp(-(0.05 + 0.07 * max(uDeck.w, uRush)) * thick * seen * go);
       col += T * h * (air + (shine > 0.0 ? glowsIn(shine, 0.6, 0.5) * 0.25 : vec3(0.0))); far += T * h * t; T *= 1.0 - h;
     }
     if (mass && T < 0.08) { col += T * (x > 0.0 ? c : air); far += T * t; T = 0.0; }   // (deep in it: the rest is as this is)
@@ -346,6 +347,7 @@ vec3 skyAt(vec2 q) {
   vec2 t = onPhoto(q, 0.30), u = vec2(t.x, 0.5 * clamp(t.y, 0.002, 0.998)), d = vec2(0.0, 0.5);
   // the storm: the photograph's own light and dark, deeper
   float s = pow(texture2D(uStorm, clamp(t, vec2(0.0, 0.002), vec2(1.0, 0.998))).r, 1.6);
+  s = min(s, mix(0.55, 1.0, smoothstep(0.06, 0.16, q.y + 0.5 * uAloft.x)));   // (no bright gap low over the hills: under the word it hung there like a scrap of paper)
   vec3 storm = mix(vec3(0.016, 0.020, 0.028), vec3(0.34, 0.385, 0.44), s * s * 1.1) * (1.0 - uSky.w) + uHaze * 0.16 * s;
   storm += mix(uGlow, vec3(1.0), 0.45) * (0.10 + 1.5 * s * s) * uStab.w * exp(-sq(length((q - vec2(uRollAt, 0.17)) * vec2(1.0, 1.5)) * 3.8));   // (uStab.w: the glow that travels with the synth)
   float back = exp(-ds * 2.6);                                      // clouds before the sun glow at their thin places
@@ -528,6 +530,7 @@ void main() { gl_FragColor = vec4(min(vista(vec2((vUv.x - 0.5) * 2.72, vUv.y - 0
 export class Sky implements Part {
   uCloudWord = { value: new THREE.Vector4(-0.10, 0.215, 0.24, 0) };
   uHeads = { value: 0 };
+  uRush = { value: 0 };
   uBody = { value: new THREE.Vector4(0, 0, 0, 1) };
   uHollow = { value: 0 };
   uMoved = { value: new THREE.Vector4() };
@@ -555,7 +558,7 @@ export class Sky implements Part {
     const photo = (file: string): { value: THREE.Texture } => { const t = kit.stock.picture(file); t.wrapS = THREE.MirroredRepeatWrapping; return { value: t }; };
     const own = { uScud: this.uScud, uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
     const noise = { uPuffs: { value: cloudNoise() } };
-    this.march = alone(full(mat(kit, FULL_VS, STORM + CLOUD_FS, Object.assign({ uSdf: U.uSdf, uCloudWord: this.uCloudWord, uHeads: this.uHeads, uBody: this.uBody, uHollow: this.uHollow, uMoved: this.uMoved, uDeck: this.uDeck, uDots: this.uDots, uTowers: { value: towers } }, noise), PLAIN)));
+    this.march = alone(full(mat(kit, FULL_VS, STORM + CLOUD_FS, Object.assign({ uSdf: U.uSdf, uCloudWord: this.uCloudWord, uHeads: this.uHeads, uRush: this.uRush, uBody: this.uBody, uHollow: this.uHollow, uMoved: this.uMoved, uDeck: this.uDeck, uDots: this.uDots, uTowers: { value: towers } }, noise), PLAIN)));
     this.mirrorPass = alone(full(mat(kit, FULL_VS, '#define WORD_BEHIND 1.0\n' + SKY + MIRROR_FS, own, PLAIN)));
     this.air = full(mat(kit, FULL_VS, BEHIND + SKY + STORM + AIR_FS, Object.assign({ uClouds: { value: this.clouds.textures[0] }, uCloudsFar: { value: this.clouds.textures[1] } }, noise, own), Object.assign({}, OVER, PLAIN, { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor })), 9);
     this.back = full(mat(kit, FULL_VS, BEHIND + SKY + BACK_FS, own, PLAIN), 0);

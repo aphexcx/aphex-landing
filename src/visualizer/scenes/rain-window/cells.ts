@@ -23,7 +23,7 @@ uniform int uLit;            // THE CELLS of light in the storm's clouds (cells.
 uniform vec4 uCell[CELLS];   // where (from us, as the world lies; a unit is a hundred metres), how bright
 uniform vec2 uCellOf[CELLS]; // the square of how wide it is; how much of it what is far behind the towers takes
 /** The colour of so much of it: blue, and white only where it is strongest. */
-vec3 cellC(float s) { return mix(boltC(0.50) * vec3(0.55, 0.84, 1.40), vec3(0.92, 1.02, 1.20), smoothstep(0.25, 1.1, s)); }
+vec3 cellC(float s) { return mix(boltC(0.60) * vec3(0.66, 0.88, 1.28), vec3(1.00, 1.05, 1.14), smoothstep(0.12, 0.75, s)); }
 /** Their light on what is far off in the direction d (one long). */
 float cellsTo(vec3 d) {
   float s = 0.0;
@@ -97,11 +97,11 @@ export function crawlsFor(s: Readonly<Story>, beat: number): boolean {
   if (s.chapter === 'intro') { const b = Math.floor(s.beatsIn + 0.5); return b === 2 || b === 8; }
   if (s.drops < FINALE || s.chapter === 'breakdown' || s.chapter === 'outro' || (s.chapter === 'build' && s.p < 0.5)) return false;
   const eight = Math.floor(beat / 8), at = 1 + Math.floor(5 * hash(eight * 3.7 + 1));   // (one of the second to the sixth)
-  return beat - eight * 8 === at && hash(eight * 1.9 + 4) < (s.chapter === 'peak' ? lerp(0.6, 1, c01(s.p)) : 0.6);
+  return beat - eight * 8 === at && hash(eight * 1.9 + 4) < (s.chapter === 'peak' || s.chapter === 'drop' ? 1 : 0.6);
 }
 
 /** The most light there is of them all at once: each counts by how much of the picture it takes. */
-export const SHINE = 0.24;
+export const SHINE = 0.20;
 /** How much of the picture a cell takes, about: nearer and wider ones more, never more than a part. */
 export function shareOf(wide: number, off: number): number { return Math.min(0.5, 1.6 * wide * wide / Math.max(1, off * off)); }
 
@@ -212,14 +212,14 @@ export class Cells implements Part {
     if (!up) {
       // under the clouds: they are over the hills, ten units off, where we see the sky, and softer than up there
       const x = (h(1) - 0.5) * 1.5, y = lerp(0.05, Math.max(0.08, Math.min(0.28, o.top)), h(2));
-      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.85 : 0.55) * (0.7 + 0.3 * h(4)), 1, wait);
+      this.put(n, new THREE.Vector3(10 * x, 10 * y, -10), true, 1.3 + 1.0 * h(3), (o.story.chapter === 'intro' ? 0.70 : 0.38) * (0.7 + 0.3 * h(4)), 1, wait);
       return;
     }
     if (o.within) {
       // in the cloud with us: it lights that from within, before us or a little to one side, and we go by it while it burns
       const x = (h(1) < 0.5 ? -1 : 1) * (0.15 + 0.60 * h(2)), y = -0.25 + 0.55 * h(3), z = 1.4 + 1.1 * h(4) + ahead;
       TO.set(x * z, y * z, -z); inStorm(TO, o.head);
-      this.put(n, TO.clone(), false, 0.9 + 0.5 * h(6), 0.48 * (0.7 + 0.3 * h(7)), 1, wait, 1.35);   // (and slower: so near it is a large part of the picture)
+      this.put(n, TO.clone(), false, 0.9 + 0.5 * h(6), 0.36 * (0.7 + 0.3 * h(7)), 1, wait, 1.35);   // (and slower: so near it is a large part of the picture)
       return;
     }
     // near by as we pass (from one side), in a tower ahead, or far off behind them: of so many places the one that is best for that

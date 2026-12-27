@@ -192,7 +192,7 @@ function missing(p: Place): string {
   // the first groove is told from over the lake: we have come out of the clouds, and what we look at is the water beyond the shore
   if (p.drops === 0 && p.chapter === 'groove') {
     const e = (SCENE as unknown as { outside: THREE.PerspectiveCamera }).outside.position, d = SCENE.camera.getWorldDirection(new THREE.Vector3()), far = (e.y - LAKE) / Math.max(1e-6, -d.y);
-    return need(look.aloft < 0.05 && e.y > 15 && e.y < 25 && e.z < -10, 'the height over the shore') + need(-(e.z + d.z * far) > shoreAt(e.x + d.x * far) + 10, 'the lake');
+    return need(look.aloft < 0.05 && e.y > 10 && e.y < 18 && e.z < -10, 'the height over the shore') + need(-(e.z + d.z * far) > shoreAt(e.x + d.x * far) + 10, 'the lake');
   }
   let how = need(inside(SCENE).at.z > 3 && look.aloft < 0.05, 'the room');
   if (p.drops === 0 && p.chapter === 'breakdown') how += need(cloud.every(function (q) { return near(q); }), 'the word in the clouds');

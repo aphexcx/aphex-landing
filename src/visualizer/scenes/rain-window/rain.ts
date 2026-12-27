@@ -99,6 +99,9 @@ export class Rain implements Part {
   private falls = FALLS.map(function () { return new THREE.Vector3(0, -7, 0); });   // how each kind falls in the world; and as we see it, who move
   private uSeen = { value: FALLS.map(function () { return new THREE.Vector3(0, -7, 0); }) };
   private uRain = { value: 0 };
+  /** Are we inside a cloud (Sky.within)? */
+  within = false;
+  private inCloud = 0;
   private uSlant = { value: new THREE.Vector2() };
   private stood = new THREE.Vector3();   // where we stood on the frame before; how fast we go (m/s)
   private goes = new THREE.Vector3();
@@ -116,7 +119,7 @@ export class Rain implements Part {
     const drops = mesh(g, mat(kit, DROP_VS, DROP_FS, { uBox: { value: BOXES.map(function (b) { return new THREE.Vector4(b.size[0], b.size[1], b.size[2], b.from); }) }, uWay: this.uWay, uFalls: this.uSeen, uRain: this.uRain }, how), 10);
     this.outside = VEILS.map((v) => mesh(new THREE.PlaneGeometry(2, 2), mat(kit, VEIL_VS, VEIL_FS, { uVeilAt: { value: new THREE.Vector2(v[0], v[1]) }, uSlant: this.uSlant }, how), 10)).concat([drops]);
   }
-  enter(): void { this.goes.set(0, 0, 0); this.stood.copy(this.kit.outside.position); for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = 0; }
+  enter(): void { this.goes.set(0, 0, 0); this.stood.copy(this.kit.outside.position); for (const w of this.uWay.value) w.set(0, 0, 0); this.uSlant.value.set(0, 0); this.uRain.value = this.inCloud = 0; this.within = false; }
   update(n: Now): void {
     const rain = c01(n.look.rain), t = n.clock, seen = rain > 0.01;
     this.outside.forEach(function (o, i) { o.visible = seen && (i >= VEILS.length || n.look.aloft < 0.24); });   // (in the clouds and over them no veil hangs)
@@ -138,7 +141,8 @@ export class Rain implements Part {
         w.set((w.x + v.x * n.dt) % s[0], (w.y + v.y * n.dt) % s[1], (w.z + v.z * n.dt) % s[2]);
       }
     }
-    this.uRain.value = Math.pow(rain, 0.8);
+    this.inCloud += ((this.within ? 1 : 0) - this.inCloud) * (1 - Math.exp(-n.dt / 0.25));   // (in a cloud there is mist, and hardly a drop)
+    this.uRain.value = Math.pow(rain, 0.8) * (1 - 0.8 * this.inCloud);
     this.uSlant.value.x = lerp(0.08, 0.34, c01(n.look.wind));
     this.uSlant.value.y = (this.uSlant.value.y + n.wind * 1.3 * n.dt) % 1e5;
   }

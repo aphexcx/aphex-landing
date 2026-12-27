@@ -96,7 +96,7 @@ const CASES: Case[] = [
     name: 'Rain Window', scene: rain, word: rainWord, cuts: true, most: 0.13,
     sections: [['drums', 8], ['full', 16], ['pads', 16], ['rise', 8], ['full', 16], ['pads', 12], ['rise', 8], ['full', 16], ['pads', 8], ['rise', 8], ['full', 24], ['drums', 10]],
     // (in the first groove we are on our way in: the word stands higher than the picture then, comes into it as that cloud leaves it, and is a sixth wider than it will be behind the window: the cloud leaves a hair of its ends)
-    moments: [{ chapter: 'groove 0', from: 29, to: 35, least: 0.88, back: 46 }, { chapter: 'drop 3', from: 9.3, to: 10, least: 0.9, back: 13 }, { chapter: 'peak 3', from: 23, to: 25.5, least: 0.95, back: 32 }, { chapter: 'peak 3', from: 55, to: 57.5, least: 0.95, back: 64 }],
+    moments: [{ chapter: 'groove 0', from: 29, to: 35, least: 0.88, back: 46 }, { chapter: 'drop 3', from: 9.3, to: 10, least: 0.9, back: 13 }, { chapter: 'peak 3', from: 24.5, to: 26.3, least: 0.95, back: 32 }, { chapter: 'peak 3', from: 56.5, to: 58.3, least: 0.95, back: 64 }],
   },
   {
     name: 'Chillwave Planet', scene: chill, word: chillWord, cuts: false, most: 0.16,

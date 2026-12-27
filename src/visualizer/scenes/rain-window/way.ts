@@ -94,7 +94,7 @@ export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE, 
 }
 /** On that way: how far up in the clouds we are (1 in them, 0 out of them); how high over where we stand at the window (m); how far behind it (m; under 0: before it). */
 export function sinkAt(u: number): number { return 1 - ease((u - 0.02) / 0.38); }
-export function heightAt(u: number): number { return 90 * Math.pow(1 - c01(u), 2.3); }
+export function heightAt(u: number): number { return 90 * Math.pow(1 - c01(u), 2.9); }
 const LAKE_M = -13, IN_M = 0.68, EASE_IN = 2.0;
 export function behindAt(u: number): number {
   return u < OVER_THE_LAKE ? LAKE_M - EASE_IN * (IN_M - LAKE_M) / (1 - OVER_THE_LAKE) * (OVER_THE_LAKE - u) : IN_M - (IN_M - LAKE_M) * Math.pow(1 - c01((u - OVER_THE_LAKE) / (1 - OVER_THE_LAKE)), EASE_IN);
@@ -120,7 +120,7 @@ export function sunHigh(rise: number): number { return rise < 1 ? lerp(-0.13, 0.
 export interface Ahead { in: number; out: number; bank: boolean }
 /**
  * THE CLOUDS WE FLY THROUGH, up there: in every 32 beats of the storm's peak one heap stands across our way, for a beat and a half,
- * and we burst out of it on the eighth; and in every 32 of the peak and of its eye a BANK, eight beats deep. It takes the word first,
+ * and we burst out of it on the eighth; and in every 32 of the peak and of its eye a BANK, five beats deep. It takes the word first,
  * which is further on than we are, then us, and the word is out again on the next phrase's first beat. None begins that the chapter
  * would cut short (by ear nobody knows: there it goes as it came). This one is the next that is not behind us yet.
  */
@@ -135,7 +135,7 @@ export function cloudFor(s: Readonly<Story>): Ahead | null {
   }
   return null;
 }
-const HEAP = { in: 6.4, out: 7.9, clear: 8 }, BANK = { in: 21.6, out: 29.6, clear: 32 };
+const HEAP = { in: 6.4, out: 7.9, clear: 8 }, BANK = { in: 23.4, out: 28.6, clear: 32 };
 /** In the first groove the word stands far out over the hills, and once in 64 beats a low cloud drifts over it: where its middle is (the plane one unit ahead), and whether it is there. */
 export function scudFor(s: Readonly<Story>): [number, number] {
   const b = s.beatsIn % 64, u = (b - 14) / 38;

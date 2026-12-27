@@ -143,7 +143,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     o.soft = calm ? 1 - ease((u - 0.08) / 0.30) : 0;
     o.dawn = ease((r - 0.03) / 0.85) * (1 - 0.6 * up);
     o.sun = falls * lerp(0.24 + 0.05 * on, 0.9, ease(up / 0.4)); o.ray = lerp(0.42 * u, 0.9, falls); o.shaft = lerp(0.10 * u, 0.75, falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.4 * falls * (1 - rises);
-    o.find = falls * (1 - ease((r - 1.35) / 0.45));
+    o.find = ease((beats - (s.source === 'decks' ? 1.4 : 3)) / 9) * (1 - ease((r - 1.35) / 0.45));   // (it grows for some nine beats)
     if (s.chapter === 'build') {
       // over its last beats the glow holds its breath, and the word begins to burn: so the drop is the sun that breaks out over the ridge
       const over = ease((r - 1.83) / 0.09);
@@ -704,7 +704,7 @@ export class RainWindow extends Base {
     W.uTan.value.set(th * cam.aspect, th);
     this.fly(story, a, cut || moved, bang, anew, dt, beats);
     // (what the storm does between its strikes. None right after a hot cue: what burns there goes out, and nothing pops)
-    this.cells.go({ story, audio: a, dt, aloft: L.aloft, place: this.place, head: W.uFly.value.w, bend: W.uPace.value.w, way: this.way, fast: W.uPace.value.y, top: Math.tan(Math.asin(Math.max(-1, Math.min(1, W.uCamF.value.y))) + Math.atan(th)), within: this.sky.within, word: this.sky.uCloudWord.value, struck: this.struck, still: (this.cue < 0.3 && !first) || dayFor(story) > 0.34 });
+    this.cells.go({ story, audio: a, dt, aloft: L.aloft, place: this.place, head: W.uFly.value.w, bend: W.uPace.value.w, way: this.way, fast: W.uPace.value.y, top: Math.tan(Math.asin(Math.max(-1, Math.min(1, W.uCamF.value.y))) + Math.atan(th)), within: this.rain.within = this.sky.within, word: this.sky.uCloudWord.value, struck: this.struck, still: (this.cue < 0.3 && !first) || dayFor(story) > 0.34 });
     W.uAloft.value.set(L.aloft < 0.002 ? 0 : L.aloft, this.way, L.crack < 0.002 ? 0 : L.crack, stands ? 1 : 0);
     this.glass.uBroke.value = this.broke;
     this.glass.shards.visible = !stands && this.broke < 3.6;
@@ -839,6 +839,7 @@ export class RainWindow extends Base {
     this.sky.meet(c && [off(c.in), off(c.out), c.bank], units * go, (pace * per - units) * go, pace, head, beats, at.y, anew);
     // (the faster we fly the more of the towers' heads go by before the word)
     const heads = this.sky.uHeads, many = ease((this.fast - 180) / 80) * c01(3 * high - 2) * (story.chapter === 'outro' ? 1 - c01(story.p * 5) : 1);
+    this.sky.uRush.value = c01((this.fast - 380) / 160);
     heads.value = anew ? many : heads.value + Math.max(-0.3 * beats, Math.min(0.3 * beats, many - heads.value));
     // what the wind carries passes at a speed one can see, whatever ours is (m)
     const run = Math.abs(this.fast);

@@ -69,7 +69,7 @@ test('Rain Window, the way in: clear of the clouds by half of the intro, over th
     assert.ok(at(rows, intro * 0.5).aloft < 0.25 && at(rows, intro * 0.65).aloft < 0.05, what + 'clear of them by half of it: ' + at(rows, intro * 0.5).aloft.toFixed(2) + ', then ' + at(rows, intro * 0.65).aloft.toFixed(2));
     // at its end the lake lies open under us: no cloud, twenty metres up, before the window, and the middle of the picture meets the water, beyond the shore
     const end = at(rows, intro - 0.1), far = (end.y - LAKE) / Math.max(1e-6, -end.aim.y), hit = [end.x + end.aim.x * far, end.z + end.aim.z * far];
-    assert.ok(end.aloft < 0.002 && end.y > 15 && end.y < 25 && end.z < -10, what + 'at the end of the intro ' + end.y.toFixed(1) + ' m up, ' + (-end.z).toFixed(1) + ' m before the window');
+    assert.ok(end.aloft < 0.002 && end.y > 10 && end.y < 18 && end.z < -10, what + 'at the end of the intro ' + end.y.toFixed(1) + ' m up, ' + (-end.z).toFixed(1) + ' m before the window');
     assert.ok(-hit[1] > shoreAt(hit[0]) + 10 && -hit[1] < 200, what + 'the eye rests on the lake: ' + (-hit[1]).toFixed(0) + ' m out');
     assert.ok(Math.abs(end.inn - 0.5) < 0.01, what + 'half of the way: ' + end.inn.toFixed(3));
     // the groove: not there before its last beat, by the decks; by ear nobody knows when that is, and we are never there before it

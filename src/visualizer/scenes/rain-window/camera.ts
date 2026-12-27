@@ -89,7 +89,7 @@ function comingIn(u: number): Pose {
 function revealWay(few: number): Array<[number, Pose]> {
   const goes = Math.max(lerp(TEA_AT, PHOTO_AT, 0.38), PHOTO_AT - 3.1 * few);
   return [
-    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [0.6 * TEA_AT, see(1.2, 0.1, 7.9, 1.0, 0.2)], [TEA_AT + 0.4 * few, see(2.35, -1.05, 9.4, 2.25, -1.86)], [goes, see(2.65, -0.65, 9.9, 2.55, -1.8)],
+    [0, see(0.5, 0.3, 7.2, 0.35, 0.5)], [0.6 * TEA_AT, see(1.2, 0.1, 7.9, 1.0, 0.2)], [TEA_AT + 0.4 * few, see(2.4, -1.05, 9.4, 2.18, -1.86)], [goes, see(2.65, -0.65, 9.9, 2.55, -1.8)],
     [PHOTO_AT + 0.4 * few, see(-0.25, 0.98, 14.1, -0.2, -0.80)], [1, see(-0.45, 1.05, 14.5, -0.3, -0.72)], [1.12, see(-0.4, 1.05, 14.3, -0.28, -0.68)], [1.97, WHOLE_2],
   ];
 }
