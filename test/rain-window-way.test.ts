@@ -140,6 +140,71 @@ test('Rain Window, the way in: where the tease begins is ONE number: 32 beats so
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
 });
 
+test('Rain Window, the way in: the tease may begin anywhere from inside the intro to well into the first breakdown: we are behind the window on its beat, never in a run, and nothing of the breakdown\'s own story begins before', function () {
+  const wrong: string[] = [], say = function (ok: boolean, text: string): void { if (!ok) wrong.push(text); };
+  try {
+    for (const tease of [-72, -64, -56, -48, -32, -8, 0, 8, 32, 64, 96]) for (const bpm of [124, 150]) {
+      const what = 'the tease ' + tease + ' beats after the breakdown\'s first, ' + bpm + ': ', T = track(32, 64, 164), begin = 96, on = begin + tease;
+      PRIVATE.tease = tease;
+      const rows = played(T, { bpm, until: begin + 164 + 32 + 4, stabs: faster(bpm).map(function (x) { return x + begin * 60 / bpm; }) }), there = rows.find(function (r) { return r.inn > 0.995; })!, then = at(rows, on);
+      say(there.b <= on + 0.1 && there.b > on - 0.06 * (on - Math.min(32, on - 24)) - 0.1, what + 'we are there at beat ' + there.b.toFixed(1) + ' of the track, and it begins on ' + on);
+      say(then.v < 0.02 && Math.abs(then.room - 6.8) < 0.1, what + 'at rest there: ' + then.room.toFixed(2) + ', ' + then.v.toFixed(3) + ' m a second');
+      // one way, on which no frame is another speed than the one before, and which never goes faster than in an intro that is all of it
+      const way = rows.filter(function (r) { return r.b < on + 8; }), jolt = way.reduce(function (m, r) { return r.dv > m.dv ? r : m; }), up = rises(way.filter(function (r) { return r.b < on; }), function (r) { return r.y; });
+      say(jolt.dv < 0.25, what + 'another speed by ' + jolt.dv.toFixed(2) + ' m a second in one frame, at beat ' + jolt.b.toFixed(1));
+      say(up.by < 0.02, what + 'up again by ' + up.by.toFixed(3) + ' m at beat ' + up.when.toFixed(1));
+      const late = way.filter(function (r) { return r.b > 32 && r.b < on; }).reduce(function (m, r) { return Math.max(m, r.v * 60 / bpm); }, 0);
+      say(late < 1.2, what + 'from the lake on ' + late.toFixed(2) + ' m a beat');
+      // the finger: not while we are outside, nor as we come in; whole well before the drop; and out of the breakdown's first look, back at the whole window, if there is any time for it
+      const pen = rows.find(function (r) { return r.pen > 0; })!, whole = rows.find(function (r) { return r.pen >= 1; });
+      say(pen.b > Math.max(begin, on) + 4, what + 'the finger writes from beat ' + pen.b.toFixed(1) + ' on, ' + (pen.b - on).toFixed(1) + ' after the tease');
+      say(!!whole && whole.b < begin + 164 + 0.8 * 32, what + 'the word is whole at beat ' + (whole ? whole.b.toFixed(1) : 'never'));
+      const back = rows.filter(function (r) { return r.b > on && r.b < pen.b + 8; }).reduce(function (m, r) { return Math.max(m, r.room); }, 0);
+      say(tease < 0 || back > 9.5, what + 'before it writes we step back to ' + back.toFixed(1));
+    }
+  } finally { PRIVATE.tease = 0; }
+  assert.deepEqual(wrong.slice(0, 40), [], wrong.length + ' wrong');
+});
+
+test('Rain Window, the way in: the tease is one track\'s own: on every other shape of track, and by ear, whatever it is, we are in before the build, nobody runs over the land, and the word is whole before the drop', function () {
+  const wrong: string[] = [], say = function (ok: boolean, text: string): void { if (!ok) wrong.push(text); };
+  try {
+    const heard = new Map<string, Row[]>();
+    for (const tease of [0, -72, -32, 32, 96]) for (const [intro, groove, calm] of [[32, 32, 64], [32, 48, 96], [32, 128, 32], [16, 48, 64], [16, 128, 32], [16, 0, 96], [64, 64, 16], [32, 0, 96]]) for (const ear of [false, true]) {
+      if (ear && intro > 16) continue;                   // (by ear a scene's intro is 16 beats: story.ts)
+      const shape = 'an intro of ' + intro + ', a groove of ' + groove + ', a breakdown of ' + calm + by(ear), what = 'the tease at ' + tease + ', ' + shape + ': ', begin = intro + groove;
+      PRIVATE.tease = tease;
+      const rows = played(track(intro, groove, calm), { ear, bpm: 140, until: begin + calm + 32 }), there = rows.find(function (r) { return r.inn === 1; });
+      say(!!there && there.b < begin + (ear ? 10 : Math.max(8.1, calm - 24)), what + 'we are there at beat ' + (there ? (there.b - begin).toFixed(1) : 'never') + ' of the breakdown');
+      // (an intro that is all of the way takes the lake in its stride; from there on it is a walk)
+      const run = rows.filter(function (r) { return r.b > intro && r.b < begin && r.inn < 1; }).reduce(function (m, r) { return Math.max(m, r.v * 60 / 140); }, 0);
+      say(run < 1.3, what + 'in the groove we go ' + run.toFixed(2) + ' m a beat');
+      const early = rows.find(function (r) { return r.inn < 0.97 && r.pen > 0; }), last = rows[rows.length - 1];
+      say(ear || tease === 0 || !early, what + 'the finger writes at beat ' + (early ? early.b - begin : 0).toFixed(1) + ' of it, and we are ' + (early ? early.inn : 0).toFixed(2) + ' of the way there');
+      say(last.pen >= 1, what + 'at the drop ' + last.pen.toFixed(2) + ' of the word is written');
+      // by ear nobody knows where the breakdown will begin: there the number changes nothing
+      if (!ear) continue;
+      if (tease === 0) heard.set(shape, rows);
+      else { const as = heard.get(shape)!, off = rows.find(function (r, i) { return Math.abs(r.inn - as[i].inn) > 1e-9 || Math.abs(r.pen - as[i].pen) > 1e-9; }); say(!off, what + 'it goes another way than with none, at beat ' + (off ? off.b.toFixed(1) : '')); }
+    }
+  } finally { PRIVATE.tease = 0; }
+  assert.deepEqual(wrong.slice(0, 40), [], wrong.length + ' wrong');
+});
+
+test('Rain Window, the way in: wherever the tease begins, a cue into the groove finds us where the track itself would have', function () {
+  try {
+    for (const tease of [-72, -56, -48, -32, 0, 32, 96]) {
+      PRIVATE.tease = tease;
+      const T = track(32, 64, 164), all = played(T, { bpm: 150, until: 96 });
+      // (behind the window we may be elsewhere on the groove's slow walk there)
+      for (const b of [34, 44, 56, 80]) {
+        const cued = played(T, { bpm: 150, from: b, until: b + 0.5 })[0], told = at(all, b);
+        assert.ok(Math.hypot(cued.y - told.y, cued.z - told.z) < 0.3 && Math.abs(cued.room - told.room) < (told.inn < 1 ? 0.4 : 1.3), 'the tease at ' + tease + ', beat ' + b + ': ' + cued.y.toFixed(1) + ' m up and ' + cued.z.toFixed(1) + ' m out, and played through ' + told.y.toFixed(1) + ' and ' + told.z.toFixed(1));
+      }
+    }
+  } finally { PRIVATE.tease = 0; }
+});
+
 test('Rain Window, the way in: a cue into the groove finds us where the track itself would have; a loop held in it does not turn us back', function () {
   const T = track(32, 64), all = played(T, { bpm: 150, until: 96 });
   for (const b of [34, 44, 56, 68, 80, 90]) {

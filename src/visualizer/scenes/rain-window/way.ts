@@ -50,9 +50,13 @@ export function fewBeats(s: Readonly<Story>, from = 1): number {
  * nobody knows, and there the breakdown after the second drop is always the way to it.
  */
 export function gathering(s: Readonly<Story>): number {
-  if (s.drops !== FINALE - 1 || (s.source === 'decks' && s.toDrop === null)) return 0;
+  if (!gathers(s)) return 0;
   const p = c01(s.p);
-  return s.chapter === 'breakdown' ? 0.5 * ease(p) : s.chapter === 'build' ? 0.5 + 0.5 * ease(p / 0.7) : 0;
+  return s.chapter === 'breakdown' ? 0.5 * ease(p) : 0.5 + 0.5 * ease(p / 0.7);
+}
+/** We are on that way, from the breakdown's first beat on. */
+export function gathers(s: Readonly<Story>): boolean {
+  return s.drops === FINALE - 1 && !(s.source === 'decks' && s.toDrop === null) && (s.chapter === 'breakdown' || s.chapter === 'build');
 }
 
 /** How much of a journey the first breakdown has time for: 0 a short one, 1 a long one. */
@@ -62,32 +66,51 @@ export function longOf(s: Readonly<Story>): number { return s.beatsLeft === null
  * THE WAY IN: we come down out of the storm's clouds, backwards, so that they go away from us and up; the lake and the land open
  * under us; and we draw back over them, slower and slower, until we are behind the window. It is one way, 0 to 1, and it ends
  * WHERE THE VOCAL TEASE BEGINS: so many beats after the first breakdown's first beat (under 0: before it). On playlist number 9
- * that breakdown begins on beat 96 of the track: for a tease on beat n of the track this is n - 96.
+ * that breakdown begins on beat 96 of the track: for a tease on beat n of the track this is n - 96. It is that track's own: on any
+ * other, and by ear, whatever it is, we are in before the build, and nobody runs.
  */
 export const TEASE = 0;
-/** How far on it a long intro takes us (over the lake, under the clouds), and how fast we go there (a beat): the groove goes on from that. */
-const OVER_THE_LAKE = 0.5, DRIFT = OVER_THE_LAKE / 64;
+/** How far on it a long intro takes us (over the lake, under the clouds): the groove goes on from that. */
+const OVER_THE_LAKE = 0.5;
+/** In the intro nobody tells how long the groove will be: it is taken to be so many beats (as on number 9). And so many the second half of the way takes at the least. */
+const GROOVE_IS = 64, WALK = 32;
+/** How much of that half is the groove's: all of it, but for a tease that comes so early that it would have to run. */
+function restFor(tease: number): number { return c01((GROOVE_IS + tease) / WALK); }
 /** How far on it we were as this chapter began, where in the chapter that was, and how fast we went (a beat). */
 export interface Come { at: number; p: number; by: number }
-export const FROM_THE_LAKE: Readonly<Come> = { at: OVER_THE_LAKE, p: 0, by: DRIFT };
+/** So a groove finds us that nobody has seen us come to. */
+export function fromTheLake(tease = TEASE): Come { const at = lerp(1, OVER_THE_LAKE, restFor(tease)); return { at, p: 0, by: at * 0.5 / WALK }; }
+/** How many beats of the first breakdown we are still on our way in, because the tease comes so late in it (0: none). What the finger has to write there takes 32. */
+export function lateFor(s: Readonly<Story>, tease = TEASE): number {
+  return s.chapter !== 'breakdown' || s.drops > 0 || s.beatsLeft === null ? 0 : Math.max(0, Math.min(tease, Math.max(8, s.beatsIn + s.beatsLeft - 32)));
+}
+/** That breakdown as the finger and the camera in the room are told of it: it begins when we are there, `late` beats after its first. */
+export function onceIn(s: Readonly<Story>, late: number): Readonly<Story> {
+  if (!(late > 0) || s.beatsLeft === null) return s;
+  const b = Math.max(0, s.beatsIn - late);
+  return Object.assign({}, s, { beatsIn: b, p: c01(b / Math.max(1, b + s.beatsLeft)) });
+}
 /**
  * How far on the way in we are. An intro of 32 beats leaves the slow half of it to the groove. One of 16 (the scene comes in late in
- * its track, or by ear) goes all of it, and so does the beginning of a breakdown that no groove came before: never cut off out there.
+ * its track, or by ear) goes all of it, and so does one in which the tease begins, by then; and so does the beginning of a breakdown
+ * that no groove came before: never cut off out there.
  */
-export function wayIn(s: Readonly<Story>, from: Readonly<Come> = FROM_THE_LAKE, tease = TEASE): number {
+export function wayIn(s: Readonly<Story>, tease = TEASE, from: Readonly<Come> = fromTheLake(tease)): number {
   if (s.drops > 0 || s.chapter === 'drop' || s.chapter === 'peak' || s.chapter === 'outro') return 1;
-  const p = c01(s.p), len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
+  const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
   if (s.chapter === 'intro') {
+    const p = c01(len ? s.p * (len / Math.max(Math.min(16, len), len + Math.min(0, GROOVE_IS + tease))) : s.p);   // (a tease in the intro: we are there by then, but never in under 16 beats)
     // (all of it in one intro: slow in the clouds, slow again as we come to the glass; so too where the drop comes so soon after it that nothing slow can follow)
-    const soon = s.toDrop === null || s.beatsLeft === null ? 1 : c01((s.toDrop - s.beatsLeft - 48) / 48), half = len ? c01((len - 16) / 16) * soon : 0;
+    const soon = s.toDrop === null || s.beatsLeft === null ? 1 : c01((s.toDrop - s.beatsLeft - 48) / 48), half = len ? c01((len - 16) / 16) * soon * restFor(tease) : 0;
     return lerp(1, OVER_THE_LAKE, half) * lerp(p - 0.55 * Math.sin(2 * Math.PI * p) / (2 * Math.PI), p * (1.5 - 0.5 * p), half);
   }
   if (from.at > 0.995) return 1;                           // (as good as there: the last hair of it is nobody's to wait for)
+  const p = c01(s.p);
   let w = 0, beats = 64;                                   // how far through what is left of it, and how many beats that takes
   if (s.chapter === 'groove') {
-    const end = len ? Math.max(from.p + 0.02, 1 + tease / len) : 1;
+    const end = len ? Math.max(from.p + 0.02, 1 + tease / len, Math.min(1, from.p + WALK * (1 - from.at) / (1 - OVER_THE_LAKE) / len)) : 1;
     w = c01((p - from.p) / (end - from.p)); if (len) beats = len * (end - from.p);
-  } else { beats = tease > 0 ? tease : Math.min(24, Math.max(3, 0.2 * (len || 48))) * c01((1 - from.at) / (1 - OVER_THE_LAKE)); w = c01(s.beatsIn / Math.max(0.01, beats)); }
+  } else { beats = Math.max(lateFor(s, tease), Math.min(24, Math.max(3, 0.2 * (len || 48))) * c01((1 - from.at) / (1 - OVER_THE_LAKE))); w = c01(s.beatsIn / Math.max(0.01, beats)); }
   // (it goes on as fast as it went. Where that is too fast for so long a groove it slows down soon, and then takes all of it: never long behind the window before the tease)
   const a = Math.min(4, from.by * beats / Math.max(1e-6, 1 - from.at));
   return from.at + (1 - from.at) * (a > 1 ? w + (a - 1) * w * Math.pow(1 - w, 3) : a * w + (1 - a) * w * w);
@@ -105,13 +128,14 @@ export function behindAt(u: number): number {
  * It climbs through all of the breakdown after the first drop, and by its end it has almost breached the ridge. There it stays while
  * the build holds its breath; THE SECOND DROP lifts it over the hills, and it rises on through the peak. Where no second drop
  * comes it rises by itself, once the photograph has been found (`r`: revealFor).
+ * ONCE IT HAS RISEN IT NEVER GOES DOWN AGAIN, whatever chapter comes next (`risen`: how high it was): only where the decks take the story back.
  */
-export function riseFor(s: Readonly<Story>, r: number): number {
+export function riseFor(s: Readonly<Story>, r: number, risen = 0): number {
   if (s.chapter === 'intro' || s.drops < 1) return 0;
-  if (s.drops === 1) return r < 1 ? r : s.chapter === 'peak' || s.chapter === 'outro' ? 1 + 0.8 * ease((r - 1) / 0.4) : 1;
   if (s.drops > 2) return 2;
+  if (s.drops === 1) return Math.max(risen, r < 1 ? r : s.chapter === 'peak' || s.chapter === 'outro' ? 1 + 0.8 * ease((r - 1) / 0.4) : 1);
   const up = 1 + 0.26 * (1 - Math.exp(-s.beatsIn / 0.55)) + 0.12 * c01(s.beatsIn / 16);
-  return s.chapter === 'drop' ? up : s.chapter === 'peak' ? 1.38 + 0.62 * ease((s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128)) / 0.9) : 2;
+  return Math.max(risen, s.chapter === 'drop' ? up : s.chapter === 'peak' ? 1.38 + 0.62 * ease((s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128)) / 0.9) : 2);
 }
 /** The notch in the far ridge over which it comes (the plane one unit ahead), and how high the sun then is. */
 export const NOTCH = 0.078;

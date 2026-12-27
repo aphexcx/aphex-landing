@@ -7,12 +7,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { Story } from '../src/visualizer/story';
 import { BAR, POST, WIN } from '../src/visualizer/scenes/rain-window/contract';
-import { NOTCH, PHOTO_AT, sunHigh, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
-import { begins, dry, inside, length, ONE_ROUND, Part, seen, show, standing, Thing, THREE_ROUNDS, v4 } from './rain-window-player';
+import { gathers, NOTCH, PHOTO_AT, sunHigh, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
+import { begins, dry, inside, length, ONE_ROUND, Part, Player, seen, show, standing, Thing, THREE_ROUNDS, v4 } from './rain-window-player';
 
 const SCENE = dry();
-const PRIVATE = SCENE as unknown as { reveal: number; inn: number; eye: { now: number[] } };
+const PRIVATE = SCENE as unknown as { reveal: number; inn: number; eye: { now: number[] }; told: Story };
 const EARS = [false, true];
 const by = function (ear: boolean): string { return ear ? ', by ear' : ', by the decks'; };
 /** After the first drop, a peak, a breakdown and a build of so many beats, and the second drop. */
@@ -172,6 +173,63 @@ test('Rain Window, the sunrise: a hot cue onto the second drop finds the sun com
     assert.ok(most < (high + 0.13) * 0.04 && 12 * beat > 4, what + 'in one frame it sinks by ' + most.toFixed(4) + ' of ' + (high - was).toFixed(2));
     assert.ok(up < 0.0005, what + 'and then it goes on rising as it does: ' + up.toFixed(5) + ' in a frame');
   }
+});
+
+test('Rain Window, the sunrise: once the sun has risen it never goes down again, whatever chapter comes after: by ear, by the decks, and where one takes over from the other', function () {
+  // (by ear a peak of 14 bars raises it, and nobody knows whether another breakdown comes; by the decks only a track whose chapters were set by hand has a breakdown after its last drop)
+  const ROUND: Part[] = [['intro', 16], ['groove', 32], ['breakdown', 32], ['build', 16], ['drop', 16]], NEXT: Part[] = [['breakdown', 48], ['build', 32], ['drop', 16], ['peak', 64], ['outro', 16]];
+  const WAYS: Array<[string, Part[], boolean]> = [
+    ['by ear, a long peak and the next breakdown', ROUND.concat([['peak', 128]], NEXT), true],
+    ['by ear, a peak that had raised it half way', ROUND.concat([['peak', 112]], NEXT), true],
+    ['by ear, a long peak and the next drop out of a build', ROUND.concat([['peak', 128]], NEXT.slice(1)), true],
+    ['by ear, a long peak and the next drop out of nothing', ROUND.concat([['peak', 128]], NEXT.slice(2)), true],
+    ['by ear, a dip in a long peak, and the groove goes on', ROUND.concat([['peak', 120], ['breakdown', 12], ['peak', 64], ['outro', 16]]), true],
+    ['by ear, an outro that was none', ROUND.concat([['peak', 128], ['outro', 16]], NEXT), true],
+    ['by ear, a dip in the second peak', ROUND.concat([['peak', 48]], NEXT.slice(0, 3), [['peak', 64], ['breakdown', 12], ['peak', 64], ['outro', 16]]), true],
+    ['by the decks, one drop and a breakdown after its peak', ROUND.concat([['peak', 96], ['breakdown', 48], ['outro', 32]]), false],
+    ['by the decks, one drop, a breakdown, and the groove once more', ROUND.concat([['peak', 96], ['breakdown', 48], ['groove', 48], ['outro', 32]]), false],
+    ['by the decks, two drops and a breakdown after the last peak', ROUND.concat([['peak', 48]], NEXT.slice(0, 4), [['breakdown', 48], ['outro', 32]]), false],
+  ];
+  const wrong: string[] = [];
+  const watch = function (what: string): { see: () => void; end: () => void } {
+    let y = -9, rise = 0, most = 0, down = 0, top = 0, lost = 0, hidden = false;
+    return {
+      see: function () {
+        const l = inside(SCENE).look, now = v4(SCENE, 'uSunAt').y;
+        // (as the clouds gather for a third drop it gives back, behind them, the last bit, what it has climbed on the fair day: Look.climb)
+        hidden = hidden || gathers(PRIVATE.told);
+        if (y > -9 && !hidden) { most = Math.max(most, y - now); down += Math.max(0, y - now); }
+        lost = Math.max(lost, rise - l.rise);
+        y = now; rise = l.rise; top = Math.max(top, now);
+      },
+      end: function () {
+        if (!(top > RIDGE)) wrong.push(what + ': it never rose: ' + top.toFixed(3));
+        if (down > 1e-6 || lost > 1e-9) wrong.push(what + ': it sinks by ' + down.toFixed(3) + ' in all, in one frame by ' + most.toFixed(4) + ' (of riseFor\'s measure ' + lost.toFixed(3) + ')');
+      },
+    };
+  };
+  for (const [name, track, ear] of WAYS) for (const bpm of [124, 140, 174]) {
+    const w = watch(name + ', ' + bpm);
+    show(track, { ear, bpm, scene: SCENE, from: begins(track, 'drop') }, w.see); w.end();
+  }
+  const HANDS: Array<[string, (p: Player, each: () => void) => void]> = [
+    ['the decks take over in a breakdown from an ear that was in a long peak', function (p, each) { p.play('peak', 144, 1, { mic: true, each }); p.play('breakdown', 40, 1, { into: 6, len: 64, dropAhead: 90, each }); p.play('build', 32, 1, { len: 32, dropAhead: 32, each }); p.play('drop', 16, 2, { len: 16, dropAhead: null, each }); p.play('peak', 32, 2, { len: 64, dropAhead: null, each }); }],
+    ['the decks fall silent late in the second peak', function (p, each) { p.play('drop', 16, 2, { len: 16, dropAhead: null, each }); p.play('peak', 56, 2, { len: 64, dropAhead: null, each }); p.play('peak', 40, 2, { mic: true, into: 56, len: 128, each }); }],
+    ['by ear, a lone hit that was taken for the second drop', function (p, each) { p.play('peak', 48, 1, { mic: true, len: 128, each }); p.play('breakdown', 32, 1, { mic: true, len: 64, each }); p.play('drop', 3, 2, { mic: true, len: 16, each }); p.play('breakdown', 24, 1, { mic: true, into: 35, len: 64, each }); p.play('build', 16, 1, { mic: true, len: 16, each }); p.play('drop', 16, 2, { mic: true, len: 16, each }); }],
+  ];
+  for (const bpm of [124, 174]) for (const [name, on] of HANDS) {
+    const p = show([['peak', 1]], { bpm, scene: SCENE, until: 0.01 }, function () { /* the first frame */ }), w = watch(name + ', ' + bpm);
+    on(p, w.see); w.end();
+  }
+  assert.deepEqual(wrong.slice(0, 40), [], wrong.length + ' wrong');
+});
+
+test('Rain Window, the sunrise: a story told anew by ear, in the scene that stays, begins with the sun down, in its own place', function () {
+  const p = show([['peak', 1]], { bpm: 140, scene: SCENE, until: 0.01 }, function () { /* the first frame */ });
+  p.play('peak', 128, 1, { mic: true, len: 128 }); p.play('outro', 24, 1, { mic: true, len: 16 });
+  assert.ok(v4(SCENE, 'uSunAt').y > 0.2 && v4(SCENE, 'uSunAt').x < NOTCH - 0.1, 'it stood high, and had gone on along the sky');
+  p.play('intro', 16, 0, { mic: true }); p.play('groove', 32, 0, { mic: true, len: 64 }); p.play('breakdown', 32, 0, { mic: true, len: 64 }); p.play('build', 16, 0, { mic: true }); p.play('drop', 16, 1, { mic: true }); p.play('peak', 40, 1, { mic: true, len: 128 });
+  assert.ok(Math.abs(v4(SCENE, 'uSunAt').y - sunHigh(0)) < 1e-6 && Math.abs(v4(SCENE, 'uSunAt').x - NOTCH) < 1e-3, 'deep under the hills, below the notch: ' + v4(SCENE, 'uSunAt').x.toFixed(3) + ', ' + v4(SCENE, 'uSunAt').y.toFixed(3));
 });
 
 /** The walk, without the sway of the hand: every way from one rest to the next. */

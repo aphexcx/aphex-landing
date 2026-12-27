@@ -115,7 +115,7 @@ export function poseFor(s: Readonly<Story>, t: number, { r = revealFor(s), few =
   }
   if (inn < 1) return comingIn(inn);
   switch (s.chapter) {
-    case 'intro': return comingIn(1);
+    case 'intro':
     case 'groove':
       return d === 0 ? wander(GROOVE[1], GROOVE, here) : d === 1 ? wander(WHOLE_1, STORM, b) : between(see(-1.4, 0.9, 16.4, -0.3, -0.35), see(1.2, 0.9, 13.6, 0.2, 0), p);
     case 'breakdown': {

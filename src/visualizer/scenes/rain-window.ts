@@ -53,7 +53,7 @@ import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
 import { Tree } from './rain-window/tree';
-import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, FROM_THE_LAKE, gathering, headingAt, heightAt, highAt, INTO, NOTCH, PHOTO_AT, revealFor, riseAt, riseFor, scudFor, sinkAt, speedFor, sunHigh, TEASE, UNIT, wayIn } from './rain-window/way';
+import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, headingAt, heightAt, highAt, INTO, lateFor, NOTCH, onceIn, PHOTO_AT, revealFor, riseAt, riseFor, scudFor, sinkAt, speedFor, sunHigh, TEASE, UNIT, wayIn } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
 
 
@@ -121,9 +121,12 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
   }
 }
 
-export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s), inn = wayIn(s)): Look {
-  const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s);
-  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = o.dawn = 0; o.rise = riseFor(s, r); o.scud = scudFor(s)[1]; o.wide = d ? 0.18 : lerp(0.24, 0.18, ease((inn - 0.45) / 0.5));
+/** The sun has not risen yet. */
+const NOT_YET = { rise: 0, climb: 0 };
+/** `sun`: how high it was a moment ago: once it is up it stays up (riseFor). */
+export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s), inn = wayIn(s), sun: Readonly<Pick<Look, 'rise' | 'climb'>> = NOT_YET): Look {
+  const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s), { rise: risen, climb: climbed } = sun;
+  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = o.dawn = 0; o.rise = riseFor(s, r, risen); o.scud = scudFor(s)[1]; o.wide = d ? 0.18 : lerp(0.24, 0.18, ease((inn - 0.45) / 0.5));
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = c01((day - 0.5) / 0.35);
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
@@ -171,6 +174,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   } else if (s.chapter === 'outro') {
     o.rain = 0; o.sun = 0.85; o.ray = 0.8; o.mist = 0.3; o.blaze = 0.8; o.shaft = 0.6; o.burn = d ? 0.75 : 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 + 0.3 * p;
   }
+  if (o.rise > 0 && d < FINALE && !gathers(s)) o.climb = Math.max(o.climb, climbed);   // (behind the clouds that gather it may)
   if (g > 0) {
     // the clouds gather again, and the window cracks
     o.rain = lerp(o.rain, 0.95, g * g); o.wind = lerp(o.wind, 1, g); o.sun *= 1 - g; o.dawn *= 1 - g; o.ray *= 1 - g; o.shaft *= 1 - g; o.mist = lerp(o.mist, 0.75, g); o.soft *= 0.35; o.blaze = lerp(o.blaze, 0.9, g);
@@ -471,8 +475,9 @@ export class RainWindow extends Base {
   private reveal = 0;        // how far the second round's reveal is (revealFor): it does not go back unless the decks do
   private inn = 0;           // how far on the way in from the clouds we are (wayIn), how fast that goes (a beat), where this chapter found it, and beats since we are here
   private innBy = 0;
-  private come: Come = FROM_THE_LAKE;
+  private come: Come = fromTheLake();
   private here = 0;
+  private late = 0;          // the beat of the first breakdown on which we came in, where the tease is that late in it (0: it is not)
   private tease = TEASE;     // (a field, so that a test can say another one)
   private from: number | undefined;   // and how far it was as this chapter began (none: a cue brought us into the round)
   private penSeen = 0;       // how much is written, as the camera follows it
@@ -605,7 +610,7 @@ export class RainWindow extends Base {
     this.crackBeat = NaN;
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
-    this.heard = this.without = this.pen = this.penTo = this.rollAt = this.heat = this.lit = this.reveal = this.penSeen = this.hand = this.into = this.inn = this.innBy = this.here = 0; this.come = FROM_THE_LAKE;
+    this.heard = this.without = this.pen = this.penTo = this.rollAt = this.heat = this.lit = this.reveal = this.penSeen = this.hand = this.into = this.inn = this.innBy = this.here = this.late = 0; this.come = fromTheLake(this.tease);
     this.eye = new CameraWay(); this.from = undefined;
     this.given.fill(0); this.half.fill(0); this.lights.fill(0);
     this.wet = 0; this.blown = 0;
@@ -635,7 +640,7 @@ export class RainWindow extends Base {
     const back = story.drops < this.toldDrops || (cued && by < 0) || (decks && this.byDecks && ((story.chapter === 'breakdown' && this.was === 'build') || (story.chapter === this.was && story.beatsIn < this.into - LOOP)));
     if (first || cued || story.drops !== this.toldDrops) this.from = undefined; else if (story.chapter !== this.was) this.from = this.reveal;
     const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story, this.from) : Math.max(this.reveal, revealFor(story, this.from)), few = fewBeats(story, this.from), inn = this.wayThere(story, first || cued, back, beats);
-    const L = this.look, rose = L.aloft, want = lookFor(story, this.want, r, few, inn), finale = story.drops >= FINALE && story.chapter !== 'intro';
+    const L = this.look, rose = L.aloft, want = lookFor(story, this.want, r, few, inn, first || (back && decks) ? NOT_YET : this.want), finale = story.drops >= FINALE && story.chapter !== 'intro';
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || back) this.best = 0;
     this.into = story.beatsIn; this.byDecks = decks; this.ahead = story.toDrop; this.left = story.beatsLeft;
     this.toldDrops = story.drops;
@@ -676,7 +681,7 @@ export class RainWindow extends Base {
     // (a drop that comes out of its build finds the camera there already; out of anything else it is a cut, and so is a cue to anywhere)
     if (through_) this.eye.stand(BEFORE_THE_GLASS);
     // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
-    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(story, t, { r, few, pen: this.penSeen, inn, here: this.here }), dt, {
+    const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(onceIn(story, this.late), t, { r, few, pen: this.penSeen, inn, here: this.here }), dt, {
       cut: first || (cued && !through_) || (cut && came !== 'build' && came !== 'breakdown'), jump,
       quick: story.chapter === 'drop' ? 5 : story.chapter === 'outro' && story.drops > 1 ? 0.4 : 0.75 * (story.drops === 1 && r > 0 ? Math.max(1, 14 * few) : 1), free: finale || inn < 1,
     });
@@ -773,13 +778,14 @@ export class RainWindow extends Base {
    * beat. `anew`: nothing before this frame counts: a cue into the groove finds us where the track itself would have.
    */
   private wayThere(s: Readonly<Story>, anew: boolean, back: boolean, beats: number): number {
-    if (anew) this.come = s.chapter === 'groove' && s.source === 'decks' && !(this.was === 'groove' && this.inn >= 1 && s.beatsIn > this.into) ? FROM_THE_LAKE : { at: 1, p: 0, by: 0 };   // (who is behind the window, and is cued on, stays there)
+    if (anew) this.come = s.chapter === 'groove' && s.source === 'decks' && !(this.was === 'groove' && this.inn >= 1 && s.beatsIn > this.into) ? fromTheLake(this.tease) : { at: 1, p: 0, by: 0 };   // (who is behind the window, and is cued on, stays there)
     // (on the frame the chapter begins in it goes on too, or it would stand still for one; a breakdown counts what it adds from its own first beat)
     else if (s.chapter !== this.was) this.come = { at: Math.min(1, this.inn + this.innBy * (s.chapter === 'groove' ? beats : Math.max(0, beats - s.beatsIn))), p: c01(s.p), by: this.innBy };
-    const told = wayIn(s, this.come, this.tease), was = this.inn;
+    const told = wayIn(s, this.tease, this.come), was = this.inn;
     this.inn = anew || back ? told : Math.min(Math.max(was, told), was + beats / 8);
     if (anew || back) this.innBy = 0; else if (beats > 0) this.innBy = (this.inn - was) / beats;
     this.here = this.inn < 1 ? 0 : anew ? s.beatsIn : this.here + beats;
+    if (anew || !(lateFor(s, this.tease) > 0)) this.late = 0; else if (this.inn < 1) this.late = s.beatsIn;
     return this.inn;
   }
   private into = 0;          // the frame before: how far into its chapter it was, did the decks tell it
@@ -908,7 +914,7 @@ export class RainWindow extends Base {
 
   /** The finger: how much of the word is written, 0 to 1. A stab begins a stroke, within what the story allows and asks for. */
   private write(story: Readonly<Story>, a: Frame['audio'], stab: number, cut: boolean, back: boolean, dt: number): number {
-    const least = penLeast(story), most = this.inn < 0.97 ? least : penMost(story), decks = story.source === 'decks';
+    const seen = onceIn(story, this.late), least = penLeast(seen), most = this.inn < 0.97 ? least : penMost(seen), decks = story.source === 'decks';
     if (cut) { this.pen = this.penTo = Math.floor(least); this.penInk = 1; }
     else if (story.drops > 0) this.penTo = STROKES;     // past the first drop without its bang: a cue, or a deck that takes over there
     else if (back && most < this.pen) this.penTo = Math.floor(least);
