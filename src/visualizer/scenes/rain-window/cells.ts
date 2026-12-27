@@ -234,7 +234,7 @@ export class Cells implements Part {
     }
     this.lastAt = [bx / bz, by / bz, this.lastAt[0], this.lastAt[1]];
     TO.set(bx, by, -bz); inStorm(TO, o.head);
-    this.put(n, TO.clone(), false, kind === 0 ? 1.1 + 0.6 * h(6) : kind === 1 ? 1.2 + 0.9 * h(6) : 2.2 + 1.2 * h(6), (o.story.chapter === 'intro' ? 0.66 : kind === 0 ? 0.75 : 1) * (0.7 + 0.3 * h(7)), kind === 0 ? 0 : kind === 1 ? 0.5 : 1, wait);
+    this.put(n, TO.clone(), false, kind === 0 ? 1.1 + 0.6 * h(6) : kind === 1 ? 1.2 + 0.9 * h(6) : 2.2 + 1.2 * h(6), (o.story.chapter === 'intro' ? 0.58 : kind === 0 ? 0.75 : 1) * (0.7 + 0.3 * h(7)), kind === 0 ? 0 : kind === 1 ? 0.5 : 1, wait);
   }
   private put(n: number, at: THREE.Vector3, sky: boolean, wide: number, light: number, behind: number, wait: number, slow = 1): void {
     const off = at.length();
@@ -297,7 +297,7 @@ export class Cells implements Part {
     for (const [e, wait, light] of [[a, 0, 1], [b, 0.10, 0.9]] as Array<[number[], number, number]>) {
       if (this.all.length >= CELLS) break;
       TO.set(e[0] * 0.75, e[1] * 0.75, e[2] * 0.75); inStorm(TO, o.head);
-      this.put(n, TO.clone().add(this.crawls.at), false, 1.3, intro ? 0.55 * light : light, 0.7, wait);
+      this.put(n, TO.clone().add(this.crawls.at), false, 1.3, intro ? 0.45 * light : light, 0.7, wait);
     }
     this.lastAt = [x / z, y / z, this.lastAt[0], this.lastAt[1]];
   }
