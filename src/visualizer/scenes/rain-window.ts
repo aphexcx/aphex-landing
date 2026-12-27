@@ -129,7 +129,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
   if (s.chapter === 'intro') {
     // down out of the storm's clouds; the word is seen once we are under them
-    o.rain = 1; o.wind = 1; o.blaze = 0.2; o.mist = 0.34; o.aloft = sinkAt(inn); o.whirl = 0.55; o.cloud = ease((inn - 0.29) / 0.10); o.dark = 0.75 * ease((inn - 0.36) / 0.4);
+    o.rain = 1; o.wind = 1; o.blaze = 0.2; o.mist = 0.34; o.aloft = sinkAt(inn); o.whirl = 0.55; o.cloud = ease((inn - 0.70) / 0.08); o.dark = 0.75 * ease((inn - 0.36) / 0.4);
   } else if (d === 1) {
     // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. The clouds tear, and behind the hills
     // the sun is on its way up: the sky over the ridge glows, more and more, and nothing out there has any sun yet. Its first ray
@@ -153,7 +153,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
-    if (d === 0) { o.dark = 0.75 * ease((inn - 0.36) / 0.4); o.aloft = sinkAt(inn); }   // (and it shines in there: the land under it is dark)
+    if (d === 0) { o.dark = 0.75 * ease((inn - 0.36) / 0.4); o.aloft = sinkAt(inn); o.cloud = ease((inn - 0.70) / 0.08); }   // (and it shines in there: the land under it is dark)
   } else if (s.chapter === 'breakdown') {
     // the first one is fog, wind and rain, a little less of them at its end
     o.rain = d ? 0.04 : lerp(0.68, 0.45, p); o.wind *= d ? 0.5 : lerp(0.9, 0.7, p); o.soft = 1; o.heavy = 1;

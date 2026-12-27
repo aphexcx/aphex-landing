@@ -74,7 +74,7 @@ const OUT = -260;
 /** Which way we look on the flight, beats after the third drop: at the word; ahead, with the land falling away under us; up, into the clouds; ahead again. */
 const NOSE: Array<[number, Pose]> = [[1.5, WHOLE], [6.2, [0, 0, 0, 0, 0.05]], [10.4, [0, 0, 0, 0, 0.25]], [15, [0, 0, 0, 0, 0.04]]];
 /** And on the way in, by how far on it we are: ahead, among the clouds; down, where the lake opens; and up again to the far shore, as the land comes under us. */
-const GAZE: Array<[number, Pose]> = [[0, [0, 0, 0, 0, -0.02]], [0.16, [0, 0, 0, 0, -0.06]], [0.34, [0, 0, 0, -0.02, -0.17]], [0.50, [0, 0, 0, -0.04, -0.27]], [0.68, [0, 0, 0, -0.06, -0.20]], [0.90, [0, 0, 0, GROOVE[1][3], 0]], [1, GROOVE[1]]];
+const GAZE: Array<[number, Pose]> = [[0, [0, 0, 0, 0, -0.02]], [0.16, [0, 0, 0, 0, -0.06]], [0.36, [0, 0, 0, -0.02, -0.13]], [0.52, [0, 0, 0, -0.04, -0.13]], [0.70, [0, 0, 0, -0.06, -0.08]], [0.90, [0, 0, 0, GROOVE[1][3], 0]], [1, GROOVE[1]]];
 /** Out there we are where the way in says. Beside the glass and over its middle only when we come to it. */
 function comingIn(u: number): Pose {
   const m = behindAt(u), inside = ease(m / 0.56 + 0.2), look = along(GAZE, u);

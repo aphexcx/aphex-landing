@@ -504,7 +504,7 @@ test('Rain Window: the finger writes in the first breakdown and not before, not 
     let began = -1, whole = -1, last = 0;
     const p = sing(track, stabs, { mic, until: drop + 1, each: function (b, s, q) {
       const w = written(q);
-      if (s.chapter === 'intro' || s.chapter === 'groove') { if (!straight || drop - b > 16) assert.equal(w, 0, what + ': nothing on the glass in the ' + s.chapter + ', beat ' + b.toFixed(1)); if (w === 0 && (s.chapter === 'groove' ? s.beatsIn > 4 : s.p > 0.7)) assert.ok(inside(q.scene).uCloudWord.value.w > 0.03, what + ': the word is out in the clouds, ' + s.chapter + ' beat ' + s.beatsIn.toFixed(1)); }   // (in the intro once we are under them)
+      if (s.chapter === 'intro' || s.chapter === 'groove') { if (!straight || drop - b > 16) assert.equal(w, 0, what + ': nothing on the glass in the ' + s.chapter + ', beat ' + b.toFixed(1)); const inn = (q.scene as unknown as { inn: number }).inn, out = inside(q.scene).uCloudWord.value.w; if (w === 0 && inn > 0.85) assert.ok(out > 0.03, what + ': the word is out in the clouds, ' + s.chapter + ' beat ' + s.beatsIn.toFixed(1)); if (inn < 0.7) assert.ok(out < 0.01, what + ': and not before we look where it stands, ' + s.chapter + ' beat ' + s.beatsIn.toFixed(1) + ': ' + out.toFixed(3)); }   // (it lights up as the land comes under us: sooner the picture's upper edge would cut it)
       assert.ok(w >= last - 1e-9, what + ': it is never taken back, beat ' + b.toFixed(1));
       if (w > 0 && began < 0) began = b;
       if (w === 1 && whole < 0) whole = b;
