@@ -682,7 +682,7 @@ export class RainWindow extends Base {
     if (through_) this.eye.stand(BEFORE_THE_GLASS);
     // (a short reveal is told fast: what is left of the way there has to run out before the cups' moment)
     const t = this.clock, cam = this.camera, e = this.eye.go(poseFor(onceIn(story, this.late), t, { r, few, pen: this.penSeen, inn, here: this.here }), dt, {
-      cut: first || (cued && !through_) || (cut && came !== 'build' && came !== 'breakdown'), jump,
+      cut: first || (cued && !through_) || (cut && came !== 'build' && came !== 'breakdown'), jump: jump || (this.late > 0 && this.here > 0 && this.here <= beats),   // (we are in, late in a breakdown: its own way begins)
       quick: story.chapter === 'drop' ? 5 : story.chapter === 'outro' && story.drops > 1 ? 0.4 : 0.75 * (story.drops === 1 && r > 0 ? Math.max(1, 14 * few) : 1), free: finale || inn < 1,
     });
     this.at.set(e[0] + 0.25 * Math.sin(t * 0.13), e[1] + 0.12 * Math.sin(t * 0.17 + 1), e[2]);
