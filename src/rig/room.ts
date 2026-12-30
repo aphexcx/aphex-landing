@@ -439,6 +439,15 @@ export class Room {
     this.again();
   }
 
+  /** Gives up the drag that is going on: what is dragged is where it was. False when there is none. */
+  cancel(): boolean {
+    if (!this.hand.dragging) return false;
+    this.hand.reset();
+    this.hand.pointerUp(null);
+    this.orbit.enabled = false; // the button is still down, and must not turn the view now
+    return true;
+  }
+
   setMode(mode: 'translate' | 'rotate'): void {
     this.mode = mode;
     const light = this.chosen !== null && this.lamps.has(this.chosen), turn = mode === 'rotate';
@@ -544,7 +553,7 @@ export class Room {
       this.hand.getHelper().updateMatrixWorld(true);
       this.hand.pointerDown(at(e) as unknown as PointerEvent);
     });
-    c.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.pick(null); down = null; });
+    c.addEventListener('pointerup', (e) => { this.orbit.enabled = true; if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.pick(null); down = null; });
     c.addEventListener('pointermove', (e) => { if (!e.buttons) c.style.cursor = this.hand.axis || under(e) !== null ? 'grab' : ''; });
   }
 }

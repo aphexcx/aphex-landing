@@ -80,6 +80,11 @@ class Trial {
     if (type !== 'pointerdown') page.dispatchEvent(Object.assign(new Event(type), { clientX: p.x, clientY: p.y, button: e.button, buttons, pointerId: 1, pointerType: 'mouse' }));
     this.frame();
   }
+  press(a: At): void { this.send('pointermove', a, 0); this.send('pointerdown', a, 1); }
+  pull(a: At): void { this.send('pointermove', a, 1); }
+  release(a: At): void { this.send('pointerup', a, 0); }
+  /** Does one look from elsewhere than at stay()? */
+  turned(): boolean { return this.camera.matrixWorld.elements.some((v, i) => Math.abs(v - this.eye!.elements[i]) > 1e-6); }
   drag(a: At, dx: number, dy: number): void {
     this.send('pointermove', a, 0); this.send('pointerdown', a, 1);
     for (let i = 1; i <= 3; i++) this.send('pointermove', { x: a.x + dx * i / 3, y: a.y + dy * i / 3 }, 1);
@@ -221,4 +226,22 @@ for (const [what, roof, soon] of GONE_OUT) test('the room gets its own light aga
     t.room.shine(red, none); mock.timers.tick(5000); assert.equal(t.house(), 0.9);
     t.room.shine(none, none); t.room.hang(null); t.room.shine(none, none); assert.equal(t.house(), 2);
   } finally { mock.timers.reset(); }
+});
+
+for (const mode of ['translate', 'rotate'] as const) test('Escape gives up a drag: the light is where it was, still picked, and the view does not turn with the button still down, ' + mode, function () {
+  const t = new Trial(changed(function (r) { r.fixtures = r.fixtures.filter(function (f) { return f.id === 'head3'; }); put(r, 'head3', -1, 2); }));
+  t.room.look('top'); t.room.setMode(mode); t.again('head3');
+  const was = JSON.stringify(t.rig), at = t.spot(new THREE.Vector3(-1, 0, 2)), far = { x: at.x + 90, y: at.y + 40 };
+  let from = at;
+  if (mode === 'rotate') for (let r = 40; r < 110; r += 2) { t.again('head3'); t.drag({ x: at.x + r, y: at.y }, 0, 30); if (t.moved.length && t.light('head3').x === -1) { from = { x: at.x + r, y: at.y }; break; } }
+  t.again('head3'); t.stay();
+  t.press(from); t.pull(far);
+  assert.notEqual(JSON.stringify(t.rig), was, 'it was on its way');
+  assert.equal(t.room.cancel(), true);
+  assert.equal(JSON.stringify(t.rig), was);
+  t.pull({ x: far.x + 60, y: far.y }); t.release(far);
+  assert.deepEqual([JSON.stringify(t.rig) === was, t.picked, t.turned()], [true, 'head3', false]);
+  assert.equal(t.room.cancel(), false, 'there is none now');
+  t.drag({ x: WIDE / 2, y: HIGH - 40 }, 120, 0);
+  assert.equal(t.turned(), true, 'and the view turns again');
 });

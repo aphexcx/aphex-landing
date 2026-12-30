@@ -37,7 +37,7 @@ const room = new Room(el<HTMLCanvasElement>('room'), {
   picked: function (id) {
     typed(); chosen = id; panel();
     const line = document.querySelector('tr[aria-selected=true]');
-    if (line) line.scrollIntoView({ block: 'nearest' });
+    if (line && id !== null) line.scrollIntoView({ block: 'nearest' });
   },
   moved: function (id, pose) {
     if (!dragged) dragged = rigText(rig);
@@ -50,10 +50,10 @@ const room = new Room(el<HTMLCanvasElement>('room'), {
   dropped: function () { if (dragged) remember(dragged); dragged = ''; },
 });
 
-/** Takes in a number that is still being typed, for the light it was typed for. */
-function typed(): void { const a = document.activeElement; if (a instanceof HTMLInputElement) a.blur(); }
+/** Takes in a number that is still being typed, for the light it was typed for. `stay`: and leaves one in its field. */
+function typed(stay = false): void { const a = document.activeElement; if (a instanceof HTMLInputElement) { a.blur(); if (stay) a.focus(); } }
 function remember(was: string, tell = ''): void {
-  if (was !== rigText(rig)) { before = before.concat(was).slice(-200); after = []; told = tell; steps(); }
+  if (was !== rigText(rig)) { before = before.concat(was).slice(-200); after = []; told = tell; steps(); if (el('trouble').dataset.passing === 'true') say(''); }
   state();
 }
 /** Every change that is not a drag: it can be undone, and everything is drawn again. `tell`: what to say of it. */
@@ -95,7 +95,8 @@ function steps(): void {
   });
 }
 
-function say(what: string): void { el('trouble').replaceChildren(icon('triangle-alert'), what); el('trouble').hidden = !what; }
+/** Says what went wrong, until it is right, closed, or, when it is `passing`, something else is done. */
+function say(what: string, passing = false): void { el('trouble-what').textContent = what; el('trouble').hidden = !what; el('trouble').dataset.passing = String(passing); }
 function why(e: unknown): string { return e instanceof Error ? e.message : String(e); }
 function state(): void {
   const fresh = rigText(rig) !== saved, s = el('state');
@@ -116,7 +117,13 @@ function number<K extends string>(label: string, of: () => { [k in K]: number } 
   box.value = String(now());
   box.addEventListener('change', function () {
     const v = box.valueAsNumber, o = of();
-    if (!o || !isFinite(v) || v < min || v > max || key === 'address' && !isAddress(v)) { box.value = String(now()); return; }
+    if (!o || !isFinite(v) || v < min || v > max || key === 'address' && !isAddress(v)) {
+      box.value = String(now());
+      told = label + (isFinite(max) ? ' goes from ' + min + ' to ' + max : isFinite(min) ? ' is ' + min + ' or more' : ' is a number') + '.';
+      l.dataset.refused = told;
+      state();
+      return;
+    }
     change(function () { o[key] = v as typeof o[K]; });
   });
   // As everywhere on a Mac: Return takes the number in and leaves it marked, for the next one; Escape takes back what is typed and leaves.
@@ -125,7 +132,8 @@ function number<K extends string>(label: string, of: () => { [k in K]: number } 
     if (e.key === 'Enter') setTimeout(function () { box.select(); });
   });
   box.addEventListener('focus', function () { box.select(); });
-  box.addEventListener('wheel', function () { box.blur(); }, { passive: true }); // the wheel is for the panel, not for the number under it
+  box.addEventListener('wheel', function (e) { if (document.activeElement === box) e.preventDefault(); }, { passive: false }); // it would turn the number
+  box.addEventListener('input', function () { delete l.dataset.refused; });
   numbers.push({ box, now });
   l.append(box);
   return l;
@@ -134,7 +142,7 @@ function number<K extends string>(label: string, of: () => { [k in K]: number } 
 function button(name: string, press: () => void, look: { icon: string; key?: string; words?: boolean; kind?: string }): HTMLButtonElement {
   const b = make('button');
   b.append(icon(look.icon));
-  if (look.words) b.append(name); else { b.dataset.tip = name; b.classList.add('only', 'right'); }
+  if (look.words) b.append(name); else { b.dataset.tip = name; b.classList.add('only', 'beside'); }
   if (look.key) b.dataset.key = look.key;
   if (look.kind) b.classList.add(...look.kind.split(' '));
   b.setAttribute('aria-label', name);
@@ -142,14 +150,16 @@ function button(name: string, press: () => void, look: { icon: string; key?: str
   return b;
 }
 
-/** A line in the list: a light, the booth or the crowd. */
+/** Picks what this line stands for. The room is what there is when nothing in it is picked. */
+function choose(id: string): void { room.pick(id === 'room' ? null : id); }
+/** A line in the list: a light, the booth, the crowd or the room. */
 function row(id: string): HTMLElement {
   const tr = make('tr'), first = make('td'), dot = make('span');
   tr.dataset.id = dot.dataset.light = id;
   dot.className = 'dot';
   first.append(NAMES[id] ? icon(ICONS[id]) : dot);
   tr.append(first, make('td'), make('td'), make('td'));
-  tr.addEventListener('click', function () { room.pick(id); });
+  tr.addEventListener('click', function () { choose(id); });
   return tr;
 }
 /** Makes these the lines of this part of the list. One stays the same element as long as its thing is there: a line that is replaced under the pointer cannot be clicked. */
@@ -158,8 +168,8 @@ function lines(list: HTMLElement, all: Array<[string, string, string, string]>):
   const now = all.map(function (t) {
     const tr = rows.get(t[0]) || row(t[0]);
     t.slice(1).forEach(function (text, i) { const td = tr.children[i + 1]; if (td.textContent !== text) td.textContent = text; });
-    tr.setAttribute('aria-selected', String(t[0] === chosen));
-    tr.tabIndex = t[0] === chosen || chosen === null && t[0] === (rig.fixtures[0] || { id: 'booth' }).id ? 0 : -1;
+    tr.setAttribute('aria-selected', String(t[0] === (chosen || 'room')));
+    tr.tabIndex = t[0] === (chosen || 'room') ? 0 : -1;
     return tr;
   });
   if (now.length !== list.children.length || now.some(function (r, i) { return list.children[i] !== r; })) list.replaceChildren(...now);
@@ -170,17 +180,18 @@ function along(e: KeyboardEvent): void {
   if (i < 0 || !d && e.key !== 'Enter' && e.key !== ' ') return;
   e.preventDefault();
   const to = all[Math.min(all.length - 1, Math.max(0, i + d))];
-  room.pick(to.dataset.id!);
+  choose(to.dataset.id!);
   to.focus();
 }
 /** Everything beside the picture, from the rig as it is now. */
 function panel(): void {
   const one = el('one');
+  document.querySelectorAll<HTMLElement>('[data-refused]').forEach(function (l) { delete l.dataset.refused; });
   lines(el('list'), rig.fixtures.map(function (f): [string, string, string, string] { return [f.id, f.id, String(f.address), f.profile]; }));
-  lines(el('things'), [['booth', NAMES.booth, '', ''], ['audience', NAMES.audience, '', '']]);
+  lines(el('things'), [['booth', NAMES.booth, '', ''], ['audience', NAMES.audience, '', ''], ['room', NAMES.room, '', '']]);
   const out = outside(rig);
   el('outside').hidden = !out.length;
-  el('outside-who').textContent = out.slice(0, 4).join(', ') + (out.length > 4 ? ' and ' + (out.length - 4) + ' more' : '') + (out.length > 1 ? ' stand' : ' stands') + ' outside the wall or over the ceiling. Is the size right?';
+  el('outside-who').textContent = out.slice(0, 4).join(', ').replace(/^the /, 'The ') + (out.length > 4 ? ' and ' + (out.length - 4) + ' more' : '') + (out.length > 1 ? ' stand' : ' stands') + ' outside the wall or over the ceiling. Is the size right?';
   const f = light(), id = f ? f.id : chosen !== null && NAMES[chosen] ? chosen : 'room';
   const which = f ? id + ' ' + (whiteOf(f, rig.profiles[f.profile]) !== null) + ' ' + !!store : id;
   if (one.dataset.of !== which) {
@@ -189,6 +200,8 @@ function panel(): void {
     one.replaceChildren(...(f ? fields(id) : place(id)));
   }
   if (f) el<HTMLSelectElement>('profile').replaceChildren(...Object.keys(rig.profiles).concat(f.profile in rig.profiles ? [] : f.profile).map(function (p) { return new Option(p, p, false, p === f.profile); }));
+  const floor = one.querySelector<HTMLButtonElement>('.floor');
+  if (f && floor) floor.disabled = f.y === 0;
   shine();
   numbers.forEach(function (n) { const v = String(n.now()); if (n.box.value !== v) n.box.value = v; });
   state();
@@ -218,17 +231,17 @@ function fields(id: string): HTMLElement[] {
   select.addEventListener('change', function () { change(function () { own()!.profile = select.value; }); });
   which.append(select);
   if (!big) which.className = 'two';
-  out.push(head(f.kind, id, button('Put on the Floor', function () { change(function () { own()!.y = 0; }); }, { icon: 'arrow-down-to-line', kind: 'plain' }), button('Remove ' + id, remove, { icon: 'trash-2', key: '⌫', kind: 'plain away' })));
+  out.push(head(f.kind, id, button('To Floor', function () { change(function () { own()!.y = 0; }); }, { icon: 'arrow-down-to-line', words: true, kind: 'plain floor' }), button('Remove ' + id, remove, { icon: 'trash-2', key: '⌫', kind: 'plain away' })));
   out.push(set(number('Left / Right', own, 'x', METRES), number('Height', own, 'y', { unit: 'm', step: 0.05, min: 0 }), number('Back / Front', own, 'z', METRES),
     number('Turned', own, 'yaw', DEGREES), number('Tipped Up', own, 'pitch', DEGREES), number('Rolled', own, 'roll', DEGREES),
     number('DMX Address', own, 'address', { step: 1, min: 1, max: 512 }), ...(big ? [number('Length', own as () => { length: number }, 'length', { unit: 'm', step: 0.1, min: 0.1, max: 20 })] : []), which));
   if (store && store.line) {
     const known = whiteOf(f, rig.profiles[f.profile]) !== null, ask = button('Light the Real One', answer, { icon: 'lightbulb', words: true });
-    ask.dataset.tip = 'White for three seconds'; ask.dataset.key = 'I'; ask.setAttribute('aria-keyshortcuts', 'I');
+    ask.setAttribute('aria-keyshortcuts', 'I');
     ask.disabled = !known || !store.mayLight;
-    out.push(ask);
-    if (!store.mayLight) out.push(note('Not from here: the show is running the lights.'));
-    else if (!known) out.push(note('Not yet: profile ' + f.profile + ' does not say which channels are its colours.'));
+    const act = make('div'); act.className = 'act';
+    act.append(ask, note(!store.mayLight ? 'The show is running the lights.' : !known ? 'Profile ' + f.profile + ' names no colours.' : 'White for 3 seconds (I)'));
+    out.push(act);
   }
   return out;
 }
@@ -265,7 +278,7 @@ async function look(): Promise<void> {
   room.show(rig);
   panel();
 }
-function save(): void { typed(); if (store) inTurn(write); }
+function save(): void { typed(true); if (store) inTurn(write); }
 async function write(): Promise<void> {
   try { await look(); } catch (e) { /* what cannot be read is kept beside the new one */ }
   const text = rigText(rig);
@@ -348,7 +361,7 @@ async function take(file: File): Promise<void> {
     const next = parseRig(await file.text());
     change(function () { rig = next; });
     say('');
-  } catch (e) { say(file.name + ' was not taken in: ' + why(e) + '. The rig is as it was.'); }
+  } catch (e) { say('Nothing was changed. ' + file.name + ': ' + why(e) + '.', true); }
 }
 
 function mode(m: 'translate' | 'rotate'): void {
@@ -363,6 +376,10 @@ el('turn').addEventListener('click', function () { mode('rotate'); });
 el('overhead').addEventListener('click', function () { overhead = !overhead; hang(); });
 el('undo').addEventListener('click', undo);
 el('redo').addEventListener('click', redo);
+el('trouble-close').addEventListener('click', function () { say(''); });
+el('to-room').addEventListener('click', function () { room.pick(null); el('one').querySelector('input')!.focus(); });
+// Who clicks a button goes on with the mouse: the next key is not for that button.
+document.addEventListener('click', function (e) { const b = e.detail && e.target instanceof Element && e.target.closest('button'); if (b) b.blur(); });
 document.querySelector('table')!.addEventListener('keydown', along);
 el('bring-in').addEventListener('click', function () { change(function () { bringIn(rig); }); });
 el('save').addEventListener('click', save);
@@ -380,14 +397,16 @@ window.addEventListener('keydown', function (e) {
     const n = numbers.find(function (x) { return x.box === e.target; });
     e.preventDefault();
     if (e.shiftKey) redo(); else if (n && n.box.value !== String(n.now())) n.box.value = String(n.now()); else undo();
+    if (n) n.box.select();
     return;
   }
-  if (typing) return;
+  // A letter is no part of a number: these work from its field too, once the number is taken in.
+  if (e.target instanceof HTMLInputElement && !(e.metaKey || e.ctrlKey || e.altKey) && ['m', 't', 'i'].indexOf(e.key) >= 0) { e.preventDefault(); typed(true); } else if (typing) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'm') mode('translate');
   else if (e.key === 't') mode('rotate');
   else if (e.key === 'i') answer();
-  else if (e.key === 'Escape') room.pick(null);
+  else if (e.key === 'Escape') { if (room.cancel()) return; if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); room.pick(null); }
   else if (e.key === 'Delete' || e.key === 'Backspace') remove();
 });
 window.addEventListener('beforeunload', function (e) { if (saved && rigText(rig) !== saved || !saved && before.length) e.preventDefault(); });
