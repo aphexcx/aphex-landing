@@ -90,6 +90,11 @@ export function parseCeiling(text: string): Ceiling {
   return { zones, lights, unseen: named('unseen').length };
 }
 
+/** Tells one text of the file from another without keeping it: the boxes' addresses are in it. */
+export async function fingerprint(text: string): Promise<string> {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+
 /** The colour of every zone, by id, from the values on the DMX line. */
 export function zoneColours(c: Ceiling, values: Values): Map<string, Colour> {
   return new Map(c.zones.map(function (z): [string, Colour] { return [z.id, lightOf(z, RGB, values).sections[0]]; }));
