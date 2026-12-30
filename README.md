@@ -113,19 +113,19 @@ The lights follow the same story as the picture, from the decks or from the micr
 | peak | a chase across the bars and the big bar, there and back, other ways every four bars; every eight bars one beat of dark, and a hit | fan out and in on the bar lines, and for every other eight bars on the other side of the ceiling | part of the chase, and alone in that dark beat |
 | outro | the beat thins out, the outermost first, into the next intro's swell; it can be held | back to the wall | barely lit |
 
-The ceiling does not beat with the bars. It is the one light that can carry a shape over the whole crowd, so it carries what they begin (`ceiling.ts`):
+The ceiling does not beat with the bars. It is the one light that can carry a shape over the whole crowd, so it carries what they do, in the same direction and over the heads of the people (`ceiling.ts`):
 
 | Chapter | The ceiling |
 | --- | --- |
 | intro | the stage's slow swell goes on over the crowd, from the booth to the back |
-| groove | one soft wave in every bar, from its first beat: out from the DJ; four bars later from side to side; then in rings from the middle |
-| breakdown | two colours drift through each other, and single zones come up like stars; brighter as it goes on |
+| groove | one soft wave in every bar, from its first beat, four bars each: from side to side; out from the DJ; in from the back; across from the left to the right |
+| breakdown | two colours drift through each other, and a few single zones at a time come up like stars; brighter as it goes on |
 | build | a ring closes from the walls to the middle, and behind it everything is in one colour, wave after wave running in |
 | drop | all of it with the hit; then every beat rolls a new colour out from the DJ |
-| peak | a wave in every bar, another way every four bars, once round the room like a lighthouse; dark in the dark beat, and all of it with the hit after that |
+| peak | a wave in every bar, the way the chase goes, and at times in rings from the middle or round the room like a lighthouse; dark in the dark beat, and all of it with the hit after that |
 | outro | it goes out from the back to the booth |
 
-A look goes by where the zones hang. Where they are strips side by side, a cable each, the waves go across the strips: a way in which the zones' middles lie close together, beside the other way, does not count. Zones that all have the same place in the file (nobody has mapped them yet) are laid out over the ceiling in their order.
+A look goes by where the zones hang. Where they are strips side by side, a cable each, the waves go across the strips, to the sides or out from the middle, and the lighthouse is one side and then the other: a way in which the zones' middles lie close together, beside the other way, does not count. Zones that all have the same place in the file (nobody has mapped them yet) are laid out over the ceiling in their order.
 
 How bright the ceiling is beside the stage is one number in its file, `"level"`, from 0 to 1 and 0.9 when it is not given: over everything the ceiling does, a flash and the calm look too, and taken over within two seconds while the show runs.
 
@@ -135,7 +135,7 @@ A show can add to this in the same frame in which it draws the thing on the scre
 
 What holds whatever a show or a key asks for:
 
-- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the stage's light, or of the ceiling's, within a tenth of a second (`guard.ts`). What goes past that comes as a slower change.
+- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the stage's light, or of the ceiling's, within a tenth of a second (`guard.ts`). What goes past that comes as a slower change. The ceiling's looks keep to the same for any quarter of it.
 - A `strobe` channel, and every channel whose name the page does not know, stays 0, also where another light of the rig file lies on the same channel (the browser's console names lights that do). The page flashes by its own values.
 - A head is never sent faster than 90 degrees a second.
 - A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds (it is closed, or stands still), the bridge fades to a calm look that the page gave it: warm and low, the ceiling a last glow, at the master level, and dark in a blackout.

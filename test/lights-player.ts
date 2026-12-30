@@ -1,6 +1,7 @@
 // What the tests of the room's lights share: a made-up track, what the engine is told of it, and what its lamps then show, read back from the bytes by
 // the rig room's own reader.
 import * as THREE from 'three';
+import { Zone } from '../src/rig/ceiling';
 import { lightOf, lightsOf, Values } from '../src/rig/dmx';
 import { Fixture } from '../src/rig/rig';
 import { PALETTES } from '../src/visualizer/scene';
@@ -10,6 +11,14 @@ import { Engine, Moment, RATE } from '../src/visualizer/lights/engine';
 import { changed } from '../src/visualizer/lights/guard';
 
 export type Any = { [key: string]: any };
+
+/** A made-up LED ceiling that somebody has mapped: eight rows of eight zones over the round room, `TOP` metres up. */
+export const TOP = 4;
+export function mapped(): Zone[] {
+  const out: Zone[] = [];
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) out.push({ id: 'c' + (8 * i + j + 1), address: 317 + 3 * (8 * i + j), x: -4.2 + 1.2 * j, y: TOP, z: -4.2 + 1.2 * i });
+  return out;
+}
 
 // ---- A track, and what the engine is told of it ----
 
@@ -55,6 +64,14 @@ export function play(e: Engine, o: { bpm?: number; ear?: boolean; palette?: numb
 }
 /** How much of all their light the stage's lamps give; with `ceiling` the zones over the crowd. */
 export function given(e: Engine, light: ArrayLike<number>, ceiling = false): number { return changed(new Float32Array(light.length), light, [e.plot.shares[ceiling ? 1 : 0]]); }
+/** What a person has over them: for every zone the quarter of the ceiling around it, as a share of its light. */
+export function partsOf(e: Engine): number[][] {
+  const p = e.plot, at = p.cells.slice(p.stage).map(function (c) { return c.at; });
+  return at.map(function (a) {
+    const near = at.map(function (b, k) { return { k, d: Math.hypot(a[0] - b[0], a[2] - b[2]) }; }).sort(function (x, y) { return x.d - y.d; }).slice(0, Math.ceil(at.length / 4)).map(function (x) { return p.stage + x.k; });
+    return p.cells.map(function (_, i) { return near.indexOf(i) < 0 ? 0 : 1 / near.length; });
+  });
+}
 /** What the flash limit goes by. */
 export function shareOf(e: Engine): number[][] { return e.plot.shares; }
 

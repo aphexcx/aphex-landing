@@ -4,7 +4,8 @@
 //
 // A quarter of what? With an LED ceiling: of the stage's light OR of the ceiling's, whichever changes more. No weighing of the one against the other is
 // as strict as that (a mean of two shares is never over the larger one), so nobody has to know how bright the ceiling is beside the stage; and a stage
-// that flashes alone is held to the same limit as in a room without a ceiling.
+// that flashes alone is held to the same limit as in a room without a ceiling. (What one person has over them is a part of the ceiling. Only the
+// ceiling's own looks light parts of it, and they keep to the same three for any quarter of it by how they are made: ceiling.ts, and its test.)
 
 /** The share of the rig's light that may change within WINDOW without being called sharp. */
 export const SHARP = 0.25;

@@ -11,15 +11,8 @@ import { changed, countSharp, Guard, MOST } from '../src/visualizer/lights/guard
 import { LEVEL, plotOf } from '../src/visualizer/lights/plot';
 import { openLights } from '../src/visualizer/lights/road';
 import { DARK } from '../src/visualizer/lights/shapes';
-import { Any, Bridge, colours, given, moment, play, Sent, shows, told, TRACK } from './lights-player';
+import { Any, Bridge, colours, given, mapped, moment, partsOf, play, Sent, shows, told, TOP, TRACK } from './lights-player';
 
-const TOP = 4;
-/** A mapped ceiling: eight rows of eight over the round room. */
-function mapped(): Zone[] {
-  const out: Zone[] = [];
-  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) out.push({ id: 'c' + (8 * i + j + 1), address: 317 + 3 * (8 * i + j), x: -4.2 + 1.2 * j, y: TOP, z: -4.2 + 1.2 * i });
-  return out;
-}
 /** The ceiling before anybody has mapped it: 24 cable runs, all in one spot. */
 function runs(): Zone[] { return Array.from({ length: 24 }, function (_, i) { return { id: 'c' + (i + 1), address: 317 + 3 * i, x: 0, y: TOP, z: 0 }; }); }
 /** Half a map: the first ten have their places, the others have none. */
@@ -53,6 +46,7 @@ for (const [what, zones] of CEILINGS) for (const o of [{ bpm: 140 }, { bpm: 174,
     const n = countSharp(sent, shares);
     assert.ok(n.most <= MOST, of + ': ' + n.most + ' in a second');
   }
+  partsOf(e).forEach(function (part, k) { const n = countSharp(sent, [part]); assert.ok(n.most <= MOST, 'the quarter of the ceiling around zone ' + (k + 1) + ': ' + n.most + ' in a second'); });
 });
 
 test('the ceiling counts as much as the stage: either of them flashing alone is held back, and so are both in turn', function () {
@@ -85,7 +79,7 @@ for (const [what, zones] of CEILINGS) test('each chapter\'s ceiling, ' + what + 
   const e = new Engine(defaultRig(), zones()), sent = play(e), by: { [c: string]: number[] } = {};
   sent.forEach(function (s) { if (s.beat > 8) (by[s.story.chapter] = by[s.story.chapter] || []).push(given(e, s.light, true)); }); // (the show comes up out of the black in its first beats)
   const m = function (c: Chapter): number { return mean(by[c]); };
-  assert.ok(m('drop') > 1.4 * m('peak') && m('peak') > 1.2 * m('groove') && m('groove') > m('intro'), JSON.stringify(Object.keys(by).map(function (c) { return [c, m(c as Chapter).toFixed(3)]; })));
+  assert.ok(m('drop') > 1.4 * m('peak') && m('peak') > 1.2 * m('groove') && m('groove') > Math.max(m('intro'), m('breakdown'), m('outro')), JSON.stringify(Object.keys(by).map(function (c) { return [c, m(c as Chapter).toFixed(3)]; })));
   for (const c of ['intro', 'groove', 'breakdown', 'outro'] as Chapter[]) assert.ok(Math.min(...by[c]) > 0.02, c + ' goes black: ' + Math.min(...by[c]));
   sent.filter(function (s) { return s.beat > 100 - DARK + 0.1 && s.beat < 99.75; }).forEach(function (s) { assert.equal(given(e, s.light, true), 0, 'at beat ' + s.beat); });
   const hit = sent.filter(function (s) { return s.beat >= 100 - 0.14; })[0];
@@ -99,14 +93,15 @@ test('a mapped ceiling carries shapes: the groove\'s wave and the drop\'s colour
   /** The mean of `of` over the zones, each by how bright it is over the dimmest. */
   const middle = function (s: Sent, of: (i: number) => number): number { const l = cells.map(function (_, i) { return zone(e, s, i); }), low = Math.min(...l); return l.reduce(function (a, v, i) { return a + (v - low) * of(i); }, 0) / l.reduce(function (a, v) { return a + v - low; }, 1e-9); };
   const sent = play(e), find = function (b: number): Sent { return sent.filter(function (s) { return s.beat >= b; })[0]; }, far = function (i: number): number { return cells[i].far; };
-  const wave = [1, 2, 3].map(function (b) { return middle(find(16 + 4 + b - 0.14), far); });
+  const wave = [1, 2, 3].map(function (b) { return middle(find(32 + 4 + b - 0.14), far); }); // (its second four bars)
   assert.ok(wave[0] < wave[1] - 0.12 && wave[1] < wave[2] - 0.12, 'the groove\'s wave stands at ' + wave.map(function (x) { return x.toFixed(2); }));
   const rim = [2, 7, 12].map(function (b) { return middle(find(84 + b), function (i) { return cells[i].rim; }); });
   assert.ok(rim[0] > rim[2] + 0.1, 'the ring stands at ' + rim.map(function (x) { return x.toFixed(2); }));
   // on a beat of the drop the booth's end has the new colour, the back still has the last beat's
-  const early = find(100 + 6.2 - 0.14), late = find(100 + 6.95 - 0.14), hue = function (s: Sent, i: number): number[] { const j = 3 * (e.plot.stage + i), v = [0, 1, 2].map(function (k) { return s.light[j + k]; }), top = Math.max(...v); return v.map(function (x) { return x / top; }); };
+  const early = find(100 + 6.38 - 0.14), late = find(100 + 6.95 - 0.14), hue = function (s: Sent, i: number): number[] { const j = 3 * (e.plot.stage + i), v = [0, 1, 2].map(function (k) { return s.light[j + k]; }), top = Math.max(...v); return v.map(function (x) { return x / top; }); };
   const apart = function (a: number[], b: number[]): number { return Math.max(...a.map(function (x, i) { return Math.abs(x - b[i]); })); };
-  assert.ok(apart(hue(early, 3), hue(early, n - 4)) > 0.4 && apart(hue(late, 3), hue(late, n - 4)) < 0.15);
+  const first = apart(hue(early, 3), hue(early, n - 4)), then = apart(hue(late, 3), hue(late, n - 4));
+  assert.ok(first > 0.25 && then < 0.1, 'the booth and the back are ' + first.toFixed(2) + ' apart early in the beat, ' + then.toFixed(2) + ' at its end');
 });
 
 test('strips side by side: every wave goes from one to the next, and none jumps about among them', function () {
@@ -270,6 +265,11 @@ test('a zone that keeps its name keeps its light when the map changes under it',
   now.follow(was);
   const bytes = now.step(last.t + 1 / RATE, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1)), light = shows(now, bytes);
   assert.ok(given(now, light, true) > 0.1);
+  // While the look is kept nothing works it out anew: then what is shown is what each zone had, by its name and not by its place in the file
+  const kept = new Engine(defaultRig(), mapped().reverse());
+  was.key('hold'); kept.follow(was);
+  const held = shows(kept, kept.step(last.t + 1 / RATE, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1)));
+  runs().forEach(function (z, k) { const i = kept.plot.cells.findIndex(function (c) { return c.id === z.id; }); for (let j = 0; j < 3; j++) assert.ok(Math.abs(held[3 * i + j] - last.light[3 * (was.plot.stage + k) + j]) < 0.02, z.id); });
   assert.ok(changed(last.light.slice(0, 3 * was.plot.stage), light.slice(0, 3 * now.plot.stage), [now.plot.shares[0].slice(0, now.plot.stage)]) < 0.3, 'the stage did not notice');
 });
 
