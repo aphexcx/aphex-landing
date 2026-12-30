@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { DARK, Light, screenColour } from './dmx';
+import { DARK, Light, lightOf, mean, screenColour } from './dmx';
 import { Fixture, Kind, reach, Rig } from './rig';
 
 export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }
@@ -33,6 +33,8 @@ const SHELL = new THREE.MeshStandardMaterial({ color: 0x7d8698, roughness: 0.55,
 const HEAD_REST = 45; // degrees up from the front, while nobody knows which channel tilts it
 const TILT_AXIS = 0.2; // metres over the head's foot
 
+/** Frees the shapes under `o` (all signs share one of three.js's own, which stays). */
+function empty(o: THREE.Object3D): void { o.traverse(function (x) { const m = x as THREE.Mesh; if (m.geometry && !(x instanceof THREE.Sprite)) m.geometry.dispose(); }); }
 function lens(r: number, m: THREE.Material): THREE.Mesh { return new THREE.Mesh(new THREE.CircleGeometry(r, 20), m); }
 
 /** A word that always faces the camera and is never hidden. */
@@ -107,25 +109,19 @@ class Lamp {
   private on = false;
   private edge = '';
   private body = new THREE.Group();
-  private glass = new THREE.MeshBasicMaterial({ color: 0x6f7788 });
   private pan = new THREE.Group();
   private tilt = new THREE.Group();
-  private spot: THREE.SpotLight;
-  private air: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** Where the light comes out, one for each of its sections. */
+  private outlets: Array<{ part: THREE.Group; glass: THREE.MeshBasicMaterial; spot: THREE.SpotLight; air: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> }> = [];
   private box: THREE.Box3;
 
-  constructor(readonly kind: Kind, readonly length: number | undefined, room: { value: THREE.Vector2 }) {
+  constructor(readonly kind: Kind, readonly length: number | undefined, private room: { value: THREE.Vector2 }) {
     const add = function (to: THREE.Object3D, g: THREE.BufferGeometry, x: number, y: number, z: number): void {
       const m = new THREE.Mesh(g, SHELL); m.position.set(x, y, z); to.add(m);
     };
-    const out = kind === 'head' ? this.tilt : this.body; // what the light comes out of, along its +z
     if (kind !== 'head') {
-      const big = kind === 'bigbar', w = big ? length! : 0.45, h = big ? 0.1 : 0.075, n = big ? Math.max(3, Math.round(w / 0.08)) : 9;
+      const w = this.wide(), h = kind === 'bigbar' ? 0.1 : 0.075;
       add(this.body, new THREE.BoxGeometry(w, h, 0.09), 0, 0, 0.045);
-      for (let i = 0; i < n; i++) { const l = lens(big ? 0.028 : 0.019, this.glass); l.position.set(((i + 0.5) / n - 0.5) * w * 0.96, 0, 0.0915); this.body.add(l); }
-      this.spot = new THREE.SpotLight(0xffffff, 0, 0, 38 * DEG, 0.9);
-      this.air = beam(w, 17 * DEG, 5, room);
-      this.air.position.z = this.spot.position.z = 0.1;
       this.box = new THREE.Box3(new THREE.Vector3(-w / 2, -h / 2, 0), new THREE.Vector3(w / 2, h / 2, 0.09));
     } else {
       add(this.body, new THREE.CylinderGeometry(0.08, 0.095, 0.085, 28), 0, 0.0425, 0);
@@ -133,25 +129,37 @@ class Lamp {
       add(this.pan, new THREE.BoxGeometry(0.016, 0.14, 0.06), -0.083, 0.16, 0);
       add(this.pan, new THREE.BoxGeometry(0.016, 0.14, 0.06), 0.083, 0.16, 0);
       add(this.tilt, new THREE.CylinderGeometry(0.072, 0.055, 0.11, 28).rotateX(Math.PI / 2), 0, 0, 0);
-      for (let i = 0; i < 7; i++) {
-        const l = lens(0.018, this.glass), a = i * Math.PI / 3, r = i < 6 ? 0.045 : 0;
-        l.position.set(r * Math.cos(a), r * Math.sin(a), 0.0565); this.tilt.add(l);
-      }
       this.tilt.position.y = TILT_AXIS;
       this.pan.add(this.tilt); this.body.add(this.pan);
-      this.spot = new THREE.SpotLight(0xffffff, 0, 0, 15 * DEG, 0.7);
-      this.air = beam(0.12, 10 * DEG, 9, room);
-      this.air.position.z = this.spot.position.z = 0.06;
       this.box = new THREE.Box3(new THREE.Vector3(-0.095, 0, -0.095), new THREE.Vector3(0.095, 0.27, 0.095));
     }
-    this.spot.target.position.set(0, 0, 1);
-    this.spot.add(this.spot.target);
-    out.add(this.spot, this.air);
     const hold = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
     hold.position.y = kind === 'head' ? 0.13 : 0;
     this.body.add(hold);
     this.group.add(this.body);
-    this.shine(DARK);
+  }
+
+  private wide(): number { return this.kind === 'bigbar' ? this.length! : this.kind === 'bar' ? 0.45 : 0.12; }
+
+  /** Gives it `n` sections side by side, the first at its left as one sees who looks into it. */
+  private open(n: number): void {
+    this.outlets.forEach(function (o) { o.part.removeFromParent(); empty(o.part); o.spot.dispose(); });
+    const w = this.wide() / n, head = this.kind === 'head', big = this.kind === 'bigbar', out = head ? this.tilt : this.body;
+    this.outlets = [];
+    for (let k = 0; k < n; k++) {
+      const part = new THREE.Group(), glass = new THREE.MeshBasicMaterial();
+      const eye = function (r: number, x: number, y: number, z: number): void { const l = lens(r, glass); l.position.set(x, y, z); part.add(l); };
+      if (head) for (let i = 0; i < 7; i++) { const a = i * Math.PI / 3, r = i < 6 ? 0.045 : 0; eye(0.018, r * Math.cos(a), r * Math.sin(a), 0.0565); }
+      else { const m = big ? Math.max(2, Math.round(w / 0.08)) : Math.round(9 / n); for (let i = 0; i < m; i++) eye(big ? 0.028 : 0.019, ((i + 0.5) / m - 0.5) * w * 0.96, 0, 0.0915); }
+      const spot = new THREE.SpotLight(0xffffff, 0, 0, (head ? 15 : 38) * DEG, head ? 0.7 : 0.9), air = head ? beam(w, 10 * DEG, 9, this.room) : beam(w, 17 * DEG, 5, this.room);
+      air.position.z = spot.position.z = head ? 0.06 : 0.1;
+      spot.target.position.set(0, 0, 1);
+      spot.add(spot.target);
+      part.add(spot, air);
+      part.position.x = (k + 0.5) * w - this.wide() / 2;
+      out.add(part);
+      this.outlets.push({ part, glass, spot, air });
+    }
   }
 
   place(f: Fixture): void {
@@ -173,22 +181,27 @@ class Lamp {
   call(text: string, on: boolean): void { this.text = text; this.on = on; this.name.write(text, on, this.edge); }
 
   shine(l: Light): void {
-    this.edge = screenColour(l);
+    this.edge = screenColour(mean(l));
     this.name.write(this.text, this.on, this.edge);
-    const most = Math.max(l.r, l.g, l.b), c = new THREE.Color(l.r, l.g, l.b);
-    this.spot.color.copy(c); this.spot.intensity = most > 0 ? this.kind === 'head' ? 110 : this.kind === 'bar' ? 26 : 45 : 0;
-    this.air.material.uniforms.color.value.copy(c);
-    this.air.visible = most > 0; // the spot stays, at nothing: another number of lights makes three.js compile every surface again
-    if (most > 0) this.glass.color.copy(c).multiplyScalar(1 / Math.max(1, most)).lerp(new THREE.Color(1, 1, 1), 0.25 * Math.min(1, most));
-    else this.glass.color.set(0x6f7788);
+    const parts = this.kind === 'head' ? [mean(l)] : l.sections, n = parts.length, full = this.kind === 'head' ? 110 : this.kind === 'bar' ? 26 : 45;
+    if (this.outlets.length !== n) this.open(n);
+    parts.forEach((p, i) => {
+      const o = this.outlets[i], most = Math.max(p.r, p.g, p.b), c = new THREE.Color(p.r, p.g, p.b);
+      o.spot.color.copy(c);
+      o.spot.intensity = most > 0 ? full / n : 0;
+      o.air.material.uniforms.color.value.copy(c);
+      o.air.visible = most > 0; // the spot stays, at nothing: another number of lights makes three.js compile every surface again
+      if (most > 0) o.glass.color.copy(c).multiplyScalar(1 / Math.max(1, most)).lerp(new THREE.Color(1, 1, 1), 0.25 * Math.min(1, most));
+      else o.glass.color.set(0x6f7788);
+    });
     this.pan.rotation.y = (l.pan || 0) * DEG;
     this.tilt.rotation.x = -(l.tilt === null ? HEAD_REST : 90 + l.tilt) * DEG;
   }
 
   gone(): void {
-    this.group.traverse(function (o) { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
+    empty(this.group);
     this.name.sprite.material.map!.dispose();
-    this.spot.dispose();
+    this.outlets.forEach(function (o) { o.spot.dispose(); });
   }
 }
 
@@ -275,7 +288,7 @@ export class Room {
     });
     rig.fixtures.forEach((f) => {
       let lamp = this.lamps.get(f.id);
-      if (!lamp) { lamp = new Lamp(f.kind, f.length, this.size); lamp.group.userData.id = f.id; this.lamps.set(f.id, lamp); this.scene.add(lamp.group); }
+      if (!lamp) { lamp = new Lamp(f.kind, f.length, this.size); this.lamps.set(f.id, lamp); this.scene.add(lamp.group); lamp.shine(lightOf(f, rig.profiles[f.profile], {})); }
       lamp.place(f);
       lamp.call(String(f.address), f.id === this.chosen);
     });
@@ -290,10 +303,7 @@ export class Room {
 
   private build(rig: Rig): void {
     const { radius: r, height: h } = rig.room, b = rig.booth;
-    [this.shell, this.booth].forEach(function (g) {
-      g.traverse(function (o) { const m = o as THREE.Mesh; if (m.geometry && !(o instanceof THREE.Sprite)) m.geometry.dispose(); });
-      g.clear();
-    });
+    [this.shell, this.booth].forEach(function (g) { empty(g); g.clear(); });
     const paint = function (color: number, side: THREE.Side = THREE.FrontSide): THREE.Material { return new THREE.MeshStandardMaterial({ color, roughness: 0.95, side }); };
     // One-sided, each seen from inside only: from outside and from above one looks into the room.
     this.shell.add(
@@ -359,7 +369,7 @@ export class Room {
   /** What every light gives now. The more light there is, the lower the house lights, so that it shows. */
   shine(lights: Map<string, Light>): void {
     let lit = false;
-    this.lamps.forEach(function (l, id) { const now = lights.get(id) || DARK; l.shine(now); lit = lit || now.r + now.g + now.b > 0; });
+    this.lamps.forEach(function (l, id) { const now = lights.get(id) || DARK; l.shine(now); lit = lit || screenColour(mean(now)) !== ''; });
     this.house.intensity = lit ? 0.9 : 2;
     this.again();
   }

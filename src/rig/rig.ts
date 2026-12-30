@@ -20,7 +20,7 @@ export interface Fixture {
   /** Metres from end to end, of a big bar only. */
   length?: number;
 }
-/** What each channel of a kind of light does, in order, by name; empty while nobody knows. */
+/** What each channel of a kind of light does, in order, by name; empty while nobody knows. A light with sections names its colours again for each of them, from left to right as one sees who looks into it. */
 export interface Profile { channels: string[]; panRange?: number; tiltRange?: number }
 export interface Booth { x: number; z: number; width: number; depth: number; height: number; yaw: number }
 export interface Rig {
@@ -95,12 +95,12 @@ export function rigText(rig: Rig): string { return JSON.stringify(rig, null, 2) 
 const START: { [kind in Kind]: { profile: string; address: number } } = {
   bar: { profile: 'bar-rgbw', address: 1 }, head: { profile: 'head-wash', address: 101 }, bigbar: { profile: 'bigbar', address: 301 },
 };
-/** The profiles of those three. The heads' two last channels and the big bar's middle ones are not known: nothing sends them anything. */
+/** The profiles of those three. What the unknown channels do is not known: nothing sends them anything. */
 function profiles(): Rig['profiles'] {
   return {
     'bar-rgbw': { channels: ['red', 'green', 'blue', 'white'] },
     'head-wash': { channels: ['pan', 'tilt', 'dimmer', 'red', 'green', 'blue', 'white', 'unknown', 'unknown'] },
-    bigbar: { channels: ['red'].concat(new Array(14).fill('unknown'), 'dimmer') },
+    bigbar: { channels: ['red', 'green', 'blue', 'amber', 'red', 'green', 'blue', 'amber', 'red', 'green', 'blue', 'amber', 'strobe', 'unknown', 'unknown', 'dimmer'] },
   };
 }
 const BIG = 1; // metres: a big bar's length until somebody measures it

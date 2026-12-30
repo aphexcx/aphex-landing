@@ -4,9 +4,11 @@ import { Fixture, Profile, Rig } from './rig';
 
 /** The values on the line, by channel from 1; what is not there is 0. */
 export type Values = { [channel: string]: number };
-/** Red, green and blue as amounts of light (1: that colour's LEDs full on; the white ones add to all three), and where a head is turned, in degrees from the middle of its way (null: nobody knows). */
-export interface Light { r: number; g: number; b: number; pan: number | null; tilt: number | null }
-export const DARK: Light = { r: 0, g: 0, b: 0, pan: null, tilt: null };
+/** Red, green and blue as amounts of light: 1 is that colour's LEDs full on, and the white ones add to all three. */
+export interface Colour { r: number; g: number; b: number }
+/** What a light gives: the colour of each of its sections from left to right (most have one), and where a head is turned, in degrees from the middle of its way (null: nobody knows). */
+export interface Light { sections: Colour[]; pan: number | null; tilt: number | null }
+export const DARK: Light = { sections: [{ r: 0, g: 0, b: 0 }], pan: null, tilt: null };
 
 const COLOUR: { [channel: string]: [number, number, number] } = {
   red: [1, 0, 0], green: [0, 1, 0], blue: [0, 0, 1], white: [1, 1, 1], amber: [1, 0.55, 0], uv: [0.35, 0, 1],
@@ -14,25 +16,39 @@ const COLOUR: { [channel: string]: [number, number, number] } = {
 /** Degrees a head turns from 0 to 255, unless its profile says otherwise. */
 const RANGE = { pan: 540, tilt: 180 };
 
-export function lightOf(f: Fixture, profile: Profile | undefined, values: Values): Light {
-  const out = { r: 0, g: 0, b: 0, pan: null as number | null, tilt: null as number | null };
-  if (!profile) return out;
-  const names = profile.channels;
-  const at = function (i: number): number { return i < 0 ? 0 : Math.min(255, Math.max(0, Number(values[f.address + i]) || 0)); };
-  names.forEach(function (n, i) {
-    const c = COLOUR[n], v = at(i) / 255;
-    if (c) { out.r += c[0] * v; out.g += c[1] * v; out.b += c[2] * v; }
+/** For each channel of a profile, the section it colours, from 0; -1 for one that is no colour. A colour that comes again begins the next section. */
+function sectionsOf(channels: string[]): number[] {
+  let n = 0, had: string[] = [];
+  return channels.map(function (name) {
+    if (!COLOUR[name]) return -1;
+    if (had.indexOf(name) >= 0) { n++; had = []; }
+    had.push(name);
+    return n;
   });
+}
+
+export function lightOf(f: Fixture, profile: Profile | undefined, values: Values): Light {
+  const names = profile ? profile.channels : [], section = sectionsOf(names);
+  const at = function (i: number): number { return i < 0 ? 0 : Math.min(255, Math.max(0, Number(values[f.address + i]) || 0)); };
   const dim = names.indexOf('dimmer') >= 0 ? at(names.indexOf('dimmer')) / 255 : 1;
-  out.r *= dim; out.g *= dim; out.b *= dim;
+  const sections: Colour[] = [];
+  for (let n = Math.max(0, ...section); n >= 0; n--) sections.push({ r: 0, g: 0, b: 0 });
+  names.forEach(function (name, i) {
+    if (section[i] < 0) return;
+    const c = COLOUR[name], v = at(i) / 255 * dim, s = sections[section[i]];
+    s.r += c[0] * v; s.g += c[1] * v; s.b += c[2] * v;
+  });
   const turn = function (what: 'pan' | 'tilt', range: number): number | null {
     if (names.indexOf(what) < 0) return null;
     const way = at(names.indexOf(what)), fine = names.indexOf(what + '-fine');
     return ((fine < 0 ? way / 255 : (way * 256 + at(fine)) / 65535) - 0.5) * range;
   };
-  out.pan = turn('pan', profile.panRange || RANGE.pan);
-  out.tilt = turn('tilt', profile.tiltRange || RANGE.tilt);
-  return out;
+  return { sections, pan: turn('pan', profile && profile.panRange || RANGE.pan), tilt: turn('tilt', profile && profile.tiltRange || RANGE.tilt) };
+}
+/** All of its sections in one. */
+export function mean(l: Light): Colour {
+  const n = l.sections.length, sum = function (k: keyof Colour): number { return l.sections.reduce(function (s, c) { return s + c[k]; }, 0) / n; };
+  return { r: sum('r'), g: sum('g'), b: sum('b') };
 }
 
 export function lightsOf(rig: Rig, values: Values): Map<string, Light> {
@@ -40,17 +56,17 @@ export function lightsOf(rig: Rig, values: Values): Map<string, Light> {
 }
 
 /** The colour a screen shows for it, as CSS, at its own strength but never too dark to see; '' when it is dark. */
-export function screenColour(l: Light): string {
-  const most = Math.max(l.r, l.g, l.b);
+export function screenColour(c: Colour): string {
+  const most = Math.max(c.r, c.g, c.b);
   if (most <= 0) return '';
   const k = Math.max(0.25, Math.min(1, most)) / most;
-  return 'rgb(' + [l.r, l.g, l.b].map(function (v) { return Math.round(255 * Math.pow(v * k, 1 / 2.2)); }).join(',') + ')';
+  return 'rgb(' + [c.r, c.g, c.b].map(function (v) { return Math.round(255 * Math.pow(v * k, 1 / 2.2)); }).join(',') + ')';
 }
 
-/** The values that light this one as white as it can be: its white LEDs alone, or all of its red, green and blue where it has none; the dimmer open and no strobe. What aims it and what nobody knows is not among them. Null when its profile names no colour. */
+/** The values that light this one as white as it can be: its white LEDs alone, or its red, green, blue and amber together where it has none, in every section; the dimmer open and no strobe. What aims it and what nobody knows is not among them. Null when its profile names no colour. */
 export function whiteOf(f: Fixture, profile: Profile | undefined): Values | null {
   const names = profile ? profile.channels : [], out: Values = {};
-  const full = names.indexOf('white') >= 0 ? ['white'] : ['red', 'green', 'blue'];
+  const full = names.indexOf('white') >= 0 ? ['white'] : ['red', 'green', 'blue', 'amber'];
   if (!names.some(function (n) { return full.indexOf(n) >= 0; })) return null;
   names.forEach(function (n, i) {
     if (n === 'dimmer' || full.indexOf(n) >= 0) out[f.address + i] = 255;

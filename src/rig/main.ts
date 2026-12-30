@@ -2,7 +2,7 @@
 // The rig (rig.ts) is the one thing that is true; the picture (room.ts) and the panel beside it are drawn from it after
 // every change, and every change goes through change().
 
-import { DARK, Identify, lightsOf, screenColour, Values, whiteOf } from './dmx';
+import { DARK, Identify, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { Room, View } from './room';
 import { another, Booth, defaultRig, Fixture, isAddress, keepIn, Kind, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
@@ -180,7 +180,8 @@ function shine(): void {
   const lights = lightsOf(rig, values);
   room.shine(lights);
   document.querySelectorAll<HTMLElement>('.dot').forEach(function (dot) {
-    dot.style.background = screenColour(lights.get(dot.dataset.light!) || DARK);
+    const l = lights.get(dot.dataset.light!) || DARK, n = l.sections.length;
+    dot.style.background = !screenColour(mean(l)) ? '' : 'linear-gradient(90deg,' + l.sections.map(function (c, i) { return (screenColour(c) || '#000') + ' ' + 100 * i / n + '% ' + 100 * (i + 1) / n + '%'; }).join(',') + ')';
   });
 }
 /** Reads the line ten times a second, for as long as the page is open. */

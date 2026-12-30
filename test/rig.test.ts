@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { DARK, Identify, lightOf, lightsOf, screenColour, Values, whiteOf } from '../src/rig/dmx';
+import { DARK, Identify, lightOf, lightsOf, mean, screenColour, Values, whiteOf } from '../src/rig/dmx';
 import { anglesOf, turnOf } from '../src/rig/room';
 import { another, defaultRig, Fixture, keepIn, parseRig, Rig, rigText } from '../src/rig/rig';
 import { browser } from '../src/rig/store';
@@ -143,7 +143,8 @@ const MAPPED: Array<[string, string[], number, Values, Array<number | null>]> = 
 ];
 for (const [what, channels, address, values, want] of MAPPED) test('from the line to a light: ' + what, function () {
   const l = lightOf(at(address), { channels }, values);
-  [l.r, l.g, l.b, l.pan, l.tilt].forEach(function (v, i) { if (want[i] === null) assert.equal(v, null); else assert.ok(v !== null && Math.abs(v - want[i]!) < 1e-6, i + ': ' + v + ', not ' + want[i]); });
+  assert.equal(l.sections.length, 1);
+  [l.sections[0].r, l.sections[0].g, l.sections[0].b, l.pan, l.tilt].forEach(function (v, i) { if (want[i] === null) assert.equal(v, null); else assert.ok(v !== null && Math.abs(v - want[i]!) < 1e-6, i + ': ' + v + ', not ' + want[i]); });
 });
 test('from the line to a light: every light of a rig, one without a profile dark, and a head with ways of its own', function () {
   const rig: Rig = defaultRig();
@@ -151,10 +152,20 @@ test('from the line to a light: every light of a rig, one without a profile dark
   rig.profiles['head-wash'] = { channels: HEAD, panRange: 360, tiltRange: 270 };
   const l = lightsOf(rig, { 1: 255, 11: 255, 101: 255, 102: 0 });
   assert.equal(l.size, rig.fixtures.length);
-  assert.deepEqual([l.get('bar1')!.r, l.get('bar2'), l.get('head1')!.pan, l.get('head1')!.tilt], [1, DARK, 180, -135]);
+  assert.deepEqual([l.get('bar1')!.sections[0].r, l.get('bar2'), l.get('head1')!.pan, l.get('head1')!.tilt], [1, DARK, 180, -135]);
+});
+test('a light with sections: a colour named again begins the next one, from the left, and one dimmer is over all', function () {
+  const rgba = ['red', 'green', 'blue', 'amber'], of = function (channels: string[], values: Values): number[][] { return lightOf(at(301), { channels }, values).sections.map(function (c) { return [c.r, c.g, c.b]; }); };
+  const three = rgba.concat(rgba, rgba, 'strobe', 'unknown', 'unknown', 'dimmer');
+  assert.deepEqual(defaultRig().profiles.bigbar.channels, three);
+  assert.deepEqual(of(three, { 301: 255, 306: 255, 311: 255, 316: 255 }), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+  assert.deepEqual(of(three, { 312: 255, 316: 51 }), [[0, 0, 0], [0, 0, 0], [0.2, 0.55 * 0.2, 0]]);
+  assert.deepEqual(of(three, { 301: 255, 306: 255 }), [[0, 0, 0], [0, 0, 0], [0, 0, 0]], 'dark without its dimmer');
+  assert.deepEqual(of(['red', 'red', 'red'], { 302: 255 }), [[0, 0, 0], [1, 0, 0], [0, 0, 0]]);
+  assert.deepEqual(mean(lightOf(at(1), { channels: rgba.concat(rgba) }, { 1: 255 })), { r: 0.5, g: 0, b: 0 });
 });
 test('the colour on the screen: dark is none, full is full, faint can still be seen', function () {
-  const c = function (r: number, g: number, b: number): string { return screenColour({ r, g, b, pan: null, tilt: null }); };
+  const c = function (r: number, g: number, b: number): string { return screenColour({ r, g, b }); };
   assert.deepEqual([c(0, 0, 0), c(1, 0, 0), c(2, 2, 2)], ['', 'rgb(255,0,0)', 'rgb(255,255,255)']);
   assert.equal(c(0.004, 0, 0), c(0.25, 0, 0));
 });
@@ -162,9 +173,9 @@ test('the colour on the screen: dark is none, full is full, faint can still be s
 test('to light a light white: its white LEDs and its dimmer full, no strobe, and its aim is left alone', function () {
   assert.deepEqual(whiteOf(at(31), { channels: BAR }), { 31: 0, 32: 0, 33: 0, 34: 255 });
   assert.deepEqual(whiteOf(at(101), { channels: HEAD }), { 103: 255, 104: 0, 105: 0, 106: 0, 107: 255, 108: 0 });
-  assert.deepEqual(whiteOf(at(1), { channels: ['red', 'green', 'blue', 'amber'] }), { 1: 255, 2: 255, 3: 255, 4: 0 }, 'without white LEDs');
+  assert.deepEqual(whiteOf(at(1), { channels: ['red', 'green', 'blue', 'amber'] }), { 1: 255, 2: 255, 3: 255, 4: 255 }, 'without white LEDs');
   const rig = defaultRig(), by = function (id: string): Values | null { const f = rig.fixtures.find(function (x) { return x.id === id; })!; return whiteOf(f, rig.profiles[f.profile]); };
-  assert.deepEqual([by('head1'), by('bigbar1')], [{ 103: 255, 104: 0, 105: 0, 106: 0, 107: 255 }, { 301: 255, 316: 255 }], 'nothing is sent to a channel nobody knows');
+  assert.deepEqual([by('head1'), by('bigbar1')], [{ 103: 255, 104: 0, 105: 0, 106: 0, 107: 255 }, { 301: 255, 302: 255, 303: 255, 304: 255, 305: 255, 306: 255, 307: 255, 308: 255, 309: 255, 310: 255, 311: 255, 312: 255, 313: 0, 316: 255 }], 'nothing is sent to a channel nobody knows');
   assert.equal(whiteOf(at(101), { channels: [] }), null);
   assert.equal(whiteOf(at(101), { channels: ['dimmer', 'pan'] }), null, 'a dimmer alone is no colour');
   assert.equal(whiteOf(at(101), undefined), null);
