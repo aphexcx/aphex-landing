@@ -1,8 +1,8 @@
 # The deck bridge
 
 A small program for the Mac beside the stage. It gives the visualizer at `/live/` what the page cannot hear: which track
-plays, its beats, its waveform and its phrases. Kotlin on JDK 17, on Deep Symmetry's
-[beat-link](https://github.com/Deep-Symmetry/beat-link) 8.0.0.
+plays, its beats, its waveform and its phrases. And it sends the page's lights to the stage, as Art-Net. Kotlin on JDK 17,
+on Deep Symmetry's [beat-link](https://github.com/Deep-Symmetry/beat-link) 8.0.0.
 
 It is a project of its own. The site's `npm run build` and `npm test` do not touch it, and the deploy workflow does not
 build it: GitHub Pages publishes the checkout as it is, so these sources are only copied along with it.
@@ -19,14 +19,15 @@ build/install/bridge/bin/bridge        # says what it can do
 ## `run`: the night
 
 ```sh
-./show.sh                 # everything below in one command; ./show.sh --player 6 for another number
+./show.sh --lights 192.168.4.1     # everything below in one command, with the lights; ./show.sh alone is without them
 ```
 
 `show.sh` builds the page and the bridge from what is checked out, runs the bridge with the page and a recording, and keeps
-the Mac awake. The first run on a Mac needs the internet, later ones do not. The long form:
+the Mac awake. The first run on a Mac needs the internet, later ones do not. Options go on to the bridge
+(`./show.sh --player 6`). The long form:
 
 ```sh
-build/install/bridge/bin/bridge run --player 5 --page .. --record ~/.aphex-live/recordings/set.jsonl
+build/install/bridge/bin/bridge run --player 5 --page .. --record ~/.aphex-live/recordings/set.jsonl --lights 192.168.4.1
 ```
 
 Then open <http://127.0.0.1:17352/live/> in Chrome. Close rekordbox on this Mac first: it holds the same network ports.
@@ -40,13 +41,53 @@ the decks connected the show looks right without it, and then has nothing to go 
 | `--page <folder>` | the built site: the folder that holds `live/` and `dist/` |
 | `--media <folder>` | a folder of audio files, served under `/media/`, for rehearsal |
 | `--record <file>` | writes everything the page is told to a file. An older file is never written over |
+| `--lights <address>[:<universe>]` | the Art-Net node of the lights, by its address in numbers; universe 0 when none is given. Without it nothing below under "The lights" is there, and nothing is sent |
 
-The terminal says what the decks do, one line per change. The details are in `~/.aphex-live/bridge.log`.
+The terminal says what the decks do and how the lights are, one line per change. The details are in `~/.aphex-live/bridge.log`.
 
 **What it does on the decks' network.** It announces itself as one more player that never plays, and the players then
 report to it. It asks them for the loaded track's names, beat grid, phrases, waveform and vocal positions. It never tells a
 player to do anything: no load, sync, tempo, master or start. If the cable comes out it goes back on the network by itself,
 under the same number.
+
+### The network on the night
+
+The Mac is on two networks at once, and neither has the internet:
+
+- **by cable on the decks' switch**, for the tracks;
+- **by Wi-Fi on the node's own network** (the PKnight Easynode makes one; the node is `192.168.4.1` there), for the lights.
+
+macOS can leave a Wi-Fi without internet for another it knows: switch off Auto-Join for every other network in reach.
+
+Decks on a plain switch give themselves addresses that begin with `169.254`, and macOS sends what goes to such an address
+through one network only. It must be the cable. NOT VERIFIED with real decks, so look once everything is plugged in:
+
+1. In System Settings, Network, Set Service Order, the cable's adapter stands above Wi-Fi.
+2. `route -n get <a player's address>` names the cable's adapter as its `interface`, not the Wi-Fi (usually `en0`).
+
+The wrong way would show as players that are `Found` and never name a track.
+
+### The lights
+
+The page works out what every DMX channel should be and sends it to the bridge; the bridge sends it to the node, all 512
+channels, 40 times a second, from the first frame on until the bridge is stopped, however slowly the page sends. It knows
+channels and no lights.
+
+When the page has said nothing for 2 seconds (closed, crashed, being reloaded) the bridge fades over 2 seconds to the rest
+look the page has given it, and holds that; dark, if it gave none. The page's next frame is taken at once.
+
+The terminal says:
+
+| Line | What it means |
+| --- | --- |
+| `Lights: on one network with the node 192.168.4.1, universe 0` | the way is open. A node sends no receipt for what it gets, so whether anything lights up is for the eye |
+| `Lights: this Mac is on no network with the node 192.168.4.1. Put its Wi-Fi on the node's own network` | nothing arrives. Once the Wi-Fi is on it the line above comes; nothing needs a restart |
+| `Lights: nothing gets out to the node 192.168.4.1 (...)` | macOS refuses the packets, and why. `No route to host` with the Wi-Fi in place: System Settings, Privacy & Security, Local Network, and allow the terminal |
+| `Lights: the page sends them` | the page has the lights |
+| `Lights: no word from the page for 2 seconds, going to the rest look` | it is gone, and the fade begins |
+
+**One sender only.** A second `/live/` page on this bridge, or a second program that sends to the node (another bridge, a hand
+tool), makes every light flicker between the two. Close the other one.
 
 ## `replay`: the night again, without decks
 
@@ -54,7 +95,7 @@ under the same number.
 build/install/bridge/bin/bridge replay ~/.aphex-live/recordings/set.jsonl --page ..
 ```
 
-It starts from the top each time a page connects, so a reload is a rerun.
+It starts from the top each time a page connects, so a reload is a rerun. `--lights` works here too.
 
 ## What it serves
 
@@ -63,11 +104,16 @@ On `127.0.0.1:17352`, for pages loaded from this Mac and nothing else:
 | Address | What it is |
 | --- | --- |
 | `/live/` | the page, with the rest of the built site |
-| `/deck` | the socket |
+| `/deck` | the decks' socket |
+| `/lights` | the lights' socket |
 | `/media/<name>` | the files of `--media` |
 | `/local/pairing.json`, `/local/corrections.json` | those two files of `~/.aphex-live/`, read at each request; empty when there is none |
+| `/local/rig.json` | which light stands where: `~/.aphex-live/rig.json`, read at each request, 204 while there is none. `PUT` writes it whole and keeps the one before as `rig.json.bak`; what is not a JSON object is refused (400) and nothing is written |
+| `/local/dmx.json` | what the lights are sent now, `{"1":255,"12":128}`: the channels that are not 0 |
 
-The socket sends one JSON object per message. A page that connects late first gets everything that still holds.
+`/lights` and the last two are there with `--lights` only.
+
+The decks' socket sends one JSON object per message. A page that connects late first gets everything that still holds.
 
 ```
 {"t":"hello","v":1,"player":5}
@@ -87,17 +133,33 @@ The socket sends one JSON object per message. A page that connects late first ge
   name, and after the data too: until then nobody knows where that track is, or whether it plays.
 - `at` is the bridge's own clock in seconds. `onAir` is null until a mixer reports its channels.
 
-A recording is the same objects, one per line, with `at` in front.
+A recording is the same objects, one per line, with `at` in front. It also notes when a page comes to the lights' socket and
+when it leaves (`{"at":5123.456,"t":"lights","connected":true}`), but not what it sends there.
+
+To the lights' socket the page sends a binary message of exactly 512 bytes for each frame, channel 1 first, and one text
+message, when it connects and when its rig changes: the rest look.
+
+```
+{"t":"rest","dmx":"<512 bytes as base64>"}
+```
+
+Anything else is ignored, and the first such message of a page is in `~/.aphex-live/bridge.log`. The socket says nothing back.
 
 ## The hour with the decks
 
 None of this has met a real player yet. It was run against two simulated CDJ-3000s and a mixer. Tick these off with the real
 ones, and keep the recording: it becomes the test input from then on.
 
-**Before.** The Mac by cable on the same switch as the players and the mixer, its Wi-Fi off. rekordbox closed on the Mac.
-A stick exported from this Mac's rekordbox after phrase analysis. No player on number 5.
+**Before.** The Mac by cable on the same switch as the players and the mixer, and its Wi-Fi on the lights' node's own network
+("The network on the night"). rekordbox closed on the Mac. A stick exported from this Mac's rekordbox after phrase analysis.
+No player on number 5.
 
 - [ ] `./show.sh` says `Found` for each player and the mixer, then `Joined the decks' network as player 5`.
+- [ ] The same with the Wi-Fi on the node, started with `--lights`: it joins the decks' network, names a loaded track, and says
+      `Lights: on one network with the node`. NOT VERIFIED: real decks and the node have never been on one Mac together. If
+      players are `Found` and no track is named, look at the service order first ("The network on the night").
+- [ ] Reload the page while it lights the stage: the lights hold for two seconds, go to the rest look, and are the page's again
+      as soon as it sends.
 - [ ] Chrome has the microphone at <http://127.0.0.1:17352/live/>, and the page hears it with the decks' cable out.
 - [ ] No player shows a warning or drops off the network, at the start and after ten minutes.
 - [ ] Load a track, do not play it. Within a few seconds the terminal names it with `(beats, phrases, waveform, vocals)`.
