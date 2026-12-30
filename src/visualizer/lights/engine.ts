@@ -87,7 +87,7 @@ export class Engine {
 
   constructor(rig: Rig, zones: Zone[] = [], level?: number) {
     const plot = this.plot = plotOf(rig, zones, level), n = plot.cells.length;
-    this.guard = new Guard(plot.shares);
+    this.guard = new Guard(plot.shares, plot.parts);
     this.look = noLook(plot);
     this.from = new Float32Array(3 * n);
     this.shown = new Float32Array(3 * n);
@@ -116,7 +116,8 @@ export class Engine {
       if (k >= 0 && this.turns[n] && was.turns[k]) { this.turns[n] = was.turns[k]; this.speed[n] = was.speed[k]; }
     });
     if (was.start) { this.start = { light: new Float32Array(3 * from.length), t: was.start.t }; take(this.start.light, was.start.light); }
-    this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; });
+    const hangs = function (p: Plot): string { return JSON.stringify([p.zones, p.cells.slice(p.stage).map(function (c) { return [c.id, c.at]; })]); };
+    this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; }, hangs(mine) === hangs(its));
   }
 
   /**

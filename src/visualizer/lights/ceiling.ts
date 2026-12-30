@@ -18,7 +18,7 @@
 // order in the file; and where the zones are strips side by side, each a cable long, the waves go across the strips.
 //
 // The waves are wide and slow on purpose: a ceiling over the whole crowd is the strongest flash in the room (guard.ts), and its sharp changes are kept
-// for the hits, where the stage's are. No quarter of it, what one person has over them, changes sharply more than three times in a second either.
+// for the hits, where the stage's are.
 
 import { Cell, Plot, Rgb } from './plot';
 import { bang, blend, clamp01, climb, crest, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';

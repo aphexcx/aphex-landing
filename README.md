@@ -135,7 +135,8 @@ A show can add to this in the same frame in which it draws the thing on the scre
 
 What holds whatever a show or a key asks for:
 
-- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the stage's light, or of the ceiling's, within a tenth of a second (`guard.ts`). What goes past that comes as a slower change. The ceiling's looks keep to the same for any quarter of it.
+- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the light within a tenth of a second (`guard.ts`). What goes past that comes as a slower change. It holds for the stage; for the ceiling, which is sharp only together with the stage, and no further than the stage goes; and for the part of the ceiling that one person has over them, any quarter of its zones: then only that part is slower. The stage plays the same with a ceiling and without one.
+- A channel of a stage light is never the ceiling's: a zone that lies on one is not played, and the browser's console names it and the light.
 - A `strobe` channel, and every channel whose name the page does not know, stays 0, also where another light of the rig file lies on the same channel (the browser's console names lights that do). The page flashes by its own values.
 - A head is never sent faster than 90 degrees a second.
 - A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds (it is closed, or stands still), the bridge fades to a calm look that the page gave it: warm and low, the ceiling a last glow, at the master level, and dark in a blackout.

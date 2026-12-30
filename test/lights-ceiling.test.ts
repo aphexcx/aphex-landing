@@ -36,7 +36,8 @@ test('every zone is on its own three channels, wherever the file puts them; the 
   assert.ok(lit > 0);
   const said = new Accents();
   said.wash(1, [1, 0.5, 0], 'ceiling', 1); said.take(1);
-  const f = e.step(100, 1 / RATE, moment(told(TRACK, 60), 60, 140), said.heard);
+  let f = e.frame;
+  for (let i = 0; i < 2 * RATE; i++) f = e.step(100 + i / RATE, 1 / RATE, moment(told(TRACK, 60), 60, 140), said.heard); // (by itself the ceiling comes to it in its time)
   zones.forEach(function (z) { assert.ok(f[z.address - 1] > 200 && Math.abs(f[z.address] - f[z.address - 1] / 2) < 3 && f[z.address + 1] === 0, z.id + ': red, green and blue in this order'); });
 });
 

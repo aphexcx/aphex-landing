@@ -41,8 +41,8 @@ export interface Plot {
   stage: number;
   /** The first channel of each zone, in the cells' order. */
   zones: number[];
-  /** How much of the stage's light each cell has, and (with a ceiling) how much of the ceiling's: what the flash limit goes by (guard.ts). */
-  shares: number[][];
+  /** How much of the stage's light each cell has, and (with a ceiling) how much of the ceiling's; and of each part of it that one person has over them: what the flash limit goes by (guard.ts). */
+  shares: number[][]; parts: number[][];
   /** The crowd's right, and the way from the booth to the crowd. */
   right: Vec; front: Vec;
   booth: Vec; crowd: Vec;
@@ -54,6 +54,8 @@ export interface Plot {
   /** The channels, from 0, that stay 0 whatever else lies on them: a strobe's, and any that nobody knows, of any light. And the lights that lie on one another, in words. */
   never: number[];
   overlaps: string[];
+  /** The zones that are not played, because a light of the stage lies on their channels, in words. */
+  clashes: string[];
 }
 
 /** The light a lamp of each kind can give beside the others (its LEDs, roughly). */
@@ -124,7 +126,18 @@ function hang(zones: Zone[], radius: number): Array<[number, number]> {
   });
 }
 
-export function plotOf(rig: Rig, zones: Zone[] = [], level = LEVEL): Plot {
+/** The zones whose channels no light of the stage has: the stage's channels are the stage's. And the others, in words. */
+function clear(rig: Rig, zones: Zone[]): { zones: Zone[]; clashes: string[] } {
+  const clashes: string[] = [];
+  return { clashes, zones: zones.filter(function (z) {
+    const on = rig.fixtures.filter(function (f) { return f.address <= z.address + 2 && f.address + channelsOf(rig, f).length - 1 >= z.address; });
+    on.forEach(function (f) { clashes.push(z.id + ' (channels ' + z.address + ' to ' + (z.address + 2) + ') on ' + f.id); });
+    return !on.length;
+  }) };
+}
+
+export function plotOf(rig: Rig, all: Zone[] = [], level = LEVEL): Plot {
+  const { zones, clashes } = clear(rig, all);
   const dx = rig.audience.x - rig.booth.x, dz = rig.audience.z - rig.booth.z, d = Math.hypot(dx, dz);
   const yaw = rig.booth.yaw * DEG, front: Vec = d > 0.01 ? [dx / d, 0, dz / d] : [Math.sin(yaw), 0, Math.cos(yaw)], right: Vec = [front[2], 0, -front[0]]; // (the crowd looks at the booth)
   const booth: Vec = [rig.booth.x, rig.booth.height, rig.booth.z], cells: Cell[] = [];
@@ -165,11 +178,17 @@ export function plotOf(rig: Rig, zones: Zone[] = [], level = LEVEL): Plot {
   const power = cells.slice(0, stage).reduce(function (s, c) { return s + POWER[c.kind as keyof typeof POWER]; }, 0);
   const shares = [cells.map(function (c, i) { return i < stage ? POWER[c.kind as keyof typeof POWER] / power : 0; })];
   if (zones.length) shares.push(cells.map(function (_, i) { return i < stage ? 0 : 1 / zones.length; }));
+  // (The quarter of them around each: in a room of eleven metres that is what hangs within some three metres of a person)
+  const quarters = zones.map(function (_, k) {
+    const away = zones.map(function (_z, j) { return { j, d: Math.hypot(hung[j][0] - hung[k][0], hung[j][1] - hung[k][1]) }; }).sort(function (a, b) { return a.d - b.d || a.j - b.j; });
+    return away.slice(0, Math.ceil(zones.length / 4)).map(function (x) { return x.j; }).sort(function (a, b) { return a - b; });
+  });
+  const parts = quarters.filter(function (q, k) { return quarters.findIndex(function (o) { return o.join() === q.join(); }) === k; }).map(function (q) { return cells.map(function (_, i) { return q.indexOf(i - stage) < 0 ? 0 : 1 / q.length; }); });
   const said = (rig as { latencyMs?: unknown }).latencyMs;
   return {
-    rig, cells, stage, zones: zones.map(function (z) { return z.address; }), shares, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
+    rig, cells, stage, zones: zones.map(function (z) { return z.address; }), shares, parts, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
     latencyMs: typeof said === 'number' && said >= 0 && said <= 1000 ? said : LATENCY_MS,
-    level, never: neverOf(rig), overlaps: overlapsOf(rig),
+    level, never: neverOf(rig), overlaps: overlapsOf(rig), clashes,
   };
 }
 export function add(a: Vec, b: Vec): Vec { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
