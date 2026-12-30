@@ -30,6 +30,7 @@
 import * as THREE from 'three';
 import { Frame, Moves, Scene, U } from '../scene';
 import { Chapter, Story } from '../story';
+import { stageLights } from '../lights/accents';
 import { BlackHoleHint } from './black-hole-hint';
 import { ShadertoyScene } from './shadertoy-kit';
 
@@ -1608,6 +1609,9 @@ export class Hole {
     u.uVeilLit.value = 0.6 + 0.4 * w.hot;
     this.crown(G('crown', w.crown) * (1 + 0.5 * voice), G('crownSize', w.crownSize), fk, clamp01(this.glide('taken', w.taken, dt, lose, fresh)));
     if (fresh) this.keepOld();
+    // The room goes dark as the hole takes the picture, and each of its explosions is the room's
+    stageLights.dark(1 - u.uLit.value * u.uDim.value);
+    stageLights.flash(1.2 * Math.sqrt(Math.min(1, u.uBang.value / 2.6)) * u.uLit.value, f.colors.a);
     this.bloom = 0.08 + 0.08 * ease((u.uCamPos.value.length() - 9) / 14);
   }
 

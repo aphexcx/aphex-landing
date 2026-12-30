@@ -41,6 +41,7 @@ import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part,
 import { Air } from './rain-window/air';
 import { CELL_LIGHT, Cells } from './rain-window/cells';
 import { Flashes } from './rain-window/flashes';
+import { stageLights } from '../lights/accents';
 import { Glass } from './rain-window/glass';
 import { RainHint } from './rain-window/hint';
 import { Lake } from './rain-window/lake';
@@ -228,6 +229,9 @@ export function swellAt(phase: number): number {
   const x = mod(phase, 1);
   return x < 0.34 ? ease(x / 0.34) : 1 - ease((x - 0.34) / 0.66);
 }
+
+/** The lightning, the storm, the first warmth of the dawn and the sun itself, as lamps give them. */
+const BOLT: [number, number, number] = [0.72, 0.86, 1], STORM: [number, number, number] = [0.16, 0.42, 1], AMBER: [number, number, number] = [1, 0.5, 0], SUNLIT: [number, number, number] = [1, 0.56, 0.12];
 
 /** The light one beat gives to the word that burns in the storm: up within an eighth of the beat, and down over the rest. */
 function strokeAt(phase: number): number { const x = mod(phase, 1); return ease(x / 0.12) * Math.exp(-3 * x) * (1 - ease((x - 0.8) / 0.2)); }
@@ -718,6 +722,7 @@ export class RainWindow extends Base {
     W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.80), 0.45 * L.dark);   // (after the first drop it is at its darkest: its lightning lights it, and the word)
     W.uDawn.value = L.dawn < 0.002 ? 0 : L.dawn;
     W.uSunAt.value.set(NOTCH - 0.30 * L.climb, sunHigh(L.rise) + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.5 * flash + 0.22 * (1 - flash) * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
+    this.sunIn(story, L, flash);
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
     if (a.onKick) this.ring = 0; else this.ring = Math.min(99, this.ring + beats);
@@ -1006,6 +1011,24 @@ export class RainWindow extends Base {
   }
 
   /**
+   * The weather in the room. In the storm the ceiling is as cold as the sky, and only the heads have the palette's colour, as the lamps across the lake do
+   * (less so while the word burns in it). While the sky over the ridge begins to glow the big bar over the DJ warms, slowly, amber, and the ceiling after it; the drop on which the sun comes over
+   * it is gold in every lamp (said before it, in the dark: the lamps are lit by then), and the bars keep its colour for as long as it shines.
+   */
+  private sunIn(story: Readonly<Story>, L: Readonly<Look>, flash: number): void {
+    const up = ease((L.rise - 1) / 0.26) * c01(L.sun / 0.5), its = story.drops === FINALE - 1 && story.chapter === 'drop', near = story.drops === FINALE - 2 && story.chapter === 'build' && story.toDrop !== null && story.toDrop < 1.4;
+    const storm = 0.75 * c01(1 - L.day / 0.6) * (1 - 0.6 * L.burn);
+    stageLights.wash(storm, STORM, 'bars');
+    stageLights.wash(storm, STORM, 'big');
+    stageLights.wash(L.dawn * (1 - up), AMBER, 'big', lerp(0.20, 0.55, L.dawn));
+    stageLights.wash(0.6 * L.dawn * (1 - up), SUNLIT, 'bars');
+    stageLights.wash(0.4 * L.dawn * (1 - up), SUNLIT, 'heads');
+    stageLights.wash(up, AMBER, 'big');
+    stageLights.wash(up * lerp(0.9, 0.55, L.climb), SUNLIT, 'bars');
+    stageLights.wash(near ? 1 : its ? 1 - ease((story.beatsIn - 4) / 6) : 0, SUNLIT, 'all');
+    stageLights.flash(1.2 * Math.sqrt(c01(flash)), SUNLIT);
+  }
+  /**
    * Strikes on the synth's stabs (strikeOn) and, where there are none, on the music's beat (strikeFor), those never within a
    * second and a half of the last; and what is left of it.
    */
@@ -1020,6 +1043,7 @@ export class RainWindow extends Base {
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
     const left = Math.max(0, ease(T / soft) * s.gain * (s.sky ?? 1) * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high) - 0.006);   // (its last hundredth no eye sees, and it costs as much as the first)
     B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
+    stageLights.flash(1.25 * Math.sqrt(left * lerp(0.5, 1, s.near)), BOLT, s.big ? 'all' : 'bars', s.big ? null : this.boltX / 0.6);   // and a strike in the room, from the side it comes from
     // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire
     const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24;
     const light = s.bolt ? ease(T / lerp(0.07, 0.20, high)) * Math.exp(-T * 7) * (1 - ease((T - hold) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) : 0;

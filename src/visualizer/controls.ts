@@ -7,10 +7,12 @@
 // In SHOW the browser's own actions on the page (its shortcuts, the context menu, pinch zoom, the middle
 // button) are cancelled too, so that nothing appears over the picture.
 
+import { Key } from './lights/engine';
+
 export type Mode = 'setup' | 'show';
 
-/** What the operator asked for: a scene number to lock (1-9), or one of these. */
-export type Act = 'hud' | 'next' | 'prev' | 'auto' | 'palette' | number;
+/** What the operator asked for: a scene number to lock (1-9), one of these, or something of the room's lights (lights/engine.ts). */
+export type Act = 'hud' | 'next' | 'prev' | 'auto' | 'palette' | number | { lights: Key };
 
 export interface Input {
   /** menu: the context menu (a right-click); zoom: a pinch or Ctrl+wheel; aux: the middle button. */
@@ -36,9 +38,12 @@ export interface Effect {
   poke: boolean;
 }
 
+/** The key that flashes the room's lights for as long as it is down. */
+export const FLASH_KEY = 'Space';
 /** The operator's keys, all with Shift held. */
 const SHIFTED: { [code: string]: Act } = {
   KeyH: 'hud', ArrowRight: 'next', ArrowLeft: 'prev', KeyL: 'auto', Digit0: 'auto', KeyP: 'palette',
+  KeyB: { lights: 'blackout' }, KeyK: { lights: 'hold' }, ArrowUp: { lights: 'up' }, ArrowDown: { lights: 'down' }, [FLASH_KEY]: { lights: 'flash' },
   Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5, Digit6: 6, Digit7: 7, Digit8: 8, Digit9: 9,
 };
 
