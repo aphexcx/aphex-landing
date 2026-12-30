@@ -5,6 +5,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.SocketException
 import java.net.StandardProtocolFamily
 import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
@@ -23,15 +24,13 @@ private val log = LoggerFactory.getLogger("lights")
 private const val CHANNELS = 512
 
 /**
- * What the lights are told now: the newest frame of the page that has them, and when that page is gone, the look it asked us
- * to rest in. All this knows is channels and bytes, no light.
+ * What the lights are told now: the page's newest frame, and when the page is gone, the look it asked us to rest in. All this
+ * knows is channels and bytes, no light.
  */
 class Lights(private val clock: () -> Double = Clock::seconds) {
     private var frame: ByteArray? = null
     private var at = 0.0
     private var rest = ByteArray(CHANNELS)
-    private var pages = 0
-    private var sender = 0
 
     /** Whether frames come. A page that closed, crashed or hangs is gone after [SILENCE] seconds without one, however it went. */
     val live: Boolean @Synchronized get() = frame != null && clock() - at <= SILENCE
@@ -47,22 +46,13 @@ class Lights(private val clock: () -> Double = Clock::seconds) {
         }
     }
 
-    @Synchronized
-    fun connect() = Page(++pages)
-
     /** One page's end of the socket. */
-    inner class Page internal constructor(private val number: Int) {
+    inner class Page {
         private var complained = false
 
-        /** Of two pages the one that came last has the lights: a tab forgotten in the background must not flicker into them. */
         fun frame(dmx: ByteArray) {
             if (dmx.size != CHANNELS) return ignore("${dmx.size} bytes are no frame")
-            synchronized(this@Lights) {
-                if (number < sender && live) return
-                sender = number
-                frame = dmx
-                at = clock()
-            }
+            synchronized(this@Lights) { frame = dmx; at = clock() }
         }
 
         fun text(text: String) {
@@ -71,7 +61,7 @@ class Lights(private val clock: () -> Double = Clock::seconds) {
         }
 
         private fun ignore(why: String) {
-            if (!complained) log.warn("Page {} says what it should not, and it is ignored from here on: {}", number, why)
+            if (!complained) log.warn("Ignored, and said once for this page: {}", why)
             complained = true
         }
     }
@@ -143,7 +133,10 @@ class ArtNet(
         }
         // On a thread of its own: the system can take its time to list the networks.
         thread(isDaemon = true, name = "lights' network") {
-            while (running) { check(); Thread.sleep(2000) }
+            while (running) {
+                try { check() } catch (e: SocketException) { log.info("A network went while they were listed: {}", e.message) }
+                Thread.sleep(2000)
+            }
         }
     }
 

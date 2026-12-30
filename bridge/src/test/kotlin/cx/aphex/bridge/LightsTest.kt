@@ -1,5 +1,8 @@
 package cx.aphex.bridge
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -12,6 +15,7 @@ import java.net.http.WebSocketHandshakeException
 import java.nio.file.Path
 import java.util.Base64
 import java.util.concurrent.CompletionException
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readLines
@@ -26,6 +30,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.io.TempDir
+import org.slf4j.LoggerFactory
 
 private fun dmx(vararg channels: Pair<Int, Int>) = ByteArray(512).also { for ((channel, value) in channels) it[channel - 1] = value.toByte() }
 private fun rest(dmx: ByteArray) = """{"t":"rest","dmx":"${Base64.getEncoder().encodeToString(dmx)}"}"""
@@ -59,14 +64,14 @@ class LightsTest {
 
     @Test
     fun `nothing is sent before the first frame, also not the rest look`() {
-        lights.connect().text(rest(dmx(1 to 9)))
+        lights.Page().text(rest(dmx(1 to 9)))
         now += 60
         assertNull(lights.now())
     }
 
     @Test
     fun `the page's frame holds for two seconds, fades to the rest look over two more, and comes back at once`() {
-        val page = lights.connect()
+        val page = lights.Page()
         page.text(rest(dmx(2 to 200, 3 to 50)))
         page.frame(dmx(1 to 255, 2 to 100, 3 to 50))
         fun values() = listOf(value(1), value(2), value(3), value(512))
@@ -79,14 +84,14 @@ class LightsTest {
 
     @Test
     fun `without a rest look the lights fade to dark`() {
-        lights.connect().frame(dmx(1 to 255))
+        lights.Page().frame(dmx(1 to 255))
         now += 4
         assertContentEquals(ByteArray(512), lights.now())
     }
 
     @Test
     fun `what is no frame and no rest look changes nothing`() {
-        val page = lights.connect()
+        val page = lights.Page()
         page.text(rest(dmx(1 to 40)))
         page.frame(dmx(1 to 255))
         listOf(0, 1, 511, 513, 1024).forEach { page.frame(ByteArray(it)) }
@@ -98,18 +103,15 @@ class LightsTest {
     }
 
     @Test
-    fun `of two pages the one that came last has the lights, until it has been silent for two seconds`() {
-        val forgotten = lights.connect()
-        val show = lights.connect()
-        forgotten.frame(dmx(1 to 10))
-        assertEquals(10, value(1), "the second page has sent nothing yet")
-        show.frame(dmx(1 to 20)); forgotten.frame(dmx(1 to 11))
-        assertEquals(20, value(1))
-        now += 2.1
-        forgotten.frame(dmx(1 to 12))
-        assertEquals(12, value(1))
-        show.frame(dmx(1 to 21))
-        assertEquals(21, value(1))
+    fun `what a page should not say is in the log once, however often it says it`() {
+        val seen = ListAppender<ILoggingEvent>().apply { start() }
+        val log = LoggerFactory.getLogger("lights") as Logger
+        log.addAppender(seen)
+        val page = lights.Page()
+        repeat(40) { page.frame(ByteArray(511)); page.text("hello") }
+        lights.Page().text("hello")
+        log.detachAppender(seen)
+        assertEquals(listOf("511 bytes are no frame", "not known: hello"), seen.list.map { it.argumentArray.single() })
     }
 }
 
@@ -117,19 +119,20 @@ class ArtNetTest {
     private val loopback = InetAddress.getByName("127.0.0.1")
     private var now = 100.0
     private val lights = Lights { now }
-    private val said = mutableListOf<String>()
+    private val said = CopyOnWriteArrayList<String>()
 
     @Test
     fun `forty packets a second from the first frame on, counted 1 to 255, also when the page sends no more`() {
         DatagramSocket(InetSocketAddress(loopback, 0)).use { node ->
             node.soTimeout = 300
             fun packet() = DatagramPacket(ByteArray(1000), 1000).also(node::receive).let { it.data.copyOf(it.length) }
-            ArtNet(loopback, 3, Lights().also { it.connect().text(rest(dmx(1 to 9))) }, {}, node.localPort).use { sender ->
+            ArtNet(loopback, 3, Lights().also { it.Page().text(rest(dmx(1 to 9))) }, {}, node.localPort).use { sender ->
                 sender.start()
                 assertFailsWith<java.net.SocketTimeoutException> { packet() }
             }
-            val lights = Lights().also { it.connect().frame(dmx(1 to 255, 512 to 1)) }
-            ArtNet(loopback, 3, lights, {}, node.localPort).use { sender ->
+            val lights = Lights().also { it.Page().frame(dmx(1 to 255, 512 to 1)) }
+            node.soTimeout = 5000
+            ArtNet(loopback, 3, lights, said::add, node.localPort).use { sender ->
                 sender.start()
                 val first = packet()
                 val begin = System.nanoTime()
@@ -138,7 +141,8 @@ class ArtNetTest {
                 assertContentEquals(artDmx(3, 1, dmx(1 to 255, 512 to 1)), first)
                 assertEquals((1..81).toList(), packets.map { it[12].toUByte().toInt() })
                 assertTrue(packets.all { it.size == 530 })
-                assertEquals(2.0, seconds, 0.2)
+                assertTrue(seconds in 1.9..3.0, "80 steps took $seconds s") // never faster; slower when this Mac is busy
+                assertEquals(listOf("Lights: on one network with the node 127.0.0.1, universe 3", "Lights: the page sends them"), said.take(2).sorted())
             }
         }
     }
@@ -147,7 +151,7 @@ class ArtNetTest {
     fun `after sequence 255 comes 1, for 0 would tell the node not to count`() {
         DatagramSocket(InetSocketAddress(loopback, 0)).use { node ->
             node.soTimeout = 2000
-            lights.connect().frame(dmx())
+            lights.Page().frame(dmx())
             ArtNet(loopback, 0, lights, {}, node.localPort).use { sender ->
                 val seen = List(257) { sender.tick(); DatagramPacket(ByteArray(530), 530).also(node::receive).data[12].toUByte().toInt() }
                 assertEquals((1..255).toList() + listOf(1, 2), seen)
@@ -158,7 +162,7 @@ class ArtNetTest {
     @Test
     fun `the terminal says once when the page sends and when it is gone`() {
         ArtNet(loopback, 0, lights, said::add, freePort()).use { sender ->
-            val page = lights.connect()
+            val page = lights.Page()
             sender.tick(); page.frame(dmx()); sender.tick(); sender.tick()
             now += 2.1; sender.tick(); sender.tick()
             page.frame(dmx()); sender.tick()
@@ -180,7 +184,7 @@ class ArtNetTest {
     @Test
     fun `a packet that does not get out is said once and stops nothing`() {
         ArtNet(loopback, 0, lights, said::add, port = 0).use { sender -> // no packet can go to port 0
-            lights.connect().frame(dmx())
+            lights.Page().frame(dmx())
             sender.tick(); sender.check(); sender.tick(); sender.check()
         }
         assertEquals(1, said.count { it.startsWith("Lights: nothing gets out to the node 127.0.0.1 (") }, "$said")

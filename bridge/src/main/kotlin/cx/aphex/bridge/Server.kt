@@ -94,7 +94,7 @@ class Server(
             get("/local/corrections.json") { call.respondLocal("corrections.json", "[]") }
             if (lights != null) {
                 webSocket("/lights") {
-                    val from = lights.connect()
+                    val from = lights.Page()
                     hub.send(LightsSocket(true))
                     try {
                         for (message in incoming) when (message) {

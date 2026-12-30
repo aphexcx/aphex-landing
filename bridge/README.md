@@ -60,9 +60,12 @@ The Mac is on two networks at once, and neither has the internet:
 macOS can leave a Wi-Fi without internet for another it knows: switch off Auto-Join for every other network in reach.
 
 Decks on a plain switch give themselves addresses that begin with `169.254`, and macOS sends what goes to such an address
-through one network only. It must be the cable: in System Settings, Network, Set Service Order, the cable's adapter stands
-above Wi-Fi. To see which way it goes, `route -n get <a player's address>` names the `interface`, and `en0` is usually the
-Wi-Fi. The wrong one would show as players that are `Found` and never name a track.
+through one network only. It must be the cable. NOT VERIFIED with real decks, so look once everything is plugged in:
+
+1. In System Settings, Network, Set Service Order, the cable's adapter stands above Wi-Fi.
+2. `route -n get <a player's address>` names the cable's adapter as its `interface`, not the Wi-Fi (usually `en0`).
+
+The wrong way would show as players that are `Found` and never name a track.
 
 ### The lights
 
@@ -71,8 +74,7 @@ channels, 40 times a second, from the first frame on until the bridge is stopped
 channels and no lights.
 
 When the page has said nothing for 2 seconds (closed, crashed, being reloaded) the bridge fades over 2 seconds to the rest
-look the page has given it, and holds that; dark, if it gave none. The page's next frame is taken at once. When two pages send,
-the one that was opened last has the lights, until it has been silent for 2 seconds.
+look the page has given it, and holds that; dark, if it gave none. The page's next frame is taken at once.
 
 The terminal says:
 
@@ -84,7 +86,8 @@ The terminal says:
 | `Lights: the page sends them` | the page has the lights |
 | `Lights: no word from the page for 2 seconds, going to the rest look` | it is gone, and the fade begins |
 
-Only one program may send to a node: a second one (another bridge, a hand tool) makes every light flicker between the two.
+**One sender only.** A second `/live/` page on this bridge, or a second program that sends to the node (another bridge, a hand
+tool), makes every light flicker between the two. Close the other one.
 
 ## `replay`: the night again, without decks
 
