@@ -7,59 +7,16 @@ import { lightOf, lightsOf, Values } from '../src/rig/dmx';
 import { defaultRig, Rig, rigText } from '../src/rig/rig';
 import { turnOf } from '../src/rig/room';
 import { AudioFrame } from '../src/visualizer/audio';
-import { PALETTES } from '../src/visualizer/scene';
 import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Accents, stageLights } from '../src/visualizer/lights/accents';
-import { ahead, Engine, Key, Moment, PACE, RATE } from '../src/visualizer/lights/engine';
+import { ahead, Engine, Key, PACE, RATE } from '../src/visualizer/lights/engine';
 import { changed, countSharp, Guard, MOST } from '../src/visualizer/lights/guard';
-import { DARK, noLook, restLook } from '../src/visualizer/lights/language';
+import { noLook, restLook } from '../src/visualizer/lights/language';
 import { aim, emit, LATENCY_MS, plotOf, rangeOf, Rgb, Turn, turned, Vec, write } from '../src/visualizer/lights/plot';
 import { Lights, openLights } from '../src/visualizer/lights/road';
+import { DARK } from '../src/visualizer/lights/shapes';
+import { Any, Bridge, colours, given, moment, play, Sent, shareOf, shows, told, TRACK } from './lights-player';
 
-type Any = { [key: string]: any };
-
-// ---- A track, and what the engine is told of it ----
-
-type Part = [Chapter, number];
-const TRACK: Part[] = [['intro', 16], ['groove', 36], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 40], ['breakdown', 16], ['build', 8], ['drop', 16], ['peak', 32], ['outro', 24]];
-const BEATS = TRACK.reduce(function (n, p) { return n + p[1]; }, 0);
-/** The story at beat `b`, as the decks tell it (or, with `ear`, as the microphone does: nobody knows what comes). */
-function told(track: Part[], b: number, ear = false): Story {
-  let from = 0, i = 0, drops = 0;
-  for (; i < track.length - 1 && b >= from + track[i][1]; i++) { if (track[i][0] === 'drop') drops++; from += track[i][1]; }
-  if (track[i][0] === 'drop') drops++;
-  let next: number | null = null, at = from + track[i][1];
-  for (let j = i + 1; j < track.length && next === null; j++) { if (track[j][0] === 'drop') next = at - b; at += track[j][1]; }
-  return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, drops, source: ear ? 'microphone' : 'decks' });
-}
-function colours(i: number): Moment['colors'] { const p = PALETTES[i % PALETTES.length]; return { a: new THREE.Color(p.a), b: new THREE.Color(p.b), c: new THREE.Color(p.c) }; }
-function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette) }; }
-
-interface Sent { t: number; beat: number; story: Story; bytes: Uint8Array; light: Float32Array }
-/** What the lamps show of a frame, by the rig room's reader. */
-function shows(e: Engine, bytes: Uint8Array): Float32Array {
-  const rig = e.plot.rig, v: Values = {}, out = new Float32Array(3 * e.plot.cells.length);
-  bytes.forEach(function (b, i) { if (b) v[i + 1] = b; });
-  const lights = lightsOf(rig, v);
-  e.plot.cells.forEach(function (c, i) { const s = lights.get(rig.fixtures[c.fixture].id)!.sections[c.section]; out.set([s.r, s.g, s.b], 3 * i); });
-  return out;
-}
-/** The track through the engine at RATE; `each`: before every frame. */
-function play(e: Engine, o: { bpm?: number; ear?: boolean; palette?: number; track?: Part[]; from?: number; to?: number; each?: (beat: number, said: Accents) => void } = {}): Sent[] {
-  const bpm = o.bpm || 140, track = o.track || TRACK, out: Sent[] = [], said = new Accents();
-  for (let i = 0; ; i++) {
-    const t = i / RATE, beat = (o.from || 0) + t * bpm / 60;
-    if (beat >= (o.to || BEATS)) return out;
-    const story = told(track, beat, o.ear);
-    said.begin();
-    if (o.each) { o.each(beat, said); said.take(1); }
-    const bytes = Uint8Array.from(e.step(t, i ? 1 / RATE : 0, moment(story, beat, bpm, (o.palette || 0) + story.drops), said.heard));
-    out.push({ t, beat, story, bytes, light: shows(e, bytes) });
-  }
-}
-function shareOf(e: Engine): number[] { return e.plot.cells.map(function (c) { return c.share; }); }
-/** How much of all its light the rig gives. */
-function given(e: Engine, light: ArrayLike<number>): number { return changed(new Float32Array(light.length), light, shareOf(e)); }
 /** The kinds of channel of each light, by what is sent on them. */
 function channels(rig: Rig): Array<{ name: string; at: number; id: string }> {
   const out: Array<{ name: string; at: number; id: string }> = [];
@@ -92,7 +49,7 @@ const RUNS: Array<[string, () => Rig, { bpm: number; ear?: boolean; palette?: nu
 ];
 for (const [what, rig, o] of RUNS) test('a whole track, ' + what + ': at most three sharp changes in a second, no strobe, nothing on a channel nobody knows, no head too fast', function () {
   const e = new Engine(rig()), sent = play(e, o), of = channels(e.plot.rig), known = /^(red|green|blue|white|amber|dimmer|pan|tilt|pan-fine|tilt-fine)$/;
-  const count = countSharp(sent, shareOf(e));
+  const count = countSharp(sent, e.plot.shares);
   assert.ok(count.most <= MOST, count.most + ' in a second');
   assert.ok(count.all > 3, 'nothing happens');
   const mine = new Set(of.map(function (c) { return c.at; }));
@@ -275,7 +232,7 @@ test('a head sent to a point looks at it, on its feet and upside down, and by th
 
 // ---- The flash limit ----
 
-const SHARE = [0.25, 0.25, 0.25, 0.25];
+const SHARE = [[0.25, 0.25, 0.25, 0.25]];
 function all(v: number): number[] { return new Array(12).fill(v); }
 const STROBES: Array<[string, (i: number) => number[], number]> = [ // of forty frames a second; the most sharp changes that are asked for in a second
   ['the whole rig on and off at every frame', function (i) { return all(i % 2); }, 40],
@@ -387,7 +344,7 @@ test('a flash key hammered, over a drop, is limited like everything', function (
   const e = new Engine(defaultRig());
   let i = 0;
   const sent = play(e, { from: 96, to: 110, each: function () { e.key(i++ % 4 < 2 ? 'flash' : 'flash-end'); if (i % 7 === 0) e.key('blackout'); } });
-  assert.ok(countSharp(sent, shareOf(e)).most <= MOST);
+  assert.ok(countSharp(sent, e.plot.shares).most <= MOST);
 });
 test('the rest look: low and warm, lit, the heads as far down as they go; and it is what is sent until the show is on', function () {
   const e = new Engine(defaultRig()), plot = e.plot, rest = e.rest(), light = shows(e, rest);
@@ -401,12 +358,6 @@ test('the rest look: low and warm, lit, the heads as far down as they go; and it
 
 // ---- The road to the bridge ----
 
-/** The bridge as the page knows it: it sends the lamps the newest frame, and two seconds after the last one fades over two seconds to the rest look. It outlives the page. */
-class Bridge {
-  frame = new Uint8Array(512); rest = new Uint8Array(512); at = -Infinity; base = 0;
-  heard(m: unknown, t: number): void { if (typeof m === 'string') this.rest = Uint8Array.from(atob(JSON.parse(m).dmx), function (c) { return c.charCodeAt(0); }); else { this.frame = m as Uint8Array; this.at = this.base + t; } }
-  now(t: number): Uint8Array { const k = Math.min(1, Math.max(0, (this.base + t - this.at - 2) / 2)); return Uint8Array.from(this.frame, (v, i) => Math.round(v + (this.rest[i] - v) * k)); }
-}
 /** A page of this Mac: its files, its sockets and its timers in a test's hand. */
 async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; see: (seen: boolean) => void; tick: (ms: number) => Promise<void>; page: (at: number, open?: boolean) => void; lamps: (at: number) => void; frame: (at: number) => void; begins: (socket: number, at: number) => Promise<void>; settle: () => Promise<void> }) => Promise<void>, kept: { [key: string]: string } = {}, bridge = new Bridge()): Promise<void> {
   const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout, setInterval: g.setInterval, sessionStorage: g.sessionStorage }, sockets: Any[] = [], beats: Array<() => void> = [], waits: Array<{ at: number; fn: () => void }> = [];
@@ -414,7 +365,7 @@ async function road(rig: () => { status: number; text: string }, run: (h: { ligh
   const settle = async function (): Promise<void> { for (let i = 0; i < 12; i++) await Promise.resolve(); };
   g.fetch = async function (url: string) {
     if (url === '/local/dmx.json') { const o: Values = {}; bridge.now(clock).forEach(function (v, i) { if (v) o[i + 1] = v; }); return { ok: true, status: 200, text: async function () { return JSON.stringify(o); } }; }
-    assert.equal(url, '/local/rig.json'); const r = rig(); return { ok: r.status === 200, status: r.status, text: async function () { return r.text; } };
+    assert.match(url, /^\/local\/(rig|ceiling)\.json$/); const r = url === '/local/rig.json' ? rig() : { status: 204, text: '' }; return { ok: r.status === 200, status: r.status, text: async function () { return r.text; } };
   };
   g.WebSocket = class { readyState = 0; sent: unknown[] = []; constructor(public url: string) { sockets.push(this); } send(m: unknown): void { const x = typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array); this.sent.push(x); bridge.heard(x, clock); } };
   g.setTimeout = function (fn: () => void, ms: number) { waits.push({ at: now + ms, fn }); return 0; };
@@ -584,6 +535,27 @@ function heard(chapter: Chapter, late: number, beats: number, bpm = 140): Array<
   }
 }
 const FRAME = 140 / 60 / RATE; // beats
+/** The same out of the chapter before it, sixteen beats of that first: `off` beats from the bar line at beat 100 the chapter begins. How much light the room has at every frame of its first three bars, the ceiling's apart. */
+function entered(chapter: Chapter, off: number, bpm: number): Array<{ into: number; stage: number; ceiling: number }> {
+  const zones = Array.from({ length: 25 }, function (_, i) { return { id: 'c' + i, address: 317 + 3 * i, x: 2 * (i % 5) - 4, y: 4, z: 2 * Math.floor(i / 5) - 4 }; });
+  const e = new Engine(Object.assign(defaultRig(), { latencyMs: 0 }) as Rig, zones), before = ({ groove: 'intro', drop: 'build', peak: 'drop' } as { [c: string]: Chapter })[chapter], out: Array<{ into: number; stage: number; ceiling: number }> = [];
+  for (let i = 0; ; i++) {
+    const beat = 100 + off - 16 + i / RATE * bpm / 60, into = beat - 100 - off, on = into >= 0;
+    if (into > 12) return out;
+    const s = Object.assign({}, STORY_AT_REST, { chapter: on ? chapter : before, beatsIn: on ? into : into + 16, p: on ? into / 80 : 0.5, drops: 1, source: 'microphone' }) as Story, all = shows(e, e.step(i / RATE, 1 / RATE, moment(s, beat, bpm)));
+    if (into > -0.1) out.push({ into, stage: given(e, all), ceiling: given(e, all, true) }); // (the last ones before it too: it can begin with a hit)
+  }
+}
+// (The heads turn to a groove's first look as it begins, dimmed on their way: that is what the 0.6 is for. A count of beats from the bar line NEAREST to a chapter's beginning is below 0 for up to two beats: that is no end of the phrase before. The read of #245 found the peak right after the drop dark for 600 ms, at 100 beats a minute.)
+for (const bpm of [100, 140]) for (const chapter of ['groove', 'drop', 'peak'] as Chapter[]) for (const off of [-3, -2, -1.4, -1, -0.5, 1, 2, 3]) test('by ear, ' + bpm + ' beats a minute, a ' + chapter + ' that begins ' + Math.abs(off) + (off < 0 ? ' before' : ' after') + ' a bar line: no dark beat and no hit that one begun on the line does not have', function () {
+  const line = entered(chapter, 0, bpm), it = entered(chapter, off, bpm);
+  for (const of of ['stage', 'ceiling'] as const) {
+    const low = function (f: typeof it): number { return Math.min(...f.filter(function (x) { return x.into > 0.2; }).map(function (x) { return x[of]; })); };
+    const hits = function (f: typeof it): number { return f.filter(function (x, i) { return i > 0 && x[of] - f[i - 1][of] > 0.2; }).length; };
+    assert.ok(low(it) > 0.6 * low(line), 'the ' + of + ' goes down to ' + low(it).toFixed(3) + ', on the line to ' + low(line).toFixed(3));
+    assert.ok(hits(it) <= hits(line), 'the ' + of + ' has ' + hits(it) + ' hits, on the line ' + hits(line));
+  }
+});
 for (const late of [0, 0.25, 0.42, 0.75]) for (const [chapter, beats, least, times] of [['groove', 68, 0.12, 20], ['drop', 16, 0.15, 10], ['peak', 70, 0.12, 20], ['outro', 24, 0.1, 3]] as Array<[Chapter, number, number, number]>) test('by ear a ' + chapter + ' begins ' + late + ' of a beat late: every hit after that is within one frame of a kick', function () {
   const f = heard(chapter, late, beats);
   let hits = 0;

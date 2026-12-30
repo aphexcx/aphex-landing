@@ -1020,11 +1020,14 @@ export class RainWindow extends Base {
     const storm = 0.75 * c01(1 - L.day / 0.6) * (1 - 0.6 * L.burn);
     stageLights.wash(storm, STORM, 'bars');
     stageLights.wash(storm, STORM, 'big');
+    stageLights.wash(storm, STORM, 'ceiling');
     stageLights.wash(L.dawn * (1 - up), AMBER, 'big', lerp(0.20, 0.55, L.dawn));
     stageLights.wash(0.6 * L.dawn * (1 - up), SUNLIT, 'bars');
+    stageLights.wash(0.6 * L.dawn * (1 - up), SUNLIT, 'ceiling');
     stageLights.wash(0.4 * L.dawn * (1 - up), SUNLIT, 'heads');
     stageLights.wash(up, AMBER, 'big');
     stageLights.wash(up * lerp(0.9, 0.55, L.climb), SUNLIT, 'bars');
+    stageLights.wash(up * lerp(0.9, 0.4, L.climb), SUNLIT, 'ceiling');
     stageLights.wash(near ? 1 : its ? 1 - ease((story.beatsIn - 4) / 6) : 0, SUNLIT, 'all');
     stageLights.flash(1.2 * Math.sqrt(c01(flash)), SUNLIT);
   }
@@ -1043,7 +1046,8 @@ export class RainWindow extends Base {
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
     const left = Math.max(0, ease(T / soft) * s.gain * (s.sky ?? 1) * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high) - 0.006);   // (its last hundredth no eye sees, and it costs as much as the first)
     B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
-    stageLights.flash(1.25 * Math.sqrt(left * lerp(0.5, 1, s.near)), BOLT, s.big ? 'all' : 'bars', s.big ? null : this.boltX / 0.6);   // and a strike in the room, from the side it comes from
+    stageLights.flash(1.25 * Math.sqrt(left * lerp(0.5, 1, s.near)), BOLT, s.big ? 'all' : 'bars', s.big ? null : this.boltX / 0.6);   // and a strike in the room, from the side it comes from,
+    if (!s.big) stageLights.flash(Math.sqrt(left * lerp(0.25, 0.8, s.near)), BOLT, 'ceiling', this.boltX / 0.6);                                         // and in the clouds over the crowd
     // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire
     const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24;
     const light = s.bolt ? ease(T / lerp(0.07, 0.20, high)) * Math.exp(-T * 7) * (1 - ease((T - hold) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) : 0;

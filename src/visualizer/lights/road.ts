@@ -1,7 +1,8 @@
 // The way to the lamps: the rig file and the lights' socket of the deck bridge (bridge/README.md), on the page that the bridge itself
 // serves on this Mac. Anywhere else, and where no rig is saved, there are no lights: nothing is worked out, asked or sent.
 //
-//   GET /local/rig.json   which lights there are and where (README, "The rig room"); read again every few seconds: he may still move one
+//   GET /local/rig.json   which lights there are and where (README, "The rig room"); read again every two seconds: he may still move one
+//   GET /local/ceiling.json   the zones of the LED ceiling, where there is one, and its level, read as often: its map gets better while the page runs
 //   socket /lights        a binary message of 512 bytes, forty times a second: the whole DMX line, channel 1 first; and once for every
 //                         connection and every new rig {"t":"rest","dmx":"<512 bytes as base64>"}: what to show when the page is gone
 //
@@ -14,16 +15,18 @@
 // Every time the sending begins (the page opens, is reloaded, comes to the front, finds the bridge again, or stood still for long) it begins from what the
 // bridge is sending: GET /local/dmx.json, {"<channel>": <1 to 255>}. Before that is known nothing is sent (Engine.begin).
 
-import { parseRig } from '../../rig/rig';
+import { parseCeiling, Zone } from '../../rig/ceiling';
+import { parseRig, Rig } from '../../rig/rig';
 import { AudioFrame } from '../audio';
 import { Colors } from '../scene';
 import { Story } from '../story';
 import { bridgeUrl } from '../story/decks';
 import { Accents, stageLights } from './accents';
 import { Engine, Key, Moment, RATE } from './engine';
+import { LEVEL } from './plot';
 
-const FILE = '/local/rig.json', LINE = '/local/dmx.json';
-const READ_SEC = 5, RETRY_SEC = 1;
+const RIG = '/local/rig.json', CEILING = '/local/ceiling.json', LINE = '/local/dmx.json';
+const READ_SEC = 2, RETRY_SEC = 1;
 /** The beat is run on for so long after the page's last frame; and after so long without one nothing is sent (seconds). */
 const RUN_ON = 0.1, STILL = 0.5;
 /** After so long without a frame the bridge is about to leave the last one (it does after two seconds): the sending begins anew. */
@@ -44,8 +47,13 @@ type Page = Pick<Document, 'hidden' | 'addEventListener'>;
 
 export class Lights {
   private engine: Engine | null = null;
-  private text = '';
-  private wrong = '';
+  /** The two files as they were last read ('' none), and what was last good of them. */
+  private text = { rig: '', ceiling: '' };
+  private rig: Rig | null = null;
+  private zones: Zone[] = [];
+  private level = LEVEL;
+  /** What is wrong: with each of them, and with the engine. */
+  private wrong = { rig: '', ceiling: '', engine: '' };
   private ws: WebSocket | null = null;
   /** The page's last frame: what it said (null: the show is not on yet), what its scenes did, and when. */
   private told: { m: Moment | null; heard: Accents['heard']; at: number } | null = null;
@@ -63,7 +71,7 @@ export class Lights {
     setInterval(() => {
       try { this.tick(); } catch (e) { // (nothing of the lights stops the picture, and one fault is said once)
         const why = 'the lights failed: ' + (e instanceof Error ? e.message : String(e));
-        if (why !== this.wrong) console.error(this.wrong = why, e);
+        if (why !== this.wrong.engine) console.error(this.wrong.engine = why, e);
       }
     }, 1000 / RATE);
     page.addEventListener('visibilitychange', () => { this.anew(); });
@@ -121,27 +129,42 @@ export class Lights {
     try { sessionStorage.setItem(HAND, JSON.stringify({ blackout: e.blackout, master: e.master })); } catch (x) { /* a reload then begins at full */ }
   }
 
-  /** What is wrong with the rig file, for the setup screen and the stats. */
-  trouble(): string { return this.wrong; }
+  /** What is wrong with the two files, for the setup screen and the stats. */
+  trouble(): string { return [this.wrong.rig, this.wrong.ceiling, this.wrong.engine].filter(Boolean).join(' · '); }
   /** The lights in a line, for the stats; empty where there are none. */
   line(): string {
     const e = this.engine;
-    return !e ? '' : 'lights ' + e.plot.rig.fixtures.length + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
+    return !e ? '' : 'lights ' + e.plot.rig.fixtures.length + (e.plot.zones.length ? ' and ' + e.plot.zones.length + ' ceiling zones' : '') + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
       (e.blackout ? ' · BLACKOUT' : '') + (e.hold ? ' · HELD' : '');
   }
 
-  /** Reads the rig file. False when this server has none to give, now or later (a bridge without lights): it is not asked again. */
+  /** Reads the two files. False when this server has no rig to give, now or later (404: a bridge without lights): then neither is asked for again. */
   private async read(): Promise<boolean> {
-    let text = '';
-    try {
-      const r = await fetch(FILE, { cache: 'no-store' });
-      if (r.status === 404) return false;
-      if (r.ok) text = await r.text();
-    } catch (e) { /* the bridge is away: what was read stands */ }
-    if (!text || text === this.text) return true;
-    this.text = text;
-    try { this.take(new Engine(parseRig(text))); this.wrong = ''; } catch (e) { this.wrong = 'rig.json cannot be used, ' + (this.engine ? 'the lights stay as they were' : 'no lights') + ': ' + (e instanceof Error ? e.message : String(e)); }
+    const [rig, ceiling] = await Promise.all([this.file(RIG), this.file(CEILING)]), said = function (e: unknown): string { return e instanceof Error ? e.message : String(e); };
+    let fresh = false;
+    if (rig === false) return false;
+    if (rig && rig !== this.text.rig) { // (a rig file that is gone changes nothing: the lamps still stand there)
+      this.text.rig = rig;
+      try { this.rig = parseRig(rig); this.wrong.rig = ''; fresh = true; } catch (e) { this.wrong.rig = 'rig.json cannot be used, ' + (this.rig ? 'the lights stay as they were' : 'no lights') + ': ' + said(e); }
+    }
+    if (typeof ceiling === 'string' && ceiling !== this.text.ceiling) { // (a ceiling file that is gone is the ceiling switched off: the bridge sends it nothing either)
+      this.text.ceiling = ceiling;
+      try {
+        const c = ceiling ? parseCeiling(ceiling) : null, level = c && c.level;
+        this.zones = c ? c.zones : []; this.level = typeof level === 'number' && level >= 0 ? level : LEVEL; fresh = true;
+        this.wrong.ceiling = level !== level ? 'ceiling.json: its level is not a number from 0 to 1, the ceiling plays at ' + LEVEL : '';
+      } catch (e) { this.wrong.ceiling = 'ceiling.json cannot be used, ' + (this.zones.length ? 'the ceiling stays as it was' : 'no ceiling') + ': ' + said(e); }
+    }
+    if (fresh && this.rig) this.take(new Engine(this.rig, this.zones, this.level));
     return true;
+  }
+
+  /** One of the bridge's files: '' when there is none yet, false when it has none to give, null when it does not answer (then what was read stands). */
+  private async file(url: string): Promise<string | false | null> {
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      return r.status === 404 ? false : r.status === 204 ? '' : r.ok ? await r.text() : null;
+    } catch (e) { return null; }
   }
 
   private take(e: Engine): void {
@@ -154,6 +177,7 @@ export class Lights {
     this.engine = e;
     this.rested = false;
     if (e.plot.overlaps.length) console.warn('rig.json: lights that lie on one another: ' + e.plot.overlaps.join(', ') + '. A strobe or an unknown channel stays 0 all the same.');
+    if (e.plot.clashes.length) console.warn('ceiling.json: zones that lie on a light of rig.json are not played, the channels are the light\'s: ' + e.plot.clashes.join(', ') + '.');
     if (!this.ws) this.connect();
   }
 

@@ -97,7 +97,9 @@ The rig file:
 
 ### The room's lights
 
-When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second, however many frames the picture draws, it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). The rig file is read again every few seconds: a light he moves or a number he changes while the show runs is taken over without a gap. (A server that answers 404 for it, as the bridge does without `--lights`, is not asked again until the page is loaded anew.) Whenever the sending begins (the page is opened or reloaded, comes to the front, finds the bridge again), it begins from what the bridge is sending (`/local/dmx.json`) and glides to the look in one second, in which nothing changes sharply. Without a rig there are no lights and nothing is sent; at any other address the page does not even ask for one.
+When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second, however many frames the picture draws, it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). The rig file is read again every two seconds: a light he moves or a number he changes while the show runs is taken over without a gap. (A server that answers 404 for it, as the bridge does without `--lights`, is not asked again until the page is loaded anew.) Whenever the sending begins (the page is opened or reloaded, comes to the front, finds the bridge again), it begins from what the bridge is sending (`/local/dmx.json`) and glides to the look in one second, in which nothing changes sharply. Without a rig there are no lights and nothing is sent; at any other address the page does not even ask for one.
+
+A room with an LED ceiling has it in the show too: the page reads the `zones` of `/local/ceiling.json` ("The rig room") as often, and plays each of them as a lamp of its own, red, green and blue on its three channels. A map that gets better while the show runs is taken over without a gap. Without the file, or with one that has no zones, the frames are what they are without a ceiling; a file that cannot be used changes nothing, and the setup screen and the stats say what is wrong with it. Taking the file away switches the ceiling off.
 
 The lights follow the same story as the picture, from the decks or from the microphone, in the colours the show has at that moment. This is the language every show has (`language.ts`):
 
@@ -111,16 +113,33 @@ The lights follow the same story as the picture, from the decks or from the micr
 | peak | a chase across the bars and the big bar, there and back, other ways every four bars; every eight bars one beat of dark, and a hit | fan out and in on the bar lines, and for every other eight bars on the other side of the ceiling | part of the chase, and alone in that dark beat |
 | outro | the beat thins out, the outermost first, into the next intro's swell; it can be held | back to the wall | barely lit |
 
+The ceiling does not beat with the bars. It is the one light that can carry a shape over the whole crowd, so it carries what they do, in the same direction and over the heads of the people (`ceiling.ts`):
+
+| Chapter | The ceiling |
+| --- | --- |
+| intro | the stage's slow swell goes on over the crowd, from the booth to the back |
+| groove | one soft wave in every bar, from its first beat, four bars each: from side to side; out from the DJ; in from the back; across from the left to the right |
+| breakdown | two colours drift through each other, and a few single zones at a time come up like stars; brighter as it goes on |
+| build | a ring closes from the walls to the middle, and behind it everything is in one colour, wave after wave running in |
+| drop | all of it with the hit; then every beat rolls a new colour out from the DJ |
+| peak | a wave in every bar, the way the chase goes, and at times in rings from the middle or round the room like a lighthouse; dark in the dark beat, and all of it with the hit after that |
+| outro | it goes out from the back to the booth |
+
+A look goes by where the zones hang. Where they are strips side by side, a cable each, the waves go across the strips, to the sides or out from the middle, and the lighthouse is one side and then the other: a way in which the zones' middles lie close together, beside the other way, does not count. Zones that all have the same place in the file (nobody has mapped them yet) are laid out over the ceiling in their order.
+
+How bright the ceiling is beside the stage is one number in its file, `"level"`, from 0 to 1 and 0.9 when it is not given: over everything the ceiling does, a flash and the calm look too, and taken over within two seconds while the show runs.
+
 When the decks say when the drop is, the last beat and a half before it is dark. From the microphone nobody knows, and the build goes on until the drop is heard. The light goes out ahead of the music by the time it takes to the lamps: `"latencyMs"` in the rig file, 60 when it is not given.
 
-A show can add to this in the same frame in which it draws the thing on the screen, with `stageLights` (`src/visualizer/lights/accents.ts`): a `flash`, a `wash` that takes lamps over, the `dark`, a point for the heads to `look` at. So far Rain Window (the cold of its storm, each lightning strike, from the side it comes from, and its sunrise in amber), Black Hole (dark as the hole takes the picture, its explosions) and Chamber (at the drop the heads meet in one column over the DJ, as the shaft of light does).
+A show can add to this in the same frame in which it draws the thing on the screen, with `stageLights` (`src/visualizer/lights/accents.ts`): a `flash`, a `wash` that takes lamps over (each of them for `bars`, `heads`, `big`, `ceiling` or `all`), the `dark`, a point for the heads to `look` at. So far Rain Window (the cold of its storm, each lightning strike, from the side it comes from, and its sunrise in amber, on the ceiling too), Black Hole (dark as the hole takes the picture, its explosions) and Chamber (at the drop the heads meet in one column over the DJ, as the shaft of light does).
 
 What holds whatever a show or a key asks for:
 
-- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the rig's light within a tenth of a second (`guard.ts`). What goes past that comes as a slower change.
+- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the light within a tenth of a second (`guard.ts`). What goes past that comes as a slower change. It holds for the stage; for the ceiling, which is sharp only together with the stage, and no further than the stage goes; and for the part of the ceiling that one person has over them, any quarter of its zones: then only that part is slower. The stage plays the same with a ceiling and without one.
+- A channel of a stage light is never the ceiling's: a zone that lies on one is not played, and the browser's console names it and the light.
 - A `strobe` channel, and every channel whose name the page does not know, stays 0, also where another light of the rig file lies on the same channel (the browser's console names lights that do). The page flashes by its own values.
 - A head is never sent faster than 90 degrees a second.
-- A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds (it is closed, or stands still), the bridge fades to a calm look that the page gave it: warm and low, at the master level, and dark in a blackout.
+- A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds (it is closed, or stands still), the bridge fades to a calm look that the page gave it: warm and low, the ceiling a last glow, at the master level, and dark in a blackout.
 
 ### Live visualizer keys and options
 
