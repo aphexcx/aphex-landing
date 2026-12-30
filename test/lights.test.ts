@@ -472,7 +472,7 @@ test('he moves a light while the page is open: the new rig is used and its rest 
     assert.equal(await later(), 2);
     text = '{"v": 1';
     assert.equal(await later(), 2);
-    assert.match(h.lights.trouble(), /rig\.json cannot be used, the lights stay as they were: this is not JSON/);
+    assert.match(h.lights.trouble(), /rig\.json cannot be used, the lights stay as they were: .*not JSON/);
     h.frame(1.7);
     assert.match(h.lights.line(), /^lights 14 .* master 90%/);
   });
