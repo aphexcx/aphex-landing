@@ -175,15 +175,27 @@ export function merge(base: Rig, mine: Rig, theirs: Rig): Rig {
   return JSON.parse(JSON.stringify(Object.assign(m, { fixtures: Object.keys(lights).map(function (id) { return lights[id]; }) }))) as Rig;
 }
 
-/** Puts one more light of this kind into the rig, in the middle of the room (a big bar: over the booth), under the first free name and ten channels after the last one of its kind. */
+/** The first address from `from` on where `wide` channels are free. In steps of ten while there are any, as lights are set by hand and may use more channels than their profile says; then anywhere. */
+function free(rig: Rig, from: number, wide: number): number {
+  const taken = new Set<number>();
+  rig.fixtures.forEach(function (f) { const p = rig.profiles[f.profile]; for (let c = Math.max(1, p ? p.channels.length : 1); c--;) taken.add(f.address + c); });
+  for (const [first, step] of [[from, 10], [1, 1]]) for (let a = first; a + wide - 1 <= LAST; a += step) {
+    let c = 0;
+    while (c < wide && !taken.has(a + c)) c++;
+    if (c === wide) return a;
+  }
+  throw new Error('no ' + wide + ' free DMX channels are left');
+}
+
+/** Puts one more light of this kind into the rig, in the middle of the room (a big bar: over the booth), under the first free name and on channels no other light has. */
 export function another(rig: Rig, kind: Kind): Fixture {
   let n = 1;
   while (rig.fixtures.some(function (f) { return f.id === kind + n; })) n++;
-  const alike = rig.fixtures.filter(function (f) { return f.kind === kind; });
-  const next = alike.reduce(function (m, f) { return Math.max(m, f.address + 10); }, START[kind].address), address = isAddress(next) ? next : START[kind].address;
+  const alike = rig.fixtures.filter(function (f) { return f.kind === kind; }), profile = alike.length ? alike[alike.length - 1].profile : START[kind].profile;
+  if (!(profile in rig.profiles)) rig.profiles[profile] = profiles()[profile] || { channels: [] };
+  const address = free(rig, START[kind].address, Math.max(1, rig.profiles[profile].channels.length));
   const f = kind === 'bigbar' ? over(rig.booth, rig.room, kind + n, address) : around(kind, kind + n, address, 0, 0);
-  if (alike.length) f.profile = alike[alike.length - 1].profile;
-  if (!(f.profile in rig.profiles)) rig.profiles[f.profile] = profiles()[f.profile] || { channels: [] };
+  f.profile = profile;
   rig.fixtures.push(f);
   return f;
 }

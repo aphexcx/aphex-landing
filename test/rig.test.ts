@@ -79,8 +79,18 @@ test('one more light gets a free name and free channels, also when its kind is n
   rig.fixtures = rig.fixtures.filter(function (f) { return f.id !== 'bar3' && f.kind !== 'bigbar'; });
   delete rig.profiles.bigbar;
   const bar = another(rig, 'bar'), over = another(rig, 'bigbar');
-  assert.deepEqual([bar.id, bar.address, bar.profile], ['bar3', 71, 'bar-rgbw']);
+  assert.deepEqual([bar.id, bar.address, bar.profile], ['bar3', 21, 'bar-rgbw']);
   assert.deepEqual([over.id, over.address, over.y, over.length, rig.profiles[over.profile].channels.length], ['bigbar1', 301, 2.5, 1, 16]);
+  parseRig(rigText(rig));
+});
+
+test('one more light never shares a channel with one that is there, however wide its profile is', function () {
+  const rig = defaultRig(), wide = function (f: Fixture): number { return rig.profiles[f.profile].channels.length; };
+  assert.equal(another(rig, 'bigbar').address, 321, 'the first big bar has 301 to 316');
+  assert.equal(another(rig, 'head').address, 171);
+  for (let i = 0; i < 24; i++) another(rig, (['bigbar', 'bar', 'head'] as const)[i % 3]);
+  const all = rig.fixtures.slice().sort(function (a, b) { return a.address - b.address; });
+  all.forEach(function (f, i) { assert.ok(f.address + wide(f) - 1 <= 512, f.id); if (i) assert.ok(f.address >= all[i - 1].address + wide(all[i - 1]), f.id + ' on ' + f.address + ' and ' + all[i - 1].id + ' on ' + all[i - 1].address); });
   parseRig(rigText(rig));
 });
 

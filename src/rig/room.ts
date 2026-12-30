@@ -12,6 +12,9 @@ export type View = 'above' | 'top' | 'crowd';
 /** What the page hears: another thing was picked (null: none), one is being moved, and it was let go. */
 export interface Heard { picked(id: string | null): void; moved(id: string, pose: Pose): void; dropped(): void }
 
+/** What lies under the pointer, and whether that is its address, itself or only the space around it. */
+interface Under { id: string; on: 'sign' | 'body' | 'near' }
+
 const DEG = Math.PI / 180;
 
 /** A light's three angles as a rotation: roll about its own way out, then pitch up, then yaw about the vertical. */
@@ -212,7 +215,6 @@ class Lamp {
 
 /** The room and everything in it. `show` draws a rig as it is; what is dragged is told, never kept here. */
 export class Room {
-  private gl: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
   private orbit: OrbitControls;
@@ -232,8 +234,7 @@ export class Room {
   private stale = true;
   private built = '';
 
-  constructor(private canvas: HTMLCanvasElement, private heard: Heard) {
-    this.gl = new THREE.WebGLRenderer({ canvas, antialias: true });
+  constructor(private canvas: HTMLCanvasElement, private heard: Heard, private gl = new THREE.WebGLRenderer({ canvas, antialias: true })) {
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.scene.background = new THREE.Color(0x08090c);
     this.boothName.write('DJ', false); this.crowdName.write('crowd', false);
@@ -302,7 +303,7 @@ export class Room {
     });
     rig.fixtures.forEach((f) => {
       let lamp = this.lamps.get(f.id);
-      if (!lamp) { lamp = new Lamp(f.kind, f.length, this.size); this.lamps.set(f.id, lamp); this.scene.add(lamp.group); lamp.shine(lightOf(f, rig.profiles[f.profile], {})); }
+      if (!lamp) { lamp = new Lamp(f.kind, f.length, this.size); lamp.group.name = f.id; this.lamps.set(f.id, lamp); this.scene.add(lamp.group); lamp.shine(lightOf(f, rig.profiles[f.profile], {})); }
       lamp.place(f);
       lamp.call(String(f.address), f.id === this.chosen);
     });
@@ -342,6 +343,8 @@ export class Room {
     const l = this.lamps.get(id);
     return id === 'booth' ? this.booth : id === 'audience' ? this.crowd : l && l.group;
   }
+
+  private things(): string[] { return Array.from(this.lamps.keys()).concat('booth', 'audience'); }
 
   /** Puts the handles on a light, the booth or the crowd's mark; null takes them away. */
   pick(id: string | null): void {
@@ -406,17 +409,31 @@ export class Room {
       const r = c.getBoundingClientRect();
       return { x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2, button: e.button };
     };
-    /** What is under the pointer: an address, which is drawn over everything; else a thing itself; else the light it is nearest to. */
-    const under = (e: PointerEvent): { id: string; sign: boolean } | null => {
-      const p = at(e);
-      ray.setFromCamera(new THREE.Vector2(p.x, p.y), this.camera);
-      let best: { id: string; sign: boolean } | null = null, least = Infinity;
-      Array.from(this.lamps.keys()).concat('booth', 'audience').forEach((id) => {
+    /** What one sees at this point of the canvas, in pixels: an address, which is drawn over everything, or else the nearest thing itself. */
+    const drawn = (x: number, y: number): Under | null => {
+      ray.setFromCamera(new THREE.Vector2(x / c.clientWidth * 2 - 1, 1 - y / c.clientHeight * 2), this.camera);
+      let best: Under | null = null, least = Infinity;
+      this.things().forEach((id) => {
         ray.intersectObject(this.thing(id)!, true).forEach(function (h) {
-          const sign = h.object instanceof THREE.Sprite, around = !sign && !((h.object as THREE.Mesh).material as THREE.Material).visible;
-          const rank = sign ? h.distance : around ? 2000 + ray.ray.distanceToPoint(h.object.getWorldPosition(new THREE.Vector3())) : 1000 + h.distance;
-          if (rank < least) { least = rank; best = { id, sign }; }
+          const sign = h.object instanceof THREE.Sprite, rank = sign ? h.distance - 1000 : h.distance;
+          if (rank < least && (sign || ((h.object as THREE.Mesh).material as THREE.Material).visible)) { least = rank; best = { id, on: sign ? 'sign' : 'body' }; }
         });
+      });
+      return best;
+    };
+    /** What a press takes: what one sees there; a light whose body is no more than 4 pixels away, for a bar is thin; or the light in whose reach it is. */
+    const under = (e: PointerEvent): Under | null => {
+      const r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, here = drawn(x, y);
+      if (here && (here.on === 'sign' || this.lamps.has(here.id))) return here;
+      for (const far of [2, 4]) for (let k = 0; k < 8; k++) {
+        const by = drawn(x + far * Math.cos(k * Math.PI / 4), y + far * Math.sin(k * Math.PI / 4));
+        if (by && by.on === 'body' && this.lamps.has(by.id)) return by;
+      }
+      if (here) return here;
+      drawn(x, y); // the ray is where the pointer is again
+      let best: Under | null = null, least = Infinity;
+      this.things().forEach((id) => {
+        ray.intersectObject(this.thing(id)!, true).forEach(function (h) { const d = ray.ray.distanceToPoint(h.object.getWorldPosition(new THREE.Vector3())); if (d < least) { least = d; best = { id, on: 'near' }; } });
       });
       return best;
     };
@@ -426,8 +443,11 @@ export class Room {
       down = null;
       if (e.button !== 0) return;
       const on = under(e), held = this.hand.dragging ? this.hand.axis : null;
-      // A handle does what it says, unless it was an address that was pressed. The arrow up, looked at from its point, slides.
-      if (held && !(on && on.sign) && !(held === 'Y' && this.hand.mode === 'translate' && this.orbit.getPolarAngle() < 20 * DEG)) return;
+      // What one sees is what one takes: an address, or the body of another light than the picked one, whatever handle lies
+      // over it (what can be pressed of a handle is far wider than what is drawn of it). Else a handle does what it says;
+      // the arrow up, looked at from its point, slides.
+      const seen = on && (on.on === 'sign' || on.on === 'body' && on.id !== this.chosen && this.lamps.has(on.id));
+      if (held && !seen && !(held === 'Y' && this.hand.mode === 'translate' && this.orbit.getPolarAngle() < 20 * DEG)) return;
       const id = on ? on.id : held ? this.chosen : null;
       this.hand.dragging = false;
       if (id === null) { down = { x: e.clientX, y: e.clientY }; return; }

@@ -1,0 +1,168 @@
+// The rig room (/live/rig/): what a press in the picture takes hold of. The room itself runs here with three.js's own
+// controls and gets the events a mouse makes; only the canvas and the GPU are stand-ins. What is drawn at a pixel is worked
+// out from the scene alone (look), not by the code that is tested.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { Room, View } from '../src/rig/room';
+import { defaultRig, Fixture, Rig } from '../src/rig/rig';
+
+const WIDE = 1100, HIGH = 805;
+const g = globalThis as unknown as { [name: string]: unknown };
+const paper = new Proxy({}, {
+  get: function (_, k) { return k === 'measureText' ? function (t: string) { return { width: t.length * 34 }; } : function () { /* drawn on nothing */ }; },
+  set: function () { return true; },
+});
+const page = Object.assign(new EventTarget(), { createElement: function () { return { width: 0, height: 0, getContext: function () { return paper; } }; }, pointerLockElement: null });
+let frame: () => void = function () { /* */ };
+g.document = page;
+g.window = { devicePixelRatio: 1 };
+g.ResizeObserver = class { observe(): void { /* */ } };
+g.requestAnimationFrame = function (f: () => void) { frame = f; };
+
+class Canvas extends EventTarget {
+  clientWidth = WIDE; clientHeight = HIGH; style = {}; ownerDocument = page;
+  getRootNode(): unknown { return page; }
+  getBoundingClientRect(): unknown { return { left: 0, top: 0, width: WIDE, height: HIGH }; }
+  setPointerCapture(): void { /* */ }
+  releasePointerCapture(): void { /* */ }
+}
+type At = { x: number; y: number };
+/** Where one presses a light: the middle of its number, of its body, and two pixels beside its body, where one sees no light within six. */
+type Places = { number?: At; body?: At; beside?: At };
+type Seen = { id: string; what: 'number' | 'body' } | null;
+
+/** A room as the page has it: it holds the rig, takes in what is dragged and draws again. */
+class Trial {
+  rig: Rig; picked: string | null = null; moved: string[] = [];
+  readonly room: Room;
+  private canvas = new Canvas();
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private ray = new THREE.Raycaster();
+  private eye: THREE.Matrix4 | null = null;
+  constructor(private first: Rig) {
+    this.rig = JSON.parse(JSON.stringify(first)) as Rig;
+    const gl = { setPixelRatio: function () { /* */ }, setSize: function () { /* */ }, render: (s: THREE.Scene, c: THREE.PerspectiveCamera) => { this.scene = s; this.camera = c; s.updateMatrixWorld(); c.updateMatrixWorld(); } };
+    this.room = new Room(this.canvas as unknown as HTMLCanvasElement, {
+      picked: (id) => { this.picked = id; },
+      moved: (id, pose) => {
+        this.moved.push(id);
+        const f = this.light(id);
+        if (f) Object.assign(f, pose);
+        this.room.show(this.rig);
+      },
+      dropped: function () { /* */ },
+    }, gl as unknown as THREE.WebGLRenderer);
+    this.again();
+  }
+  light(id: string): Fixture { return this.rig.fixtures.find(function (f) { return f.id === id; })!; }
+  /** As it was at first, with this one picked. */
+  again(pick: string | null = null): void {
+    this.rig = JSON.parse(JSON.stringify(this.first)) as Rig;
+    this.room.show(this.rig); this.room.pick(null); this.room.pick(pick);
+    this.moved = [];
+    if (this.eye) this.eye.decompose(this.camera.position, this.camera.quaternion, this.camera.scale);
+    this.room.again(); frame();
+  }
+  /** Looks from here from now on: a press on nothing turns the view, and the next one starts from here again. */
+  stay(): void { this.eye = this.camera.matrixWorld.clone(); }
+  private send(type: string, p: At, buttons: number): void {
+    const e = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clientX: p.x, clientY: p.y, pageX: p.x, pageY: p.y, button: type === 'pointermove' ? -1 : 0, buttons, pointerId: 1, pointerType: 'mouse' });
+    this.canvas.dispatchEvent(e);
+    if (type !== 'pointerdown') page.dispatchEvent(Object.assign(new Event(type), { clientX: p.x, clientY: p.y, button: e.button, buttons, pointerId: 1, pointerType: 'mouse' }));
+    frame();
+  }
+  drag(a: At, dx: number, dy: number): void {
+    this.send('pointermove', a, 0); this.send('pointerdown', a, 1);
+    for (let i = 1; i <= 3; i++) this.send('pointermove', { x: a.x + dx * i / 3, y: a.y + dy * i / 3 }, 1);
+    this.send('pointerup', { x: a.x + dx, y: a.y + dy }, 0);
+  }
+  /** Where a place of the room is in the picture. */
+  spot(v: THREE.Vector3): At { const q = v.clone().project(this.camera); return { x: (q.x + 1) / 2 * WIDE, y: (1 - q.y) / 2 * HIGH }; }
+  /** The light one sees at this pixel: its number, which is drawn over everything, or its body, unless something stands before it. */
+  look(p: At): Seen {
+    this.ray.setFromCamera(new THREE.Vector2(p.x / WIDE * 2 - 1, 1 - p.y / HIGH * 2), this.camera);
+    let best: { o: THREE.Object3D; rank: number; number: boolean } | null = null;
+    for (const h of this.ray.intersectObjects(this.scene.children.filter(function (o) { return !(o as unknown as { isTransformControlsRoot?: boolean }).isTransformControlsRoot; }), true)) {
+      const number = h.object instanceof THREE.Sprite, m = (h.object as THREE.Mesh).material as THREE.Material;
+      if (!number && (!(h.object as THREE.Mesh).isMesh || !m.visible || m.transparent)) continue;
+      const rank = number ? h.distance - 1e6 : h.distance;
+      if (!best || rank < best.rank) best = { o: h.object, rank, number };
+    }
+    for (let o: THREE.Object3D | null = best && best.o; o; o = o.parent) if (this.rig.fixtures.some(function (f) { return f.id === o!.name; })) return { id: o.name, what: best!.number ? 'number' : 'body' };
+    return null;
+  }
+  places(): Map<string, Places> {
+    const out = new Map<string, Places>(), found: { [key: string]: At[] } = {};
+    this.rig.fixtures.forEach((f) => {
+      const c = this.spot(new THREE.Vector3(f.x, f.y + 0.05, f.z));
+      for (let y = -46; y <= 24; y += 2) for (let x = -34; x <= 34; x += 3) {
+        const p = { x: Math.round(c.x) + x, y: Math.round(c.y) + y }, s = p.x > 0 && p.y > 0 && p.x < WIDE && p.y < HIGH ? this.look(p) : null;
+        if (s && s.id === f.id) (found[f.id + ' ' + s.what] = found[f.id + ' ' + s.what] || []).push(p);
+      }
+      const mid = function (all: At[] | undefined): At | undefined {
+        if (!all || !all.length) return undefined;
+        const m = { x: all.reduce(function (n, p) { return n + p.x; }, 0) / all.length, y: all.reduce(function (n, p) { return n + p.y; }, 0) / all.length };
+        return all.reduce(function (a, b) { return Math.hypot(b.x - m.x, b.y - m.y) < Math.hypot(a.x - m.x, a.y - m.y) ? b : a; });
+      };
+      const body = mid(found[f.id + ' body']), sides: At[] = [];
+      // From the middle of its body to each side: the second pixel past it.
+      if (body) for (const [x, y] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) { let k = 1; while (k < 30 && this.look({ x: body.x + k * x, y: body.y + k * y })) k++; sides.push({ x: body.x + (k + 1) * x, y: body.y + (k + 1) * y }); }
+      const beside = sides.find((p) => !this.look(p) && [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const s = this.look({ x: p.x + 6 * Math.cos(n * Math.PI / 4), y: p.y + 6 * Math.sin(n * Math.PI / 4) }); return !s || s.id === f.id; }));
+      out.set(f.id, { number: mid(found[f.id + ' number']), body, beside });
+    });
+    return out;
+  }
+}
+
+function changed(how: (r: Rig) => void): Rig { const r = defaultRig(); how(r); return r; }
+function put(r: Rig, id: string, x: number, z: number): void { Object.assign(r.fixtures.find(function (f) { return f.id === id; })!, { x, z }); }
+const RIGS: Array<[string, Rig]> = [
+  ['the rig a new room starts with', defaultRig()],
+  ['lights close together', changed(function (r) { put(r, 'bar1', -2, 1); put(r, 'head1', -1.6, 1.05); put(r, 'bar2', -2, 1.3); put(r, 'head2', -2.35, 0.8); put(r, 'bar7', 2, 1); put(r, 'bar6', 2.3, 1.2); })],
+];
+const VIEWS: Array<[string, View, number, number]> = [['Floor plan', 'top', 0, 0], ['Floor plan, turned', 'top', 150, -60], ['From above', 'above', 0, 0], ['From above, turned', 'above', -220, -40], ['From the crowd', 'crowd', 0, 0]];
+
+/** Where one sees each light, by rig and view: the same in Move and in Turn. */
+const known = new Map<string, Map<string, Places>>();
+for (const [rigged, rig] of RIGS) for (const [name, view, dx, dy] of VIEWS) for (const mode of ['translate', 'rotate'] as const) {
+  test('a press takes the light one sees there, whichever is picked: ' + name + ', ' + (mode === 'rotate' ? 'Turn' : 'Move') + ', ' + rigged, function () {
+    const t = new Trial(rig);
+    t.room.look(view); t.room.setMode(mode); t.again();
+    if (dx) { t.drag({ x: WIDE / 2, y: HIGH - 40 }, dx, dy); assert.deepEqual([t.picked, t.moved], [null, []]); }
+    t.stay();
+    const key = rigged + name, places = known.get(key) || t.places(), wrong: string[] = [];
+    known.set(key, places);
+    let n = 0;
+    for (const on of rig.fixtures) for (const f of rig.fixtures) for (const part of ['number', 'body', 'beside'] as const) {
+      const p = places.get(f.id)![part];
+      if (!p || on === f) continue;
+      n++;
+      t.again(on.id);
+      t.drag(p, 30, 12);
+      const others = t.rig.fixtures.filter(function (x, i) { return x.id !== f.id && JSON.stringify(x) !== JSON.stringify(rig.fixtures[i]); }).map(function (x) { return x.id; });
+      if (t.picked !== f.id || others.length || !t.moved.length || t.moved.some(function (id) { return id !== f.id; })) wrong.push(on.id + ' picked, ' + f.id + ' pressed, ' + part + ': ' + (others.length ? others + ' moved' : t.picked + ' picked, nothing moved'));
+    }
+    assert.ok(n > (view === 'top' ? 400 : 250), n + ' presses');
+    assert.deepEqual(wrong.slice(0, 5), [], wrong.length + ' of ' + n + ' presses took hold of another light');
+  });
+}
+
+test('the handles of the light that is picked still do what they say, where no other light is', function () {
+  const t = new Trial(changed(function (r) { r.fixtures = r.fixtures.filter(function (f) { return f.id === 'head3' || f.id === 'bar7'; }); put(r, 'head3', -1, 2); }));
+  t.room.look('above'); t.again('head3');
+  const from = t.light('head3'), at = new THREE.Vector3(from.x, from.y, from.z), size = t.spot(at).y - t.spot(at.clone().setY(1)).y; // pixels of a metre up
+  const say = function (): number[] { const f = t.light('head3'); return [f.x, f.y, f.z, f.yaw].map(function (v) { return Math.round(v * 10) / 10; }); };
+  const foot = t.spot(at);
+  t.drag({ x: foot.x + size * 0.75, y: foot.y }, 60, 0);
+  assert.ok(say()[0] > -0.6 && say()[1] === 0 && say()[2] === 2, 'the red arrow slides it sideways only: ' + say());
+  let lifts = 0;
+  for (let y = 0; y < 110; y += 3) { t.again('head3'); t.drag({ x: foot.x, y: foot.y - y }, 0, -20); if (say()[1] > 0) { lifts++; assert.deepEqual([say()[0], say()[2]], [-1, 2]); } }
+  assert.ok(lifts >= 8, 'the green arrow lifts it, over its number: ' + lifts);
+  t.room.look('top'); t.room.setMode('rotate'); t.again('head3');
+  const top = t.spot(at);
+  let turned = 0;
+  for (let r = 40; r < 110 && !turned; r += 4) { t.again('head3'); t.drag({ x: top.x + r, y: top.y }, 0, 40); turned = Math.abs(say()[3] - from.yaw); assert.deepEqual(say().slice(0, 3), [-1, 0, 2]); }
+  assert.ok(turned > 5, 'the ring turns it: ' + turned);
+});
