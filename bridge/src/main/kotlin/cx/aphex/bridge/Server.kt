@@ -14,19 +14,27 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.autohead.AutoHeadResponse
 import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.request.header
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame.Binary
 import io.ktor.websocket.Frame.Text
+import io.ktor.websocket.readBytes
+import io.ktor.websocket.readText
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 const val PORT = 17352
 
@@ -34,15 +42,18 @@ private const val THIS_MAC = "(127\\.0\\.0\\.1|localhost)(:\\d{1,5})?"
 private val OWN_HOST = Regex(THIS_MAC)
 private val OWN_ORIGIN = Regex("http://$THIS_MAC")
 
-/** The page, the socket and the local files, for this Mac only. */
+/** The page, the sockets and the local files, for this Mac only. Without `lights` nothing of the lights is here. */
 class Server(
     private val hub: Hub,
     private val page: Path? = null,
     private val media: Path? = null,
     private val local: Path = localData,
     port: Int = PORT,
+    private val lights: Lights? = null,
     private val onConnect: () -> Unit = {},
 ) {
+    private val rig = RigFile(local.resolve("rig.json"))
+
     private val engine = embeddedServer(Netty, configure = {
         connector { host = "127.0.0.1"; this.port = port }
         shutdownGracePeriod = 0
@@ -81,11 +92,41 @@ class Server(
             }
             get("/local/pairing.json") { call.respondLocal("pairing.json", "{}") }
             get("/local/corrections.json") { call.respondLocal("corrections.json", "[]") }
+            if (lights != null) {
+                webSocket("/lights") {
+                    val from = lights.Page()
+                    hub.send(LightsSocket(true))
+                    try {
+                        for (message in incoming) when (message) {
+                            is Binary -> from.frame(message.readBytes())
+                            is Text -> from.text(message.readText())
+                            else -> Unit
+                        }
+                    } finally {
+                        hub.send(LightsSocket(false))
+                    }
+                }
+                get("/local/dmx.json") { call.respondText(channels(lights.now()), ContentType.Application.Json) }
+                get("/local/rig.json") {
+                    val text = rig.read()
+                    if (text == null) call.respond(HttpStatusCode.NoContent) else call.respondText(text, ContentType.Application.Json)
+                }
+                put("/local/rig.json") {
+                    if (rig.write(call.receiveText())) call.respondText("ok")
+                    else call.respondText("this is not a JSON object", status = HttpStatusCode.BadRequest)
+                }
+            }
             if (media != null) staticFiles("/media", media.toFile(), index = null)
             if (page != null) staticFiles("/", page.toFile()) {
                 exclude { file -> file.relativeTo(page.toFile()).path.split('/').any { it.startsWith(".") } }
             }
         }
+    }
+
+    /** `{"1":255,"12":128}`: the channels that are not 0. */
+    private fun channels(dmx: ByteArray?): String {
+        val values = (dmx ?: ByteArray(0)).withIndex().associate { (i, value) -> "${i + 1}" to value.toUByte().toInt() }
+        return JsonObject(values.filterValues { it != 0 }.mapValues { JsonPrimitive(it.value) }).toString()
     }
 
     private suspend fun ApplicationCall.respondLocal(name: String, whenMissing: String) {

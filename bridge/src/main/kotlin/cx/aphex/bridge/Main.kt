@@ -11,10 +11,11 @@ import kotlin.io.path.readText
 import kotlin.system.exitProcess
 
 private const val USAGE = """
-bridge run [--player 5] [--page <built site>] [--media <folder>] [--record <file>]
+bridge run [--player 5] [--page <built site>] [--media <folder>] [--record <file>] [--lights <address>[:<universe>]]
     Joins the decks' network as one more player and serves the page and its data on http://127.0.0.1:$PORT/live/
+    With --lights it also sends the page's lights to the Art-Net node at that address, for example --lights 192.168.4.1
 
-bridge replay <recording> [--page <built site>] [--media <folder>]
+bridge replay <recording> [--page <built site>] [--media <folder>] [--lights <address>[:<universe>]]
     The same, from a recording instead of decks. It starts when a page connects, and again when the page is reloaded.
 
 bridge library <rekordbox share folder> --out <folder> [--match <text>] [--dropbox ~/Dropbox]
@@ -92,17 +93,22 @@ private fun folder(words: Words, name: String, mustHold: String? = null): Path? 
 /** Serves until it is stopped with Ctrl-C. */
 private fun serve(words: Words, hub: Hub, onConnect: () -> Unit = {}) {
     val page = folder(words, "--page", mustHold = "dist/visualizer.js")
-    val server = Server(hub, page, folder(words, "--media"), onConnect = onConnect)
+    val artNet = words["--lights"]?.let {
+        val (node, universe) = nodeOf(it) ?: throw UsageError("--lights is the node's address in numbers, with :<universe> behind it if that is not 0")
+        ArtNet(node, universe, Lights(), ::say)
+    }
+    val server = Server(hub, page, folder(words, "--media"), lights = artNet?.lights, onConnect = onConnect)
     try {
         server.start()
     } catch (e: BindException) {
         throw Trouble("port $PORT is taken: another bridge is running on this Mac")
     }
     say(if (page != null) "Open http://127.0.0.1:$PORT/live/ in Chrome" else "Only the data is served, at ws://127.0.0.1:$PORT/deck: no --page was given")
+    artNet?.start()
 }
 
 private fun run(args: List<String>) {
-    val words = Words(args, setOf("--player", "--page", "--media", "--record"))
+    val words = Words(args, setOf("--player", "--page", "--media", "--record", "--lights"))
     if (words.alone.isNotEmpty()) throw UsageError("run does not know ${words.alone.first()}")
     val player = (words["--player"] ?: "5").toIntOrNull()?.takeIf { it in 1..15 } ?: throw UsageError("--player is a number from 1 to 15")
     val hub = Hub()
@@ -115,7 +121,7 @@ private fun run(args: List<String>) {
 }
 
 private fun replay(args: List<String>) {
-    val words = Words(args, setOf("--page", "--media"))
+    val words = Words(args, setOf("--page", "--media", "--lights"))
     val file = path(words.alone.singleOrNull() ?: throw UsageError("replay needs one recording"))
     if (!file.exists()) throw Trouble("there is no recording $file")
     val hub = Hub()

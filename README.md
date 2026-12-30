@@ -93,7 +93,7 @@ node tools/mic-check.mjs <recording>   # can the microphone be trusted where the
 node tools/map-picture.mjs <analysis.json>... --out <folder outside the repo>   # pictures of the track maps (src/visualizer/story/map.ts); needs rsvg-convert
 ```
 
-The deck bridge, a separate program that reads the DJ decks for `/live/`, is in `bridge/` with its own README and its own build.
+The deck bridge, a separate program that reads the DJ decks for `/live/` and sends its lights to the stage, is in `bridge/` with its own README and its own build.
 
 ## Hosting
 
