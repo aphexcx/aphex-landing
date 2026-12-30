@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { Ceiling } from '../src/rig/ceiling';
 import { Room, View } from '../src/rig/room';
 import { defaultRig, Fixture, Rig } from '../src/rig/rig';
 
@@ -41,7 +42,8 @@ class Trial {
   private camera!: THREE.PerspectiveCamera;
   private ray = new THREE.Raycaster();
   private eye: THREE.Matrix4 | null = null;
-  constructor(private first: Rig) {
+  private frame: () => void;
+  constructor(private first: Rig, roof: Ceiling | null = null) {
     this.rig = JSON.parse(JSON.stringify(first)) as Rig;
     const gl = { setPixelRatio: function () { /* */ }, setSize: function () { /* */ }, render: (s: THREE.Scene, c: THREE.PerspectiveCamera) => { this.scene = s; this.camera = c; s.updateMatrixWorld(); c.updateMatrixWorld(); } };
     this.room = new Room(this.canvas as unknown as HTMLCanvasElement, {
@@ -54,6 +56,9 @@ class Trial {
       },
       dropped: function () { /* */ },
     }, gl as unknown as THREE.WebGLRenderer);
+    this.frame = frame; // the one this room has just asked for
+    this.room.hang(roof);
+    this.room.shine(new Map(), new Map([['c01', { r: 1, g: 0, b: 1 }]]));
     this.again();
   }
   light(id: string): Fixture { return this.rig.fixtures.find(function (f) { return f.id === id; })!; }
@@ -63,7 +68,7 @@ class Trial {
     this.room.show(this.rig); this.room.pick(null); this.room.pick(pick);
     this.moved = [];
     if (this.eye) this.eye.decompose(this.camera.position, this.camera.quaternion, this.camera.scale);
-    this.room.again(); frame();
+    this.room.again(); this.frame();
   }
   /** Looks from here from now on: a press on nothing turns the view, and the next one starts from here again. */
   stay(): void { this.eye = this.camera.matrixWorld.clone(); }
@@ -71,7 +76,7 @@ class Trial {
     const e = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clientX: p.x, clientY: p.y, pageX: p.x, pageY: p.y, button: type === 'pointermove' ? -1 : 0, buttons, pointerId: 1, pointerType: 'mouse' });
     this.canvas.dispatchEvent(e);
     if (type !== 'pointerdown') page.dispatchEvent(Object.assign(new Event(type), { clientX: p.x, clientY: p.y, button: e.button, buttons, pointerId: 1, pointerType: 'mouse' }));
-    frame();
+    this.frame();
   }
   drag(a: At, dx: number, dy: number): void {
     this.send('pointermove', a, 0); this.send('pointerdown', a, 1);
@@ -118,21 +123,28 @@ class Trial {
 
 function changed(how: (r: Rig) => void): Rig { const r = defaultRig(); how(r); return r; }
 function put(r: Rig, id: string, x: number, z: number): void { Object.assign(r.fixtures.find(function (f) { return f.id === id; })!, { x, z }); }
-const RIGS: Array<[string, Rig]> = [
+/** A light of the ceiling every 35 cm, and one straight over every light of the stage, some of them right on it. */
+function roofOver(r: Rig): Ceiling {
+  const lights = r.fixtures.map(function (f, i) { return { x: f.x, y: i % 2 ? 3.9 : f.y + 0.15, z: f.z, zone: 'c01' }; });
+  for (let x = -5.6; x < 5.7; x += 0.35) for (let z = -5.6; z < 5.7; z += 0.35) if (Math.hypot(x, z) < 5.8) lights.push({ x, y: 3.9, z, zone: 'c01' });
+  return { zones: [{ id: 'c01', address: 317, x: 0, y: 3.9, z: 0 }], lights, unseen: 0 };
+}
+const RIGS: Array<[string, Rig, Ceiling?]> = [
   ['the rig a new room starts with', defaultRig()],
   ['lights close together', changed(function (r) { put(r, 'bar1', -2, 1); put(r, 'head1', -1.6, 1.05); put(r, 'bar2', -2, 1.3); put(r, 'head2', -2.35, 0.8); put(r, 'bar7', 2, 1); put(r, 'bar6', 2.3, 1.2); })],
+  ['a ceiling full of lights over it', defaultRig(), roofOver(defaultRig())],
 ];
 const VIEWS: Array<[string, View, number, number]> = [['Floor plan', 'top', 0, 0], ['Floor plan, turned', 'top', 150, -60], ['From above', 'above', 0, 0], ['From above, turned', 'above', -220, -40], ['From the crowd', 'crowd', 0, 0]];
 
 /** Where one sees each light, by rig and view: the same in Move and in Turn. */
 const known = new Map<string, Map<string, Places>>();
-for (const [rigged, rig] of RIGS) for (const [name, view, dx, dy] of VIEWS) for (const mode of ['translate', 'rotate'] as const) {
+for (const [rigged, rig, roof] of RIGS) for (const [name, view, dx, dy] of VIEWS) for (const mode of ['translate', 'rotate'] as const) {
   test('a press takes the light one sees there, whichever is picked: ' + name + ', ' + (mode === 'rotate' ? 'Turn' : 'Move') + ', ' + rigged, function () {
-    const t = new Trial(rig);
+    const t = new Trial(rig, roof);
     t.room.look(view); t.room.setMode(mode); t.again();
     if (dx) { t.drag({ x: WIDE / 2, y: HIGH - 40 }, dx, dy); assert.deepEqual([t.picked, t.moved], [null, []]); }
     t.stay();
-    const key = rigged + name, places = known.get(key) || t.places(), wrong: string[] = [];
+    const key = JSON.stringify(rig) + name, places = known.get(key) || t.places(), wrong: string[] = [];
     known.set(key, places);
     let n = 0;
     for (const on of rig.fixtures) for (const f of rig.fixtures) for (const part of ['number', 'body', 'beside'] as const) {
@@ -148,6 +160,29 @@ for (const [rigged, rig] of RIGS) for (const [name, view, dx, dy] of VIEWS) for 
     assert.deepEqual(wrong.slice(0, 5), [], wrong.length + ' of ' + n + ' presses took hold of another light');
   });
 }
+
+for (const [name, view] of VIEWS.filter(function (v) { return !v[2]; })) test('a light of the ceiling never takes a press: every one of them lands as in a room without a ceiling, ' + name, function () {
+  const rig = defaultRig(), roof = roofOver(rig), under = new Trial(rig, roof), open = new Trial(rig);
+  assert.ok(roof.lights.length > 800);
+  let n = 0;
+  const landed = [0, 0]; // on nothing, on something
+  roof.lights.forEach(function (l, i) {
+    if (i >= rig.fixtures.length && i % 7) return;
+    for (const on of [null, 'bar2']) {
+      const [a, b] = [under, open].map(function (t) {
+        t.room.look(view); t.again(on);
+        const p = t.spot(new THREE.Vector3(l.x, l.y, l.z));
+        if (p.x < 0 || p.y < 0 || p.x > WIDE || p.y > HIGH) return null;
+        t.drag(p, 25, 15);
+        return { picked: t.picked, moved: t.moved, rig: t.rig };
+      });
+      if (!a) continue;
+      n++; landed[a.picked === null ? 0 : 1]++;
+      assert.deepEqual(a, b, 'ceiling light ' + i);
+    }
+  });
+  assert.ok(n > 80 && landed[0] > 20 && landed[1] > 20, n + ' presses, ' + landed);
+});
 
 test('the handles of the light that is picked still do what they say, where no other light is', function () {
   const t = new Trial(changed(function (r) { r.fixtures = r.fixtures.filter(function (f) { return f.id === 'head3' || f.id === 'bar7'; }); put(r, 'head3', -1, 2); }));

@@ -202,7 +202,7 @@ function shine(): void {
   if (!store || !store.line) return;
   const lights = lightsOf(rig, values), zones = ceiling ? zoneColours(ceiling, unheard() ? {} : values) : new Map();
   room.shine(lights, zones);
-  document.querySelectorAll<HTMLElement>('#strip span').forEach(function (s) { s.style.setProperty('--now', screenColour(zones.get(s.dataset.zone!) || DARK.sections[0]) || 'transparent'); });
+  document.querySelectorAll<HTMLElement>('#strip span').forEach(function (s) { s.style.setProperty('--now', screenColour(zones.get(s.dataset.zone!) || DARK.sections[0]) || '#333947'); });
   document.querySelectorAll<HTMLElement>('.dot').forEach(function (dot) {
     const l = lights.get(dot.dataset.light!) || DARK, n = l.sections.length;
     dot.style.background = !screenColour(mean(l)) ? '' : 'linear-gradient(90deg,' + l.sections.map(function (c, i) { return (screenColour(c) || '#000') + ' ' + 100 * i / n + '% ' + 100 * (i + 1) / n + '%'; }).join(',') + ')';
