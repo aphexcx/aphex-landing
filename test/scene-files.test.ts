@@ -20,7 +20,7 @@ function faults(live: string, more: { [folder: string]: number } = MORE, limit =
   const out: string[] = [];
   let sum = 0;
   for (const d of fs.readdirSync(live, { withFileTypes: true })) {
-    if (!d.isDirectory()) continue;
+    if (!d.isDirectory() || d.name === 'rig') continue; // the rig room, a page of its own (rig.test.ts)
     const dir = path.join(live, d.name), say = function (what: string): void { out.push(d.name + ': ' + what); };
     const files = (fs.readdirSync(dir, { recursive: true }) as string[]).filter(function (f) { return !path.basename(f).startsWith('.') && fs.statSync(path.join(dir, f)).isFile(); });
     const there = files.filter(function (f) { return f !== 'CREDITS.md'; });
@@ -55,7 +55,7 @@ test('the scenes\' files: every file a scene asks for is there, and every file t
     SCENES.forEach(function (s) { if (s.load) s.load().catch(function () { /* */ }); });
     for (let i = 0; i < 30; i++) await Promise.resolve();
   } finally { mock.timers.reset(); g.fetch = was; }
-  const there = (fs.readdirSync('live', { recursive: true }) as string[]).filter(function (f) { return f.includes(path.sep) && !/(^|\/)(\.[^/]*|CREDITS\.md)$/.test(f) && fs.statSync(path.join('live', f)).isFile(); }).map(function (f) { return '/live/' + f; });
+  const there = (fs.readdirSync('live', { recursive: true }) as string[]).filter(function (f) { return f.includes(path.sep) && !/^rig\/|(^|\/)(\.[^/]*|CREDITS\.md)$/.test(f) && fs.statSync(path.join('live', f)).isFile(); }).map(function (f) { return '/live/' + f; });
   assert.ok(asked.size > 10, asked.size + ' asked for');
   assert.deepEqual(Array.from(asked).filter(function (u) { return !there.includes(u); }), [], 'asked for and not there');
   assert.deepEqual(there.filter(function (u) { return !asked.has(u); }), [], 'there and nobody asks for it');
