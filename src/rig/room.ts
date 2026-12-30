@@ -1,0 +1,394 @@
+// The round room in 3D: draws a rig and lets the lights, the booth and the crowd's mark be dragged about. The camera, the
+// handles and the dragging itself are three.js's own (OrbitControls, TransformControls); this file only says what may move.
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { DARK, Light } from './dmx';
+import { Fixture, Kind, Rig } from './rig';
+
+export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }
+export type View = 'above' | 'top' | 'crowd';
+/** What the page hears: another thing was picked (null: none), one is being moved, and it was let go. */
+export interface Heard { picked(id: string | null): void; moved(id: string, pose: Pose): void; dropped(): void }
+
+const DEG = Math.PI / 180;
+
+/** A light's three angles as a rotation: roll about its own way out, then pitch up, then yaw about the vertical. */
+export function turnOf(p: { yaw: number; pitch: number; roll: number }, into = new THREE.Quaternion()): THREE.Quaternion {
+  return into.setFromEuler(new THREE.Euler(-p.pitch * DEG, p.yaw * DEG, p.roll * DEG, 'YXZ'));
+}
+/** And back, to a tenth of a degree. Straight up or down, roll and yaw turn it the same way: then all of it is yaw. */
+export function anglesOf(q: THREE.Quaternion): { yaw: number; pitch: number; roll: number } {
+  const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+  if (Math.abs(e.x) > 89.9 * DEG) {
+    const x = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    e.set(Math.sign(e.x) * 90 * DEG, Math.atan2(-x.z, x.x), 0);
+  }
+  const deg = function (v: number): number { return Math.round(v / DEG * 10) / 10 || 0; };
+  return { yaw: deg(e.y), pitch: deg(-e.x), roll: deg(e.z) };
+}
+
+const SHELL = new THREE.MeshStandardMaterial({ color: 0x7d8698, roughness: 0.55, metalness: 0.1 });
+const HEAD_REST = 45; // degrees up from the front, while nobody knows which channel tilts it
+const TILT_AXIS = 0.2; // metres over the head's foot
+
+function lens(r: number, m: THREE.Material): THREE.Mesh { return new THREE.Mesh(new THREE.CircleGeometry(r, 20), m); }
+
+/** A word that always faces the camera and is never hidden. */
+function sign(): { sprite: THREE.Sprite; write(text: string, on: boolean): void } {
+  const c = document.createElement('canvas'), g = c.getContext('2d')!;
+  c.width = 256; c.height = 96;
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, sizeAttenuation: false }));
+  sprite.scale.set(0.075, 0.028, 1);
+  sprite.renderOrder = 10;
+  let shown = '';
+  return {
+    sprite,
+    write: function (text, on) {
+      if (shown === text + on) return;
+      shown = text + on;
+      g.clearRect(0, 0, 256, 96);
+      g.font = '600 60px -apple-system, "Helvetica Neue", sans-serif';
+      const w = Math.min(250, g.measureText(text).width + 44);
+      g.fillStyle = on ? '#ffd166' : 'rgba(14,16,20,0.82)';
+      g.beginPath(); g.roundRect(128 - w / 2, 8, w, 80, 20); g.fill();
+      g.fillStyle = on ? '#111' : '#f2f4f8';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(text, 128, 50, 236);
+      map.needsUpdate = true;
+    },
+  };
+}
+
+/** Light in the air: seen where it starts, gone with the distance, soft at its edge, and only inside the room. */
+function beam(half: number, long: number, room: { value: THREE.Vector2 }): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const g = new THREE.CylinderGeometry(long * Math.tan(half), 0.02, long, 40, 24, true).translate(0, long / 2, 0).rotateX(Math.PI / 2);
+  const m = new THREE.ShaderMaterial({
+    uniforms: { color: { value: new THREE.Color(0) }, long: { value: long }, room },
+    vertexShader: `
+      varying vec3 at; varying float far; varying vec3 n; varying vec3 v;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0), e = viewMatrix * w;
+        at = w.xyz; far = position.z; n = normalMatrix * normal; v = -e.xyz;
+        gl_Position = projectionMatrix * e;
+      }`,
+    fragmentShader: `
+      uniform vec3 color; uniform float long; uniform vec2 room;
+      varying vec3 at; varying float far; varying vec3 n; varying vec3 v;
+      void main() {
+        if (length(at.xz) > room.x || at.y > room.y || at.y < 0.0) discard;
+        float edge = abs(dot(normalize(n + vec3(1e-5)), normalize(v)));
+        float fade = 1.0 - far / long;
+        gl_FragColor = vec4(color * edge * edge * fade * fade * 0.35, 1.0);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(g, m);
+  mesh.raycast = function () { /* light cannot be picked */ };
+  return mesh;
+}
+
+/** One light: its body, true to size, standing at its group's origin; what shines out of it; its address over it. */
+class Lamp {
+  readonly group = new THREE.Group();
+  readonly name = sign();
+  private body = new THREE.Group();
+  private glass = new THREE.MeshBasicMaterial({ color: 0xdfe4ee });
+  private pan = new THREE.Group();
+  private tilt = new THREE.Group();
+  private spot: THREE.SpotLight;
+  private air: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private box: THREE.Box3;
+
+  constructor(readonly kind: Kind, room: { value: THREE.Vector2 }) {
+    const add = function (to: THREE.Object3D, g: THREE.BufferGeometry, x: number, y: number, z: number): void {
+      const m = new THREE.Mesh(g, SHELL); m.position.set(x, y, z); to.add(m);
+    };
+    const out = kind === 'bar' ? this.body : this.tilt; // what the light comes out of, along its +z
+    if (kind === 'bar') {
+      add(this.body, new THREE.BoxGeometry(0.45, 0.075, 0.09), 0, 0, 0.045);
+      for (let i = 0; i < 9; i++) { const l = lens(0.019, this.glass); l.position.set((i - 4) * 0.048, 0, 0.0915); this.body.add(l); }
+      this.spot = new THREE.SpotLight(0xffffff, 0, 0, 38 * DEG, 0.9);
+      this.air = beam(20 * DEG, 5, room);
+      this.air.scale.set(1.6, 0.7, 1);
+      this.air.position.z = this.spot.position.z = 0.1;
+      this.box = new THREE.Box3(new THREE.Vector3(-0.225, -0.0375, 0), new THREE.Vector3(0.225, 0.0375, 0.09));
+    } else {
+      add(this.body, new THREE.CylinderGeometry(0.08, 0.095, 0.085, 28), 0, 0.0425, 0);
+      add(this.pan, new THREE.CylinderGeometry(0.075, 0.075, 0.015, 28), 0, 0.0925, 0);
+      add(this.pan, new THREE.BoxGeometry(0.016, 0.14, 0.06), -0.083, 0.16, 0);
+      add(this.pan, new THREE.BoxGeometry(0.016, 0.14, 0.06), 0.083, 0.16, 0);
+      add(this.tilt, new THREE.CylinderGeometry(0.072, 0.055, 0.11, 28).rotateX(Math.PI / 2), 0, 0, 0);
+      for (let i = 0; i < 7; i++) {
+        const l = lens(0.018, this.glass), a = i * Math.PI / 3, r = i < 6 ? 0.045 : 0;
+        l.position.set(r * Math.cos(a), r * Math.sin(a), 0.0565); this.tilt.add(l);
+      }
+      this.tilt.position.y = TILT_AXIS;
+      this.pan.add(this.tilt); this.body.add(this.pan);
+      this.spot = new THREE.SpotLight(0xffffff, 0, 0, 15 * DEG, 0.7);
+      this.air = beam(10 * DEG, 9, room);
+      this.air.position.z = this.spot.position.z = 0.06;
+      this.box = new THREE.Box3(new THREE.Vector3(-0.095, 0, -0.095), new THREE.Vector3(0.095, 0.27, 0.095));
+    }
+    this.spot.target.position.set(0, 0, 1);
+    this.spot.add(this.spot.target);
+    out.add(this.spot, this.air);
+    const hold = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    hold.position.y = kind === 'bar' ? 0 : 0.13;
+    this.body.add(hold);
+    this.group.add(this.body);
+    this.shine(DARK);
+  }
+
+  place(f: Fixture): void {
+    const q = turnOf(f, this.group.quaternion), p = new THREE.Vector3();
+    this.group.position.set(f.x, f.y, f.z);
+    // However it is turned, it lies on the spot it stands on: its lowest corner is there.
+    let low = Infinity;
+    for (let i = 0; i < 8; i++) {
+      p.set(i & 1 ? this.box.max.x : this.box.min.x, i & 2 ? this.box.max.y : this.box.min.y, i & 4 ? this.box.max.z : this.box.min.z);
+      low = Math.min(low, p.applyQuaternion(q).y);
+    }
+    const back = q.clone().invert();
+    this.body.position.set(0, -low, 0).applyQuaternion(back);
+    this.name.sprite.position.set(0, 0.42, 0).applyQuaternion(back);
+    this.group.add(this.name.sprite);
+  }
+
+  shine(l: Light): void {
+    const most = Math.max(l.r, l.g, l.b), c = new THREE.Color(l.r, l.g, l.b);
+    this.spot.color.copy(c); this.spot.intensity = this.kind === 'bar' ? 26 : 110;
+    this.air.material.uniforms.color.value.copy(c);
+    this.air.visible = this.spot.visible = most > 0;
+    if (most > 0) this.glass.color.copy(c).multiplyScalar(1 / Math.max(1, most)).lerp(new THREE.Color(1, 1, 1), 0.25 * Math.min(1, most));
+    else this.glass.color.set(0xdfe4ee);
+    this.pan.rotation.y = (l.pan || 0) * DEG;
+    this.tilt.rotation.x = -(l.tilt === null ? HEAD_REST : 90 + l.tilt) * DEG;
+  }
+
+  gone(): void {
+    this.group.traverse(function (o) { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
+    this.name.sprite.material.map!.dispose();
+    this.spot.dispose();
+  }
+}
+
+/** The room and everything in it. `show` draws a rig as it is; what is dragged is told, never kept here. */
+export class Room {
+  private gl: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
+  private orbit: OrbitControls;
+  private hand: TransformControls;
+  private lamps = new Map<string, Lamp>();
+  private shell = new THREE.Group();
+  private booth = new THREE.Group();
+  private crowd = new THREE.Group();
+  private sides = [sign(), sign()];
+  private boothName = sign();
+  private crowdName = sign();
+  private size = { value: new THREE.Vector2(6, 4) };
+  private house = new THREE.HemisphereLight(0xdfe6ff, 0x4a4038, 2);
+  private rig: Rig | null = null;
+  private chosen: string | null = null;
+  private mode: 'translate' | 'rotate' = 'translate';
+  private stale = true;
+  private built = '';
+
+  constructor(private canvas: HTMLCanvasElement, private heard: Heard) {
+    this.gl = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
+    this.scene.background = new THREE.Color(0x08090c);
+    this.boothName.write('DJ', false); this.crowdName.write('crowd', false);
+    this.sides[0].write('LEFT', false); this.sides[1].write('RIGHT', false);
+    this.scene.add(this.house, this.shell, this.booth, this.crowd, this.sides[0].sprite, this.sides[1].sprite);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.15));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x7fd1ff }));
+    ring.position.y = 0.012;
+    const hold = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.1), new THREE.MeshBasicMaterial({ visible: false }));
+    this.crowd.add(ring, hold, this.crowdName.sprite);
+    this.crowdName.sprite.position.y = 0.3;
+
+    this.orbit = new OrbitControls(this.camera, canvas);
+    this.orbit.minDistance = 0.3; this.orbit.maxDistance = 60;
+    this.hand = new TransformControls(this.camera, canvas);
+    this.hand.minY = 0;
+    this.hand.setSize(0.75);
+    this.hand.setRotationSnap(5 * DEG);
+    this.scene.add(this.hand.getHelper());
+    const again = this.again.bind(this);
+    this.orbit.addEventListener('change', again);
+    this.hand.addEventListener('change', again);
+    this.hand.addEventListener('dragging-changed', (e) => { this.orbit.enabled = !e.value; });
+    this.hand.addEventListener('objectChange', () => this.tell());
+    this.hand.addEventListener('mouseUp', () => { this.setMode(this.mode); this.heard.dropped(); });
+    this.listen();
+    new ResizeObserver(again).observe(canvas);
+    this.look('above');
+    const frame = (): void => { requestAnimationFrame(frame); if (this.stale) this.draw(); };
+    frame();
+  }
+
+  again(): void { this.stale = true; }
+
+  private draw(): void {
+    this.stale = false;
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    if (!w || !h) return;
+    this.gl.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    this.gl.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.gl.render(this.scene, this.camera);
+  }
+
+  /** Draws this rig, whatever was drawn before. */
+  show(rig: Rig): void {
+    this.rig = rig;
+    this.size.value.set(rig.room.radius, rig.room.height);
+    this.hand.maxY = rig.room.height;
+    const shape = JSON.stringify([rig.room, rig.booth]);
+    if (shape !== this.built) { this.built = shape; this.build(rig); }
+    this.crowd.position.set(rig.audience.x, 0, rig.audience.z);
+    this.lamps.forEach((lamp, id) => {
+      if (rig.fixtures.some(function (f) { return f.id === id && f.kind === lamp.kind; })) return;
+      if (this.chosen === id) this.pick(null);
+      this.scene.remove(lamp.group); lamp.gone(); this.lamps.delete(id);
+    });
+    rig.fixtures.forEach((f) => {
+      let lamp = this.lamps.get(f.id);
+      if (!lamp) { lamp = new Lamp(f.kind, this.size); lamp.group.userData.id = f.id; this.lamps.set(f.id, lamp); this.scene.add(lamp.group); }
+      lamp.place(f);
+      lamp.name.write(String(f.address), f.id === this.chosen);
+    });
+    // Left and right as the crowd sees them, at the wall.
+    const x = rig.booth.x - rig.audience.x, z = rig.booth.z - rig.audience.z, d = Math.hypot(x, z) || 1, r = rig.room.radius + 0.4;
+    this.sides[0].sprite.position.set(z / d * r, 0.2, -x / d * r);
+    this.sides[1].sprite.position.set(-z / d * r, 0.2, x / d * r);
+    this.again();
+  }
+
+  private build(rig: Rig): void {
+    const { radius: r, height: h } = rig.room, b = rig.booth;
+    [this.shell, this.booth].forEach(function (g) {
+      g.traverse(function (o) { const m = o as THREE.Mesh; if (m.geometry && !(o instanceof THREE.Sprite)) m.geometry.dispose(); });
+      g.clear();
+    });
+    const paint = function (color: number, side: THREE.Side = THREE.FrontSide): THREE.Material { return new THREE.MeshStandardMaterial({ color, roughness: 0.95, side }); };
+    // One-sided, each seen from inside only: from outside and from above one looks into the room.
+    this.shell.add(
+      new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(-Math.PI / 2), paint(0x4b4f58)),
+      new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 96, 1, true).translate(0, h / 2, 0), paint(0x8b8f9a, THREE.BackSide)),
+      new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(Math.PI / 2).translate(0, h, 0), paint(0x9a9ea8)),
+    );
+    const grid = new THREE.PolarGridHelper(r, 12, Math.max(1, Math.round(r)), 96, 0x767c88, 0x666c78);
+    grid.position.y = 0.006;
+    const rim = new THREE.PolarGridHelper(r, 1, 1, 96, 0x767c88, 0x767c88).rotateY(0);
+    rim.position.y = h;
+    this.shell.add(grid, rim);
+    const table = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.depth).translate(0, b.height / 2, 0), new THREE.MeshStandardMaterial({ color: 0x3a4660, roughness: 0.7 }));
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(b.width * 0.94, b.height * 0.86).translate(0, b.height / 2, b.depth / 2 + 0.004), new THREE.MeshStandardMaterial({ color: 0x5b7bb8, roughness: 0.7 }));
+    this.boothName.sprite.position.y = b.height + 0.25;
+    this.booth.add(table, front, this.boothName.sprite);
+    this.booth.position.set(b.x, 0, b.z);
+    this.booth.rotation.set(0, b.yaw * DEG, 0);
+  }
+
+  private thing(id: string): THREE.Object3D | undefined {
+    const l = this.lamps.get(id);
+    return id === 'booth' ? this.booth : id === 'audience' ? this.crowd : l && l.group;
+  }
+
+  /** Puts the handles on a light, the booth or the crowd's mark; null takes them away. */
+  pick(id: string | null): void {
+    const o = id === null ? undefined : this.thing(id);
+    const before = this.chosen;
+    this.chosen = o ? id : null;
+    if (o) this.hand.attach(o); else this.hand.detach();
+    this.setMode(this.mode);
+    this.lamps.forEach((l, k) => { const f = this.rig!.fixtures.find(function (x) { return x.id === k; }); if (f) l.name.write(String(f.address), k === this.chosen); });
+    if (before !== this.chosen) this.heard.picked(this.chosen);
+    this.again();
+  }
+
+  setMode(mode: 'translate' | 'rotate'): void {
+    this.mode = mode;
+    const light = this.chosen !== null && this.lamps.has(this.chosen), turn = mode === 'rotate';
+    this.hand.setMode(mode);
+    this.hand.setSpace(turn ? 'local' : 'world');
+    this.hand.showX = this.hand.showZ = light || !turn;
+    this.hand.showY = light || turn && this.chosen === 'booth';
+    this.again();
+  }
+
+  look(from: View): void {
+    const o = this.orbit, r = this.size.value.x;
+    o.maxPolarAngle = from === 'crowd' ? 0.93 * Math.PI : 0.5 * Math.PI;
+    if (from === 'crowd' && this.rig) {
+      const a = this.rig.audience, b = this.rig.booth, to = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
+      this.camera.position.set(a.x, 1.65, a.z);
+      o.target.set(a.x + to.x * 0.8, 1.7, a.z + to.z * 0.8); // so near that dragging turns the head
+    } else {
+      this.camera.position.set(0, from === 'top' ? r * 2.7 : r * 1.4, from === 'top' ? 0.01 : r * 1.9);
+      o.target.set(0, 0, from === 'top' ? 0 : -r * 0.15);
+    }
+    o.update();
+    this.again();
+  }
+
+  /** What every light gives now; `live` also turns the house lights down, so that it shows. */
+  shine(lights: Map<string, Light>, live: boolean): void {
+    this.lamps.forEach(function (l, id) { l.shine(lights.get(id) || DARK); });
+    this.house.intensity = live ? 0.35 : 2;
+    this.again();
+  }
+
+  private tell(): void {
+    const o = this.hand.object, id = this.chosen;
+    if (!o || id === null || !this.rig) return;
+    const far = Math.hypot(o.position.x, o.position.z), most = this.rig.room.radius - 0.05;
+    if (far > most) { o.position.x *= most / far; o.position.z *= most / far; }
+    const cm = function (v: number): number { return Math.round(v * 100) / 100 || 0; };
+    this.heard.moved(id, Object.assign({ x: cm(o.position.x), y: cm(o.position.y), z: cm(o.position.z) }, anglesOf(o.quaternion)));
+  }
+
+  private listen(): void {
+    const c = this.canvas, ray = new THREE.Raycaster();
+    const at = function (e: PointerEvent): { x: number; y: number; button: number } {
+      const r = c.getBoundingClientRect();
+      return { x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2, button: e.button };
+    };
+    const under = (e: PointerEvent): string | null => {
+      const p = at(e);
+      ray.setFromCamera(new THREE.Vector2(p.x, p.y), this.camera);
+      const things = Array.from(this.lamps.keys()).concat('booth', 'audience').map((id) => ({ id, hits: ray.intersectObject(this.thing(id)!, true) })).filter(function (t) { return t.hits.length > 0; });
+      // An address is drawn over everything, so it is what one means to press; else the nearest thing.
+      const score = function (t: typeof things[0]): number { return t.hits.some(function (h) { return h.object instanceof THREE.Sprite; }) ? t.hits[0].distance - 1000 : t.hits[0].distance; };
+      things.sort(function (a, b) { return score(a) - score(b); });
+      return things.length ? things[0].id : null;
+    };
+    let down: { x: number; y: number } | null = null;
+    // After the controls' own listeners: whoever presses a light itself, not one of its handles, drags it over the floor.
+    c.addEventListener('pointerdown', (e) => {
+      down = null;
+      if (e.button !== 0) return;
+      const held = this.hand.dragging ? this.hand.axis || '' : null;
+      // The arrows and the rings do what they say; but only the arrow up lifts a light, and not when one looks down on its point.
+      if (held !== null && (this.hand.mode === 'rotate' || /^(X|Z|XZ)$/.test(held) || held === 'Y' && this.orbit.getPolarAngle() > 20 * DEG)) return;
+      const id = held !== null ? this.chosen : under(e);
+      if (id === null) { down = { x: e.clientX, y: e.clientY }; return; }
+      this.pick(id);
+      this.hand.setMode('translate');
+      this.hand.setSpace('world');
+      this.hand.dragging = false;
+      this.hand.axis = 'XZ';
+      this.hand.getHelper().updateMatrixWorld(true);
+      this.hand.pointerDown(at(e) as unknown as PointerEvent);
+    });
+    c.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.pick(null); down = null; });
+    c.addEventListener('pointermove', (e) => { if (!e.buttons) c.style.cursor = this.hand.axis || under(e) !== null ? 'grab' : ''; });
+  }
+}
