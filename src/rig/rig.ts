@@ -52,7 +52,7 @@ export function numbers(of: Loose, where: string, keys: string[], above = -Infin
 /** The rig in this text, or an error that says in plain words what is wrong with it. What it does not know it leaves in place, so that a field another program added lives through a save. */
 export function parseRig(text: string): Rig {
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch (e) { throw new Error('this is not JSON (' + (e as Error).message + ')'); }
+  try { raw = JSON.parse(text); } catch (e) { throw new Error('this is no rig file (not JSON' + (/ at position \d+/.exec((e as Error).message) || [''])[0] + ')'); }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('this is not a rig file');
   const rig = raw as Loose;
   if (rig.v !== 1) throw new Error('this is not a rig file of version 1');

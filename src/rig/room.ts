@@ -4,11 +4,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { Pose } from './book';
 import { Ceiling } from './ceiling';
 import { Colour, DARK, lampColour, Light, lightOf, mean, screenColour } from './dmx';
 import { Fixture, Kind, reach, Rig } from './rig';
 
-export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }
 export type View = 'above' | 'top' | 'crowd';
 /** What the page hears: another thing was picked (null: none), one is being moved, and it was let go. */
 export interface Heard { picked(id: string | null): void; moved(id: string, pose: Pose): void; dropped(): void }
@@ -439,6 +439,14 @@ export class Room {
     this.again();
   }
 
+  /** Lets go of what is being dragged, with the button still down. False when nothing is. Where it goes back to, the page knows. */
+  cancel(): boolean {
+    if (!this.hand.dragging) return false;
+    this.hand.pointerUp(null);
+    this.orbit.enabled = false; // the button is still down, and must not turn the view now
+    return true;
+  }
+
   setMode(mode: 'translate' | 'rotate'): void {
     this.mode = mode;
     const light = this.chosen !== null && this.lamps.has(this.chosen), turn = mode === 'rotate';
@@ -474,8 +482,8 @@ export class Room {
   shine(lights: Map<string, Light>, zones: Map<string, Colour>): void {
     let lit = this.overhead.shine(zones);
     this.lamps.forEach(function (l, id) { const now = lights.get(id) || DARK; l.shine(now); lit = lit || screenColour(mean(now)) !== ''; });
-    // And they stay low for a while after the last light has gone: a blackout is dark in the picture too.
-    if (lit) { clearTimeout(this.light); this.light = undefined; this.house.intensity = 0.9; }
+    // Under a ceiling they stay low for a while after the last light has gone: a blackout is dark in the picture too.
+    if (lit || !this.overhead.points.visible) { clearTimeout(this.light); this.light = undefined; this.house.intensity = lit ? 0.9 : 2; }
     else if (this.house.intensity < 2 && this.light === undefined) this.light = setTimeout(() => { this.light = undefined; this.house.intensity = 2; this.again(); }, 8000);
     this.again();
   }
@@ -542,9 +550,13 @@ export class Room {
       this.hand.setSpace('world');
       this.hand.axis = 'XZ';
       this.hand.getHelper().updateMatrixWorld(true);
+      // Pressed where the floor at its height is not (over the horizon, say), a light is picked and not dragged: the handles
+      // would go on from where the last drag began, and take it there.
+      const start = (this.hand as unknown as { pointStart: THREE.Vector3 }).pointStart.setScalar(NaN);
       this.hand.pointerDown(at(e) as unknown as PointerEvent);
+      if (isNaN(start.x)) { start.setScalar(0); this.hand.pointerUp(null); this.orbit.enabled = false; } // until the button is up
     });
-    c.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.pick(null); down = null; });
+    c.addEventListener('pointerup', (e) => { this.orbit.enabled = true; if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.pick(null); down = null; });
     c.addEventListener('pointermove', (e) => { if (!e.buttons) c.style.cursor = this.hand.axis || under(e) !== null ? 'grab' : ''; });
   }
 }
