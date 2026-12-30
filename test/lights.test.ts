@@ -1,0 +1,472 @@
+// The room's lights (src/visualizer/lights/): the rules that every look keeps, whatever the story does; a frame through the lights' profiles, read
+// back by the rig room's own reader; where the heads turn; the flash limit; the latency; the keys; the road to the bridge. Rigs and tracks are made up.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { lightOf, lightsOf, Values } from '../src/rig/dmx';
+import { defaultRig, Rig, rigText } from '../src/rig/rig';
+import { turnOf } from '../src/rig/room';
+import { AudioFrame } from '../src/visualizer/audio';
+import { PALETTES } from '../src/visualizer/scene';
+import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Accents, stageLights } from '../src/visualizer/lights/accents';
+import { ahead, Engine, Key, Moment, PACE, RATE } from '../src/visualizer/lights/engine';
+import { changed, countSharp, Guard, MOST } from '../src/visualizer/lights/guard';
+import { DARK, noLook, restLook } from '../src/visualizer/lights/language';
+import { aim, emit, LATENCY_MS, plotOf, rangeOf, Rgb, Turn, turned, Vec, write } from '../src/visualizer/lights/plot';
+import { Lights, openLights } from '../src/visualizer/lights/road';
+
+type Any = { [key: string]: any };
+
+// ---- A track, and what the engine is told of it ----
+
+type Part = [Chapter, number];
+const TRACK: Part[] = [['intro', 16], ['groove', 36], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 40], ['breakdown', 16], ['build', 8], ['drop', 16], ['peak', 32], ['outro', 24]];
+const BEATS = TRACK.reduce(function (n, p) { return n + p[1]; }, 0);
+/** The story at beat `b`, as the decks tell it (or, with `ear`, as the microphone does: nobody knows what comes). */
+function told(track: Part[], b: number, ear = false): Story {
+  let from = 0, i = 0, drops = 0;
+  for (; i < track.length - 1 && b >= from + track[i][1]; i++) { if (track[i][0] === 'drop') drops++; from += track[i][1]; }
+  if (track[i][0] === 'drop') drops++;
+  let next: number | null = null, at = from + track[i][1];
+  for (let j = i + 1; j < track.length && next === null; j++) { if (track[j][0] === 'drop') next = at - b; at += track[j][1]; }
+  return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, drops, source: ear ? 'microphone' : 'decks' });
+}
+function colours(i: number): Moment['colors'] { const p = PALETTES[i % PALETTES.length]; return { a: new THREE.Color(p.a), b: new THREE.Color(p.b), c: new THREE.Color(p.c) }; }
+function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette) }; }
+
+interface Sent { t: number; beat: number; story: Story; bytes: Uint8Array; light: Float32Array }
+/** What the lamps show of a frame, by the rig room's reader. */
+function shows(e: Engine, bytes: Uint8Array): Float32Array {
+  const rig = e.plot.rig, v: Values = {}, out = new Float32Array(3 * e.plot.cells.length);
+  bytes.forEach(function (b, i) { if (b) v[i + 1] = b; });
+  const lights = lightsOf(rig, v);
+  e.plot.cells.forEach(function (c, i) { const s = lights.get(rig.fixtures[c.fixture].id)!.sections[c.section]; out.set([s.r, s.g, s.b], 3 * i); });
+  return out;
+}
+/** The track through the engine at RATE; `each`: before every frame. */
+function play(e: Engine, o: { bpm?: number; ear?: boolean; palette?: number; track?: Part[]; from?: number; to?: number; each?: (beat: number, said: Accents) => void } = {}): Sent[] {
+  const bpm = o.bpm || 140, track = o.track || TRACK, out: Sent[] = [], said = new Accents();
+  for (let i = 0; ; i++) {
+    const t = i / RATE, beat = (o.from || 0) + t * bpm / 60;
+    if (beat >= (o.to || BEATS)) return out;
+    const story = told(track, beat, o.ear);
+    said.begin();
+    if (o.each) { o.each(beat, said); said.take(1); }
+    const bytes = Uint8Array.from(e.step(t, i ? 1 / RATE : 0, moment(story, beat, bpm, (o.palette || 0) + story.drops), said.heard));
+    out.push({ t, beat, story, bytes, light: shows(e, bytes) });
+  }
+}
+function shareOf(e: Engine): number[] { return e.plot.cells.map(function (c) { return c.share; }); }
+/** How much of all its light the rig gives. */
+function given(e: Engine, light: ArrayLike<number>): number { return changed(new Float32Array(light.length), light, shareOf(e)); }
+/** The kinds of channel of each light, by what is sent on them. */
+function channels(rig: Rig): Array<{ name: string; at: number; id: string }> {
+  const out: Array<{ name: string; at: number; id: string }> = [];
+  rig.fixtures.forEach(function (f) { rig.profiles[f.profile].channels.forEach(function (name, k) { out.push({ name, at: f.address - 1 + k, id: f.id }); }); });
+  return out;
+}
+
+/** Another rig: other places, a head upside down on a truss, fine channels, a bar with a strobe and a dimmer, a light nobody knows. */
+function other(): Rig {
+  const r = defaultRig();
+  r.booth = { x: 2, z: 0, width: 2, depth: 1, height: 1, yaw: -90 };
+  r.audience = { x: -3, z: 0.5 };
+  r.profiles.fine = { channels: ['dimmer', 'pan', 'pan-fine', 'tilt', 'tilt-fine', 'speed', 'red', 'green', 'blue', 'strobe'], panRange: 360, tiltRange: 270 };
+  r.profiles.odd = { channels: [] };
+  r.profiles.washer = { channels: ['strobe', 'dimmer', 'red', 'green', 'blue', 'amber', 'uv', 'unknown'] };
+  const f = function (id: string, kind: string, address: number, profile: string, x: number, y: number, z: number, more: Any = {}): Any { return Object.assign({ id, kind, address, profile, x, y, z, yaw: -90, pitch: kind === 'bar' ? 90 : 0, roll: 0 }, more); };
+  r.fixtures = [f('h1', 'head', 200, 'fine', 1, 3, -2, { roll: 180 }), f('h2', 'head', 220, 'fine', 1, 0, 2, { yaw: 37 }), f('b1', 'bar', 1, 'washer', 3, 0, -3), f('b2', 'bar', 21, 'washer', 3, 0, 3), f('b3', 'bar', 505, 'washer', 3, 0, 4), f('x', 'bar', 400, 'odd', 0, 0, 0)] as Rig['fixtures'];
+  return r;
+}
+
+// ---- The rules every look keeps ----
+
+const RUNS: Array<[string, () => Rig, { bpm: number; ear?: boolean; palette?: number }]> = [
+  ['the decks, 140 beats a minute', defaultRig, { bpm: 140 }],
+  ['the decks, as fast as it gets', defaultRig, { bpm: 170, palette: 3 }],
+  ['the decks, slow', defaultRig, { bpm: 118, palette: 5 }],
+  ['the microphone', defaultRig, { bpm: 138, ear: true, palette: 6 }],
+  ['another rig', other, { bpm: 132, palette: 1 }],
+];
+for (const [what, rig, o] of RUNS) test('a whole track, ' + what + ': at most three sharp changes in a second, no strobe, nothing on a channel nobody knows, no head too fast', function () {
+  const e = new Engine(rig()), sent = play(e, o), of = channels(e.plot.rig), known = /^(red|green|blue|white|amber|dimmer|pan|tilt|pan-fine|tilt-fine)$/;
+  const count = countSharp(sent, shareOf(e));
+  assert.ok(count.most <= MOST, count.most + ' in a second');
+  assert.ok(count.all > 3, 'nothing happens');
+  const mine = new Set(of.map(function (c) { return c.at; }));
+  sent.forEach(function (s) {
+    assert.equal(s.bytes.length, 512);
+    of.forEach(function (c) { if (!known.test(c.name)) assert.equal(s.bytes[c.at] || 0, 0, c.name + ' of ' + c.id + ' at beat ' + s.beat); });
+    s.bytes.forEach(function (b, i) { if (b && !mine.has(i)) assert.fail('channel ' + (i + 1) + ' is no light\'s'); });
+  });
+  // a head's way in a quarter of a second, by its own bytes (a step of one is up to two degrees)
+  e.plot.rig.fixtures.forEach(function (f) {
+    if (f.kind !== 'head') return;
+    const at = function (s: Sent): Turn { const v: Values = {}; s.bytes.forEach(function (b, i) { v[i + 1] = b; }); const l = lightOf(f, e.plot.rig.profiles[f.profile], v); return { pan: l.pan!, tilt: l.tilt! }; };
+    const r = rangeOf(e.plot.rig, f);
+    for (let i = 10; i < sent.length; i += 5) {
+      const a = at(sent[i - 10]), b = at(sent[i]);
+      assert.ok(Math.abs(a.pan - b.pan) <= PACE / 4 + 2 * r.pan / 255 && Math.abs(a.tilt - b.tilt) <= PACE / 4 + 2 * r.tilt / 255, f.id + ' at beat ' + sent[i].beat);
+    }
+  });
+});
+
+test('before a drop that the decks announce every lamp is dark, and on its first beat nearly all of the rig is on', function () {
+  const e = new Engine(defaultRig()), sent = play(e), lead = LATENCY_MS / 1000 * 140 / 60;
+  const drops: number[] = [];
+  TRACK.reduce(function (b, p) { if (p[0] === 'drop') drops.push(b); return b + p[1]; }, 0);
+  assert.equal(drops.length, 2);
+  for (const d of drops) {
+    sent.filter(function (s) { return s.beat > d - DARK + 0.1 && s.beat < d - lead - 0.1; }).forEach(function (s) { assert.equal(given(e, s.light), 0, 'at ' + (s.beat - d)); });
+    const hit = sent.filter(function (s) { return s.beat >= d - lead; })[0];
+    assert.ok(given(e, hit.light) > 0.95, 'the hit: ' + given(e, hit.light));
+    assert.ok(hit.beat - d < -lead + 0.07, 'it is sent early enough to be seen on the beat: ' + (hit.beat - d));
+  }
+});
+
+test('from the microphone nobody knows when the drop comes: nothing goes dark before it, and the hit is there with the story\'s own word', function () {
+  const e = new Engine(defaultRig()), sent = play(e, { ear: true }), drop = 100;
+  sent.filter(function (s) { return s.beat > 86 && s.beat < drop; }).forEach(function (s) { assert.ok(given(e, s.light) > 0.05, 'dark at ' + s.beat); });
+  assert.ok(given(e, sent.filter(function (s) { return s.beat >= drop; })[0].light) > 0.95);
+});
+
+test('every chapter is lit, and each in its measure: the drop the most, the peak more than the groove, the intro and the outro the least', function () {
+  const e = new Engine(defaultRig()), by: { [c: string]: number[] } = {};
+  play(e).forEach(function (s) { (by[s.story.chapter] = by[s.story.chapter] || []).push(given(e, s.light)); });
+  const mean = function (c: Chapter): number { return by[c].reduce(function (a, b) { return a + b; }, 0) / by[c].length; };
+  const order: Chapter[] = ['drop', 'peak', 'groove', 'intro'];
+  order.slice(1).forEach(function (c, i) { assert.ok(mean(order[i]) > 1.2 * mean(c), order[i] + ' ' + mean(order[i]) + ', ' + c + ' ' + mean(c)); });
+  assert.ok(mean('outro') < mean('groove') && Math.min(...by.outro) > 0.01, 'the outro thins, and is never black');
+});
+
+test('the build closes in: the heads\' spots come together under the ceiling', function () {
+  const e = new Engine(defaultRig()), rig = e.plot.rig, spread: number[] = [];
+  /** Where a head's beam meets the height of the ceiling. */
+  const spot = function (s: Sent, i: number): Vec {
+    const c = e.plot.cells[i], f = rig.fixtures[c.fixture], v: Values = {};
+    s.bytes.forEach(function (b, k) { v[k + 1] = b; });
+    const l = lightOf(f, rig.profiles[f.profile], v), p = l.pan! * Math.PI / 180, t = l.tilt! * Math.PI / 180;
+    const d = turned(f, [-Math.sin(t) * Math.sin(p), Math.cos(t), -Math.sin(t) * Math.cos(p)]), k = (rig.room.height - c.at[1]) / Math.max(0.05, d[1]);
+    return [c.at[0] + d[0] * k, rig.room.height, c.at[2] + d[2] * k];
+  };
+  const heads = e.plot.cells.map(function (c, i) { return c.kind === 'head' ? i : -1; }).filter(function (i) { return i >= 0; });
+  play(e, { from: 60, to: 97.5 }).forEach(function (s) { if (Math.abs(s.beat - 88) < 0.03 || Math.abs(s.beat - 97) < 0.03) { const xs = heads.map(function (i) { return spot(s, i)[0]; }); spread.push(Math.max(...xs) - Math.min(...xs)); } });
+  assert.ok(spread[spread.length - 1] < 0.4 * spread[0], spread.join(' '));
+});
+
+test('a loop held just before a drop lights one hit, not one at every turn; and when he lets go the drop is lit', function () {
+  const e = new Engine(defaultRig()), power: number[] = [];
+  let t = 0;
+  const go = function (b: number): number { const s = told(TRACK, b), out = given(e, shows(e, e.step(t, 1 / RATE, moment(s, b, 140)))); t += 1 / RATE; return out; };
+  for (let b = 92; b < 98; b += 140 / 60 / RATE) go(b);
+  // the last two beats before the drop, six times round: at each end the deck stands within the lead of the drop
+  for (let turn = 0; turn < 6; turn++) { let most = 0; for (let b = 98; b < 99.97; b += 140 / 60 / RATE) { const p = go(b); if (b > 99) most = Math.max(most, p); } power.push(most); }
+  assert.ok(power[0] > 0.9, 'the first is taken for the drop');
+  power.slice(1).forEach(function (p, i) { assert.equal(p, 0, 'turn ' + (i + 2) + ' lit it again'); });
+  let hit = 0;
+  for (let b = 98; b < 101; b += 140 / 60 / RATE) hit = Math.max(hit, b >= 100 ? go(b) : (go(b), 0));
+  assert.ok(hit > 0.9, 'the drop itself: ' + hit);
+});
+
+// ---- Ahead of the music ----
+
+const LEADS: Array<[string, number, number, Partial<Story>, { chapter: Chapter; beatsIn: number; toDrop: number | null; drops: number }]> = [
+  ['in the middle of a groove', 60, 120, { chapter: 'groove', beatsIn: 8, beatsLeft: 24, toDrop: null }, { chapter: 'groove', beatsIn: 8.12, toDrop: null, drops: 0 }],
+  ['a drop still far', 60, 120, { chapter: 'build', beatsIn: 8, beatsLeft: 8, toDrop: 8 }, { chapter: 'build', beatsIn: 8.12, toDrop: 7.88, drops: 0 }],
+  ['a drop that is there by the time the light is', 60, 120, { chapter: 'build', beatsIn: 15.95, beatsLeft: 0.05, toDrop: 0.05 }, { chapter: 'drop', beatsIn: 0.07, toDrop: null, drops: 1 }],
+  ['the same with a slower rig', 200, 120, { chapter: 'build', beatsIn: 15.7, beatsLeft: 0.3, toDrop: 0.3 }, { chapter: 'drop', beatsIn: 0.1, toDrop: null, drops: 1 }],
+  ['no other chapter is told ahead', 60, 120, { chapter: 'groove', beatsIn: 31.95, beatsLeft: 0.05, toDrop: null }, { chapter: 'groove', beatsIn: 31.99, toDrop: null, drops: 0 }],
+  ['by ear', 60, 120, { chapter: 'build', beatsIn: 9, beatsLeft: null, toDrop: null }, { chapter: 'build', beatsIn: 9.12, toDrop: null, drops: 0 }],
+];
+for (const [what, ms, bpm, s, want] of LEADS) test('what is sent now is the light of ' + ms + ' ms from now: ' + what, function () {
+  const n = ahead(moment(Object.assign({}, STORY_AT_REST, s), 100, bpm), ms / 1000 * bpm / 60);
+  const near = function (a: number | null, b: number | null): boolean { return a === b || (a !== null && b !== null && Math.abs(a - b) < 1e-9); };
+  assert.ok(n.chapter === want.chapter && near(n.beatsIn, want.beatsIn) && near(n.toDrop, want.toDrop) && n.drops === want.drops, JSON.stringify(n));
+  assert.ok(near(n.beat, 100 + ms / 1000 * bpm / 60));
+});
+test('the rig file says how long the light takes; without a number, or with none that can be, it is ' + LATENCY_MS + ' ms', function () {
+  const of = function (v: unknown): number { return plotOf(Object.assign(defaultRig(), { latencyMs: v }) as Rig).latencyMs; };
+  assert.deepEqual([of(undefined), of(0), of(120), of('80'), of(-5), of(NaN)], [LATENCY_MS, 0, 120, LATENCY_MS, LATENCY_MS, LATENCY_MS]);
+});
+
+// ---- A frame through a profile ----
+
+const MIXES: Array<[string, string[], Rgb, { [colour: string]: number }]> = [
+  ['a pure colour', ['red', 'green', 'blue', 'white'], [0, 0.5, 1], { red: 0, green: 0.5, blue: 1, white: 0 }],
+  ['a pale one: its white comes from the white LEDs', ['red', 'green', 'blue', 'white'], [1, 0.75, 0.5], { red: 0.5, green: 0.25, blue: 0, white: 0.5 }],
+  ['more than a full mix: the white ones and the others together', ['red', 'green', 'blue', 'white'], [2, 2, 2], { red: 1, green: 1, blue: 1, white: 1 }],
+  ['white where there are no white LEDs', ['red', 'green', 'blue', 'amber'], [1, 1, 1], { red: 1, green: 1, blue: 1, amber: 0 }],
+  ['a sunrise: from the amber ones', ['red', 'green', 'blue', 'amber'], [1, 0.55, 0], { red: 0, green: 0, blue: 0, amber: 1 }],
+  ['red stays red beside amber', ['red', 'green', 'blue', 'amber'], [1, 0, 0], { red: 1, green: 0, blue: 0, amber: 0 }],
+];
+for (const [what, has, colour, want] of MIXES) test('a colour through the LEDs a lamp has: ' + what, function () {
+  const m = emit(colour, 0, has);
+  Object.keys(want).forEach(function (k) { assert.ok(Math.abs(m[k] - want[k]) < 1e-9, k + ' ' + m[k]); });
+});
+
+test('what is sent is what was meant: every light, every section of the big bar, dim and bright, read back by the rig room', function () {
+  for (const rig of [defaultRig(), other()]) {
+    const plot = plotOf(rig), light = new Float32Array(3 * plot.cells.length), turns = rig.fixtures.map(function (f): Turn | null { return f.kind === 'head' ? { pan: 40, tilt: -30 } : null; });
+    plot.cells.forEach(function (c, i) { light.set([[1, 0.2, 0], [0.02, 0.1, 0.1], [0.3, 0.3, 0.9], [0, 0.6, 0.05]][i % 4], 3 * i); });
+    const v: Values = {};
+    write(plot, light, turns, new Uint8Array(512)).forEach(function (b, i) { v[i + 1] = b; });
+    const lights = lightsOf(rig, v);
+    plot.cells.forEach(function (c, i) {
+      const f = rig.fixtures[c.fixture], l = lights.get(f.id)!, s = l.sections[c.section];
+      if (f.address + rig.profiles[f.profile].channels.length > 513) return; // it hangs over the end of the line
+      [s.r, s.g, s.b].forEach(function (x, k) { assert.ok(Math.abs(x - light[3 * i + k]) < 0.012, f.id + '/' + c.section + ' ' + [s.r, s.g, s.b] + ' for ' + Array.from(light.slice(3 * i, 3 * i + 3))); });
+      if (c.kind === 'head') assert.ok(Math.abs(l.pan! - 40) < 1.1 && Math.abs(l.tilt! + 30) < 0.6, l.pan + ' ' + l.tilt);
+    });
+  }
+});
+
+test('left and right are the crowd\'s, by where the lights stand: not by their addresses, and wherever the booth is', function () {
+  const p = plotOf(defaultRig()), u = function (id: string): number { return p.cells.filter(function (c) { return p.rig.fixtures[c.fixture].id === id; })[0].u; };
+  assert.ok(u('bar1') < u('bar2') && u('bar3') < 0 && u('bar4') > 0 && u('head1') < 0 && u('head7') > 0);
+  assert.deepEqual(p.cells.filter(function (c) { return c.kind === 'big'; }).map(function (c) { return Math.sign(Math.round(100 * c.u)); }), [-1, 0, 1], 'the big bar\'s sections');
+  const beside = p.cells.filter(function (c) { return c.kind === 'bar' && c.out === 0; }).map(function (c) { return p.rig.fixtures[c.fixture].id; });
+  assert.deepEqual(beside, ['bar3', 'bar4']);
+  const q = plotOf(other()); // the crowd looks towards +x there: its right is +z
+  const b = q.cells.filter(function (c) { return c.kind === 'bar'; });
+  assert.ok(b[0].u < 0 && b[1].u > 0 && b[2].u > b[1].u);
+});
+
+test('a light is turned as the rig room draws it', function () {
+  for (const [yaw, pitch, roll] of [[0, 0, 0], [30, 0, 0], [-75, 90, 0], [10, 40, 180], [200, -35, 25]]) for (const v of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.3, -0.4, 0.8]] as Vec[]) {
+    const want = new THREE.Vector3(...v).applyQuaternion(turnOf({ yaw, pitch, roll })), is = turned({ yaw, pitch, roll }, v);
+    is.forEach(function (x, i) { assert.ok(Math.abs(x - want.getComponent(i)) < 1e-9, [yaw, pitch, roll] + ': ' + is + ' for ' + want.toArray()); });
+  }
+});
+
+test('a head sent to a point looks at it, on its feet and upside down, and by the shorter way', function () {
+  for (const rig of [defaultRig(), other()]) {
+    const plot = plotOf(rig);
+    plot.cells.forEach(function (c) {
+      if (c.kind !== 'head') return;
+      const f = rig.fixtures[c.fixture], r = rangeOf(rig, f);
+      for (const to of [[0, 4, 0], [1, 3.4, 2], [-3, 2, -1]] as Vec[]) for (const now of [{ pan: 0, tilt: 0 }, { pan: 120, tilt: 50 }, { pan: -170, tilt: -40 }]) {
+        const a = aim(rig, c, to, now), p = a.pan * Math.PI / 180, t = a.tilt * Math.PI / 180;
+        assert.ok(Math.abs(a.pan) <= r.pan / 2 && Math.abs(a.tilt) <= r.tilt / 2, 'inside its ranges');
+        const d = turned(f, [-Math.sin(t) * Math.sin(p), Math.cos(t), -Math.sin(t) * Math.cos(p)]), w = to.map(function (x, i) { return x - c.at[i]; }), n = Math.hypot(...w);
+        const off = Math.acos(Math.min(1, (d[0] * w[0] + d[1] * w[1] + d[2] * w[2]) / n)) * 180 / Math.PI;
+        if (Math.abs(a.tilt) < r.tilt / 2 - 0.01) assert.ok(off < 0.01, f.id + ' looks ' + off + ' degrees past ' + to);
+        if (r.pan === 540) assert.ok(Math.abs(a.pan - now.pan) <= 200, f.id + ' turns from ' + now.pan + ' to ' + a.pan);
+      }
+    });
+  }
+});
+
+// ---- The flash limit ----
+
+const SHARE = [0.25, 0.25, 0.25, 0.25];
+function all(v: number): number[] { return new Array(12).fill(v); }
+const STROBES: Array<[string, (i: number) => number[], number]> = [ // of forty frames a second; the most sharp changes that are asked for in a second
+  ['the whole rig on and off at every frame', function (i) { return all(i % 2); }, 40],
+  ['ten flashes a second', function (i) { return all(i % 4 < 2 ? 1 : 0); }, 20],
+  ['two halves in turn, eight times a second: as much light, in other places', function (i) { return all(0).map(function (_, k) { return (k < 6) === (i % 5 < 3) ? 1 : 0; }); }, 16],
+  ['from red to blue, ten times a second', function (i) { return all(0).map(function (_, k) { return k % 3 === (i % 4 < 2 ? 0 : 2) ? 1 : 0; }); }, 20],
+  ['short flashes, five a second', function (i) { return all(i % 8 === 0 ? 1 : 0); }, 10],
+];
+for (const [what, light, asked] of STROBES) test('the flash limit: ' + what, function () {
+  const g = new Guard(SHARE), sent = [{ t: -1e-9, light: new Float32Array(12) }], want = [{ t: -1e-9, light: new Float32Array(12) }];
+  for (let i = 0; i < 160; i++) { const w = Float32Array.from(light(i + 1)); want.push({ t: i / 40, light: w }); sent.push({ t: i / 40, light: g.step(i / 40, w) }); }
+  assert.ok(countSharp(sent, SHARE).most <= MOST, 'sent ' + countSharp(sent, SHARE).most);
+  // and by eye, without the counter: how often the whole rig together jumps by more than a quarter from one frame to the next
+  let most = 0;
+  for (let i = 0; i + 40 < sent.length; i++) { let n = 0; for (let j = i + 1; j <= i + 40; j++) if (changed(sent[j - 1].light, sent[j].light, SHARE) > 0.25) n++; most = Math.max(most, n); }
+  assert.ok(most <= MOST, most + ' jumps in forty frames');
+  assert.ok(asked > MOST);
+});
+test('the flash limit leaves alone what is no flash: a hit a beat that dies away, a lamp that goes on alone, a slow swell', function () {
+  const calm: Array<(t: number) => number[]> = [
+    function (t) { return all(0.3 + 0.6 * Math.exp(-4 * ((t * 2.4) % 1) / 2.4)); },
+    function (t) { return all(0.2).map(function (v, k) { return Math.floor(k / 3) === Math.floor(t * 12) % 4 ? 0.95 : v; }).map(function (v, k) { return k < 3 ? v : 0.2; }); },
+    function (t) { return all(0.5 - 0.5 * Math.cos(t * 2)); },
+  ];
+  for (const f of calm) { const g = new Guard(SHARE); for (let i = 0; i < 200; i++) { const w = Float32Array.from(f(i / 40)), out = g.step(i / 40, w); if (i > 4) assert.deepEqual(Array.from(out), Array.from(w), 'at ' + i); } }
+});
+test('the flash limit holds for any light at all, also over a page that stands still', function () {
+  let s = 11;
+  const rnd = function (): number { s = s * 16807 % 2147483647; return s / 2147483647; };
+  for (let run = 0; run < 150; run++) {
+    const g = new Guard(SHARE), sent = [{ t: -1e-9, light: new Float32Array(12) }];
+    let t = 0, w = new Float32Array(12);
+    for (let i = 0; i < 160; i++) {
+      t += rnd() < 0.02 ? 0.4 : 0.017 + 0.016 * rnd();
+      if (run % 3 === 0) w = w.map(function () { return rnd(); }); else if (run % 3 === 1) w = w.map(function (v) { return Math.min(1, Math.max(0, v + 0.7 * (rnd() - 0.5))); }); else w = rnd() < 0.2 ? w.map(function (_, k) { return k % 3 === i % 3 ? 1 : 0; }) : w.map(function (v) { return 0.9 * v; });
+      sent.push({ t, light: g.step(t, w) });
+    }
+    assert.ok(countSharp(sent, SHARE).most <= MOST, 'run ' + run + ': ' + countSharp(sent, SHARE).most);
+  }
+});
+
+// ---- What a scene says ----
+
+test('a scene\'s words: a flash is on the lamps it names and strongest where it comes from, a wash takes them over, the dark is dark; and all of it is over with the frame', function () {
+  const e = new Engine(defaultRig()), cells = e.plot.cells, base = play(e, { from: 20, to: 24 }).pop()!;
+  const say = function (how: (a: Accents) => void): Sent { return play(new Engine(defaultRig()), { from: 20, to: 24, each: function (b, a) { if (b > 21) how(a); } }).pop()!; };
+  const most = function (s: Sent, i: number): number { return Math.max(s.light[3 * i], s.light[3 * i + 1], s.light[3 * i + 2]); };
+  const flash = say(function (a) { a.flash(1, [0.5, 0.5, 0.5], 'bars', -1); });
+  cells.forEach(function (c, i) {
+    if (c.kind !== 'bar') assert.ok(Math.abs(most(flash, i) - most(base, i)) < 0.01, 'no bar, and it changed');
+    else if (c.u < -0.9) [0, 1, 2].forEach(function (j) { assert.ok(flash.light[3 * i + j] > 0.97, 'the bar it comes from is white'); });
+    else if (c.u > 0.9) assert.ok(flash.light[3 * i + 2] < 0.97 && most(flash, i) > 0.3, 'the far one has less');
+  });
+  const wash = say(function (a) { a.wash(1, new THREE.Color(0.5, 0.25, 0), 'big', 0.5); });
+  cells.forEach(function (c, i) { if (c.kind === 'big') assert.ok(Math.abs(wash.light[3 * i] - 0.25) < 0.02 && Math.abs(wash.light[3 * i + 1] - 0.125) < 0.02 && wash.light[3 * i + 2] < 0.01, String(wash.light.slice(3 * i, 3 * i + 3))); });
+  assert.equal(given(e, say(function (a) { a.dark(1); }).light), 0);
+  assert.ok(given(e, say(function (a) { a.dark(1); a.flash(1, [1, 1, 1]); }).light) > 0.95, 'a flash in the dark is seen');
+  const over = play(new Engine(defaultRig()), { from: 20, to: 24, each: function (b, a) { if (b < 21) { a.flash(1, [1, 1, 1]); a.dark(0.5); a.wash(1, [0, 1, 0], 'all'); } } }).pop()!;
+  over.light.forEach(function (v, i) { assert.ok(Math.abs(v - base.light[i]) < 0.01, 'something stayed'); });
+});
+test('a scene\'s dark does not hold back a drop\'s hit, which is there before the scene has heard of the drop', function () {
+  const e = new Engine(defaultRig()), sent = play(e, { from: 90, to: 101, each: function (b, a) { a.dark(b < 100.2 ? 1 : 0); } });
+  assert.ok(given(e, sent.filter(function (s) { return s.beat >= 100 - 0.13; })[0].light) > 0.95);
+  assert.equal(given(e, sent.filter(function (s) { return s.beat > 95; })[0].light), 0);
+});
+test('a scene sends the heads to a point, and they are there when they can be', function () {
+  const e = new Engine(defaultRig()), rig = e.plot.rig, last = play(e, { from: 20, to: 32, each: function (b, a) { if (b > 21) a.look(0, 1, 0); } }).pop()!, v: Values = {};
+  last.bytes.forEach(function (b, i) { v[i + 1] = b; });
+  e.plot.cells.forEach(function (c) {
+    if (c.kind !== 'head') return;
+    const f = rig.fixtures[c.fixture], l = lightOf(f, rig.profiles[f.profile], v), a = aim(rig, c, [rig.booth.x, rig.room.height, rig.booth.z], { pan: l.pan!, tilt: l.tilt! });
+    assert.ok(Math.abs(a.pan - l.pan!) < 3 && Math.abs(a.tilt - l.tilt!) < 3, f.id);
+  });
+});
+test('two scenes on the screen speak by their share of the picture; one made ready behind it is not heard', function () {
+  const a = new Accents();
+  a.flash(1, [1, 1, 1]); a.begin();                 // the warm-up's, before the frame
+  a.flash(1, [1, 0, 0]); a.take(0.25);
+  a.dark(0.8); a.take(0.75);
+  a.look(0, 0, 0); a.take(0);
+  assert.deepEqual(a.heard.map(function (w) { return [w.what, w.much]; }), [['flash', 0.25], ['dark', 0.8 * 0.75]]);
+  a.begin();
+  assert.deepEqual(a.heard, []);
+});
+
+// ---- The hand at the keys, and rest ----
+
+test('the keys: blackout wins over the flash, the master level turns everything down, a held look stays, a flash is on while its key is down', function () {
+  const after = function (keys: Key[], beats = 2): { e: Engine; sent: Sent[] } { const e = new Engine(defaultRig()); let done = false; return { e, sent: play(e, { from: 18, to: 20 + beats, each: function (b) { if (b > 20 && !done) { done = true; keys.forEach(function (k) { e.key(k); }); } } }) }; };
+  const end = function (r: { e: Engine; sent: Sent[] }): number { return given(r.e, r.sent[r.sent.length - 1].light); };
+  const plain = end(after([]));
+  assert.ok(plain > 0.05);
+  assert.equal(end(after(['blackout'])), 0);
+  assert.equal(end(after(['blackout', 'flash'])), 0);
+  assert.ok(Math.abs(end(after(['blackout', 'blackout'])) - plain) < 1e-6);
+  assert.ok(end(after(['flash'])) > 0.99);
+  assert.ok(Math.abs(end(after(['flash', 'flash-end'])) - plain) < 1e-6);
+  const half = end(after(['down', 'down', 'down', 'down', 'down']));
+  assert.ok(half > 0.15 * plain && half < 0.4 * plain, 'half the level is a quarter of the light: ' + half + ' of ' + plain);
+  const ten = new Engine(defaultRig());
+  for (let i = 0; i < 14; i++) ten.key('down');
+  assert.equal(ten.master, 0);
+  for (let i = 0; i < 14; i++) ten.key('up');
+  assert.equal(ten.master, 1);
+  const held = after(['hold'], 6).sent.filter(function (s) { return s.beat > 20.1; });
+  held.forEach(function (s) { assert.deepEqual(s.bytes, held[0].bytes, 'it moved at ' + s.beat); });
+});
+test('a flash key hammered, over a drop, is limited like everything', function () {
+  const e = new Engine(defaultRig());
+  let i = 0;
+  const sent = play(e, { from: 96, to: 110, each: function () { e.key(i++ % 4 < 2 ? 'flash' : 'flash-end'); if (i % 7 === 0) e.key('blackout'); } });
+  assert.ok(countSharp(sent, shareOf(e)).most <= MOST);
+});
+test('the rest look: low and warm, lit, the heads as far down as they go; and it is what is sent until the show is on', function () {
+  const e = new Engine(defaultRig()), plot = e.plot, rest = e.rest(), light = shows(e, rest);
+  plot.cells.forEach(function (c, i) { assert.ok(light[3 * i] > 0.03 && light[3 * i] < 0.2 && light[3 * i + 2] < 0.02, c.kind + ' ' + light.slice(3 * i, 3 * i + 3)); });
+  plot.rig.fixtures.forEach(function (f, n) { if (f.kind === 'head') assert.ok(rest[f.address] < 40 || rest[f.address] > 215, 'tilt ' + rest[f.address]); });
+  let last = new Uint8Array(512);
+  for (let i = 0; i < 160; i++) last = Uint8Array.from(e.step(i / RATE, 1 / RATE, null));
+  assert.deepEqual(shows(e, last), light);
+  assert.equal(restLook(plot, noLook(plot)).open, 1);
+});
+
+// ---- The road to the bridge ----
+
+/** A page of this Mac: its files, its sockets and its timers in a test's hand. */
+async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; tick: (ms: number) => Promise<void>; frame: (now: number, open?: boolean) => void }) => Promise<void>): Promise<void> {
+  const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout }, sockets: Any[] = [], waits: Array<{ at: number; fn: () => void }> = [];
+  let now = 0;
+  const settle = async function (): Promise<void> { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  g.fetch = async function (url: string) { assert.equal(url, '/local/rig.json'); const r = rig(); return { ok: r.status === 200, status: r.status, text: async function () { return r.text; } }; };
+  g.WebSocket = class { readyState = 0; sent: unknown[] = []; constructor(public url: string) { sockets.push(this); } send(m: unknown): void { this.sent.push(typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array)); } };
+  g.setTimeout = function (fn: () => void, ms: number) { waits.push({ at: now + ms, fn }); return 0; };
+  try {
+    const lights = openLights({ protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:17352' });
+    await settle();
+    await run({
+      lights, sockets,
+      tick: async function (ms) { now += ms; for (const w of waits.splice(0)) if (w.at <= now) w.fn(); else waits.push(w); await settle(); },
+      frame: function (t, open = true) {
+        const slot = { unseen: false, clock: { story: told(TRACK, 20 + t) }, frame: { colors: colours(1) } };
+        lights.step(t, { beatPos: 20 + t, beatInBar: Math.floor(t) % 4, beatPhase: t % 1, bpm: 60, intensity: 1 } as AudioFrame, { open, cur: slot, prev: null });
+      },
+    });
+  } finally { Object.assign(g, was); stageLights.begin(); }
+}
+const SAVED = function (): { status: number; text: string } { return { status: 200, text: rigText(defaultRig()) }; };
+
+test('with a rig the page sends the rest look once and then forty frames of 512 bytes a second, on a screen of any rate', async function () {
+  for (const hz of [60, 120, 144]) await road(SAVED, async function (h) {
+    assert.equal(h.sockets[0].url, 'ws://127.0.0.1:17352/lights');
+    h.sockets[0].readyState = 1; h.sockets[0].onopen();
+    for (let i = 0; i < 4 * hz; i++) h.frame(i / hz);
+    const rest = JSON.parse(h.sockets[0].sent[0]), frames = h.sockets[0].sent.slice(1);
+    assert.equal(rest.t, 'rest');
+    assert.deepEqual(Uint8Array.from(atob(rest.dmx), function (c) { return c.charCodeAt(0); }), new Engine(defaultRig()).rest());
+    assert.ok(Math.abs(frames.length - 160) <= 2, hz + ' Hz: ' + frames.length + ' in four seconds');
+    frames.forEach(function (f: Uint8Array) { assert.ok(f instanceof Uint8Array && f.length === 512); });
+    assert.match(h.lights.line(), /^lights 15 · 40 a second · master 100%$/);
+  });
+});
+test('without a rig nothing is worked out, asked for or sent; and when one is saved later the lights begin', async function () {
+  let saved = false;
+  await road(function () { return saved ? SAVED() : { status: 204, text: '' }; }, async function (h) {
+    h.frame(1);
+    h.lights.key('blackout');
+    assert.deepEqual([h.sockets.length, h.lights.line(), h.lights.trouble()], [0, '', '']);
+    saved = true;
+    await h.tick(5000);
+    assert.equal(h.sockets.length, 1);
+  });
+});
+test('a page of any other address has no lights: it does not even ask', function () {
+  const g = globalThis as Any, was = g.fetch;
+  let asked = 0;
+  g.fetch = function () { asked++; return Promise.reject(new Error('no')); };
+  try { for (const at of [{ protocol: 'https:', hostname: 'aphex.cx', host: 'aphex.cx' }, { protocol: 'http:', hostname: '192.168.1.5', host: '192.168.1.5:80' }]) { const l = openLights(at); l.step(1, {} as AudioFrame, {} as never); assert.equal(l.line(), ''); } } finally { g.fetch = was; }
+  assert.equal(asked, 0);
+});
+test('the bridge goes and comes: the page connects again, and says the rest look again', async function () {
+  await road(SAVED, async function (h) {
+    h.sockets[0].readyState = 1; h.sockets[0].onopen();
+    h.sockets[0].readyState = 3; h.sockets[0].onclose();
+    h.frame(1); // (nobody is there: nothing breaks)
+    assert.match(h.lights.line(), /NOT SENT/);
+    await h.tick(1000);
+    h.sockets[1].readyState = 1; h.sockets[1].onopen();
+    h.frame(2);
+    assert.deepEqual([JSON.parse(h.sockets[1].sent[0]).t, h.sockets[1].sent.length], ['rest', 2]);
+  });
+});
+test('he moves a light while the page is open: the new rig is used and its rest look said, with the master level as it stood; a file that cannot be read changes nothing', async function () {
+  let text = rigText(defaultRig());
+  await road(function () { return { status: 200, text }; }, async function (h) {
+    const ws = h.sockets[0], rests = function (): number { return ws.sent.filter(function (m: unknown) { return typeof m === 'string'; }).length; };
+    ws.readyState = 1; ws.onopen();
+    h.lights.key('down');
+    await h.tick(5000);
+    assert.equal(rests(), 1, 'the same file: nothing to say');
+    const r = defaultRig(); r.fixtures.pop(); text = rigText(r);
+    await h.tick(5000);
+    assert.equal(rests(), 2);
+    text = '{"v": 1';
+    await h.tick(5000);
+    assert.equal(rests(), 2);
+    assert.match(h.lights.trouble(), /rig\.json cannot be used, the lights stay as they were: this is not JSON/);
+    h.frame(1); h.frame(2.5);
+    assert.match(h.lights.line(), /^lights 14 .* master 90%/);
+  });
+});

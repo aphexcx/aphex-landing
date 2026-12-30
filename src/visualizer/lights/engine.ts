@@ -65,6 +65,7 @@ export class Engine {
   private speed: Turn[];
   private chapter: Chapter | null = null;
   private since = 0;               // beats since that chapter's look began to come in
+  private over = 0;                // and how many it takes
   private lastBeat = NaN;
   private foretold = 0;            // seconds since a drop was told ahead of the story (0: none is)
   private called = false;          // and it did not come: a loop held before it
@@ -118,9 +119,12 @@ export class Engine {
     this.foretold = early && !this.called ? this.foretold + Math.max(1e-6, dt) : 0;
     const n = ahead(m, lead, this.called), step = this.lastBeat === this.lastBeat ? Math.min(1, Math.max(0, n.beat - this.lastBeat)) : 0;
     this.lastBeat = n.beat;
-    if (n.chapter !== this.chapter) { this.chapter = n.chapter; this.from.set(this.shown); this.since = 0; } else this.since += step;
+    if (n.chapter !== this.chapter) {
+      this.over = this.chapter === 'drop' && n.chapter === 'build' ? 0.5 : COME[n.chapter]; // (a drop that did not come leaves nothing behind)
+      this.chapter = n.chapter; this.from.set(this.shown); this.since = 0;
+    } else this.since += step;
     lookOf(n, this.plot, L);
-    const come = COME[n.chapter], k = come > 0 ? smooth(this.since / come) : 1;
+    const k = this.over > 0 ? smooth(this.since / this.over) : 1;
     for (let j = 0; j < this.shown.length; j++) this.shown[j] = this.from[j] + (L.light[j] - this.from[j]) * k;
   }
 

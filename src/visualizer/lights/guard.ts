@@ -51,7 +51,7 @@ export class Guard {
       if (under && changed(last, want, share) > 1e-4) under.on = false;
     } else {
       if (under) under.on = false;
-      while (this.sharp.length && t - this.sharp[0] >= SPAN + WINDOW / 2) this.sharp.shift();
+      while (this.sharp.length && t - this.sharp[0] >= SPAN + WINDOW) this.sharp.shift();
       if (!under && this.sharp.length < MOST) {
         this.sharp.push(t);
         this.under = { from: most.from, far: most.far, t, on: true };
