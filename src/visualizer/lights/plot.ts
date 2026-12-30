@@ -24,8 +24,8 @@ export interface Cell {
   out: number;
   /** Its place in the row of bars and big bar, 0 the leftmost to 1. */
   row: number;
-  /** Of a zone: from the booth (0) to the back of the room (1), and from the ceiling's middle (0) to its edge (1). */
-  far: number; rim: number;
+  /** Of a zone: how far from the booth it is (0 over it, 1 the furthest), how far from the ceiling's middle (1 its edge), and which way from there (in turns, 0 towards the crowd). */
+  far: number; rim: number; turn: number;
   /** The colours of LED it has. */
   has: string[];
   /** It hangs head down: what the others throw at the ceiling it throws at the floor. */
@@ -109,7 +109,7 @@ export function plotOf(rig: Rig, zones: Zone[] = []): Plot {
     for (let section = 0; section < n; section++) {
       const along = turned(f, [((section + 0.5) / n - 0.5) * (f.length || 0.45), 0, 0]);
       const at: Vec = f.kind === 'head' ? add([f.x, f.y, f.z], turned(f, [0, LENS, 0])) : add([f.x, f.y, f.z], along);
-      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, id: f.id + '/' + section, fixture, section, at, u: 0, side: 1, out: 0, row: 0, far: 0, rim: 0, has: names.filter(function (_, k) { return of[k] === section; }), hung: f.kind === 'head' && turned(f, [0, 1, 0])[1] < -0.3 });
+      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, id: f.id + '/' + section, fixture, section, at, u: 0, side: 1, out: 0, row: 0, far: 0, rim: 0, turn: 0, has: names.filter(function (_, k) { return of[k] === section; }), hung: f.kind === 'head' && turned(f, [0, 1, 0])[1] < -0.3 });
     }
   });
   const across = function (c: Cell): number { return dot([c.at[0] - booth[0], 0, c.at[2] - booth[2]], right); };
@@ -124,11 +124,18 @@ export function plotOf(rig: Rig, zones: Zone[] = []): Plot {
   rank(cells.filter(function (c) { return c.kind !== 'head'; }), function (c) { return c.u; }, function (c, k) { c.row = k; });
   const stage = cells.length, hung = hang(zones, rig.room.radius);
   if (zones.length) {
-    const from = hung.map(function (p) { return dot([p[0], 0, p[1]], front); }), near = Math.min(...from), deep = Math.max(0.01, Math.max(...from) - near);
-    const edge = Math.max(0.01, ...hung.map(function (p) { return Math.hypot(p[0], p[1]); })), side = Math.max(0.01, ...hung.map(function (p) { return Math.abs(dot([p[0], 0, p[1]], right)); }));
+    // How far each is to the right and to the front. The zones may be long strips side by side (a cable each): then their middles lie apart one way and
+    // close together the other, and where they lie that way says nothing. So a way counts by how far apart they are in it, beside the other one.
+    const ways = [right, front].map(function (way) {
+      const v = hung.map(function (p) { return dot([p[0], 0, p[1]], way); }), mid = v.reduce(function (s, x) { return s + x; }, 0) / v.length;
+      return { v, apart: Math.sqrt(v.reduce(function (s, x) { return s + (x - mid) * (x - mid); }, 0) / v.length), dj: dot(booth, way) };
+    }), most = Math.max(0.01, ways[0].apart, ways[1].apart);
+    const [r, f] = ways.map(function (w) { const k = clamp((w.apart / most - 0.4) / 0.35, 0, 1), counts = k * k * (3 - 2 * k); return { v: w.v.map(function (x) { return x * counts; }), dj: w.dj * counts }; });
+    const from = hung.map(function (_, k) { return Math.hypot(r.v[k] - r.dj, f.v[k] - f.dj); }), rim = hung.map(function (_, k) { return Math.hypot(r.v[k], f.v[k]); });
+    const near = Math.min(...from), deep = Math.max(0.01, Math.max(...from) - near), edge = Math.max(0.01, ...rim), side = Math.max(0.01, ...r.v.map(Math.abs));
     zones.forEach(function (z, k) {
-      const [x, y] = hung[k], u = dot([x, 0, y], right) / side;
-      cells.push({ kind: 'zone', id: z.id, fixture: -1, section: 0, at: [x, z.y, y], u, side: u < 0 ? -1 : 1, out: 0, row: 0, far: (from[k] - near) / deep, rim: Math.hypot(x, y) / edge, has: ['red', 'green', 'blue'], hung: false });
+      const u = r.v[k] / side;
+      cells.push({ kind: 'zone', id: z.id, fixture: -1, section: 0, at: [hung[k][0], z.y, hung[k][1]], u, side: u < 0 ? -1 : 1, out: 0, row: 0, far: (from[k] - near) / deep, rim: rim[k] / edge, turn: Math.atan2(r.v[k], f.v[k]) / (2 * Math.PI), has: ['red', 'green', 'blue'], hung: false });
     });
   }
   const power = cells.slice(0, stage).reduce(function (s, c) { return s + POWER[c.kind as keyof typeof POWER]; }, 0);

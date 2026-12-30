@@ -24,7 +24,9 @@ function mapped(): Zone[] {
 function runs(): Zone[] { return Array.from({ length: 24 }, function (_, i) { return { id: 'c' + (i + 1), address: 317 + 3 * i, x: 0, y: TOP, z: 0 }; }); }
 /** Half a map: the first ten have their places, the others have none. */
 function half(): Zone[] { return runs().map(function (z, i) { return i < 10 ? Object.assign({}, z, { x: -3 + 0.6 * i, z: i % 2 ? 2 : -2 }) : z; }); }
-const CEILINGS: Array<[string, () => Zone[]]> = [['a mapped ceiling', mapped], ['the cable runs, with no places', runs], ['half a map', half], ['one zone', function () { return runs().slice(0, 1); }]];
+/** Cables that run from the front to the back, side by side: how far a zone is to the side is known, but the middle of a long strip says nothing of front and back. */
+function strips(): Zone[] { return Array.from({ length: 24 }, function (_, i) { return { id: 'c' + (i + 1), address: 317 + 3 * i, x: -5 + 10 * i / 23, y: TOP, z: [-1.6, 0.9, 1.7, -0.4, -1.1, 1.8, 0.2][i % 7] }; }); }
+const CEILINGS: Array<[string, () => Zone[]]> = [['strips side by side', strips], ['a mapped ceiling', mapped], ['the cable runs, with no places', runs], ['half a map', half], ['one zone', function () { return runs().slice(0, 1); }]];
 
 function file(zones: Zone[]): string { return JSON.stringify({ v: 1, bind: '127.0.0.1', boxes: { a: '127.0.0.2' }, zones, runs: [], lights: [], unseen: [] }); }
 /** The light of zone k in a frame. */
@@ -92,7 +94,7 @@ for (const [what, zones] of CEILINGS) test('each chapter\'s ceiling, ' + what + 
 
 test('a mapped ceiling carries shapes: the groove\'s wave and the drop\'s colour come out from the booth, the build closes from the walls to the middle', function () {
   const e = new Engine(defaultRig(), mapped()), cells = e.plot.cells.slice(e.plot.stage), n = cells.length;
-  assert.ok(cells[0].far < 0.01 && cells[n - 1].far > 0.99 && cells[0].u < 0 && cells[7].u > 0, 'the first row is over the booth, and the crowd\'s left is to the left');
+  assert.ok(cells[3].far < 0.01 && cells[0].far < 0.7 && cells[n - 1].far > 0.99 && cells[0].u < 0 && cells[7].u > 0, 'the first row is over the booth, and the crowd\'s left is to the left');
   assert.ok(cells[27].rim < 0.3 && cells[0].rim > 0.95);
   /** The mean of `of` over the zones, each by how bright it is over the dimmest. */
   const middle = function (s: Sent, of: (i: number) => number): number { const l = cells.map(function (_, i) { return zone(e, s, i); }), low = Math.min(...l); return l.reduce(function (a, v, i) { return a + (v - low) * of(i); }, 0) / l.reduce(function (a, v) { return a + v - low; }, 1e-9); };
@@ -105,6 +107,22 @@ test('a mapped ceiling carries shapes: the groove\'s wave and the drop\'s colour
   const early = find(100 + 6.2 - 0.14), late = find(100 + 6.95 - 0.14), hue = function (s: Sent, i: number): number[] { const j = 3 * (e.plot.stage + i), v = [0, 1, 2].map(function (k) { return s.light[j + k]; }), top = Math.max(...v); return v.map(function (x) { return x / top; }); };
   const apart = function (a: number[], b: number[]): number { return Math.max(...a.map(function (x, i) { return Math.abs(x - b[i]); })); };
   assert.ok(apart(hue(early, 3), hue(early, n - 4)) > 0.4 && apart(hue(late, 3), hue(late, n - 4)) < 0.15);
+});
+
+test('strips side by side: every wave goes from one to the next, and none jumps about among them', function () {
+  const e = new Engine(defaultRig(), strips()), sent = play(e), n = 24;
+  let most = 0;
+  sent.forEach(function (s) {
+    if (s.story.chapter === 'breakdown' || s.story.chapter === 'build' && s.story.beatsIn < 4 || s.beat < 20) return; // (its stars come up here and there: that is meant)
+    const l = strips().map(function (_, k) { return Math.sqrt(zone(e, s, k)); }), wide = Math.max(...l) - Math.min(...l);
+    if (wide < 0.12) return;
+    if (s.story.chapter === 'build') { for (let k = 0; k < n / 2; k++) assert.ok(Math.abs(l[k] - l[n - 1 - k]) < 0.05, 'the build at beat ' + s.beat.toFixed(1) + ': its rings are not alike on both sides, strip ' + (k + 1)); return; }
+    let way = 0;
+    for (let k = 1; k < n; k++) way += Math.abs(l[k] - l[k - 1]);
+    most = Math.max(most, way / wide);
+    assert.ok(way < 4.6 * wide, s.story.chapter + ' at beat ' + s.beat.toFixed(1) + ': up and down ' + (way / wide).toFixed(1) + ' times over the row'); // (a wave to each side is four)
+  });
+  assert.ok(most > 1.5, 'there were waves: ' + most);
 });
 
 test('zones that nobody has placed: they do not all do the same, and they stand still where they were given their place', function () {
