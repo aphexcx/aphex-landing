@@ -41,6 +41,13 @@ export class Guard {
     this.past = was.past.map(function (p) { return { t: p.t, light: as(p.light) }; });
   }
 
+  /** The lamps show `light` now, and nobody knows what they did just before: as many sharp changes as may be are taken to have been, so that none comes for a second. */
+  begin(t: number, light: Float32Array): void {
+    this.sharp.splice(0, this.sharp.length, ...new Array(MOST).fill(t));
+    this.past = [{ t, light }];
+    this.under = null;
+  }
+
   /** What the lamps may show at `t` (seconds) of what is wanted: all of it, or as much of the way there as is not sharp. */
   step(t: number, want: Float32Array): Float32Array {
     const share = this.share;

@@ -95,7 +95,7 @@ The rig file:
 
 ### The room's lights
 
-When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second, however many frames the picture draws, it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). The rig file is read again every few seconds: a light he moves or a number he changes while the show runs is taken over without a gap. Without a rig there are no lights and nothing is sent; at any other address the page does not even ask for one.
+When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second, however many frames the picture draws, it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). The rig file is read again every few seconds: a light he moves or a number he changes while the show runs is taken over without a gap. (A server that answers 404 for it, as the bridge does without `--lights`, is not asked again until the page is loaded anew.) Whenever the sending begins (the page is opened or reloaded, comes to the front, finds the bridge again), it begins from what the bridge is sending (`/local/dmx.json`) and glides to the look in one second, in which nothing changes sharply. Without a rig there are no lights and nothing is sent; at any other address the page does not even ask for one.
 
 The lights follow the same story as the picture, from the decks or from the microphone, in the colours the show has at that moment. This is the language every show has (`language.ts`):
 
@@ -116,9 +116,9 @@ A show can add to this in the same frame in which it draws the thing on the scre
 What holds whatever a show or a key asks for:
 
 - At most three sharp changes in any second, a sharp one being a change of more than a quarter of the rig's light within a tenth of a second (`guard.ts`). What goes past that comes as a slower change.
-- A `strobe` channel, and every channel whose name the page does not know, stays 0. The page flashes by its own values.
+- A `strobe` channel, and every channel whose name the page does not know, stays 0, also where another light of the rig file lies on the same channel (the browser's console names lights that do). The page flashes by its own values.
 - A head is never sent faster than 90 degrees a second.
-- A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds (it is closed, or stands still), the bridge fades to a calm look that the page gave it: warm and low, or dark in a blackout.
+- A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds (it is closed, or stands still), the bridge fades to a calm look that the page gave it: warm and low, at the master level, and dark in a blackout.
 
 ### Live visualizer keys and options
 
