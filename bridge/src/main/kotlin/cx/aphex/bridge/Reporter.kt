@@ -26,7 +26,7 @@ class Reporter(private val say: (String) -> Unit) {
                 )
                 if (changes.isNotEmpty()) say("Deck ${frame.deck}: ${changes.joinToString()}")
             }
-            is Hello, is Devices -> Unit
+            is Hello, is Devices, is LightsSocket -> Unit
         }
     }
 

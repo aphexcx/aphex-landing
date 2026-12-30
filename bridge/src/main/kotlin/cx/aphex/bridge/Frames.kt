@@ -49,6 +49,11 @@ data class Pos(
     val onAir: Boolean?, val master: Boolean, val at: Double,
 ) : Frame
 
+/** The lights' page came or left. For the recording only: the decks' page is not told. */
+@Serializable
+@SerialName("lights")
+data class LightsSocket(val connected: Boolean) : Frame
+
 fun Frame.text() = json.encodeToString(Frame.serializer(), this)
 
 /** The helper's clock: seconds, only ever forwards. */

@@ -7,6 +7,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.WebSocket
 import java.net.http.WebSocketHandshakeException
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -26,14 +27,14 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.io.TempDir
 
-/** A page's end of the socket. */
-class Client(port: Int, origin: String? = "http://127.0.0.1:$port") : WebSocket.Listener {
+/** A page's end of a socket. */
+class Client(port: Int, origin: String? = "http://127.0.0.1:$port", path: String = "/deck") : WebSocket.Listener {
     private val texts = LinkedBlockingQueue<String>()
     private val part = StringBuilder()
     val closed = CompletableFuture<Unit>()
     private val socket: WebSocket = HttpClient.newHttpClient().newWebSocketBuilder()
         .apply { if (origin != null) header("Origin", origin) }
-        .buildAsync(URI("ws://127.0.0.1:$port/deck"), this).join()
+        .buildAsync(URI("ws://127.0.0.1:$port$path"), this).join()
 
     override fun onText(webSocket: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
         part.append(data)
@@ -48,6 +49,8 @@ class Client(port: Int, origin: String? = "http://127.0.0.1:$port") : WebSocket.
     fun text(): String = texts.poll(5, TimeUnit.SECONDS) ?: error("no message came")
     fun next(): Frame = json.decodeFromString(text())
     fun next(count: Int) = List(count) { next() }
+    fun send(bytes: ByteArray) { socket.sendBinary(ByteBuffer.wrap(bytes), true).join() }
+    fun send(text: String) { socket.sendText(text, true).join() }
     fun leave() { socket.sendClose(WebSocket.NORMAL_CLOSURE, "").join(); closed.get(5, TimeUnit.SECONDS) }
 }
 
@@ -142,7 +145,7 @@ class ServerTest {
 
     @Test
     fun `only this Mac's own names get in, letter for letter`() {
-        val port = serve(Server(hub, port = 0))
+        val port = serve(Server(hub, local = dir, port = 0, lights = Lights()))
         val welcome = listOf(null, "http://127.0.0.1:$port", "http://localhost:$port", "http://localhost:8080", "http://localhost")
         val strangers = listOf(
             "null", "", "file://", "data:", "localhost", "//localhost", "http://127.0.0.1.elsewhere.example",
@@ -151,7 +154,7 @@ class ServerTest {
         )
         val otherHosts = listOf("elsewhere.example:$port", "localhost.elsewhere.example", "localhost@elsewhere.example", "elsewhere.example#@localhost", "")
         val wrong = buildList {
-            for ((path, ok) in listOf("/deck" to 101, "/local/pairing.json" to 200)) {
+            for ((path, ok) in listOf("/deck" to 101, "/lights" to 101, "/local/pairing.json" to 200, "/local/dmx.json" to 200, "/local/rig.json" to 204)) {
                 welcome.forEach { val got = status(port, path, "127.0.0.1:$port", it); if (got != ok) add("$path from '$it': $got") }
                 strangers.forEach { val got = status(port, path, "127.0.0.1:$port", it); if (got != 403) add("$path from '$it': $got") }
                 otherHosts.forEach { val got = status(port, path, it, null); if (got != 403) add("$path asked as '$it': $got") }

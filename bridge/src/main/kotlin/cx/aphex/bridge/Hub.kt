@@ -29,9 +29,10 @@ class Hub {
                 if (positions[frame.deck]?.ref != frame.ref) positions.remove(frame.deck)
             }
             is Pos -> positions[frame.deck] = frame
+            is LightsSocket -> Unit
         }
         taps.forEach { it(frame) }
-        if (pages.isEmpty()) return
+        if (pages.isEmpty() || frame is LightsSocket) return
         val text = frame.text()
         // A page that has not read for this long is gone or hung: it is cut off, and connects again if it lives.
         pages.removeAll { page -> page.trySend(text).isFailure.also { if (it) page.close() } }
