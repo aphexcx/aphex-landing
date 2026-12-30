@@ -25,6 +25,7 @@ import { logoGeometry } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
 import { Chapter } from '../story';
+import { stageLights } from '../lights/accents';
 import { ChamberHint } from './chamber-hint';
 
 // ---- The corridor (world units) ----
@@ -2045,6 +2046,13 @@ export class Chamber implements Scene {
     this.moveHall(n);
     this.view(n, g, hallShare, clamp(num(a.dropFlash, 0), 0, 1));
     this.placeRings(n);
+
+    // In the room: through the build the heads' beams meet over the DJ, as the windows' do under the roof; and there the shaft of light comes
+    // down at the drop, one white column out of all of them. In the drop's last bar they let go of it
+    const meet = (c === 'build' ? smooth(1.4 * p) : c === 'drop' ? 1 - smooth((into - 12) / 4) : 0) * hallShare;
+    stageLights.look(0, 1, 0, meet);
+    if (c === 'drop') stageLights.wash(0.9 * meet, this.u.uColCol.value, 'heads');
+    stageLights.flash(1.2 * Math.sqrt(this.u.uBang.value) * hallShare, this.u.uColCol.value);
 
     this.fresh = false;
     this.lastChapter = c;

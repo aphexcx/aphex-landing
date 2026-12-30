@@ -8,6 +8,7 @@
 //
 // Keys, with Shift: F fullscreen · H stats · → / ← next / previous scene ·
 //       1-9 lock a scene · 0 or L unlock (auto) · P change palette
+// The room's lights (lights/), with Shift: B blackout · ↑ / ↓ brighter / dimmer · K keep the look · space flash while it is down
 
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -46,9 +47,11 @@ import { liquidMetal } from './scenes/liquid-metal';
 import { Sign } from './scenes/sign';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
-import { Act, decide, HUD_SEC, Input, keyCode, Mode } from './controls';
+import { Act, decide, FLASH_KEY, HUD_SEC, Input, keyCode, Mode } from './controls';
 import { Quality } from './quality';
 import { openDecks } from './story/rehearse';
+import { stageLights } from './lights/accents';
+import { openLights } from './lights/road';
 import { climbDown, describe, RUNGS, Rung, targetSize } from './targets';
 import { Wake, WakeLockApi } from './wake';
 import { countReload, readLog, reloadAfter, Store, takeRecovery } from './recovery';
@@ -234,6 +237,8 @@ interface Stage {
   }
   setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
 
+  const lights = openLights(location); // the room's, when the bridge serves this page and knows a rig
+
   // ---- Keep the screen awake ----
   const nav = navigator as Navigator & { wakeLock?: WakeLockApi };
   const wake = new Wake(nav.wakeLock, function () { return !document.hidden; });
@@ -265,6 +270,7 @@ interface Stage {
   function act(a: Act): void {
     const t = performance.now() / 1000 - startT;
     if (a === 'hud') { hudOn = !hudOn; hudUntil = t + HUD_SEC; return; }
+    if (typeof a === 'object') { lights.key(a.lights); return; }
     if (!stage) return;
     const d = stage.director;
     if (a === 'next') { d.lock(null, false); d.jump(1, audio.frame); }
@@ -296,6 +302,9 @@ interface Stage {
   window.addEventListener('keydown', function (e) {
     input({ type: 'key', code: keyCode(e.key || '', e.code), shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, repeat: e.repeat }, e);
   });
+  // The flash is on for as long as its key is down; whatever takes the keys away from the page ends it
+  window.addEventListener('keyup', function (e) { if (e.code === FLASH_KEY || e.key === 'Shift') lights.key('flash-end'); });
+  window.addEventListener('blur', function () { lights.key('flash-end'); });
   window.addEventListener('mousemove', function (e) { input({ type: 'move' }, e); });
   window.addEventListener('contextmenu', function (e) { input({ type: 'menu' }, e); });
   window.addEventListener('auxclick', function (e) { input({ type: 'aux' }, e); });
@@ -331,7 +340,7 @@ interface Stage {
   }
 
   function report(a: AudioFrame, now: number, dt: number, shown: Shown): void {
-    const note = [decks.trouble(), micText(a.micState)].filter(Boolean).join(' · ');
+    const note = [decks.trouble(), lights.trouble(), micText(a.micState)].filter(Boolean).join(' · ');
     const shownNote = mode === 'setup' ? note : '';
     if (micNote.textContent !== shownNote) micNote.textContent = shownNote;
     const readyNote = mode === 'setup' && stage ? readyText(stage.readiness(), asked, stage.hints.silent) : '';
@@ -347,6 +356,7 @@ interface Stage {
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
         (d ? '\n' + storyText(d.cur.clock.story) + (decks.line() ? ' · ' + decks.line() : '') + (stage && stage.hints.line() ? '\n' + stage.hints.line() : '') : '') +
+        (lights.line() ? '\n' + lights.line() : '') +
         '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
         '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
         '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
@@ -385,6 +395,7 @@ interface Stage {
     frames++;
     let a: AudioFrame | null = null;
     let shown: Shown = stage ? 'failed' : 'no stage';
+    stageLights.begin();
     try {
       a = audio.update(now, dt);
       if (stage) {
@@ -398,6 +409,7 @@ interface Stage {
       console.error(e);
     }
     lastShown = shown === 'shown';
+    try { if (a && stage && stage.director.alive) lights.step(now, a, stage.director); } catch (e) { errors++; console.error(e); } // whatever becomes of the picture, and it of them
     // No error escapes the loop: the stats say what happened, and a frame that showed nothing counts
     try { startShow(false); introFades(); } catch (e) { console.error(e); }
     try { if (a) report(a, now, dt, shown); } catch (e) { console.error(e); }
@@ -737,7 +749,10 @@ function setUp(restored: () => void): Stage {
       if (!director.alive) return 'no scene';
       const cur = director.cur;
       // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
-      const drew = director.drawSeen(a, function (s, which) { renderSlot(s.scene, which === 'cur' ? rtA : rtB); });
+      const drew = director.drawSeen(a, function (s, which) {
+        stageLights.take(which === 'cur' ? director.mix : 1 - director.mix); // what it has just said to the room's lights
+        renderSlot(s.scene, which === 'cur' ? rtA : rtB);
+      });
       faults += drew.faults;
       // A scene whose shader would not compile drew black without throwing: it goes like one that threw
       faults += director.checkPrograms(a, runs);
