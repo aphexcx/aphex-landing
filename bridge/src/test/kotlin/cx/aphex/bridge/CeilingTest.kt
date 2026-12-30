@@ -319,12 +319,13 @@ class CeilingTest {
     }
 
     @Test
-    fun `Art-Net keeps its pace while the ceiling's side fails in every way`() {
+    fun `Art-Net keeps its pace while the ceiling's side fails, and is slow to find that out`() {
         DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { node ->
             node.soTimeout = 5000
             val many = plan!!.let { p -> CeilingPlan(p.text, p.bind, List(24) { p.runs[it % 2] }) }
             plan = many
-            val ceiling = ceiling(port = 0) // no packet can go to port 0
+            // No packet can go to port 0, and a slow disk and a slow list of the networks are waited for
+            val ceiling = Ceiling({ Thread.sleep(50); plan }, said::add, 0, { now }, { Thread.sleep(50); here }).also { closing += it }
             val on = AtomicBoolean(true)
             val trouble = thread { var i = 0; while (on.get()) { here = i % 3 != 0; plan = if (i % 5 == 0) null else many; ceiling.check(); i++; Thread.sleep(5) } }
             val lights = Lights().also { it.Page().frame(frame) }
