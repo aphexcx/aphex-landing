@@ -2,7 +2,7 @@
 // The rig (rig.ts) is the one thing that is true; the picture (room.ts) and the panel beside it are drawn from it after
 // every change, and every change goes through change().
 
-import { Ceiling, ceilingLine, parseCeiling, unplaced, zoneColours } from './ceiling';
+import { Ceiling, ceilingLine, fingerprint, parseCeiling, unplaced, zoneColours } from './ceiling';
 import { DARK, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { Room, View } from './room';
 import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
@@ -277,10 +277,10 @@ async function write(): Promise<void> {
 let values: Values = {};
 let lost = 0;
 let identify: Identify | null = null;
-/** The ceiling as its file has it, whether it is shown, and that file's text. */
+/** The ceiling as its file has it, whether it is shown, and that file's fingerprint. */
 let ceiling: Ceiling | null = null;
 let overhead = true;
-let ceilingText: string | null = null;
+let ceilingMark: string | null = null;
 function shine(): void {
   if (!store || !store.line) return;
   const lights = lightsOf(rig, values), zones = ceiling ? zoneColours(ceiling, unheard() ? {} : values) : new Map();
@@ -305,9 +305,9 @@ function hang(): void {
 /** Looks every two seconds whether the ceiling file has changed. */
 async function watch(): Promise<void> {
   try {
-    const text = await store!.ceiling();
-    if (text !== ceilingText) {
-      ceilingText = text; ceiling = null;
+    const text = await store!.ceiling(), mark = text === null ? null : await fingerprint(text);
+    if (mark !== ceilingMark) {
+      ceilingMark = mark; ceiling = null;
       let line = NO_CEILING + '.';
       if (text !== null) try { ceiling = parseCeiling(text); line = ceilingLine(ceiling); } catch (e) { line = NO_CEILING + ', its file is refused: ' + why(e) + '.'; }
       el('ceiling').textContent = line;

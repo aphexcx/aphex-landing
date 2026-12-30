@@ -1,7 +1,7 @@
 // The rig room (/live/rig/): what a press in the picture takes hold of. The room itself runs here with three.js's own
 // controls and gets the events a mouse makes; only the canvas and the GPU are stand-ins. What is drawn at a pixel is worked
 // out from the scene alone (look), not by the code that is tested.
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Ceiling } from '../src/rig/ceiling';
@@ -61,6 +61,8 @@ class Trial {
     this.room.shine(new Map(), new Map([['c01', { r: 1, g: 0, b: 1 }]]));
     this.again();
   }
+  /** How bright the room's own light is. */
+  house(): number { return (this.scene.children.find(function (o) { return (o as THREE.HemisphereLight).isHemisphereLight; }) as THREE.HemisphereLight).intensity; }
   light(id: string): Fixture { return this.rig.fixtures.find(function (f) { return f.id === id; })!; }
   /** As it was at first, with this one picked. */
   again(pick: string | null = null): void {
@@ -200,4 +202,23 @@ test('the handles of the light that is picked still do what they say, where no o
   let turned = 0;
   for (let r = 40; r < 110 && !turned; r += 4) { t.again('head3'); t.drag({ x: top.x + r, y: top.y }, 0, 40); turned = Math.abs(say()[3] - from.yaw); assert.deepEqual(say().slice(0, 3), [-1, 0, 2]); }
   assert.ok(turned > 5, 'the ring turns it: ' + turned);
+});
+
+const GONE_OUT: Array<[string, Ceiling | null, number]> = [
+  ['without a ceiling: at once, as ever', null, 2],
+  ['under a ceiling: eight seconds later, so that a blackout is dark', roofOver(defaultRig()), 0.9],
+];
+for (const [what, roof, soon] of GONE_OUT) test('the room gets its own light again when the last light has gone out, ' + what, function () {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const t = new Trial(defaultRig(), roof), none = new Map(), red = new Map([['bar1', { sections: [{ r: 1, g: 0, b: 0 }], pan: null, tilt: null }]]);
+    t.room.shine(red, none); assert.equal(t.house(), 0.9);
+    t.room.shine(none, none); assert.equal(t.house(), soon);
+    mock.timers.tick(7900); assert.equal(t.house(), soon);
+    mock.timers.tick(200); assert.equal(t.house(), 2);
+    // Lit again within that time, it stays low; and a ceiling that is hidden holds nothing up.
+    t.room.shine(red, none); t.room.shine(none, none); mock.timers.tick(4000);
+    t.room.shine(red, none); mock.timers.tick(5000); assert.equal(t.house(), 0.9);
+    t.room.shine(none, none); t.room.hang(null); t.room.shine(none, none); assert.equal(t.house(), 2);
+  } finally { mock.timers.reset(); }
 });

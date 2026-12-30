@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { Ceiling, ceilingLine, parseCeiling, unplaced, zoneColours } from '../src/rig/ceiling';
+import { Ceiling, ceilingLine, fingerprint, parseCeiling, unplaced, zoneColours } from '../src/rig/ceiling';
 import { lampColour } from '../src/rig/dmx';
 import { defaultRig, rigText } from '../src/rig/rig';
 import { browser, findStore } from '../src/rig/store';
@@ -130,6 +130,17 @@ test('no address of a box is in what the page holds, nor in any reason it gives'
   let refused = 0;
   broken.forEach(function (text) { try { parseCeiling(text); } catch (e) { refused++; assert.doesNotMatch((e as Error).message, address, text); } });
   assert.ok(refused > whole.length, refused + ' refused');
+});
+
+test('the page keeps a fingerprint of the file, not its text: one for each text, and nothing of it in there', async function () {
+  const one = await fingerprint(file()), other = await fingerprint(file(function (f) { f.boxes.A = '127.0.0.4'; }));
+  assert.match(one, /^[0-9a-f]{64}$/);
+  assert.equal(await fingerprint(file()), one);
+  assert.notEqual(other, one);
+  // What the page keeps of the ceiling from one look to the next
+  const main = fs.readFileSync('src/rig/main.ts', 'utf8');
+  assert.deepEqual(Array.from(main.matchAll(/^let (ceiling\w*)/gm), function (m) { return m[1]; }), ['ceiling', 'ceilingMark']);
+  assert.ok(main.includes('ceilingMark = mark; ceiling = null;'));
 });
 
 /** What a server answers when it is asked for the ceiling file, and what the page gets of it. */

@@ -474,8 +474,8 @@ export class Room {
   shine(lights: Map<string, Light>, zones: Map<string, Colour>): void {
     let lit = this.overhead.shine(zones);
     this.lamps.forEach(function (l, id) { const now = lights.get(id) || DARK; l.shine(now); lit = lit || screenColour(mean(now)) !== ''; });
-    // And they stay low for a while after the last light has gone: a blackout is dark in the picture too.
-    if (lit) { clearTimeout(this.light); this.light = undefined; this.house.intensity = 0.9; }
+    // Under a ceiling they stay low for a while after the last light has gone: a blackout is dark in the picture too.
+    if (lit || !this.overhead.points.visible) { clearTimeout(this.light); this.light = undefined; this.house.intensity = lit ? 0.9 : 2; }
     else if (this.house.intensity < 2 && this.light === undefined) this.light = setTimeout(() => { this.light = undefined; this.house.intensity = 2; this.again(); }, 8000);
     this.again();
   }
