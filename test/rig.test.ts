@@ -28,6 +28,11 @@ test('a rig file with a big bar without a length: it is a metre long', function 
   assert.equal(big(parseRig(changed(function (r) { delete big(r).length; }))).length, 1);
 });
 
+test('a rig file from before anybody knew the heads\' channels gets them; a list of its own, and a name nobody knows, stay as they are', function () {
+  const p = parseRig(changed(function (r) { r.profiles['head-wash'].channels = []; r.profiles.bigbar.channels = ['white']; r.profiles.mine = { channels: [] }; })).profiles;
+  assert.deepEqual([p['head-wash'].channels, p.bigbar.channels, p.mine.channels], [defaultRig().profiles['head-wash'].channels, ['white'], []]);
+});
+
 const BAD: Array<[string, string, RegExp]> = [
   ['nothing in it', '', /not JSON/],
   ['half a file', rigText(defaultRig()).slice(0, 400), /not JSON/],
@@ -75,7 +80,7 @@ test('one more light gets a free name and free channels, also when its kind is n
   delete rig.profiles.bigbar;
   const bar = another(rig, 'bar'), over = another(rig, 'bigbar');
   assert.deepEqual([bar.id, bar.address, bar.profile], ['bar3', 71, 'bar-rgbw']);
-  assert.deepEqual([over.id, over.address, over.y, over.length, rig.profiles[over.profile]], ['bigbar1', 301, 2.5, 1, { channels: [] }]);
+  assert.deepEqual([over.id, over.address, over.y, over.length, rig.profiles[over.profile].channels.length], ['bigbar1', 301, 2.5, 1, 16]);
   parseRig(rigText(rig));
 });
 
@@ -154,9 +159,12 @@ test('the colour on the screen: dark is none, full is full, faint can still be s
   assert.equal(c(0.004, 0, 0), c(0.25, 0, 0));
 });
 
-test('to light a light white: its colours and its dimmer full, no strobe, and its aim is left alone', function () {
-  assert.deepEqual(whiteOf(at(31), { channels: BAR }), { 31: 255, 32: 255, 33: 255, 34: 255 });
-  assert.deepEqual(whiteOf(at(101), { channels: HEAD }), { 103: 255, 104: 255, 105: 255, 106: 255, 107: 255, 108: 0 });
+test('to light a light white: its white LEDs and its dimmer full, no strobe, and its aim is left alone', function () {
+  assert.deepEqual(whiteOf(at(31), { channels: BAR }), { 31: 0, 32: 0, 33: 0, 34: 255 });
+  assert.deepEqual(whiteOf(at(101), { channels: HEAD }), { 103: 255, 104: 0, 105: 0, 106: 0, 107: 255, 108: 0 });
+  assert.deepEqual(whiteOf(at(1), { channels: ['red', 'green', 'blue', 'amber'] }), { 1: 255, 2: 255, 3: 255, 4: 0 }, 'without white LEDs');
+  const rig = defaultRig(), by = function (id: string): Values | null { const f = rig.fixtures.find(function (x) { return x.id === id; })!; return whiteOf(f, rig.profiles[f.profile]); };
+  assert.deepEqual([by('head1'), by('bigbar1')], [{ 103: 255, 104: 0, 105: 0, 106: 0, 107: 255 }, { 301: 255, 316: 255 }], 'nothing is sent to a channel nobody knows');
   assert.equal(whiteOf(at(101), { channels: [] }), null);
   assert.equal(whiteOf(at(101), { channels: ['dimmer', 'pan'] }), null, 'a dimmer alone is no colour');
   assert.equal(whiteOf(at(101), undefined), null);

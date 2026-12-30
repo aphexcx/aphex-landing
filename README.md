@@ -61,7 +61,7 @@ Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `
 
 Where it saves depends on who serves it. A server on the same Mac that answers `GET` and `PUT` on `/local/rig.json` (204 while there is no rig yet) keeps the file, `~/.aphex-live/rig.json`; anywhere else the rig stays in the browser, and Export and Import carry the same JSON. A rig that cannot be read is refused with the reason, and never overwritten without a copy. When the file is changed by another hand while the page is open, the page takes it in; if something here is not saved yet, it takes only the profiles.
 
-With such a server that also has `/local/dmx.json` (`{ "<channel>": <0 to 255> }`, what the DMX line carries now), the room shows every light as it is lit, read ten times a second, and "Light the real one" (`I`) turns the picked light white for three seconds and then puts back what stood there. It needs the light's colours in its profile.
+With such a server that also has `/local/dmx.json` (`{ "<channel>": <0 to 255> }`, what the DMX line carries now), the room shows every light as it is lit, read ten times a second, and "Light the real one" (`I`) lights the picked one white for three seconds (its dimmer and its white LEDs, or red, green and blue where it has none) and then puts back what stood there. It needs the light's colours in its profile, and sends nothing to a channel nobody knows.
 
 The rig file:
 
@@ -78,7 +78,7 @@ The rig file:
   ],
   "profiles": {
     "bar-rgbw": { "channels": ["red", "green", "blue", "white"] },
-    "head-wash": { "channels": [] },
+    "head-wash": { "channels": ["pan", "tilt", "dimmer", "red", "green", "blue", "white", "unknown", "unknown"] },
     "bigbar": { "channels": [] }
   }
 }
@@ -88,7 +88,7 @@ The rig file:
 - What is turned by nothing faces `+z`, and a positive `yaw` turns it towards `+x`. `pitch` tips it up: a bar at 90 shines at the ceiling; a head at 0 stands upright on its base. `roll` turns it about its own way out. They apply in the order roll, pitch, yaw.
 - `audience` is where the crowd looks from, towards the booth: left and right are as seen from there.
 - `kind` is `bar`, `head` or `bigbar`; only a big bar has a `length`. `id` is unique and does not change when a light is moved.
-- `address` is the light's first DMX channel, 1 to 512. Its profile's `channels` says what that channel and the ones after it do, in order: `red`, `green`, `blue`, `white`, `amber`, `uv`, `dimmer`, `strobe`, `pan`, `pan-fine`, `tilt`, `tilt-fine`; any other name (`speed`, `unknown`) holds its place and is not drawn. An empty list means nobody knows yet.
+- `address` is the light's first DMX channel, 1 to 512. Its profile's `channels` says what that channel and the ones after it do, in order: `red`, `green`, `blue`, `white`, `amber`, `uv`, `dimmer`, `strobe`, `pan`, `pan-fine`, `tilt`, `tilt-fine`; any other name (`speed`, `unknown`) holds its place and is not drawn. An empty list means nobody knows yet (for the three profiles a new rig starts with, the page then fills in its own).
 - A head's `pan` and `tilt` are drawn from the middle of their way: there it points straight away from its base. A profile can say how many degrees they go from 0 to 255: `panRange` (540 when it is not given) and `tiltRange` (180).
 - A field this page does not know stays in the file when it saves.
 

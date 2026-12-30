@@ -47,12 +47,16 @@ export function screenColour(l: Light): string {
   return 'rgb(' + [l.r, l.g, l.b].map(function (v) { return Math.round(255 * Math.pow(v * k, 1 / 2.2)); }).join(',') + ')';
 }
 
-const FULL = ['red', 'green', 'blue', 'white', 'dimmer'];
-/** The values that light this one white and leave it pointing where it points; null when its profile names no colour. */
+/** The values that light this one as white as it can be: its white LEDs alone, or all of its red, green and blue where it has none; the dimmer open and no strobe. What aims it and what nobody knows is not among them. Null when its profile names no colour. */
 export function whiteOf(f: Fixture, profile: Profile | undefined): Values | null {
   const names = profile ? profile.channels : [], out: Values = {};
-  names.forEach(function (n, i) { if (FULL.indexOf(n) >= 0) out[f.address + i] = 255; else if (n === 'strobe' || COLOUR[n]) out[f.address + i] = 0; });
-  return names.some(function (n) { return COLOUR[n] && FULL.indexOf(n) >= 0; }) ? out : null;
+  const full = names.indexOf('white') >= 0 ? ['white'] : ['red', 'green', 'blue'];
+  if (!names.some(function (n) { return full.indexOf(n) >= 0; })) return null;
+  names.forEach(function (n, i) {
+    if (n === 'dimmer' || full.indexOf(n) >= 0) out[f.address + i] = 255;
+    else if (n === 'strobe' || COLOUR[n]) out[f.address + i] = 0;
+  });
+  return out;
 }
 
 /** The values on the line, wherever they are kept. `last`: the page is closing and will hear no answer. */

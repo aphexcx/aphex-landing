@@ -63,11 +63,12 @@ export function parseRig(text: string): Rig {
   numbers(booth, 'booth', ['x', 'z', 'yaw']);
   numbers(booth, 'booth', ['width', 'depth', 'height'], 0);
   numbers(part(rig, 'audience', ''), 'audience', ['x', 'z']);
-  const profiles = part(rig, 'profiles', '');
-  Object.keys(profiles).forEach(function (name) {
-    const p = part(profiles, name, 'profiles.'), c = p.channels;
+  const named = part(rig, 'profiles', ''), known = profiles();
+  Object.keys(named).forEach(function (name) {
+    const p = part(named, name, 'profiles.'), c = p.channels;
     if (!Array.isArray(c) || c.some(function (x) { return typeof x !== 'string'; })) throw new Error('profiles.' + name + '.channels is not a list of names');
     numbers(p, 'profiles.' + name, ['panRange', 'tiltRange'].filter(function (k) { return k in p; }), 0);
+    if (!c.length && known[name]) p.channels = known[name].channels; // written down before anybody knew
   });
   if (!Array.isArray(rig.fixtures)) throw new Error('fixtures is not a list');
   const seen = new Set<unknown>();
@@ -94,6 +95,14 @@ export function rigText(rig: Rig): string { return JSON.stringify(rig, null, 2) 
 const START: { [kind in Kind]: { profile: string; address: number } } = {
   bar: { profile: 'bar-rgbw', address: 1 }, head: { profile: 'head-wash', address: 101 }, bigbar: { profile: 'bigbar', address: 301 },
 };
+/** The profiles of those three. The heads' two last channels and the big bar's middle ones are not known: nothing sends them anything. */
+function profiles(): Rig['profiles'] {
+  return {
+    'bar-rgbw': { channels: ['red', 'green', 'blue', 'white'] },
+    'head-wash': { channels: ['pan', 'tilt', 'dimmer', 'red', 'green', 'blue', 'white', 'unknown', 'unknown'] },
+    bigbar: { channels: ['red'].concat(new Array(14).fill('unknown'), 'dimmer') },
+  };
+}
 const BIG = 1; // metres: a big bar's length until somebody measures it
 
 function cm(v: number): number { return Math.round(v * 100) / 100 || 0; }
@@ -123,7 +132,7 @@ export function defaultRig(): Rig {
       ...[-72, -58, -44, -30, 30, 44, 58].map(function (a, i) { return around('head', 'head' + (i + 1), START.head.address + 10 * i, a, 4.3); }),
       over(booth, room, 'bigbar1', START.bigbar.address),
     ],
-    profiles: { 'bar-rgbw': { channels: ['red', 'green', 'blue', 'white'] }, 'head-wash': { channels: [] }, bigbar: { channels: [] } },
+    profiles: profiles(),
   };
 }
 
@@ -150,7 +159,7 @@ export function another(rig: Rig, kind: Kind): Fixture {
   const next = alike.reduce(function (m, f) { return Math.max(m, f.address + 10); }, START[kind].address), address = isAddress(next) ? next : START[kind].address;
   const f = kind === 'bigbar' ? over(rig.booth, rig.room, kind + n, address) : around(kind, kind + n, address, 0, 0);
   if (alike.length) f.profile = alike[alike.length - 1].profile;
-  if (!(f.profile in rig.profiles)) rig.profiles[f.profile] = { channels: [] };
+  if (!(f.profile in rig.profiles)) rig.profiles[f.profile] = profiles()[f.profile] || { channels: [] };
   rig.fixtures.push(f);
   return f;
 }
