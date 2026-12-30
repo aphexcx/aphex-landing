@@ -81,8 +81,12 @@ function zone(n: Now, c: Cell, k: number): [Rgb, number] {
   }
 }
 
-/** The ceiling's look of this moment. */
-export function ceilingOf(n: Now, plot: Plot, put: Put): void {
+/** A colour with most of its white taken out, and its hue kept: these lights have no white of their own, and small bright dots over one's head look paler than a lit wall. */
+function deep(c: Rgb): Rgb { const w = 0.7 * Math.min(c[0], c[1], c[2]), top = Math.max(c[0], c[1], c[2]) - w; return top > 1e-3 ? [(c[0] - w) / top, (c[1] - w) / top, (c[2] - w) / top] : c; }
+
+/** The ceiling's look of this moment. (The brightest colour stays as it is: it is the hits' and the stars'.) */
+export function ceilingOf(now: Now, plot: Plot, put: Put): void {
+  const n = Object.assign({}, now, { b: deep(now.b), c: deep(now.c) });
   for (let i = plot.stage; i < plot.cells.length; i++) { const [colour, level] = zone(n, plot.cells[i], i - plot.stage); put(i, colour, BRIGHT * level); }
 }
 
