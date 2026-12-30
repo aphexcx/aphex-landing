@@ -19,26 +19,9 @@
 // Levels here are what the eye sees, 0 to 1; the light is their square. Every fall is a slow one, by the measure of the flash limit
 // (guard.ts): so the sharp changes it allows are all left for the hits.
 
-import { Chapter } from '../story';
+import { ceilingOf, REST } from './ceiling';
 import { add, Cell, Plot, Rgb, Vec } from './plot';
-
-/** A moment of the show, as far on as the lights are told ahead (engine.ts). */
-export interface Now {
-  chapter: Chapter;
-  p: number;
-  beatsIn: number;
-  /** Beats until the chapter ends, and until the drop; null: nobody knows. */
-  ends: number | null;
-  toDrop: number | null;
-  drops: number;
-  /** The music's beats, whole on the beat; and how far into its bar it is, 0 to 4. */
-  beat: number;
-  bar: number;
-  /** How much the music is there, 0 to 1. */
-  energy: number;
-  /** The scene's own colours, each as full as it goes: the brightest one, the one it is known by, the deep one. */
-  a: Rgb; b: Rgb; c: Rgb;
-}
+import { bang, blend, clamp01, climb, DARK, DARK_FROM, left, lerp, mod, Now, Put, round, smooth, wave } from './shapes';
 
 export interface Look {
   /** Red, green and blue of each cell. */
@@ -50,19 +33,8 @@ export interface Look {
 }
 export function noLook(plot: Plot): Look { return { light: new Float32Array(3 * plot.cells.length), aim: plot.cells.map(function (c) { return c.at; }), open: 1 }; }
 
-function clamp01(x: number): number { return x > 0 ? (x < 1 ? x : 1) : 0; }
-function smooth(x: number): number { x = clamp01(x); return x * x * (3 - 2 * x); }
-function lerp(a: number, b: number, k: number): number { return a + (b - a) * k; }
-function mod(x: number, n: number): number { return ((x % n) + n) % n; }
-/** A slow swell, 0 to 1 and back in one turn of x. */
-function wave(x: number): number { return 0.5 - 0.5 * Math.cos(2 * Math.PI * x); }
-/** What is left of a hit, `x` beats after it. */
-function left(x: number, k: number): number { return x < 0 ? 0 : Math.exp(-k * x); }
-export function blend(a: Rgb, b: Rgb, k: number): Rgb { return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)]; }
 function between(a: Vec, b: Vec, k: number): Vec { return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)]; }
 function along(from: Vec, way: Vec, k: number): Vec { return [from[0] + way[0] * k, from[1] + way[1] * k, from[2] + way[2] * k]; }
-/** All of the hit for a third of a beat, then down over three. */
-function bang(b: number): number { return b < 0 ? 0 : 1 - smooth((b - 0.35) / 3.4); }
 
 // ---- Where the heads look ----
 
@@ -87,12 +59,12 @@ const MOVE = 4, DIP = 0.4;
 
 // ---- The chapters ----
 
-/** What one cell does: a colour at a level (0 to 1, as the eye sees it; up to 1.4 with the white LEDs on top). */
-type Put = (i: number, colour: Rgb, level: number) => void;
+/** The bars, the heads and the big bar (the ceiling's zones come after them: ceiling.ts). */
+function stage(plot: Plot): Cell[] { return plot.stage === plot.cells.length ? plot.cells : plot.cells.slice(0, plot.stage); }
 
 /** The breath: what the intro begins with and the outro ends in. (Small bars have no dimmer and only 256 steps: lower than this a swell would come in stairs.) */
 function breath(n: Now, plot: Plot, lift: number, put: Put, aim: Vec[]): void {
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     const swell = wave(n.beat / 16 - 0.22 * c.u), hue = blend(n.c, n.b, wave(n.beat / 64 + 0.15 * c.u));
     if (c.kind === 'bar') put(i, hue, lerp(0.32, 0.50, lift) * (0.6 + 0.4 * swell));
     else if (c.kind === 'big') put(i, n.b, lerp(0.12, 0.26, lift) * (0.6 + 0.4 * wave(n.beat / 16)));
@@ -103,7 +75,7 @@ function breath(n: Now, plot: Plot, lift: number, put: Put, aim: Vec[]): void {
 function intro(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
   const lift = smooth(n.p), kick = smooth((n.energy - 0.3) / 0.4), x = n.bar - Math.floor(n.bar), go = n.ends === null ? 0 : smooth(1 - n.ends / MOVE);
   breath(n, plot, lift, put, aim);
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     if (c.kind === 'head') aim[i] = between(aim[i], hold(plot, c, 0), go);                          // (they are where the groove has them when it begins)
     else if (c.kind === 'bar') {
       const hit = kick * smooth((0.25 + 1.2 * lift - c.out) / 0.25) * left(x, 2.6);
@@ -124,7 +96,7 @@ function groove(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
   const phrase = Math.max(0, Math.floor(n.beatsIn / 16)), into = n.beatsIn - 16 * phrase, k = Math.floor(n.bar), x = n.bar - k;
   const figure = FIGURES[phrase % FIGURES.length], full = lerp(0.35, 1, n.energy) * lerp(0.85, 1, smooth(n.p));
   const go = (into - 16 + MOVE) / MOVE, dip = 1 - DIP * Math.sin(Math.PI * clamp01(go)), land = left(into, 0.7);
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     if (c.kind === 'bar') {
       const hit = figure(c, k, x) * full;
       put(i, blend(n.c, blend(n.b, n.a, 0.25 * hit), clamp01(0.15 + 1.6 * hit)), 0.32 + 0.60 * hit);
@@ -139,7 +111,7 @@ function groove(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
 
 function breakdown(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
   const air = smooth(n.beatsIn / 16), way = smooth(n.p);
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     const swell = wave(n.beat / 16 - 0.3 * c.u);
     if (c.kind === 'bar') put(i, blend(n.c, n.b, wave(n.beat / 32 + 0.25 * c.u)), 0.20 + lerp(0.12, 0.26, way) * swell);
     else if (c.kind === 'big') put(i, blend(n.b, n.a, 0.5 * way), lerp(0.10, 0.22, way) + 0.10 * wave(n.beat / 16));
@@ -152,16 +124,9 @@ function breakdown(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
   });
 }
 
-/** The last of the light goes over this stretch before a drop (beats), and stays away until it: the lamps are dark, the heads turn to where the drop has them. */
-export const DARK_FROM = 2.25, DARK = 1.5;
-
 function build(n: Now, plot: Plot, put: Put, aim: Vec[]): number {
-  // How far up: by the drop's own beat where it is known (the way is as long as the chapter), else as far as the ear says. The steps double on
-  // the bar lines before a known drop, as a snare roll does
-  const q = clamp01(n.toDrop === null ? n.p : n.beatsIn / Math.max(1, n.beatsIn + n.toDrop - DARK)), rise = q * q;
-  const rate = n.toDrop === null ? (q < 0.4 ? 1 : q < 0.72 ? 2 : 4) : n.toDrop > 16 ? 1 : n.toDrop > 8 ? 2 : 4, at = n.beat * rate;
-  const one = blend(n.b, n.a, smooth(1.2 * q - 0.2)), open = n.toDrop === null ? 1 : smooth((n.toDrop - DARK) / (DARK_FROM - DARK));
-  plot.cells.forEach(function (c, i) {
+  const { q, rate, one } = climb(n), rise = q * q, at = n.beat * rate, open = n.toDrop === null ? 1 : smooth((n.toDrop - DARK) / (DARK_FROM - DARK));
+  stage(plot).forEach(function (c, i) {
     if (c.kind === 'bar') {
       const age = mod(at - 3 * (1 - c.out), 4);                                                    // from the outermost in to the booth, evenly however many there are
       put(i, blend(blend(n.c, n.b, smooth(2 * q)), one, smooth(q)), lerp(0.22, 0.62, rise) + lerp(0.42, 0.36, q) * left(age, lerp(1.4, 1.0, q)));
@@ -194,7 +159,7 @@ function swing(plot: Plot, c: Cell, bars: number): Vec {
 
 function drop(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
   const b = Math.max(0, n.beatsIn), k = Math.floor(n.beat + 1e-6), x = Math.max(0, n.beat - k), flash = Math.max(bang(b), b >= 8 ? bang(b - 8) : 0);
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     const odd = mod(k + (c.side < 0 ? 0 : 1), 2) === 1;                                             // the room's two sides are in two colours that change places on every beat
     if (c.kind === 'head') {
       aim[i] = swing(plot, c, b < 4 ? 0 : (b - 4) / 4);
@@ -212,13 +177,12 @@ function chase(row: number, q: number, bar: number, steps: number): number {
 }
 
 function peak(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
-  const more = clamp01((n.drops - 1) / 2), full = lerp(0.4, 1, n.energy), phrase = Math.max(0, Math.floor(n.beatsIn / 16)), into = n.beatsIn - 32 * Math.floor(n.beatsIn / 32);
+  const more = clamp01((n.drops - 1) / 2), full = lerp(0.4, 1, n.energy), { phrase, lift, breathes } = round(n); // (every eight bars)
   const k = Math.floor(n.bar), x = n.bar - k, bar = Math.round((n.beatsIn - n.bar) / 4), kick = left(x, 2.4);
   const fresh = 1 - smooth((n.beatsIn - 8) / 16);                                                   // (it does not sag as the drop ends)
-  const lift = n.beatsIn >= 32 ? 0.85 * bang(into) : 0, breathes = into >= 31 && (n.ends === null || n.ends > 1.5); // every eight bars
   // Eight phrases until all of it comes again: four ways across the row, each in two dresses, and then with the brightest colour as the one that runs
   const turn = phrase % 8, own = turn % 2 === 0 ? n.c : n.b, other = turn >= 4 ? n.a : turn % 2 === 0 ? n.b : n.c;
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     if (c.kind === 'head') {
       aim[i] = swing(plot, c, n.beatsIn / 4 + BEFORE);                                              // (from where the drop has left them)
       if (breathes) { put(i, n.b, 0); return; }
@@ -236,7 +200,7 @@ function peak(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
 function outro(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
   const gone = Math.max(1 - Math.exp(-Math.max(0, n.beatsIn) / 28), smooth(n.p)), k = Math.floor(n.bar), x = n.bar - k;
   breath(n, plot, 0, put, aim);
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     if (c.kind !== 'bar') return;
     // The outermost ones rest first; the two beside the booth beat for as long as the track does
     const lives = Math.max(smooth((1.25 - gone * 1.25 - 0.55 * c.out) / 0.3), c.out === 0 ? 0.55 : 0), hit = FIGURES[0](c, k, x) * smooth((n.energy - 0.2) / 0.5) * lives;
@@ -261,17 +225,19 @@ export function lookOf(n: Now, plot: Plot, to: Look): Look {
     case 'peak': peak(n, plot, put, aim); break;
     case 'outro': outro(n, plot, put, aim); break;
   }
-  plot.cells.forEach(function (c, i) { if (c.hung) aim[i] = [aim[i][0], plot.height - aim[i][1], aim[i][2]]; });
+  ceilingOf(n, plot, put);
+  stage(plot).forEach(function (c, i) { if (c.hung) aim[i] = [aim[i][0], plot.height - aim[i][1], aim[i][2]]; });
   return to;
 }
 
-/** Nobody plays, or the page is gone: a warm low light at the bars, the heads on the floor before them, amber over the DJ. */
+/** Nobody plays, or the page is gone: a warm low light at the bars, the heads on the floor before them, amber over the DJ, a last glow on the ceiling. */
 export function restLook(plot: Plot, to: Look): Look {
-  plot.cells.forEach(function (c, i) {
+  stage(plot).forEach(function (c, i) {
     const l = c.kind === 'bar' ? 0.13 : c.kind === 'head' ? 0.06 : 0.12, w: Rgb = c.kind === 'big' ? [1, 0.55, 0] : [1, 0.34, 0.05];
     for (let j = 0; j < 3; j++) to.light[3 * i + j] = w[j] * l;
     to.aim[i] = along([c.at[0], 0, c.at[2]], plot.front, 1);
   });
+  for (let i = plot.stage; i < plot.cells.length; i++) to.light.set(REST, 3 * i);
   to.open = 1;
   return to;
 }

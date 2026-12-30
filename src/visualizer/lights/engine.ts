@@ -6,13 +6,15 @@
 // A chapter's look comes in over the beats of COME; a drop's at once. The heads are slow: they are only ever sent where they can get
 // to (PACE), and one that has far to go is dimmed on its way.
 
+import { Zone } from '../../rig/ceiling';
 import { Rig } from '../../rig/rig';
 import { Colors } from '../scene';
 import { Chapter, Story } from '../story';
 import { Accents, full, Where } from './accents';
 import { Guard } from './guard';
-import { Look, lookOf, noLook, Now, restLook } from './language';
+import { Look, lookOf, noLook, restLook } from './language';
 import { add, aim, Cell, Plot, plotOf, Rgb, shown, Turn, Vec, write } from './plot';
+import { Now } from './shapes';
 
 /** Frames a second. */
 export const RATE = 40;
@@ -49,7 +51,8 @@ function tint(c: { r: number; g: number; b: number }): Rgb {
   return w < 0.69 ? full([r - w, g - w, b - w]) : [r, g, b];
 }
 
-function is(c: Cell, where: Where): boolean { return where === 'all' || where === (c.kind === 'bar' ? 'bars' : c.kind === 'head' ? 'heads' : 'big'); }
+const WHERE: { [kind in Cell['kind']]: Where } = { bar: 'bars', head: 'heads', big: 'big', zone: 'ceiling' };
+function is(c: Cell, where: Where): boolean { return where === 'all' || where === WHERE[c.kind]; }
 function smooth(x: number): number { x = x > 0 ? (x < 1 ? x : 1) : 0; return x * x * (3 - 2 * x); }
 
 export class Engine {
@@ -77,9 +80,9 @@ export class Engine {
   private called = false;          // and it did not come: a loop held before it
   private made: Float32Array;      // the look with the scenes' words in it: what `hold` keeps
 
-  constructor(rig: Rig) {
-    const plot = this.plot = plotOf(rig), n = plot.cells.length;
-    this.guard = new Guard(plot.cells.map(function (c) { return c.share; }));
+  constructor(rig: Rig, zones: Zone[] = []) {
+    const plot = this.plot = plotOf(rig, zones), n = plot.cells.length;
+    this.guard = new Guard(plot.shares);
     this.look = noLook(plot);
     this.from = new Float32Array(3 * n);
     this.shown = new Float32Array(3 * n);
@@ -96,9 +99,9 @@ export class Engine {
     else this.master = Math.min(1, Math.max(0, Math.round((this.master + (k === 'up' ? STEP : -STEP)) * 100) / 100));
   }
 
-  /** Goes on where another rig's engine stood: he has saved the rig while the show runs, and the room must not see it. */
+  /** Goes on where another rig's engine stood: he has saved the rig, or mapped more of the ceiling, while the show runs, and the room must not see it. */
   follow(was: Engine): void {
-    const mine = this.plot, its = was.plot, same = function (c: Cell): number { return its.cells.findIndex(function (d) { return d.section === c.section && its.rig.fixtures[d.fixture].id === mine.rig.fixtures[c.fixture].id; }); };
+    const mine = this.plot, its = was.plot, same = function (c: Cell): number { return its.cells.findIndex(function (d) { return d.kind === c.kind && d.id === c.id; }); };
     this.master = was.master; this.blackout = was.blackout; this.hold = was.hold; this.flashing = was.flashing;
     this.chapter = was.chapter; this.since = was.since; this.over = was.over; this.lastBeat = was.lastBeat; this.foretold = was.foretold; this.called = was.called;
     const from = mine.cells.map(same), take = function (a: Float32Array, b: Float32Array): void { from.forEach(function (k, i) { if (k >= 0) a.set(b.subarray(3 * k, 3 * k + 3), 3 * i); }); };
@@ -181,7 +184,7 @@ export class Engine {
     this.seen.ticks++;
     plot.cells.forEach((c, i) => {
       const now = this.turns[c.fixture];
-      if (!now || c.section > 0) return;
+      if (!now || c.section > 0) return; // (it is no head: nothing turns it)
       const to = aim(plot.rig, c, this.look.aim[i], now), v = this.speed[c.fixture], d = Math.min(0.25, Math.max(0, dt)), w = 7;
       for (const k of ['pan', 'tilt'] as const) { // (a spring that never swings over, held to the pace)
         const x = now[k] - to[k], a = (v[k] + w * x) * d, e = Math.exp(-w * d), most = PACE * d;

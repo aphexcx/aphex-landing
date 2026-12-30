@@ -14,7 +14,7 @@
 
 import { Rgb } from './plot';
 
-export type Where = 'all' | 'bars' | 'heads' | 'big';
+export type Where = 'all' | 'bars' | 'heads' | 'big' | 'ceiling';
 
 /** A colour as a scene has it. */
 export type Tone = Rgb | { r: number; g: number; b: number };

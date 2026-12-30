@@ -1,7 +1,8 @@
 // The way to the lamps: the rig file and the lights' socket of the deck bridge (bridge/README.md), on the page that the bridge itself
 // serves on this Mac. Anywhere else, and where no rig is saved, there are no lights: nothing is worked out, asked or sent.
 //
-//   GET /local/rig.json   which lights there are and where (README, "The rig room"); read again every few seconds: he may still move one
+//   GET /local/rig.json   which lights there are and where (README, "The rig room"); read again every two seconds: he may still move one
+//   GET /local/ceiling.json   the zones of the LED ceiling, where there is one, read as often: its map gets better while the page runs
 //   socket /lights        a binary message of 512 bytes, forty times a second: the whole DMX line, channel 1 first; and once for every
 //                         connection and every new rig {"t":"rest","dmx":"<512 bytes as base64>"}: what to show when the page is gone
 //
@@ -11,7 +12,8 @@
 // The lamps have a clock of their own: forty frames a second also while a heavy picture draws thirty. Each is worked out from what the page's last
 // frame said, its beat run on by the time since. A page that stands still soon falls silent, and the bridge brings the rest look.
 
-import { parseRig } from '../../rig/rig';
+import { parseCeiling, Zone } from '../../rig/ceiling';
+import { parseRig, Rig } from '../../rig/rig';
 import { AudioFrame } from '../audio';
 import { Colors } from '../scene';
 import { Story } from '../story';
@@ -19,8 +21,8 @@ import { bridgeUrl } from '../story/decks';
 import { Accents, stageLights } from './accents';
 import { Engine, Key, Moment, RATE } from './engine';
 
-const FILE = '/local/rig.json';
-const READ_SEC = 5, RETRY_SEC = 1;
+const RIG = '/local/rig.json', CEILING = '/local/ceiling.json';
+const READ_SEC = 2, RETRY_SEC = 1;
 /** The beat is run on for so long after the page's last frame; and after so long without one nothing is sent (seconds). */
 const RUN_ON = 0.1, STILL = 0.5;
 /** Where a reload finds the master level and the blackout again (sessionStorage). */
@@ -39,8 +41,12 @@ type Page = Pick<Document, 'hidden' | 'addEventListener'>;
 
 export class Lights {
   private engine: Engine | null = null;
-  private text = '';
-  private wrong = '';
+  /** The two files as they were last read ('' none), and what was last good of them. */
+  private text = { rig: '', ceiling: '' };
+  private rig: Rig | null = null;
+  private zones: Zone[] = [];
+  /** What is wrong: with each of them, and with the engine. */
+  private wrong = { rig: '', ceiling: '', engine: '' };
   private ws: WebSocket | null = null;
   /** The page's last frame: what it said (null: the show is not on yet), what its scenes did, and when. */
   private told: { m: Moment | null; heard: Accents['heard']; at: number } | null = null;
@@ -55,7 +61,7 @@ export class Lights {
     setInterval(() => {
       try { this.tick(); } catch (e) { // (nothing of the lights stops the picture, and one fault is said once)
         const why = 'the lights failed: ' + (e instanceof Error ? e.message : String(e));
-        if (why !== this.wrong) console.error(this.wrong = why, e);
+        if (why !== this.wrong.engine) console.error(this.wrong.engine = why, e);
       }
     }, 1000 / RATE);
     page.addEventListener('visibilitychange', () => { this.rested = false; });
@@ -95,24 +101,35 @@ export class Lights {
     try { sessionStorage.setItem(HAND, JSON.stringify({ blackout: e.blackout, master: e.master })); } catch (x) { /* a reload then begins at full */ }
   }
 
-  /** What is wrong with the rig file, for the setup screen and the stats. */
-  trouble(): string { return this.wrong; }
+  /** What is wrong with the two files, for the setup screen and the stats. */
+  trouble(): string { return [this.wrong.rig, this.wrong.ceiling, this.wrong.engine].filter(Boolean).join(' · '); }
   /** The lights in a line, for the stats; empty where there are none. */
   line(): string {
     const e = this.engine;
-    return !e ? '' : 'lights ' + e.plot.rig.fixtures.length + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
+    return !e ? '' : 'lights ' + e.plot.rig.fixtures.length + (e.plot.zones.length ? ' and ' + e.plot.zones.length + ' ceiling zones' : '') + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
       (e.blackout ? ' · BLACKOUT' : '') + (e.hold ? ' · HELD' : '');
   }
 
   private async read(): Promise<void> {
-    let text = '';
+    const [rig, ceiling] = await Promise.all([this.file(RIG), this.file(CEILING)]), said = function (e: unknown): string { return e instanceof Error ? e.message : String(e); };
+    let fresh = false;
+    if (rig && rig !== this.text.rig) { // (a rig file that is gone changes nothing: the lamps still stand there)
+      this.text.rig = rig;
+      try { this.rig = parseRig(rig); this.wrong.rig = ''; fresh = true; } catch (e) { this.wrong.rig = 'rig.json cannot be used, ' + (this.rig ? 'the lights stay as they were' : 'no lights') + ': ' + said(e); }
+    }
+    if (ceiling !== null && ceiling !== this.text.ceiling) { // (a ceiling file that is gone is the ceiling switched off: the bridge sends it nothing either)
+      this.text.ceiling = ceiling;
+      try { this.zones = ceiling ? parseCeiling(ceiling).zones : []; this.wrong.ceiling = ''; fresh = true; } catch (e) { this.wrong.ceiling = 'ceiling.json cannot be used, ' + (this.zones.length ? 'the ceiling stays as it was' : 'no ceiling') + ': ' + said(e); }
+    }
+    if (fresh && this.rig) this.take(new Engine(this.rig, this.zones));
+  }
+
+  /** One of the bridge's files: '' when there is none, null when the bridge does not answer (then what was read stands). */
+  private async file(url: string): Promise<string | null> {
     try {
-      const r = await fetch(FILE, { cache: 'no-store' });
-      if (r.ok) text = await r.text();
-    } catch (e) { /* the bridge is away: what was read stands */ }
-    if (!text || text === this.text) return;
-    this.text = text;
-    try { this.take(new Engine(parseRig(text))); this.wrong = ''; } catch (e) { this.wrong = 'rig.json cannot be used, ' + (this.engine ? 'the lights stay as they were' : 'no lights') + ': ' + (e instanceof Error ? e.message : String(e)); }
+      const r = await fetch(url, { cache: 'no-store' });
+      return r.status === 204 || r.status === 404 ? '' : r.ok ? await r.text() : null;
+    } catch (e) { return null; }
   }
 
   private take(e: Engine): void {

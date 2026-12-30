@@ -1,0 +1,57 @@
+// What the tests of the room's lights share: a made-up track, what the engine is told of it, and what its lamps then show, read back from the bytes by
+// the rig room's own reader.
+import * as THREE from 'three';
+import { lightOf, lightsOf, Values } from '../src/rig/dmx';
+import { Fixture } from '../src/rig/rig';
+import { PALETTES } from '../src/visualizer/scene';
+import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Accents } from '../src/visualizer/lights/accents';
+import { Engine, Moment, RATE } from '../src/visualizer/lights/engine';
+import { changed } from '../src/visualizer/lights/guard';
+
+export type Any = { [key: string]: any };
+
+// ---- A track, and what the engine is told of it ----
+
+export type Part = [Chapter, number];
+export const TRACK: Part[] = [['intro', 16], ['groove', 36], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', 40], ['breakdown', 16], ['build', 8], ['drop', 16], ['peak', 32], ['outro', 24]];
+export const BEATS = TRACK.reduce(function (n, p) { return n + p[1]; }, 0);
+/** The story at beat `b`, as the decks tell it (or, with `ear`, as the microphone does: nobody knows what comes). */
+export function told(track: Part[], b: number, ear = false): Story {
+  let from = 0, i = 0, drops = 0;
+  for (; i < track.length - 1 && b >= from + track[i][1]; i++) { if (track[i][0] === 'drop') drops++; from += track[i][1]; }
+  if (track[i][0] === 'drop') drops++;
+  let next: number | null = null, at = from + track[i][1];
+  for (let j = i + 1; j < track.length && next === null; j++) { if (track[j][0] === 'drop') next = at - b; at += track[j][1]; }
+  return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, drops, source: ear ? 'microphone' : 'decks' });
+}
+export function colours(i: number): Moment['colors'] { const p = PALETTES[i % PALETTES.length]; return { a: new THREE.Color(p.a), b: new THREE.Color(p.b), c: new THREE.Color(p.c) }; }
+export function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette) }; }
+
+export interface Sent { t: number; beat: number; story: Story; bytes: Uint8Array; light: Float32Array }
+/** What the lamps show of a frame, by the rig room's reader. */
+export function shows(e: Engine, bytes: Uint8Array): Float32Array {
+  const rig = e.plot.rig, v: Values = {}, out = new Float32Array(3 * e.plot.cells.length);
+  bytes.forEach(function (b, i) { if (b) v[i + 1] = b; });
+  const lights = lightsOf(rig, v);
+  e.plot.cells.forEach(function (c, i) {
+    const s = c.kind === 'zone' ? lightOf({ address: e.plot.zones[i - e.plot.stage] } as Fixture, { channels: ['red', 'green', 'blue'] }, v).sections[0] : lights.get(rig.fixtures[c.fixture].id)!.sections[c.section];
+    out.set([s.r, s.g, s.b], 3 * i);
+  });
+  return out;
+}
+/** The track through the engine at RATE; `each`: before every frame. */
+export function play(e: Engine, o: { bpm?: number; ear?: boolean; palette?: number; track?: Part[]; from?: number; to?: number; each?: (beat: number, said: Accents) => void } = {}): Sent[] {
+  const bpm = o.bpm || 140, track = o.track || TRACK, out: Sent[] = [], said = new Accents();
+  for (let i = 0; ; i++) {
+    const t = i / RATE, beat = (o.from || 0) + t * bpm / 60;
+    if (beat >= (o.to || BEATS)) return out;
+    const story = told(track, beat, o.ear);
+    said.begin();
+    if (o.each) { o.each(beat, said); said.take(1); }
+    const bytes = Uint8Array.from(e.step(t, i ? 1 / RATE : 0, moment(story, beat, bpm, (o.palette || 0) + story.drops), said.heard));
+    out.push({ t, beat, story, bytes, light: shows(e, bytes) });
+  }
+}
+/** How much of all their light the stage's lamps give; with `ceiling` the zones over the crowd. */
+export function given(e: Engine, light: ArrayLike<number>, ceiling = false): number { return changed(new Float32Array(light.length), light, [e.plot.shares[ceiling ? 1 : 0]]); }

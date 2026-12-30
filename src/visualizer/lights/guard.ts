@@ -1,6 +1,10 @@
 // The flash limit. When more than a quarter of the rig's light changes sharply, that is a flash (or half of one), and there are at
 // most three of those in any second, whatever the language, a scene, a person at the keys or a fault asks for. Nothing goes to the
 // lamps but through here, and nothing switches it off.
+//
+// A quarter of what? With an LED ceiling: of the stage's light OR of the ceiling's, whichever changes more. No weighing of the one against the other is
+// as strict as that (a mean of two shares is never over the larger one), so nobody has to know how bright the ceiling is beside the stage; and a stage
+// that flashes alone is held to the same limit as in a room without a ceiling.
 
 /** The share of the rig's light that may change within WINDOW without being called sharp. */
 export const SHARP = 0.25;
@@ -12,14 +16,22 @@ export const WINDOW = 0.1;
 export const MOST = 3;
 export const SPAN = 1;
 
-/** How much of the rig's light is another one in `b` than in `a` (red, green, blue for each lamp): 1 is all of it, from nothing to full or from one colour to another. */
-export function changed(a: ArrayLike<number>, b: ArrayLike<number>, share: number[]): number {
-  let sum = 0;
-  for (let i = 0; i < share.length; i++) {
-    const most = Math.max(Math.abs(a[3 * i] - b[3 * i]), Math.abs(a[3 * i + 1] - b[3 * i + 1]), Math.abs(a[3 * i + 2] - b[3 * i + 2]));
-    sum += share[i] * Math.min(1, most);
+/**
+ * How much of the light is another one in `b` than in `a` (red, green, blue for each lamp): 1 is all of it, from nothing to full or from one colour to
+ * another. `shares`: how much of the stage's light each lamp has, and of the ceiling's; the one of which more has changed counts.
+ */
+export function changed(a: ArrayLike<number>, b: ArrayLike<number>, shares: number[][]): number {
+  let far = 0;
+  for (const share of shares) {
+    let sum = 0;
+    for (let i = 0; i < share.length; i++) {
+      if (!share[i]) continue;
+      const most = Math.max(Math.abs(a[3 * i] - b[3 * i]), Math.abs(a[3 * i + 1] - b[3 * i + 1]), Math.abs(a[3 * i + 2] - b[3 * i + 2]));
+      sum += share[i] * Math.min(1, most);
+    }
+    far = Math.max(far, sum);
   }
-  return sum;
+  return far;
 }
 
 /** The same change goes on: it stood `was` from where it began and stands `now`, and all of its last step (or nearly) led further away. */
@@ -33,7 +45,7 @@ export class Guard {
   /** The last sharp change, for WINDOW after its end: what it began from, how far it came and when; `on`: every step so far has led further. */
   private under: { from: Float32Array; far: number; t: number; on: boolean } | null = null;
 
-  constructor(private share: number[]) {}
+  constructor(private shares: number[][]) {}
 
   /** Goes on from another rig's guard; `as`: what that rig showed, on this one's lamps. */
   follow(was: Guard, as: (light: Float32Array) => Float32Array): void {
@@ -43,18 +55,18 @@ export class Guard {
 
   /** What the lamps may show at `t` (seconds) of what is wanted: all of it, or as much of the way there as is not sharp. */
   step(t: number, want: Float32Array): Float32Array {
-    const share = this.share;
+    const shares = this.shares;
     if (!this.past.length) this.past.push({ t, light: new Float32Array(want.length) }); // (at first they are dark)
     const last = this.past[this.past.length - 1].light;
     while (this.past.length > 1 && t - this.past[0].t > WINDOW + 1e-6) this.past.shift();
     if (this.under && t - this.under.t >= WINDOW) this.under = null;
-    const under = this.under, far = under ? changed(under.from, want, share) : 0, most = this.most(want);
+    const under = this.under, far = under ? changed(under.from, want, shares) : 0, most = this.most(want);
     let out = Float32Array.from(want);
-    if (under && under.on && goesOn(under.far, far, changed(last, want, share))) {
+    if (under && under.on && goesOn(under.far, far, changed(last, want, shares))) {
       under.far = far; under.t = t;
       this.past = [];
     } else if (most.far <= NEAR) {
-      if (under && changed(last, want, share) > 1e-4) under.on = false;
+      if (under && changed(last, want, shares) > 1e-4) under.on = false;
     } else {
       if (under) under.on = false;
       while (this.sharp.length && t - this.sharp[0] >= SPAN + WINDOW) this.sharp.shift();
@@ -71,7 +83,7 @@ export class Guard {
   /** The largest change to `light` from anything they showed within WINDOW, and from what. */
   private most(light: Float32Array): { far: number; from: Float32Array } {
     let far = -1, from = light;
-    for (const p of this.past) { const d = changed(p.light, light, this.share); if (d > far) { far = d; from = p.light; } }
+    for (const p of this.past) { const d = changed(p.light, light, this.shares); if (d > far) { far = d; from = p.light; } }
     return { far, from };
   }
 
@@ -87,17 +99,17 @@ export class Guard {
 }
 
 /** Counts the sharp changes in what was sent, after the fact and by itself: all of them, and the most in any second (for the tests, and for the numbers of a whole track). */
-export function countSharp(frames: Array<{ t: number; light: ArrayLike<number> }>, share: number[]): { all: number; most: number } {
+export function countSharp(frames: Array<{ t: number; light: ArrayLike<number> }>, shares: number[][]): { all: number; most: number } {
   const at: number[] = [];
   let from = 0; // where the last one ended: nothing before that belongs to the next
   for (let n = 1; n < frames.length; n++) {
     let k = n, far = 0;
-    for (let m = n - 1; m >= from && frames[n].t - frames[m].t <= WINDOW + 1e-6; m--) { const d = changed(frames[m].light, frames[n].light, share); if (d > far) { far = d; k = m; } }
+    for (let m = n - 1; m >= from && frames[n].t - frames[m].t <= WINDOW + 1e-6; m--) { const d = changed(frames[m].light, frames[n].light, shares); if (d > far) { far = d; k = m; } }
     if (far <= SHARP + 1e-3) continue;
     at.push(frames[n].t);
     while (n + 1 < frames.length) {
-      const d = changed(frames[k].light, frames[n + 1].light, share);
-      if (!goesOn(far, d, changed(frames[n].light, frames[n + 1].light, share))) break;
+      const d = changed(frames[k].light, frames[n + 1].light, shares);
+      if (!goesOn(far, d, changed(frames[n].light, frames[n + 1].light, shares))) break;
       far = d; n++;
     }
     from = n;
