@@ -24,6 +24,8 @@ export interface Cell {
   share: number;
   /** The colours of LED it has. */
   has: string[];
+  /** It hangs head down: what the others throw at the ceiling it throws at the floor. */
+  hung: boolean;
 }
 
 /** What the language needs to know of the room, in metres. */
@@ -83,7 +85,7 @@ export function plotOf(rig: Rig): Plot {
     for (let section = 0; section < n; section++) {
       const along = turned(f, [((section + 0.5) / n - 0.5) * (f.length || 0.45), 0, 0]);
       const at: Vec = f.kind === 'head' ? add([f.x, f.y, f.z], turned(f, [0, LENS, 0])) : add([f.x, f.y, f.z], along);
-      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, fixture, section, at, u: 0, side: 1, out: 0, row: 0, share: 0, has: names.filter(function (_, k) { return of[k] === section; }) });
+      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, fixture, section, at, u: 0, side: 1, out: 0, row: 0, share: 0, has: names.filter(function (_, k) { return of[k] === section; }), hung: f.kind === 'head' && turned(f, [0, 1, 0])[1] < -0.3 });
     }
   });
   const across = function (c: Cell): number { return dot([c.at[0] - booth[0], 0, c.at[2] - booth[2]], right); };
@@ -93,7 +95,9 @@ export function plotOf(rig: Rig): Plot {
   const rank = function (of: Cell[], by: (c: Cell) => number, put: (c: Cell, k: number) => void): void {
     of.sort(function (a, b) { return by(a) - by(b); }).forEach(function (c, i) { put(c, of.length > 1 ? i / (of.length - 1) : 0); });
   };
-  for (const kind of ['bar', 'head', 'big']) for (const side of [-1, 1]) rank(cells.filter(function (c) { return c.kind === kind && c.side === side; }), function (c) { return Math.abs(c.u); }, function (c, k) { c.out = k; });
+  for (const kind of ['bar', 'head']) for (const side of [-1, 1]) rank(cells.filter(function (c) { return c.kind === kind && c.side === side; }), function (c) { return Math.abs(c.u); }, function (c, k) { c.out = k; });
+  const big = cells.filter(function (c) { return c.kind === 'big'; }), end = Math.max(0.01, ...big.map(function (c) { return Math.abs(c.u); }));
+  big.forEach(function (c) { c.out = Math.abs(c.u) / end; }); // (its two ends together, its middle by itself)
   rank(cells.filter(function (c) { return c.kind !== 'head'; }), function (c) { return c.u; }, function (c, k) { c.row = k; });
   const said = (rig as { latencyMs?: unknown }).latencyMs;
   return {
@@ -105,7 +109,7 @@ export function add(a: Vec, b: Vec): Vec { return [a[0] + b[0], a[1] + b[1], a[2
 
 // ---- Where a head turns to ----
 
-/** Degrees from the middle of its way. In the middle a head looks straight away from its base. */
+/** Degrees from the middle of its way. In the middle a head looks straight away from its base. As a range: from the byte 0 to 255, below 0 for a head that turns the other way. */
 export interface Turn { pan: number; tilt: number }
 export const RANGE = { pan: 540, tilt: 180 };
 export function rangeOf(rig: Rig, f: Fixture): Turn {
@@ -120,7 +124,7 @@ function clamp(x: number, a: number, b: number): number { return x < a ? a : x >
  * whole turn on): the one nearest to how it stands `now`. A point behind its base, which its tilt does not reach, it looks past as near as it can.
  */
 export function aim(rig: Rig, c: Cell, to: Vec, now: Turn): Turn {
-  const f = rig.fixtures[c.fixture], range = rangeOf(rig, f), d = within(f, [to[0] - c.at[0], to[1] - c.at[1], to[2] - c.at[2]]), long = Math.hypot(d[0], d[1], d[2]) || 1;
+  const f = rig.fixtures[c.fixture], all = rangeOf(rig, f), range = { pan: Math.abs(all.pan), tilt: Math.abs(all.tilt) }, d = within(f, [to[0] - c.at[0], to[1] - c.at[1], to[2] - c.at[2]]), long = Math.hypot(d[0], d[1], d[2]) || 1;
   const off = Math.acos(clamp(d[1] / long, -1, 1)) / DEG, flat = Math.hypot(d[0], d[2]) / long;
   const round = flat < 0.02 ? now.pan : Math.atan2(d[0], d[2]) / DEG; // (straight away from its base: any pan will do)
   let best: Turn = now, least = Infinity;

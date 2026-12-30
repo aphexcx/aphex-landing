@@ -35,6 +35,12 @@ export class Guard {
 
   constructor(private share: number[]) {}
 
+  /** Goes on from another rig's guard; `as`: what that rig showed, on this one's lamps. */
+  follow(was: Guard, as: (light: Float32Array) => Float32Array): void {
+    this.sharp.push(...was.sharp);
+    this.past = was.past.map(function (p) { return { t: p.t, light: as(p.light) }; });
+  }
+
   /** What the lamps may show at `t` (seconds) of what is wanted: all of it, or as much of the way there as is not sharp. */
   step(t: number, want: Float32Array): Float32Array {
     const share = this.share;

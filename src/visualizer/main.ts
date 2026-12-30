@@ -409,7 +409,7 @@ interface Stage {
       console.error(e);
     }
     lastShown = shown === 'shown';
-    try { if (a && stage && stage.director.alive) lights.step(now, a, stage.director); } catch (e) { errors++; console.error(e); } // whatever becomes of the picture, and it of them
+    try { if (a && stage && stage.director.alive) lights.step(a, stage.director); } catch (e) { errors++; console.error(e); } // whatever becomes of the picture, and it of them
     // No error escapes the loop: the stats say what happened, and a frame that showed nothing counts
     try { startShow(false); introFades(); } catch (e) { console.error(e); }
     try { if (a) report(a, now, dt, shown); } catch (e) { console.error(e); }

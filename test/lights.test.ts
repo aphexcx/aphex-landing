@@ -73,10 +73,11 @@ function other(): Rig {
   r.booth = { x: 2, z: 0, width: 2, depth: 1, height: 1, yaw: -90 };
   r.audience = { x: -3, z: 0.5 };
   r.profiles.fine = { channels: ['dimmer', 'pan', 'pan-fine', 'tilt', 'tilt-fine', 'speed', 'red', 'green', 'blue', 'strobe'], panRange: 360, tiltRange: 270 };
+  r.profiles.back = Object.assign({}, r.profiles.fine, { panRange: -540, tiltRange: -180 }); // it turns the other way
   r.profiles.odd = { channels: [] };
   r.profiles.washer = { channels: ['strobe', 'dimmer', 'red', 'green', 'blue', 'amber', 'uv', 'unknown'] };
   const f = function (id: string, kind: string, address: number, profile: string, x: number, y: number, z: number, more: Any = {}): Any { return Object.assign({ id, kind, address, profile, x, y, z, yaw: -90, pitch: kind === 'bar' ? 90 : 0, roll: 0 }, more); };
-  r.fixtures = [f('h1', 'head', 200, 'fine', 1, 3, -2, { roll: 180 }), f('h2', 'head', 220, 'fine', 1, 0, 2, { yaw: 37 }), f('b1', 'bar', 1, 'washer', 3, 0, -3), f('b2', 'bar', 21, 'washer', 3, 0, 3), f('b3', 'bar', 505, 'washer', 3, 0, 4), f('x', 'bar', 400, 'odd', 0, 0, 0)] as Rig['fixtures'];
+  r.fixtures = [f('h1', 'head', 200, 'fine', 1, 3, -2, { roll: 180 }), f('h2', 'head', 220, 'back', 1, 0, 2, { yaw: 37 }), f('b1', 'bar', 1, 'washer', 3, 0, -3), f('b2', 'bar', 21, 'washer', 3, 0, 3), f('b3', 'bar', 505, 'washer', 3, 0, 4), f('x', 'bar', 400, 'odd', 0, 0, 0)] as Rig['fixtures'];
   return r;
 }
 
@@ -103,11 +104,13 @@ for (const [what, rig, o] of RUNS) test('a whole track, ' + what + ': at most th
   // a head's way in a quarter of a second, by its own bytes (a step of one is up to two degrees)
   e.plot.rig.fixtures.forEach(function (f) {
     if (f.kind !== 'head') return;
+    const pans = new Set(sent.map(function (s) { return s.bytes[f.address - 1 + e.plot.rig.profiles[f.profile].channels.indexOf('pan')]; }));
+    assert.ok(pans.size > 12, f.id + ' stands still');
     const at = function (s: Sent): Turn { const v: Values = {}; s.bytes.forEach(function (b, i) { v[i + 1] = b; }); const l = lightOf(f, e.plot.rig.profiles[f.profile], v); return { pan: l.pan!, tilt: l.tilt! }; };
     const r = rangeOf(e.plot.rig, f);
     for (let i = 10; i < sent.length; i += 5) {
       const a = at(sent[i - 10]), b = at(sent[i]);
-      assert.ok(Math.abs(a.pan - b.pan) <= PACE / 4 + 2 * r.pan / 255 && Math.abs(a.tilt - b.tilt) <= PACE / 4 + 2 * r.tilt / 255, f.id + ' at beat ' + sent[i].beat);
+      assert.ok(Math.abs(a.pan - b.pan) <= PACE / 4 + 2 * Math.abs(r.pan) / 255 && Math.abs(a.tilt - b.tilt) <= PACE / 4 + 2 * Math.abs(r.tilt) / 255, f.id + ' at beat ' + sent[i].beat);
     }
   });
 });
@@ -129,6 +132,19 @@ test('from the microphone nobody knows when the drop comes: nothing goes dark be
   const e = new Engine(defaultRig()), sent = play(e, { ear: true }), drop = 100;
   sent.filter(function (s) { return s.beat > 86 && s.beat < drop; }).forEach(function (s) { assert.ok(given(e, s.light) > 0.05, 'dark at ' + s.beat); });
   assert.ok(given(e, sent.filter(function (s) { return s.beat >= drop; })[0].light) > 0.95);
+});
+
+test('a drop that the ear hears in the middle of a beat beats with the music all the same', function () {
+  const e = new Engine(defaultRig()), late = 0.42, top: number[] = [];
+  let last = 0;
+  for (let i = 0; i < 40 * 6; i++) {
+    const beat = 100 + late + i / RATE * 140 / 60, s = Object.assign({}, STORY_AT_REST, { chapter: 'drop', beatsIn: beat - 100 - late, p: 0.2, beatsLeft: null, drops: 1 }) as Story;
+    const now = given(e, shows(e, e.step(i / RATE, 1 / RATE, moment(s, beat, 140))));
+    if (beat > 104.5 && beat < 107.5 && now > last + 0.05) top.push((beat + LATENCY_MS / 1000 * 140 / 60) % 1);
+    last = now;
+  }
+  assert.ok(top.length >= 3);
+  top.forEach(function (x) { assert.ok(x < 0.08 || x > 0.97, 'a hit at ' + x.toFixed(2) + ' of the beat'); });
 });
 
 test('every chapter is lit, and each in its measure: the drop the most, the peak more than the groove, the intro and the outro the least', function () {
@@ -247,11 +263,11 @@ test('a head sent to a point looks at it, on its feet and upside down, and by th
       const f = rig.fixtures[c.fixture], r = rangeOf(rig, f);
       for (const to of [[0, 4, 0], [1, 3.4, 2], [-3, 2, -1]] as Vec[]) for (const now of [{ pan: 0, tilt: 0 }, { pan: 120, tilt: 50 }, { pan: -170, tilt: -40 }]) {
         const a = aim(rig, c, to, now), p = a.pan * Math.PI / 180, t = a.tilt * Math.PI / 180;
-        assert.ok(Math.abs(a.pan) <= r.pan / 2 && Math.abs(a.tilt) <= r.tilt / 2, 'inside its ranges');
+        assert.ok(Math.abs(a.pan) <= Math.abs(r.pan) / 2 && Math.abs(a.tilt) <= Math.abs(r.tilt) / 2, 'inside its ranges');
         const d = turned(f, [-Math.sin(t) * Math.sin(p), Math.cos(t), -Math.sin(t) * Math.cos(p)]), w = to.map(function (x, i) { return x - c.at[i]; }), n = Math.hypot(...w);
         const off = Math.acos(Math.min(1, (d[0] * w[0] + d[1] * w[1] + d[2] * w[2]) / n)) * 180 / Math.PI;
-        if (Math.abs(a.tilt) < r.tilt / 2 - 0.01) assert.ok(off < 0.01, f.id + ' looks ' + off + ' degrees past ' + to);
-        if (r.pan === 540) assert.ok(Math.abs(a.pan - now.pan) <= 200, f.id + ' turns from ' + now.pan + ' to ' + a.pan);
+        if (Math.abs(a.tilt) < Math.abs(r.tilt) / 2 - 0.01) assert.ok(off < 0.01, f.id + ' looks ' + off + ' degrees past ' + to);
+        if (Math.abs(r.pan) === 540) assert.ok(Math.abs(a.pan - now.pan) <= 200, f.id + ' turns from ' + now.pan + ' to ' + a.pan);
       }
     });
   }
@@ -386,42 +402,64 @@ test('the rest look: low and warm, lit, the heads as far down as they go; and it
 // ---- The road to the bridge ----
 
 /** A page of this Mac: its files, its sockets and its timers in a test's hand. */
-async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; see: (seen: boolean) => void; tick: (ms: number) => Promise<void>; frame: (now: number, open?: boolean) => void }) => Promise<void>): Promise<void> {
-  const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout }, sockets: Any[] = [], waits: Array<{ at: number; fn: () => void }> = [];
-  let now = 0;
+async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; see: (seen: boolean) => void; tick: (ms: number) => Promise<void>; page: (at: number, open?: boolean) => void; lamps: (at: number) => void; frame: (at: number) => void }) => Promise<void>, kept: { [key: string]: string } = {}): Promise<void> {
+  const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout, setInterval: g.setInterval, sessionStorage: g.sessionStorage }, sockets: Any[] = [], beats: Array<() => void> = [], waits: Array<{ at: number; fn: () => void }> = [];
+  let now = 0, clock = 0;
   const settle = async function (): Promise<void> { for (let i = 0; i < 12; i++) await Promise.resolve(); };
   g.fetch = async function (url: string) { assert.equal(url, '/local/rig.json'); const r = rig(); return { ok: r.status === 200, status: r.status, text: async function () { return r.text; } }; };
   g.WebSocket = class { readyState = 0; sent: unknown[] = []; constructor(public url: string) { sockets.push(this); } send(m: unknown): void { this.sent.push(typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array)); } };
   g.setTimeout = function (fn: () => void, ms: number) { waits.push({ at: now + ms, fn }); return 0; };
+  g.setInterval = function (fn: () => void, ms: number) { assert.equal(ms, 1000 / RATE); beats.push(fn); return 0; };
+  g.sessionStorage = { getItem: function (k: string) { return k in kept ? kept[k] : null; }, setItem: function (k: string, v: string) { kept[k] = v; } };
   try {
     let heard: () => void = function () { /* */ };
     const page: Any = { hidden: false, addEventListener: function (what: string, fn: () => void) { assert.equal(what, 'visibilitychange'); heard = fn; } };
-    const lights = openLights({ protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:17352' }, page as Document);
+    const lights = openLights({ protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:17352' }, page as Document, function () { return clock; });
     await settle();
-    await run({
+    const h = {
       lights, sockets,
       see: function (seen) { page.hidden = !seen; heard(); },
       tick: async function (ms) { now += ms; for (const w of waits.splice(0)) if (w.at <= now) w.fn(); else waits.push(w); await settle(); },
-      frame: function (t, open = true) {
+      lamps: function (t) { clock = t; beats.forEach(function (fn) { fn(); }); },
+      page: function (t, open = true) {
+        clock = t;
         const slot = { unseen: false, clock: { story: told(TRACK, 20 + t) }, frame: { colors: colours(1) } };
-        lights.step(t, { beatPos: 20 + t, beatInBar: Math.floor(t) % 4, beatPhase: t % 1, bpm: 60, intensity: 1 } as AudioFrame, { open, cur: slot, prev: null });
+        lights.step({ beatPos: 20 + t, beatInBar: Math.floor(t) % 4, beatPhase: t % 1, bpm: 60, intensity: 1 } as AudioFrame, { open, cur: slot, prev: null });
       },
-    });
+      /** One of the page's, and one of the lamps' with it. */
+      frame: function (t: number): void { h.page(t); h.lamps(t); },
+    } as Parameters<typeof run>[0];
+    await run(h);
   } finally { Object.assign(g, was); stageLights.begin(); }
 }
 const SAVED = function (): { status: number; text: string } { return { status: 200, text: rigText(defaultRig()) }; };
 
-test('with a rig the page sends the rest look once and then forty frames of 512 bytes a second, on a screen of any rate', async function () {
-  for (const hz of [60, 120, 144]) await road(SAVED, async function (h) {
+test('with a rig the page sends the rest look once and then forty frames of 512 bytes a second, whether it draws twenty-two frames, sixty or a hundred and forty-four', async function () {
+  for (const hz of [22, 60, 144]) await road(SAVED, async function (h) {
     assert.equal(h.sockets[0].url, 'ws://127.0.0.1:17352/lights');
     h.sockets[0].readyState = 1;
-    for (let i = 0; i < 4 * hz; i++) h.frame(i / hz);
+    for (let i = 0, n = 0; i < 160; i++) { while (n / hz <= i / RATE) h.page(n++ / hz); h.lamps(i / RATE); }
     const rest = JSON.parse(h.sockets[0].sent[0]), frames = h.sockets[0].sent.slice(1);
     assert.equal(rest.t, 'rest');
     assert.deepEqual(Uint8Array.from(atob(rest.dmx), function (c) { return c.charCodeAt(0); }), new Engine(defaultRig()).rest());
-    assert.ok(Math.abs(frames.length - 160) <= 2, hz + ' Hz: ' + frames.length + ' in four seconds');
+    assert.equal(frames.length, 160);
     frames.forEach(function (f: Uint8Array) { assert.ok(f instanceof Uint8Array && f.length === 512); });
-    assert.match(h.lights.line(), /^lights 15 · 40 a second · master 100%$/);
+    assert.match(h.lights.line(), /^lights 15 \u00b7 (39|40|41) a second \u00b7 master 100%$/);
+  });
+});
+test('between two frames of the page the lamps\' beat goes on; when the page stands still it stops, and soon nothing is sent', async function () {
+  await road(SAVED, async function (h) {
+    const ws = h.sockets[0], bars = function (): number { return ws.sent[ws.sent.length - 1].slice(0, 70).reduce(function (a: number, v: number) { return a + v; }, 0); };
+    ws.readyState = 1;
+    h.page(4.88);                                                        // 0.12 of a beat before the beat, at 60 a minute; with the lead of 0.06 the light is still the last beat's
+    h.lamps(4.88);
+    const before = bars();
+    h.lamps(4.905); h.lamps(4.93); h.lamps(4.955);
+    assert.ok(bars() > before + 60, 'the next beat is lit without another frame of the page: ' + before + ', ' + bars());
+    h.lamps(5.37);
+    const n = ws.sent.length;
+    for (let t = 5.4; t < 9; t += 0.025) h.lamps(t);
+    assert.equal(ws.sent.length, n, 'half a second after its last frame the page is silent');
   });
 });
 test('without a rig nothing is worked out, asked for or sent; and when one is saved later the lights begin', async function () {
@@ -439,7 +477,7 @@ test('a page of any other address has no lights: it does not even ask', function
   const g = globalThis as Any, was = g.fetch;
   let asked = 0;
   g.fetch = function () { asked++; return Promise.reject(new Error('no')); };
-  try { for (const at of [{ protocol: 'https:', hostname: 'aphex.cx', host: 'aphex.cx' }, { protocol: 'http:', hostname: '192.168.1.5', host: '192.168.1.5:80' }]) { const l = openLights(at, { hidden: false, addEventListener: function () { asked++; } } as unknown as Document); l.step(1, {} as AudioFrame, {} as never); assert.equal(l.line(), ''); } } finally { g.fetch = was; }
+  try { for (const at of [{ protocol: 'https:', hostname: 'aphex.cx', host: 'aphex.cx' }, { protocol: 'http:', hostname: '192.168.1.5', host: '192.168.1.5:80' }]) { const l = openLights(at, { hidden: false, addEventListener: function () { asked++; } } as unknown as Document); l.step({} as AudioFrame, {} as never); assert.equal(l.line(), ''); } } finally { g.fetch = was; }
   assert.equal(asked, 0);
 });
 test('the bridge goes and comes: the page connects again, and says the rest look again', async function () {
@@ -492,4 +530,28 @@ test('a page that nobody sees says nothing to the lamps, no frame and no rest lo
     h.frame(3.1);
     assert.deepEqual(said(), ['rest', 'frame']);
   });
+});
+test('he saves the rig while the show runs: the room does not see it, the heads stand where they stood, and the flash limit goes on counting', async function () {
+  const was = new Engine(defaultRig()), sent = play(was, { from: 104, to: 118 }), last = sent[sent.length - 1], t = last.t + 1 / RATE, moved = defaultRig();
+  moved.fixtures[0].x += 0.3;
+  moved.fixtures.splice(3, 1);
+  was.key('hold'); was.key('hold');
+  const now = new Engine(moved);
+  now.follow(was);
+  const bytes = now.step(t, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1));
+  moved.fixtures.forEach(function (f) { if (f.kind === 'head') [0, 1].forEach(function (k) { assert.ok(Math.abs(bytes[f.address - 1 + k] - last.bytes[f.address - 1 + k]) <= 3, f.id + ' jumped'); }); });
+  assert.ok(given(now, shows(now, bytes)) > 0.7 * given(was, last.light), 'the room went dark');
+  assert.deepEqual(now.guard.sharp.slice(0, was.guard.sharp.length), was.guard.sharp);
+});
+test('a reload finds the blackout and the master level again; in a blackout the bridge is told to rest dark', async function () {
+  const kept: { [key: string]: string } = {}, rest = function (ws: Any): number[] { const r = ws.sent.filter(function (m: unknown) { return typeof m === 'string'; }).pop(); return Array.from(atob(JSON.parse(r).dmx), function (c) { return c.charCodeAt(0); }); };
+  await road(SAVED, async function (h) {
+    h.sockets[0].readyState = 1;
+    h.frame(1);
+    assert.ok(Math.max(...rest(h.sockets[0])) > 0);
+    h.lights.key('down'); h.lights.key('down'); h.lights.key('blackout');
+    h.frame(1.1);
+    assert.equal(Math.max(...rest(h.sockets[0])), 0);
+  }, kept);
+  await road(SAVED, async function (h) { assert.match(h.lights.line(), /master 80% \u00b7 BLACKOUT/); }, kept);
 });

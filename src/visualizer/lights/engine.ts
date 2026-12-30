@@ -12,19 +12,19 @@ import { Chapter, Story } from '../story';
 import { Accents, full, Where } from './accents';
 import { Guard } from './guard';
 import { Look, lookOf, noLook, Now, restLook } from './language';
-import { add, aim, Cell, Plot, plotOf, shown, Turn, Vec, write } from './plot';
+import { add, aim, Cell, Plot, plotOf, Rgb, shown, Turn, Vec, write } from './plot';
 
 /** Frames a second. */
 export const RATE = 40;
 /** The fastest a head is sent, degrees a second in pan and in tilt. (Nobody has measured these: small, geared for looks.) */
 export const PACE = 90;
-/** Beats over which a chapter's look takes over from the one before. */
-const COME: { [c in Chapter]: number } = { intro: 8, groove: 1, breakdown: 6, build: 4, drop: 0, peak: 1, outro: 8 };
+/** Beats over which a chapter's look takes over from the one before (0: with its first beat, which is the one that counts). */
+const COME: { [c in Chapter]: number } = { intro: 8, groove: 0, breakdown: 6, build: 4, drop: 0, peak: 0, outro: 8 };
 /** The master level goes in steps of this. */
 export const STEP = 0.1;
 
-/** What the page tells it of the moment. */
-export interface Moment { story: Readonly<Story>; beatPos: number; bar: number; bpm: number; energy: number; colors: Colors }
+/** What the page tells it of the moment; `old`: seconds since the page's frame that said it (its beat has gone on since). */
+export interface Moment { story: Readonly<Story>; beatPos: number; bar: number; bpm: number; energy: number; colors: Colors; old?: number }
 
 /** The keys at the Mac. */
 export type Key = 'blackout' | 'hold' | 'up' | 'down' | 'flash' | 'flash-end';
@@ -38,9 +38,15 @@ export function ahead(m: Moment, beats: number, called = false): Now {
   const on = s.beatsLeft === null ? beats : Math.min(beats, Math.max(0, s.beatsLeft - 0.01)); // (no other chapter is told ahead: this one does not begin its next figure)
   return {
     chapter: drops ? 'drop' : s.chapter, p: drops ? 0 : s.p, beatsIn: drops ? beats - s.toDrop! : s.beatsIn + on,
-    toDrop: s.toDrop === null || drops ? null : Math.max(0, s.toDrop - beats), drops: s.drops + (drops ? 1 : 0),
-    beat: m.beatPos + beats, bar: (m.bar + beats) % 4, energy: Math.min(1, Math.max(0, m.energy)), a: full(m.colors.a), b: full(m.colors.b), c: full(m.colors.c),
+    ends: s.beatsLeft === null || drops ? null : Math.max(0, s.beatsLeft - beats), toDrop: s.toDrop === null || drops ? null : Math.max(0, s.toDrop - beats), drops: s.drops + (drops ? 1 : 0),
+    beat: m.beatPos + beats, bar: (m.bar + beats) % 4, energy: Math.min(1, Math.max(0, m.energy)), a: full(m.colors.a), b: tint(m.colors.b), c: tint(m.colors.c),
   };
+}
+
+/** One of the scene's two colours for the lamps: most of the white in it is taken out. On a screen a grey blue is a colour; from white LEDs it is office light, and white is what the hits are made of. */
+function tint(c: { r: number; g: number; b: number }): Rgb {
+  const [r, g, b] = full(c), w = 0.7 * Math.min(r, g, b);
+  return w < 0.69 ? full([r - w, g - w, b - w]) : [r, g, b];
 }
 
 function is(c: Cell, where: Where): boolean { return where === 'all' || where === (c.kind === 'bar' ? 'bars' : c.kind === 'head' ? 'heads' : 'big'); }
@@ -90,8 +96,23 @@ export class Engine {
     else this.master = Math.min(1, Math.max(0, Math.round((this.master + (k === 'up' ? STEP : -STEP)) * 100) / 100));
   }
 
-  /** The calm look, whole and at once: what the bridge shows when the page is gone. */
+  /** Goes on where another rig's engine stood: he has saved the rig while the show runs, and the room must not see it. */
+  follow(was: Engine): void {
+    const mine = this.plot, its = was.plot, same = function (c: Cell): number { return its.cells.findIndex(function (d) { return d.section === c.section && its.rig.fixtures[d.fixture].id === mine.rig.fixtures[c.fixture].id; }); };
+    this.master = was.master; this.blackout = was.blackout; this.hold = was.hold; this.flashing = was.flashing;
+    this.chapter = was.chapter; this.since = was.since; this.over = was.over; this.lastBeat = was.lastBeat; this.foretold = was.foretold; this.called = was.called;
+    const from = mine.cells.map(same), take = function (a: Float32Array, b: Float32Array): void { from.forEach(function (k, i) { if (k >= 0) a.set(b.subarray(3 * k, 3 * k + 3), 3 * i); }); };
+    take(this.from, was.from); take(this.shown, was.shown); take(this.made, was.made);
+    mine.rig.fixtures.forEach((f, n) => {
+      const k = its.rig.fixtures.findIndex(function (g) { return g.id === f.id; });
+      if (k >= 0 && this.turns[n] && was.turns[k]) { this.turns[n] = was.turns[k]; this.speed[n] = was.speed[k]; }
+    });
+    this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; });
+  }
+
+  /** The calm look, whole and at once: what the bridge shows when the page is gone. In a blackout it is dark too. */
   rest(): Uint8Array {
+    if (this.blackout) return new Uint8Array(512);
     const plot = this.plot, l = restLook(plot, noLook(plot));
     const turns = plot.rig.fixtures.map(function (f, n) { const i = plot.cells.findIndex(function (c) { return c.fixture === n; }); return f.kind === 'head' && i >= 0 ? aim(plot.rig, plot.cells[i], l.aim[i], { pan: 0, tilt: 0 }) : null; });
     return write(plot, l.light, turns, new Uint8Array(512));
@@ -111,7 +132,7 @@ export class Engine {
 
   /** The language's look of this moment, and the way there from the last chapter's. */
   private speak(m: Moment, dt: number): void {
-    const lead = this.plot.latencyMs / 1000 * Math.max(0, m.bpm) / 60, L = this.look;
+    const lead = (this.plot.latencyMs / 1000 + (m.old || 0)) * Math.max(0, m.bpm) / 60, L = this.look;
     // A drop told ahead is the story's own within a fifth of a second. When it is not, or he goes back, he holds a loop before it: one hit was enough
     const s = m.story, early = s.chapter !== 'drop' && s.toDrop !== null && s.toDrop <= lead;
     if (s.chapter === 'drop' || s.toDrop === null || s.toDrop > 16) this.called = false;
@@ -139,7 +160,7 @@ export class Engine {
         for (let j = 0; j < 3; j++) light[3 * i + j] += (w.colour[j] * v - light[3 * i + j]) * w.much;
       });
       else if (w.what === 'dark' && !hits) dark = Math.max(dark, w.much);
-      else if (w.what === 'look') { const to = this.point(w.to); L.aim.forEach(function (a, i) { L.aim[i] = [0, 1, 2].map(function (j) { return a[j] + (to[j] - a[j]) * w.much; }) as Vec; }); }
+      else if (w.what === 'look') L.aim.forEach((a, i) => { const to = this.point(w.to, plot.cells[i]); L.aim[i] = [0, 1, 2].map(function (j) { return a[j] + (to[j] - a[j]) * w.much; }) as Vec; });
     }
     for (let j = 0; j < light.length; j++) light[j] *= L.open * (1 - dark);
     for (const w of said) if (w.what === 'flash') plot.cells.forEach(function (c, i) {
@@ -149,8 +170,8 @@ export class Engine {
     });
   }
 
-  private point(p: [number, number, number]): Vec {
-    const g = this.plot, z = [g.booth[0] + (g.crowd[0] - g.booth[0]) * p[2], g.height * p[1], g.booth[2] + (g.crowd[2] - g.booth[2]) * p[2]] as Vec;
+  private point(p: [number, number, number], c: Cell): Vec {
+    const g = this.plot, z = [g.booth[0] + (g.crowd[0] - g.booth[0]) * p[2], g.height * (c.hung ? 1 - p[1] : p[1]), g.booth[2] + (g.crowd[2] - g.booth[2]) * p[2]] as Vec;
     return add(z, [g.right[0] * p[0] * g.radius, 0, g.right[2] * p[0] * g.radius]);
   }
 
@@ -171,7 +192,7 @@ export class Engine {
       const off = Math.max(Math.abs(to.pan - now.pan) * Math.abs(Math.sin(now.tilt * Math.PI / 180)), Math.abs(to.tilt - now.tilt)); // (near its middle a head turns round itself: that moves no light)
       const m = Math.max(light[3 * i], light[3 * i + 1], light[3 * i + 2]);
       if (off > 20 && m > 0.02) this.seen.late++;
-      if (bright) { const dim = 1 - 0.8 * smooth((off - 12) / 25); for (let j = 0; j < 3; j++) light[3 * i + j] *= dim; }
+      if (bright) { const dim = 1 - 0.6 * smooth((off - 12) / 25); for (let j = 0; j < 3; j++) light[3 * i + j] *= dim; }
     });
   }
 }

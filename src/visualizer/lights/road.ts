@@ -7,17 +7,24 @@
 //
 // The bridge shows the newest frame, whichever page sent it. So a page that nobody sees says nothing: of two open ones only the one that is
 // looked at has the lamps, and one that comes to the front again begins with its rest look.
+//
+// The lamps have a clock of their own: forty frames a second also while a heavy picture draws thirty. Each is worked out from what the page's last
+// frame said, its beat run on by the time since. A page that stands still soon falls silent, and the bridge brings the rest look.
 
 import { parseRig } from '../../rig/rig';
 import { AudioFrame } from '../audio';
 import { Colors } from '../scene';
 import { Story } from '../story';
 import { bridgeUrl } from '../story/decks';
-import { stageLights } from './accents';
-import { Engine, Key, RATE } from './engine';
+import { Accents, stageLights } from './accents';
+import { Engine, Key, Moment, RATE } from './engine';
 
 const FILE = '/local/rig.json';
 const READ_SEC = 5, RETRY_SEC = 1;
+/** The beat is run on for so long after the page's last frame; and after so long without one nothing is sent (seconds). */
+const RUN_ON = 0.1, STILL = 0.5;
+/** Where a reload finds the master level and the blackout again (sessionStorage). */
+const HAND = 'aphex-lights';
 
 /** What the lights need of the director. */
 interface Show {
@@ -35,28 +42,42 @@ export class Lights {
   private text = '';
   private wrong = '';
   private ws: WebSocket | null = null;
-  private due = -Infinity;      // when the next frame is
-  private last = NaN;           // when the last one was
+  /** The page's last frame: what it said (null: the show is not on yet), what its scenes did, and when. */
+  private told: { m: Moment | null; heard: Accents['heard']; at: number } | null = null;
+  private last = NaN;           // when the last frame for the lamps was
   private sent = 0;             // frames sent; and in the last whole second
   private second = { from: 0, sent: 0, rate: 0 };
   private rested = false;       // the rest look has been said: on this connection, of this rig, since the page came to the front
 
-  /** `host`: the bridge's; null: this page has none. */
-  constructor(private host: string | null, private page: Page) {
+  /** `host`: the bridge's; null: this page has none. `clock`: the page's, in seconds. */
+  constructor(private host: string | null, private page: Page, private clock: () => number = function () { return performance.now() / 1000; }) {
     if (host === null) return;
+    setInterval(() => {
+      try { this.tick(); } catch (e) { // (nothing of the lights stops the picture, and one fault is said once)
+        const why = 'the lights failed: ' + (e instanceof Error ? e.message : String(e));
+        if (why !== this.wrong) console.error(this.wrong = why, e);
+      }
+    }, 1000 / RATE);
     page.addEventListener('visibilitychange', () => { this.rested = false; });
     const read = (): void => { this.read().then(function () { setTimeout(read, READ_SEC * 1000); }); };
     read();
   }
 
-  /** One frame of the page: every so often one of the lamps' too. */
-  step(now: number, a: AudioFrame, show: Show): void {
-    const e = this.engine;
-    if (!e || this.page.hidden || now < this.due) return;
-    this.due = Math.max(this.due + 1 / RATE, now - 1 / RATE); // (forty a second on the mean, whatever the screen's rate)
+  /** One frame of the page: what the lamps go by until the next. */
+  step(a: AudioFrame, show: Show): void {
+    if (!this.engine) return;
     // While only the leaving show is on the screen, the story is its own
     const slot = show.cur.unseen && show.prev ? show.prev : show.cur;
-    const frame = e.step(now, this.last === this.last ? now - this.last : 0, show.open ? { story: slot.clock.story, beatPos: a.beatPos, bar: a.beatInBar + a.beatPhase, bpm: a.bpm, energy: a.intensity, colors: slot.frame.colors } : null, stageLights.heard);
+    const m = show.open ? { story: slot.clock.story, beatPos: a.beatPos, bar: a.beatInBar + a.beatPhase, bpm: a.bpm, energy: a.intensity, colors: slot.frame.colors } : null;
+    this.told = { m, heard: stageLights.heard, at: this.clock() };
+  }
+
+  /** One frame of the lamps. */
+  private tick(): void {
+    const e = this.engine, told = this.told, now = this.clock();
+    if (!e || !told || this.page.hidden || now - told.at > STILL) return;
+    const m = told.m && Object.assign({}, told.m, { old: Math.min(RUN_ON, now - told.at) });
+    const frame = e.step(now, this.last === this.last ? now - this.last : 0, m, told.heard);
     this.last = now;
     if (this.ws && this.ws.readyState === 1) {
       if (!this.rested) { this.rested = true; this.ws.send(JSON.stringify({ t: 'rest', dmx: btoa(String.fromCharCode.apply(null, Array.from(e.rest()))) })); }
@@ -66,7 +87,13 @@ export class Lights {
     if (now - this.second.from >= 1) this.second = { from: now, sent: this.sent, rate: (this.sent - this.second.sent) / (now - this.second.from) };
   }
 
-  key(k: Key): void { if (this.engine) this.engine.key(k); }
+  key(k: Key): void {
+    const e = this.engine;
+    if (!e) return;
+    e.key(k);
+    if (k === 'blackout') this.rested = false; // (dark is then what rests, too)
+    try { sessionStorage.setItem(HAND, JSON.stringify({ blackout: e.blackout, master: e.master })); } catch (x) { /* a reload then begins at full */ }
+  }
 
   /** What is wrong with the rig file, for the setup screen and the stats. */
   trouble(): string { return this.wrong; }
@@ -89,7 +116,12 @@ export class Lights {
   }
 
   private take(e: Engine): void {
-    if (this.engine) { e.master = this.engine.master; e.blackout = this.engine.blackout; }
+    if (this.engine) e.follow(this.engine);
+    else try {
+      const was = JSON.parse(sessionStorage.getItem(HAND) || '{}');
+      e.blackout = was.blackout === true;
+      if (typeof was.master === 'number') e.master = Math.min(1, Math.max(0, was.master));
+    } catch (x) { /* nothing was kept */ }
     this.engine = e;
     this.rested = false;
     if (!this.ws) this.connect();
@@ -103,4 +135,4 @@ export class Lights {
 }
 
 /** The page's lights: those of the bridge that serves it, or none. */
-export function openLights(at: { protocol: string; hostname: string; host: string }, page: Page): Lights { return new Lights(bridgeUrl(at) ? at.host : null, page); }
+export function openLights(at: { protocol: string; hostname: string; host: string }, page: Page, clock?: () => number): Lights { return new Lights(bridgeUrl(at) ? at.host : null, page, clock); }

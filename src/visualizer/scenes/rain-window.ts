@@ -230,8 +230,8 @@ export function swellAt(phase: number): number {
   return x < 0.34 ? ease(x / 0.34) : 1 - ease((x - 0.34) / 0.66);
 }
 
-/** The lightning, the first warmth of the dawn and the sun itself, as lamps give them. */
-const BOLT: [number, number, number] = [0.72, 0.86, 1], AMBER: [number, number, number] = [1, 0.5, 0], SUNLIT: [number, number, number] = [1, 0.56, 0.12];
+/** The lightning, the storm, the first warmth of the dawn and the sun itself, as lamps give them. */
+const BOLT: [number, number, number] = [0.72, 0.86, 1], STORM: [number, number, number] = [0.16, 0.42, 1], AMBER: [number, number, number] = [1, 0.5, 0], SUNLIT: [number, number, number] = [1, 0.56, 0.12];
 
 /** The light one beat gives to the word that burns in the storm: up within an eighth of the beat, and down over the rest. */
 function strokeAt(phase: number): number { const x = mod(phase, 1); return ease(x / 0.12) * Math.exp(-3 * x) * (1 - ease((x - 0.8) / 0.2)); }
@@ -1011,12 +1011,18 @@ export class RainWindow extends Base {
   }
 
   /**
-   * The sunrise in the room. While the sky over the ridge begins to glow the big bar over the DJ warms, slowly, amber; the drop on which the sun comes over
+   * The weather in the room. In the storm the ceiling is as cold as the sky, and only the heads have the palette's colour, as the lamps across the lake do
+   * (less so while the word burns in it). While the sky over the ridge begins to glow the big bar over the DJ warms, slowly, amber, and the ceiling after it; the drop on which the sun comes over
    * it is gold in every lamp (said before it, in the dark: the lamps are lit by then), and the bars keep its colour for as long as it shines.
    */
   private sunIn(story: Readonly<Story>, L: Readonly<Look>, flash: number): void {
     const up = ease((L.rise - 1) / 0.26) * c01(L.sun / 0.5), its = story.drops === FINALE - 1 && story.chapter === 'drop', near = story.drops === FINALE - 2 && story.chapter === 'build' && story.toDrop !== null && story.toDrop < 1.4;
+    const storm = 0.75 * c01(1 - L.day / 0.6) * (1 - 0.6 * L.burn);
+    stageLights.wash(storm, STORM, 'bars');
+    stageLights.wash(storm, STORM, 'big');
     stageLights.wash(L.dawn * (1 - up), AMBER, 'big', lerp(0.20, 0.55, L.dawn));
+    stageLights.wash(0.6 * L.dawn * (1 - up), SUNLIT, 'bars');
+    stageLights.wash(0.4 * L.dawn * (1 - up), SUNLIT, 'heads');
     stageLights.wash(up, AMBER, 'big');
     stageLights.wash(up * lerp(0.9, 0.55, L.climb), SUNLIT, 'bars');
     stageLights.wash(near ? 1 : its ? 1 - ease((story.beatsIn - 4) / 6) : 0, SUNLIT, 'all');
