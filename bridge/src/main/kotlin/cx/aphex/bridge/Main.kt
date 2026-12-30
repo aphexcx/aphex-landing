@@ -13,7 +13,8 @@ import kotlin.system.exitProcess
 private const val USAGE = """
 bridge run [--player 5] [--page <built site>] [--media <folder>] [--record <file>] [--lights <address>[:<universe>]]
     Joins the decks' network as one more player and serves the page and its data on http://127.0.0.1:$PORT/live/
-    With --lights it also sends the page's lights to the Art-Net node at that address, for example --lights 192.168.4.1
+    With --lights it also sends the page's lights to the Art-Net node at that address, for example --lights 192.168.4.1,
+    and to the room's ceiling when there is a ~/.aphex-live/ceiling.json
 
 bridge replay <recording> [--page <built site>] [--media <folder>] [--lights <address>[:<universe>]]
     The same, from a recording instead of decks. It starts when a page connects, and again when the page is reloaded.
@@ -93,18 +94,20 @@ private fun folder(words: Words, name: String, mustHold: String? = null): Path? 
 /** Serves until it is stopped with Ctrl-C. */
 private fun serve(words: Words, hub: Hub, onConnect: () -> Unit = {}) {
     val page = folder(words, "--page", mustHold = "dist/visualizer.js")
+    val ceilingFile = CeilingFile(localData.resolve("ceiling.json"), ::say)
+    val ceiling = Ceiling(ceilingFile::now, ::say)
     val artNet = words["--lights"]?.let {
         val (node, universe) = nodeOf(it) ?: throw UsageError("--lights is the node's address in numbers, with :<universe> behind it if that is not 0")
-        ArtNet(node, universe, Lights(), ::say)
+        ArtNet(node, universe, Lights(), ::say, ceiling = ceiling::send)
     }
-    val server = Server(hub, page, folder(words, "--media"), lights = artNet?.lights, onConnect = onConnect)
+    val server = Server(hub, page, folder(words, "--media"), lights = artNet?.lights, ceiling = ceilingFile, onConnect = onConnect)
     try {
         server.start()
     } catch (e: BindException) {
         throw Trouble("port $PORT is taken: another bridge is running on this Mac")
     }
     say(if (page != null) "Open http://127.0.0.1:$PORT/live/ in Chrome" else "Only the data is served, at ws://127.0.0.1:$PORT/deck: no --page was given")
-    artNet?.start()
+    if (artNet != null) { artNet.start(); ceiling.start() }
 }
 
 private fun run(args: List<String>) {
