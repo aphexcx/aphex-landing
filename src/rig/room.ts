@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { Ceiling } from './ceiling';
-import { Colour, DARK, Light, lightOf, mean, screenColour } from './dmx';
+import { Colour, DARK, lampColour, Light, lightOf, mean, screenColour } from './dmx';
 import { Fixture, Kind, reach, Rig } from './rig';
 
 export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }
@@ -214,7 +214,7 @@ class Lamp {
   }
 }
 
-/** The ceiling's lights, all of them in one draw: points as large as their distance makes them. One that is not lit is still there, a dim grey dot. */
+/** The ceiling's lights, all of them in one draw: points as large as their distance makes them. One that is not lit is still there, a grey dot. */
 class Overhead {
   readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   /** The picture's height in its own pixels, and how many of them are one of the page's. */
@@ -226,26 +226,31 @@ class Overhead {
     this.points = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
       uniforms: { tall: this.tall, ratio: this.ratio },
       vertexShader: `
-        attribute vec3 light;
+        attribute vec4 light;
         uniform float tall; uniform float ratio;
-        varying vec3 c; varying float lit; varying float over;
+        varying vec3 c; varying float glow; varying float over;
         void main() {
-          vec4 w = modelMatrix * vec4(position, 1.0), e = viewMatrix * w;
-          c = light; lit = step(1e-4, max(light.r, max(light.g, light.b)));
-          over = step(w.y, cameraPosition.y);
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          // Looked straight down on, as in the floor plan, it is drawn on the floor under it: from there one asks what it hangs over.
+          float down = smoothstep(0.97, 0.9995, viewMatrix[1][2]);
+          over = max(step(w.y, cameraPosition.y), step(0.5, down));
+          w.y *= 1.0 - down;
+          vec4 e = viewMatrix * w;
+          c = light.rgb; glow = light.a;
           gl_Position = projectionMatrix * e;
-          // Seen from the room, a lamp and its glow. Looked down on, only a dot: what stands on the floor is what one looks for from there.
-          gl_PointSize = max(3.0 * ratio, mix(0.34, 0.055, over) * projectionMatrix[1][1] * tall * 0.5 / max(0.1, -e.z));
+          // Seen from the room, a lamp and its glow. Looked down on, only a dot, however near: what stands on the floor is what one looks for from there.
+          float size = mix(0.34, 0.08, over) * projectionMatrix[1][1] * tall * 0.5 / max(0.1, -e.z);
+          gl_PointSize = clamp(size, mix(4.0, 7.0, over) * ratio, mix(1e3, 8.0 * ratio, over));
         }`,
       fragmentShader: `
-        varying vec3 c; varying float lit; varying float over;
+        varying vec3 c; varying float glow; varying float over;
         void main() {
           float r = length(gl_PointCoord - 0.5) * 2.0;
           if (r > 1.0) discard;
-          float lamp = 1.0 - smoothstep(mix(0.16, 0.7, over), mix(0.24, 1.0, over), r), glow = lit * (1.0 - over) * pow(1.0 - r, 2.5);
-          vec3 k = mix(vec3(0.2, 0.22, 0.27), pow(min(c, 1.0), vec3(1.0 / 2.2)), lit);
-          float a = lamp * mix(1.0, 0.75, over);
-          gl_FragColor = vec4(k * (a + 0.55 * glow * (1.0 - a)), a);
+          float lamp = 1.0 - smoothstep(mix(0.16, 0.56, over), mix(0.24, 0.74, over), r);
+          float rim = over * 0.6 * (1.0 - smoothstep(0.8, 1.0, r)); // dark round the dot: it shows on a bright wall too
+          float shine = 0.55 * glow * (1.0 - over) * pow(1.0 - r, 2.5);
+          gl_FragColor = vec4(c * (lamp + shine * (1.0 - lamp)), max(lamp, rim));
         }`,
       // Drawn after the room and before everything that stands in it, whatever is nearer: no light of the ceiling ever hides a
       // stage light, a handle or an address. (That is also why it is not called transparent: those are drawn last.)
@@ -259,7 +264,7 @@ class Overhead {
   hang(c: Ceiling | null): void {
     const lights = c ? c.lights : [], g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(lights.reduce(function (all, l) { all.push(l.x, l.y, l.z); return all; }, [] as number[]), 3));
-    g.setAttribute('light', new THREE.BufferAttribute(new Float32Array(lights.length * 3), 3));
+    g.setAttribute('light', new THREE.BufferAttribute(new Float32Array(lights.length * 4), 4)); // how it looks, and how strongly it glows
     this.points.geometry.dispose();
     this.points.geometry = g;
     this.points.visible = lights.length > 0;
@@ -268,12 +273,15 @@ class Overhead {
 
   /** Gives every light its zone's colour; says whether any is lit. */
   shine(colours: Map<string, Colour>): boolean {
-    const a = this.points.geometry.getAttribute('light') as THREE.BufferAttribute;
+    const a = this.points.geometry.getAttribute('light') as THREE.BufferAttribute, looks = new Map<string | null, [number, number, number, number]>();
+    const look = function (c: Colour): [number, number, number, number] { return [...lampColour(c), Math.pow(Math.min(1, Math.max(c.r, c.g, c.b)), 1 / 2.2)]; };
+    colours.forEach(function (c, id) { looks.set(id, look(c)); });
+    const off = look(DARK.sections[0]);
     let lit = false;
     this.zones.forEach(function (id, i) {
-      const c = id !== null && colours.get(id) || DARK.sections[0];
-      a.setXYZ(i, c.r, c.g, c.b);
-      lit = lit || c.r + c.g + c.b > 0;
+      const l = looks.get(id) || off;
+      a.setXYZW(i, ...l);
+      lit = lit || l[3] > 0;
     });
     if (a) a.needsUpdate = true;
     return lit;
@@ -300,6 +308,7 @@ export class Room {
   private chosen: string | null = null;
   private mode: 'translate' | 'rotate' = 'translate';
   private stale = true;
+  private light: ReturnType<typeof setTimeout> | undefined;
   private built = '';
 
   constructor(private canvas: HTMLCanvasElement, private heard: Heard, private gl = new THREE.WebGLRenderer({ canvas, antialias: true })) {
@@ -465,7 +474,9 @@ export class Room {
   shine(lights: Map<string, Light>, zones: Map<string, Colour>): void {
     let lit = this.overhead.shine(zones);
     this.lamps.forEach(function (l, id) { const now = lights.get(id) || DARK; l.shine(now); lit = lit || screenColour(mean(now)) !== ''; });
-    this.house.intensity = lit ? 0.9 : 2;
+    // And they stay low for a while after the last light has gone: a blackout is dark in the picture too.
+    if (lit) { clearTimeout(this.light); this.light = undefined; this.house.intensity = 0.9; }
+    else if (this.house.intensity < 2 && this.light === undefined) this.light = setTimeout(() => { this.light = undefined; this.house.intensity = 2; this.again(); }, 8000);
     this.again();
   }
 

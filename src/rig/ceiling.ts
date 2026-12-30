@@ -8,8 +8,8 @@ import { numbers, part } from './rig';
 
 /** Lights that show one colour: red at `address`, green and blue on the two channels after it. Its place is the middle of its lights, in the rig's metres. */
 export interface Zone { id: string; address: number; x: number; y: number; z: number }
-/** A light whose place is known, and the id of the zone it shows; null: none, it stays dark. */
-export interface CeilingLight { x: number; y: number; z: number; zone: string | null }
+/** A light that has a place, and the id of the zone it shows; null: none, it stays dark. `guessed`: nobody has measured the place yet. */
+export interface CeilingLight { x: number; y: number; z: number; zone: string | null; guessed: boolean }
 /** `unseen`: how many lights were looked for and not found. */
 export interface Ceiling { zones: Zone[]; lights: CeilingLight[]; unseen: number }
 
@@ -85,7 +85,7 @@ export function parseCeiling(text: string): Ceiling {
   const lights = named('lights').map(function (l): CeilingLight {
     numbers(l.of, l.at + ', light ' + l.n, ['x', 'y', 'z']);
     const run = runs.get(l.at);
-    return { x: l.of.x as number, y: l.of.y as number, z: l.of.z as number, zone: run && run[l.n - 1] || null };
+    return { x: l.of.x as number, y: l.of.y as number, z: l.of.z as number, zone: run && run[l.n - 1] || null, guessed: l.of.seen === 0 };
   });
   return { zones, lights, unseen: named('unseen').length };
 }
@@ -104,5 +104,8 @@ export function unplaced(c: Ceiling): Zone[] {
 /** The ceiling in one line, for a person. */
 export function ceilingLine(c: Ceiling): string {
   const n = function (v: number, one: string): string { return v.toLocaleString('en-US') + ' ' + one + (v === 1 ? '' : 's'); };
-  return 'Ceiling: ' + (c.lights.length ? n(c.lights.length, 'light') + ' placed' : 'no light placed yet') + (c.unseen ? ', ' + c.unseen.toLocaleString('en-US') + ' not seen' : '') + ', ' + n(c.zones.length, 'zone');
+  const all = c.lights.length, guessed = c.lights.filter(function (l) { return l.guessed; }).length;
+  const places = !all ? 'no light placed yet' : guessed === all ? n(all, 'light') + ' at provisional places (not measured yet)'
+    : n(all, 'light') + ' placed' + (guessed ? ', ' + guessed.toLocaleString('en-US') + ' of them provisionally (not measured yet)' : '');
+  return 'Ceiling: ' + places + (c.unseen ? ', ' + c.unseen.toLocaleString('en-US') + ' not seen' : '') + ', ' + n(c.zones.length, 'zone');
 }

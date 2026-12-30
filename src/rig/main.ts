@@ -3,7 +3,7 @@
 // every change, and every change goes through change().
 
 import { Ceiling, ceilingLine, parseCeiling, unplaced, zoneColours } from './ceiling';
-import { DARK, Identify, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
+import { DARK, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { Room, View } from './room';
 import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
@@ -202,13 +202,13 @@ function shine(): void {
   if (!store || !store.line) return;
   const lights = lightsOf(rig, values), zones = ceiling ? zoneColours(ceiling, unheard() ? {} : values) : new Map();
   room.shine(lights, zones);
-  document.querySelectorAll<HTMLElement>('#strip span').forEach(function (s) { s.style.setProperty('--now', screenColour(zones.get(s.dataset.zone!) || DARK.sections[0]) || '#333947'); });
+  document.querySelectorAll<HTMLElement>('#strip span').forEach(function (s) { s.style.setProperty('--now', 'rgb(' + lampColour(zones.get(s.dataset.zone!) || DARK.sections[0]).map(function (v) { return Math.round(255 * v); }).join(',') + ')'); });
   document.querySelectorAll<HTMLElement>('.dot').forEach(function (dot) {
     const l = lights.get(dot.dataset.light!) || DARK, n = l.sections.length;
     dot.style.background = !screenColour(mean(l)) ? '' : 'linear-gradient(90deg,' + l.sections.map(function (c, i) { return (screenColour(c) || '#000') + ' ' + 100 * i / n + '% ' + 100 * (i + 1) / n + '%'; }).join(',') + ')';
   });
 }
-/** Draws the ceiling: its lights in the room, and over the picture a strip with the zones that have no place in it yet. */
+/** Draws the ceiling: its lights in the room, and beside the picture a strip with the zones that have no place in it yet. */
 function hang(): void {
   const shown = overhead ? ceiling : null, strip = shown ? unplaced(shown) : [];
   room.hang(shown);

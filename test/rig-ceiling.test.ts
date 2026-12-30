@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Ceiling, ceilingLine, parseCeiling, unplaced, zoneColours } from '../src/rig/ceiling';
+import { lampColour } from '../src/rig/dmx';
 import { defaultRig, rigText } from '../src/rig/rig';
 import { browser, findStore } from '../src/rig/store';
 
@@ -35,7 +36,7 @@ const ZONES: Array<[string, string, number, number, string | null]> = [
 ];
 for (const [what, box, output, light, zone] of ZONES) test('the zone of a ceiling light: ' + what, function () {
   const c = parseCeiling(file(function (f) { f.lights = [{ box, output, light, x: 1, y: 3.8, z: -2 }]; }));
-  assert.deepEqual(c.lights, [{ x: 1, y: 3.8, z: -2, zone }]);
+  assert.deepEqual(c.lights, [{ x: 1, y: 3.8, z: -2, zone, guessed: false }]);
 });
 
 test('the colour of a zone: red at its address, green and blue after it, also at the end of the line; dark where nothing is', function () {
@@ -54,10 +55,33 @@ test('zones without a placed light leave that list one by one as the map fills i
 });
 
 test('the ceiling in one line', function () {
-  const line = function (lights: number, unseen: number, zones: number): string { return ceilingLine({ lights: new Array(lights).fill({ x: 0, y: 0, z: 0, zone: null }), unseen, zones: new Array(zones).fill(null) } as Ceiling); };
+  const line = function (lights: number, unseen: number, zones: number, guessed = 0): string { return ceilingLine({ lights: Array.from({ length: lights }, function (_, i) { return { x: 0, y: 0, z: 0, zone: null, guessed: i < guessed }; }), unseen, zones: new Array(zones).fill(null) } as Ceiling); };
   assert.equal(line(1134, 16, 24), 'Ceiling: 1,134 lights placed, 16 not seen, 24 zones');
   assert.equal(line(1, 0, 1), 'Ceiling: 1 light placed, 1 zone');
   assert.equal(line(0, 0, 24), 'Ceiling: no light placed yet, 24 zones');
+  assert.equal(line(1184, 0, 24, 1184), 'Ceiling: 1,184 lights at provisional places (not measured yet), 24 zones');
+  assert.equal(line(1184, 16, 24, 1000), 'Ceiling: 1,184 lights placed, 1,000 of them provisionally (not measured yet), 16 not seen, 24 zones');
+});
+
+test('a place nobody has measured is one with seen 0, and only that', function () {
+  const guessed = function (seen: unknown): boolean { return parseCeiling(file(function (f) { f.lights[0].seen = seen; })).lights[0].guessed; };
+  assert.deepEqual([guessed(0), guessed(1), guessed(3), guessed(undefined)], [true, false, false, false]);
+});
+
+test('a lamp that fades never looks darker than one that is off, nor brighter as it is given less; at full it is its own colour', function () {
+  // What the eye gets of what the screen shows
+  const bright = function (c: number[]): number { return c.reduce(function (n, v, i) { return n + Math.pow(v, 2.2) * [0.2126, 0.7152, 0.0722][i]; }, 0); };
+  const off = bright(lampColour({ r: 0, g: 0, b: 0 }));
+  for (const [r, g, b] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [1, 0, 1], [0.3, 0, 1], [1, 0.4, 0]]) {
+    let last = off;
+    for (let v = 1; v <= 255; v++) {
+      const now = bright(lampColour({ r: r * v / 255, g: g * v / 255, b: b * v / 255 }));
+      assert.ok(now >= last * 0.999 && now >= off * 0.95, [r, g, b] + ' at ' + v + ': ' + now + ' after ' + last + ', off is ' + off);
+      last = now * (v > 200 ? 0.95 : 1); // a blue is at the end of what a screen can show
+    }
+  }
+  assert.deepEqual(lampColour({ r: 1, g: 0, b: 0 }), [1, 0, 0]);
+  assert.deepEqual(lampColour({ r: 3, g: 1, b: 1 }), [1, 1, 1]);
 });
 
 const REFUSED: Array<[string, string, RegExp]> = [

@@ -125,8 +125,8 @@ function changed(how: (r: Rig) => void): Rig { const r = defaultRig(); how(r); r
 function put(r: Rig, id: string, x: number, z: number): void { Object.assign(r.fixtures.find(function (f) { return f.id === id; })!, { x, z }); }
 /** A light of the ceiling every 35 cm, and one straight over every light of the stage, some of them right on it. */
 function roofOver(r: Rig): Ceiling {
-  const lights = r.fixtures.map(function (f, i) { return { x: f.x, y: i % 2 ? 3.9 : f.y + 0.15, z: f.z, zone: 'c01' }; });
-  for (let x = -5.6; x < 5.7; x += 0.35) for (let z = -5.6; z < 5.7; z += 0.35) if (Math.hypot(x, z) < 5.8) lights.push({ x, y: 3.9, z, zone: 'c01' });
+  const lights = r.fixtures.map(function (f, i) { return { x: f.x, y: i % 2 ? 3.9 : f.y + 0.15, z: f.z, zone: 'c01', guessed: false }; });
+  for (let x = -5.6; x < 5.7; x += 0.35) for (let z = -5.6; z < 5.7; z += 0.35) if (Math.hypot(x, z) < 5.8) lights.push({ x, y: 3.9, z, zone: 'c01', guessed: false });
   return { zones: [{ id: 'c01', address: 317, x: 0, y: 3.9, z: 0 }], lights, unseen: 0 };
 }
 const RIGS: Array<[string, Rig, Ceiling?]> = [
