@@ -2,26 +2,32 @@
 // most three of those in any second, whatever the language, a scene, a person at the keys or a fault asks for. Nothing goes to the
 // lamps but through here, and nothing switches it off.
 //
-// The stage is counted as a whole, by the same count that the tests make after the fact, on the very bytes that are sent: a fourth one within a second is
-// what does not happen. It is settled first, and plays the same with a ceiling and without one.
+// Jumps are for HITS: frames in which the lamps may do anything. There are at most three in any LONG (a second, and what a change can take to show). In
+// every other frame the stage's light as a whole, and every single zone of an LED ceiling, stay within a quarter of all that they showed in the last tenth of a
+// second, back to the last hit. A hit is spent where the look of the stage jumps; the ceiling goes along with it and has none of its own.
 //
-// The LED ceiling is over people: each of them sees another part of it. So for ANY set of its zones there are at most three in a second, however the set
-// is cut, and that is so by how it is made:
-//   - in any second (and a tenth) it has at most three hits: frames in which its zones may jump. They are for a change of the whole ceiling, and only in
-//     a frame in which a sharp change of the stage begins
-//   - in every other frame every single zone stays within a quarter of its light of all that it has shown in the last tenth of a second, back to the last hit
-// The light of a set is the mean of its zones'. Between two frames with no hit between them none of these has changed by more than a quarter: nor has the
-// mean. So a sharp change of any set has a hit in it, no two have the same one, and four of them in a second would need four hits.
+// So ANY set of the ceiling's zones, however it is cut, and the stage, and both together, have at most three sharp changes in any second. The light of a
+// set is the mean of its zones'. Between two frames with no hit between them none of these is another one by more than a quarter: nor is the mean. So a sharp
+// change has a hit in it, no two have the same one, and four of them in a second would need four hits.
+//
+// And that is so for what the bridge sends the lamps, not only for what the page works out. The bridge has a clock of its own and sends the newest frame it
+// has: it may show one of these twice, or leave one out. A frame it shows at one moment has not been replaced yet by then: so whatever it sends within a tenth
+// of a second after that comes here no later than a tenth after the frame was REPLACED (and WAY, for the time that messages take). As long as that each of
+// them counts, whatever the bridge's pace and wherever its beats lie between ours. The one a page was at when it stood still counts for the same reason.
 
 /** The share of the rig's light that may change within WINDOW without being called sharp. */
 export const SHARP = 0.25;
-/** As far as what is held back may go: a little less, for what the 256 steps of a channel add. */
+/** As far as the lamps may go without a hit: a little less, for what the 256 steps of a channel add. */
 const NEAR = SHARP - 0.01;
 /** Seconds: a change that takes longer than this is no sharp one. */
 export const WINDOW = 0.1;
 /** So many sharp changes at the most in any SPAN of seconds. */
 export const MOST = 3;
 export const SPAN = 1;
+/** Seconds: by how much one frame can take longer than another from here to the bridge. */
+const WAY = 0.02;
+/** No more hits than MOST in so many seconds. */
+export const LONG = SPAN + WINDOW + WAY;
 /** The change that counts as a sharp one: with a hair for the arithmetic. */
 const COUNTS = SHARP + 1e-3;
 
@@ -46,71 +52,19 @@ export function changed(a: ArrayLike<number>, b: ArrayLike<number>, shares: numb
 /** The same change goes on: it stood `was` from where it began and stands `now`, and all of its last step (or nearly) led further away. */
 function goesOn(was: number, now: number, step: number): boolean { return now > was + 1e-4 && now >= was + 0.8 * step; }
 
-type Shown = { t: number; light: Float32Array };
-
-/** Tells the sharp changes of the stage as they come: countSharp(), frame by frame. */
-class Tally {
-  /** When each of them within the last SPAN began. */
-  readonly at: number[] = [];
-  /** What was shown within the last WINDOW, since the end of the last one. */
-  private since: Shown[] = [];
-  /** The last frame belonged to one: from what it goes, and how far it has come. */
-  private on: { from: Float32Array; far: number } | null = null;
-  private t = 0;
-
-  constructor(private share: number[]) {}
-
-  /** A frame begins; `dark`: what was shown before the first one. */
-  open(t: number, dark: Float32Array): void {
-    this.t = t;
-    if (!this.since.length) this.since.push({ t, light: dark });
-    while (this.since.length > 1 && t - this.since[0].t > WINDOW + 1e-6) this.since.shift();
-    while (this.at.length && t - this.at[0] >= SPAN - 1e-6) this.at.shift();
-  }
-  private apart(a: Float32Array, b: Float32Array): number { return changed(a, b, [this.share]); }
-  /** The largest change to `light` from anything shown within WINDOW, and from what. */
-  most(light: Float32Array): { far: number; from: Float32Array } {
-    let far = 0, from = light;
-    for (let i = this.since.length - 1; i >= 0; i--) { const p = this.since[i], d = this.t - p.t <= WINDOW + 1e-6 ? this.apart(p.light, light) : 0; if (d > far) { far = d; from = p.light; } }
-    return { far, from };
-  }
-  /** What a frame that shows `light` would be: the last sharp change going on, the beginning of a new one, or neither. */
-  judge(light: Float32Array): 'on' | 'begins' | 'calm' {
-    if (this.on && goesOn(this.on.far, this.apart(this.on.from, light), this.apart(this.since[this.since.length - 1].light, light))) return 'on';
-    return this.most(light).far > COUNTS ? 'begins' : 'calm';
-  }
-  /** It shows `light`. True when that is the beginning of a sharp change. */
-  close(light: Float32Array): boolean {
-    const what = this.judge(light);
-    if (what === 'on') this.on!.far = this.apart(this.on!.from, light);
-    else if (what === 'begins') { this.at.push(this.t); this.on = this.most(light); }
-    else this.on = null;
-    if (what !== 'calm') this.since = [];
-    this.since.push({ t: this.t, light });
-    return what === 'begins';
-  }
-
-  follow(was: Tally, as: (light: Float32Array) => Float32Array): void {
-    this.at.push(...was.at);
-    this.since = was.since.map(function (p) { return { t: p.t, light: as(p.light) }; });
-    this.on = was.on && { from: as(was.on.from), far: was.on.far };
-  }
-  begin(t: number, light: Float32Array): void {
-    this.at.splice(0, this.at.length, ...new Array(MOST).fill(t));
-    this.since = [{ t, light }];
-    this.on = null;
-  }
-}
+/** What the lamps may have shown: the stage's as `seen`, the ceiling's by channel; until when. */
+interface Shown { until: number; light: Float32Array; line: Float32Array }
 
 export class Guard {
-  private readonly stage: Tally;
-  /** When the ceiling's last hits were; and what was on the line's channels within the last WINDOW, since the last of them. By channel: another map of the ceiling changes nothing in it. */
-  private hits: number[] = [];
-  private lines: Shown[] = [];
+  /** When the last hits were. */
+  readonly hits: number[] = [];
+  /** What may have been shown within the last tenth of a second, since the last hit; the newest one last. */
+  private shown: Shown[] = [];
+  /** What was let through last, and what was wanted then. */
+  private last: Float32Array | null = null;
+  private wanted: Float32Array | null = null;
   /** Channels (from 0) that were a zone's until the last ceiling file, and what is still on them. */
   leaving: Array<[number, number]> = [];
-  /** What was let through last. */
-  private last: Float32Array | null = null;
   /** The first lamp of the ceiling. */
   private readonly first: number;
 
@@ -118,40 +72,54 @@ export class Guard {
    * `share`: how much of the stage's light each lamp has. `zones`: the first channel of each zone of the ceiling; they are the last lamps, and have none of
    * the stage's. `seen`: what lamps show that are sent this light, in the steps of their channels.
    */
-  constructor(share: number[], private zones: number[] = [], private seen: (light: Float32Array) => Float32Array = function (l) { return Float32Array.from(l); }) {
-    this.stage = new Tally(share);
-    this.first = share.length - zones.length;
-  }
-  /** When each of the stage's last sharp changes began. */
-  get sharp(): number[] { return this.stage.at; }
+  constructor(private share: number[], private zones: number[] = [], private seen: (light: Float32Array) => Float32Array = function (l) { return Float32Array.from(l); }) { this.first = share.length - zones.length; }
 
-  /** Goes on from another rig's guard, or another ceiling's; `as`: what that rig showed, on this one's lamps. */
+  /** Goes on from another rig's guard, or another ceiling's; `as`: what that rig showed, on this one's lamps. (The ceiling's channels are the same ones, whatever hangs on them.) */
   follow(was: Guard, as: (light: Float32Array) => Float32Array): void {
-    this.stage.follow(was.stage, as);
-    this.hits = was.hits.slice(); this.lines = was.lines.slice();
-    this.last = was.last && as(was.last);
+    this.hits.push(...was.hits);
+    this.shown = was.shown.map(function (p) { return { until: p.until, light: as(p.light), line: p.line }; });
+    this.last = was.last && as(was.last); this.wanted = was.wanted && as(was.wanted);
   }
-  /** The lamps show `light` now, and nobody knows what they did just before: as many sharp changes as may be are taken to have been, so that none comes for a second. */
+  /** The lamps show `light` now, and nobody knows what they did just before: as many hits as may be are taken to have been, so that none comes for a second. */
   begin(t: number, light: Float32Array): void {
-    this.stage.begin(t, light); this.last = light;
-    this.hits = new Array(MOST).fill(t); this.lines = [{ t, light: this.line(light) }];
+    this.hits.splice(0, this.hits.length, ...new Array(MOST).fill(t));
+    this.shown = [{ until: Infinity, light, line: this.line(light) }];
+    this.last = this.wanted = light;
   }
 
-  /** What the lamps may show at `t` (seconds) of what is wanted: all of it, or as much of the way there as is not sharp. */
-  step(t: number, want: Float32Array): Float32Array {
-    const stage = this.stage, seen = this.seen, first = this.first, last = this.last || new Float32Array(want.length);
-    let out = Float32Array.from(want);
-    stage.open(t, new Float32Array(want.length));
-    if (stage.at.length >= MOST && stage.judge(seen(out)) === 'begins') {
-      // As far of the way as is well under a sharp change; where there is no such way it stays where it is, and that is never the beginning of one
-      let lo = 0, hi = 1, best = last;
-      for (let i = 0; i < 9; i++) { const k = (lo + hi) / 2, at = last.map(function (v, j) { return v + (want[j] - v) * k; }); if (stage.most(seen(at)).far <= NEAR) { lo = k; best = at; } else hi = k; }
-      out = Float32Array.from(best);
-      out.set(want.subarray(3 * first), 3 * first);
+  /**
+   * What the lamps may show at `t` (seconds) of what is wanted: all of it, or as much of the way there as is not sharp. `due`: seconds until the next hit that
+   * the look has for itself (null: none is known). That one comes first: a beat or a key before it that would leave none for it comes without a jump.
+   */
+  step(t: number, want: Float32Array, due: number | null = null): Float32Array {
+    const dark = new Float32Array(want.length), last = this.last || dark, wanted = this.wanted || dark, hits = this.hits, seen = this.seen;
+    if (!this.shown.length) this.shown.push({ until: t, light: dark, line: new Float32Array(512) }); // (at first they are dark)
+    this.shown[this.shown.length - 1].until = t;
+    this.shown = this.shown.filter(function (p) { return t - p.until <= WINDOW + WAY; });
+    while (hits.length && t - hits[0] >= LONG) hits.shift();
+    const out = Float32Array.from(want), room = hits.length < MOST && (due === null || due >= LONG || hits.filter(function (h) { return t + due - h < LONG; }).length + 1 < MOST);
+    this.wanted = want;
+    // (By the stage's look alone, also where its lamps are there already, from a flash just before: whatever hangs over the crowd, the stage has the same hits)
+    if (room && this.apart(wanted, want) > NEAR) { hits.push(t); this.shown = []; }
+    else {
+      if (this.far(seen(want)) > NEAR) {
+        // As far of the way as is no sharp change. (To stay where it is never is one)
+        let lo = 0, hi = 1, best = last;
+        for (let i = 0; i < 9; i++) { const k = (lo + hi) / 2, at = last.map(function (v, j) { return v + (want[j] - v) * k; }); if (this.far(seen(at)) <= NEAR) { lo = k; best = at; } else hi = k; }
+        out.set(best.subarray(0, 3 * this.first));
+      }
+      this.over(out);
     }
-    this.over(t, out, stage.close(seen(out)));
+    const line = this.line(out), newest = this.shown[this.shown.length - 1];
+    this.leaving = [];
+    if (newest) this.leave(line, newest.line);
+    this.shown.push({ until: Infinity, light: seen(out), line });
     return this.last = out;
   }
+
+  private apart(a: Float32Array, b: Float32Array): number { return changed(a, b, [this.share]); }
+  /** The largest change of the stage from anything it may have shown. */
+  private far(light: Float32Array): number { return Math.max(0, ...this.shown.map((p) => this.apart(p.light, light))); }
 
   /** What the zones have of `light`, on their channels. */
   private line(light: Float32Array): Float32Array {
@@ -159,31 +127,29 @@ export class Guard {
     this.zones.forEach((address, k) => { for (let j = 0; j < 3; j++) l[address - 1 + j] = light[3 * (this.first + k) + j]; });
     return l;
   }
-  /** The ceiling's part of a frame, in `out`. `begins`: a sharp change of the stage begins with it. */
-  private over(t: number, out: Float32Array, begins: boolean): void {
-    if (!this.lines.length) this.lines.push({ t, light: new Float32Array(512) });
-    while (this.lines.length > 1 && t - this.lines[0].t > WINDOW + 1e-6) this.lines.shift();
-    while (this.hits.length && t - this.hits[0] >= SPAN + WINDOW + 1e-3) this.hits.shift();
-    const lines = this.lines, last = lines[lines.length - 1].light, want = this.line(out), n = this.zones.length;
-    const whole = Math.max(...lines.map((p) => this.zones.reduce(function (s, a) { return s + Math.max(Math.abs(want[a - 1] - p.light[a - 1]), Math.abs(want[a] - p.light[a]), Math.abs(want[a + 1] - p.light[a + 1])) / n; }, 0)));
-    if (whole > NEAR && begins && this.hits.length < MOST) { this.hits.push(t); this.lines = []; }
-    else {
-      /** How much of its way from the last frame a channel may go. */
-      const room = function (c: number): number {
-        const way = want[c] - last[c]; let k = 1;
-        if (way) for (const p of lines) if (Math.abs(want[c] - p.light[c]) > NEAR) k = Math.min(k, Math.max(0, NEAR + (way > 0 ? p.light[c] - last[c] : last[c] - p.light[c])) / Math.abs(way));
-        return k;
-      };
-      const had = new Set<number>();
-      this.zones.forEach((a, z) => { // (all three colours of a zone as far as each other: it keeps its hue)
-        const k = Math.min(room(a - 1), room(a), room(a + 1));
-        for (let j = 0; j < 3; j++) { const c = a - 1 + j; had.add(c); want[c] = last[c] + (want[c] - last[c]) * k; out[3 * (this.first + z) + j] = want[c]; }
-      });
-      last.forEach(function (v, c) { if (v > 0 && !had.has(c)) want[c] = v * (1 - room(c)); }); // (no zone has it any more: it goes out)
-    }
-    this.lines.push({ t, light: want });
-    this.leaving = []; const zones = this.zones;
-    want.forEach((v, c) => { if (v > 0.002 && !zones.some(function (a) { return c >= a - 1 && c < a + 2; })) this.leaving.push([c, v]); });
+  /** How much of its way from the last frame to `to` a channel may go. */
+  private way(c: number, to: number): number {
+    const now = this.shown[this.shown.length - 1].line[c], way = to - now;
+    let k = 1;
+    if (way) for (const p of this.shown) if (Math.abs(to - p.line[c]) > NEAR) k = Math.min(k, Math.max(0, NEAR + (way > 0 ? p.line[c] - now : now - p.line[c])) / Math.abs(way));
+    return k;
+  }
+  /** The zones' part of a frame with no hit, in `out`: all three colours of a zone go as far as each other, so it keeps its hue. */
+  private over(out: Float32Array): void {
+    const now = this.shown[this.shown.length - 1].line;
+    this.zones.forEach((a, z) => {
+      const i = 3 * (this.first + z), k = Math.min(this.way(a - 1, out[i]), this.way(a, out[i + 1]), this.way(a + 1, out[i + 2]));
+      for (let j = 0; j < 3; j++) out[i + j] = now[a - 1 + j] + (out[i + j] - now[a - 1 + j]) * k;
+    });
+  }
+  /** Channels that no zone has any more go out by the same rule. */
+  private leave(line: Float32Array, now: Float32Array): void {
+    const zones = this.zones;
+    now.forEach((v, c) => {
+      if (v <= 0.002 || zones.some(function (a) { return c >= a - 1 && c < a + 2; })) return;
+      line[c] = v * (1 - this.way(c, 0));
+      if (line[c] > 0.002) this.leaving.push([c, line[c]]);
+    });
   }
 }
 

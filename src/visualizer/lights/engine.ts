@@ -14,7 +14,7 @@ import { Accents, full, Where } from './accents';
 import { Guard } from './guard';
 import { Look, lookOf, noLook, restLook } from './language';
 import { add, aim, Cell, leave, Plot, plotOf, Rgb, shown, standing, Turn, Vec, write } from './plot';
-import { Now } from './shapes';
+import { nextHit, Now } from './shapes';
 
 /** Frames a second. */
 export const RATE = 40;
@@ -81,6 +81,7 @@ export class Engine {
   private over = 0;                // and how many it takes
   private lastBeat = NaN;
   private foretold = 0;            // seconds since a drop was told ahead of the story (0: none is)
+  private due: number | null = null; // seconds until the next hit that the look has for itself
   private called = false;          // and it did not come: a loop held before it
   private start: { light: Float32Array; t: number } | null = null; // where the lamps stood when the sending began, and when that was
   private made: Float32Array;      // the look with the scenes' words in it: what `hold` keeps
@@ -155,7 +156,7 @@ export class Engine {
     const out = shown(this.plot, this.open(this.flashing ? this.made.map(function () { return 2; }) : this.made, this.blackout ? 0 : this.master));
     const from = this.start, k = from ? smooth((t - from.t) / GLIDE) : 1;
     if (from) { for (let j = 0; j < out.length; j++) out[j] = from.light[j] + (out[j] - from.light[j]) * k; if (k >= 1) this.start = null; }
-    write(this.plot, this.guard.step(t, out), this.turns, this.frame);
+    write(this.plot, this.guard.step(t, out, this.hold || !m ? null : this.due), this.turns, this.frame);
     return leave(this.plot, this.guard.leaving, this.frame);
   }
 
@@ -174,6 +175,8 @@ export class Engine {
       this.chapter = n.chapter; this.from.set(this.shown); this.since = 0;
     } else this.since += step;
     lookOf(n, this.plot, L);
+    const beats = nextHit(n);
+    this.due = beats === null || !(m.bpm > 0) ? null : Math.max(0, beats * 60 / m.bpm);
     const k = this.over > 0 ? smooth(this.since / this.over) : 1;
     for (let j = 0; j < this.shown.length; j++) this.shown[j] = this.from[j] + (L.light[j] - this.from[j]) * k;
   }

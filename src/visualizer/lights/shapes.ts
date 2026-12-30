@@ -60,3 +60,5 @@ export function round(n: Now): { phrase: number; lift: number; breathes: boolean
   const { nth, into } = stretch(n.count, 32);
   return { phrase: stretch(n.count, 16).nth, lift: nth > 0 ? 0.85 * bang(into) : 0, breathes: into >= 31 && (n.ends === null || n.ends > 1.5) };
 }
+/** Beats until the next hit that the looks have for themselves: a drop's first where it is announced, its second one, and the one that every eight bars of a peak begin with. null: none is known. */
+export function nextHit(n: Now): number | null { return n.chapter === 'drop' && n.count < 8 ? 8 - n.count : n.chapter === 'peak' ? 32 - stretch(n.count, 32).into : n.toDrop; }

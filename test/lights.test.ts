@@ -507,7 +507,7 @@ test('he saves the rig while the show runs: the room does not see it, the heads 
   const bytes = now.step(t, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1));
   moved.fixtures.forEach(function (f) { if (f.kind === 'head') [0, 1].forEach(function (k) { assert.ok(Math.abs(bytes[f.address - 1 + k] - last.bytes[f.address - 1 + k]) <= 3, f.id + ' jumped'); }); });
   assert.ok(given(now, shows(now, bytes)) > 0.7 * given(was, last.light), 'the room went dark');
-  assert.deepEqual(now.guard.sharp.slice(0, was.guard.sharp.length), was.guard.sharp);
+  assert.deepEqual(now.guard.hits.slice(0, was.guard.hits.length), was.guard.hits);
 });
 test('a reload finds the blackout and the master level again; in a blackout the bridge is told to rest dark', async function () {
   const kept: { [key: string]: string } = {}, rest = function (ws: Any): number[] { const r = ws.sent.filter(function (m: unknown) { return typeof m === 'string'; }).pop(); return Array.from(atob(JSON.parse(r).dmx), function (c) { return c.charCodeAt(0); }); };
