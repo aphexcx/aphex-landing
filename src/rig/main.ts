@@ -2,8 +2,10 @@
 // The rig (rig.ts) is the one thing that is true; the picture (room.ts) and the panel beside it are drawn from it after
 // every change, and every change goes through change().
 
+import { Book } from './book';
 import { Ceiling, ceilingLine, fingerprint, parseCeiling, unplaced, zoneColours } from './ceiling';
 import { DARK, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
+import { command } from './keys';
 import { Room, View } from './room';
 import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
@@ -23,15 +25,12 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLEle
 
 let rig: Rig = defaultRig();
 let store: Store | null = null;
-/** The rig as it was last saved, and as it was before each change. */
+/** The rig as it was last saved, and what can be taken back. */
 let saved = '';
-let before: string[] = [];
-/** What was undone, to be done again. */
-let after: string[] = [];
+const book = new Book();
 /** What the last change did, when that is worth a word. */
 let told = '';
 let chosen: string | null = null;
-let dragged = '';
 
 const room = new Room(el<HTMLCanvasElement>('room'), {
   picked: function (id) {
@@ -39,21 +38,25 @@ const room = new Room(el<HTMLCanvasElement>('room'), {
     const line = document.querySelector('tr[aria-selected=true]');
     if (line && id !== null) line.scrollIntoView({ block: 'nearest' });
   },
-  moved: function (id, pose) {
-    if (!dragged) dragged = rigText(rig);
-    if (id === 'booth') Object.assign(rig.booth, { x: pose.x, z: pose.z, yaw: pose.yaw });
-    else if (id === 'audience') Object.assign(rig.audience, { x: pose.x, z: pose.z });
-    else Object.assign(rig.fixtures.find(function (f) { return f.id === id; })!, pose);
-    room.show(rig);
-    panel();
-  },
-  dropped: function () { if (dragged) remember(dragged); dragged = ''; },
+  moved: function (id, pose) { book.move(rig, id, pose); room.show(rig); panel(); },
+  dropped: function () { if (book.drop(rig)) noted(); },
 });
 
-/** Takes in a number that is still being typed, for the light it was typed for. `stay`: and leaves one in its field. */
-function typed(stay = false): void { const a = document.activeElement; if (a instanceof HTMLInputElement) { a.blur(); if (stay) a.focus(); } }
-function remember(was: string, tell = ''): void {
-  if (was !== rigText(rig)) { before = before.concat(was).slice(-200); after = []; told = tell; steps(); if (el('trouble').dataset.passing === 'true') say(''); }
+/** Takes in a number that is still being typed, for the light it was typed for. `stay`: and leaves one in its field. False when the number was refused. */
+function typed(stay = false): boolean {
+  const a = document.activeElement;
+  if (!(a instanceof HTMLInputElement)) return true;
+  const l = a.parentElement!;
+  delete l.dataset.refused;
+  a.blur();
+  if (stay) a.focus();
+  return !l.dataset.refused;
+}
+/** A change is in the book: what goes with that. */
+function noted(tell = ''): void {
+  told = tell;
+  steps();
+  if (el('trouble').dataset.passing === 'true') say('');
   state();
 }
 /** Every change that is not a drag: it can be undone, and everything is drawn again. `tell`: what to say of it. */
@@ -61,23 +64,20 @@ function change(how: () => void, tell = ''): void {
   const was = rigText(rig);
   how();
   room.show(rig);
-  remember(was, tell);
+  if (book.changed(was, rig)) noted(tell);
   panel();
 }
 /** One step back, or on again. */
-function step(from: string[], to: string[]): void {
-  const t = from.pop();
-  if (t === undefined) return;
-  to.push(rigText(rig));
-  rig = parseRig(t);
+function step(back: boolean): void {
+  const to = book.step(back, rig);
+  if (!to) return;
+  rig = to;
   told = '';
   room.show(rig);
   if (chosen !== null) room.pick(chosen);
   steps();
   panel();
 }
-function undo(): void { step(before, after); }
-function redo(): void { step(after, before); }
 /** What is not the same in these two rigs, in a word or two. */
 function between(a: string, b: string): string {
   const x = parseRig(a), y = parseRig(b), had = new Map(x.fixtures.map(function (f): [string, string] { return [f.id, JSON.stringify(f)]; }));
@@ -87,8 +87,8 @@ function between(a: string, b: string): string {
 }
 /** The two buttons say what they would take back and do again. */
 function steps(): void {
-  ([['undo', 'Undo', before], ['redo', 'Redo', after]] as Array<[string, string, string[]]>).forEach(function (s) {
-    const b = el<HTMLButtonElement>(s[0]), last = s[2][s[2].length - 1], what = last === undefined ? '' : ': ' + between(last, rigText(rig));
+  ([['undo', 'Undo'], ['redo', 'Redo']]).forEach(function (s) {
+    const b = el<HTMLButtonElement>(s[0]), last = book.next(s[0] === 'undo'), what = last === undefined ? '' : ': ' + between(last, rigText(rig));
     b.disabled = last === undefined;
     b.dataset.tip = s[1] + what;
     b.setAttribute('aria-label', s[1] + what);
@@ -133,7 +133,8 @@ function number<K extends string>(label: string, of: () => { [k in K]: number } 
   });
   box.addEventListener('focus', function () { box.select(); });
   box.addEventListener('wheel', function (e) { if (document.activeElement === box) e.preventDefault(); }, { passive: false }); // it would turn the number
-  box.addEventListener('input', function () { delete l.dataset.refused; });
+  // The browser's own undo reaches back into a field one has left: that one goes on showing what the rig has.
+  box.addEventListener('input', function () { delete l.dataset.refused; if (document.activeElement !== box) box.value = String(now()); });
   numbers.push({ box, now });
   l.append(box);
   return l;
@@ -267,11 +268,11 @@ function inTurn(what: () => Promise<void>): Promise<void> { const p = turn.then(
 /** Looks whether what is kept has changed, by another hand than this page's (a second tab, a program, an editor), and takes that in: what was changed here and is not saved yet stays, down to a single number, and all else is as it is there. What can be undone keeps it too. */
 async function look(): Promise<void> {
   const text = await store!.read();
-  if (text === null || text === seen || dragged) return;
+  if (text === null || text === seen || book.dragging) return;
   seen = text;
   const there = parseRig(text), base = saved ? parseRig(saved) : defaultRig();
   rig = merge(base, rig, there);
-  [before, after] = [before, after].map(function (all) { return all.map(function (t) { return rigText(merge(base, parseRig(t), there)); }); });
+  book.rewrite(function (r) { return merge(base, r, there); });
   steps();
   saved = rigText(there);
   if (unread) { unread = false; say(''); }
@@ -374,8 +375,8 @@ el('move').addEventListener('click', function () { mode('translate'); });
 el('turn').addEventListener('click', function () { mode('rotate'); });
 (['above', 'top', 'crowd'] as View[]).forEach(function (v) { el(v).addEventListener('click', function () { room.look(v); }); });
 el('overhead').addEventListener('click', function () { overhead = !overhead; hang(); });
-el('undo').addEventListener('click', undo);
-el('redo').addEventListener('click', redo);
+el('undo').addEventListener('click', function () { step(true); });
+el('redo').addEventListener('click', function () { step(false); });
 el('trouble-close').addEventListener('click', function () { say(''); });
 el('to-room').addEventListener('click', function () { room.pick(null); el('one').querySelector('input')!.focus(); });
 // Who clicks a button goes on with the mouse: the next key is not for that button.
@@ -389,27 +390,29 @@ el('file').addEventListener('change', function () { const i = el<HTMLInputElemen
 el('add-bar').addEventListener('click', function () { add('bar'); });
 el('add-head').addEventListener('click', function () { add('head'); });
 el('add-bigbar').addEventListener('click', function () { add('bigbar'); });
-window.addEventListener('keydown', function (e) {
-  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
-  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); save(); return; }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-    // In a box it takes back what is being typed there; else the last change. (The browser's own would show one number and keep another.)
-    const n = numbers.find(function (x) { return x.box === e.target; });
-    e.preventDefault();
-    if (e.shiftKey) redo(); else if (n && n.box.value !== String(n.now())) n.box.value = String(n.now()); else undo();
-    if (n) n.box.select();
+/** Escape: a drag that is going on is given up, and the rig is what it was when it began; else what is picked is let go. */
+function leave(): void {
+  const was = book.giveUp();
+  if (room.cancel()) {
+    if (was) rig = was;
+    room.show(rig);
+    panel();
     return;
   }
-  // A letter is no part of a number: these work from its field too, once the number is taken in.
-  if (e.target instanceof HTMLInputElement && !(e.metaKey || e.ctrlKey || e.altKey) && ['m', 't', 'i'].indexOf(e.key) >= 0) { e.preventDefault(); typed(true); } else if (typing) return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'm') mode('translate');
-  else if (e.key === 't') mode('rotate');
-  else if (e.key === 'i') answer();
-  else if (e.key === 'Escape') { if (room.cancel()) return; if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); room.pick(null); }
-  else if (e.key === 'Delete' || e.key === 'Backspace') remove();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  room.pick(null);
+}
+const DOES = {
+  save, remove, leave, identify: answer, undo: function () { step(true); }, redo: function () { step(false); },
+  move: function () { mode('translate'); }, turn: function () { mode('rotate'); },
+};
+window.addEventListener('keydown', function (e) {
+  const c = command(e, e.target instanceof Element ? e.target.tagName : '', function () { e.preventDefault(); return typed(true); }); // typed into a marked number, the letter would empty it
+  if (!c) return;
+  e.preventDefault();
+  DOES[c]();
 });
-window.addEventListener('beforeunload', function (e) { if (saved && rigText(rig) !== saved || !saved && before.length) e.preventDefault(); });
+window.addEventListener('beforeunload', function (e) { if (saved && rigText(rig) !== saved || !saved && book.next(true) !== undefined) e.preventDefault(); });
 
 room.show(rig);
 panel();

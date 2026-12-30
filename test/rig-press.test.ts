@@ -4,9 +4,10 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { Book } from '../src/rig/book';
 import { Ceiling } from '../src/rig/ceiling';
 import { Room, View } from '../src/rig/room';
-import { defaultRig, Fixture, Rig } from '../src/rig/rig';
+import { defaultRig, Fixture, Rig, rigText } from '../src/rig/rig';
 
 const WIDE = 1100, HIGH = 805;
 const g = globalThis as unknown as { [name: string]: unknown };
@@ -37,6 +38,7 @@ type Seen = { id: string; what: 'number' | 'body' } | null;
 class Trial {
   rig: Rig; picked: string | null = null; moved: string[] = [];
   readonly room: Room;
+  readonly book = new Book();
   private canvas = new Canvas();
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
@@ -50,11 +52,10 @@ class Trial {
       picked: (id) => { this.picked = id; },
       moved: (id, pose) => {
         this.moved.push(id);
-        const f = this.light(id);
-        if (f) Object.assign(f, pose);
+        this.book.move(this.rig, id, pose);
         this.room.show(this.rig);
       },
-      dropped: function () { /* */ },
+      dropped: () => { this.book.drop(this.rig); },
     }, gl as unknown as THREE.WebGLRenderer);
     this.frame = frame; // the one this room has just asked for
     this.room.hang(roof);
@@ -82,6 +83,10 @@ class Trial {
   }
   press(a: At): void { this.send('pointermove', a, 0); this.send('pointerdown', a, 1); }
   pull(a: At): void { this.send('pointermove', a, 1); }
+  /** Looks from there again. */
+  from(view: View): void { this.room.look(view); this.room.again(); this.frame(); }
+  /** As the page does it (main.ts, leave). */
+  escape(): boolean { const was = this.book.giveUp(); if (!this.room.cancel()) return false; if (was) this.rig = was; this.room.show(this.rig); return true; }
   release(a: At): void { this.send('pointerup', a, 0); }
   /** Does one look from elsewhere than at stay()? */
   turned(): boolean { return this.camera.matrixWorld.elements.some((v, i) => Math.abs(v - this.eye!.elements[i]) > 1e-6); }
@@ -228,20 +233,60 @@ for (const [what, roof, soon] of GONE_OUT) test('the room gets its own light aga
   } finally { mock.timers.reset(); }
 });
 
-for (const mode of ['translate', 'rotate'] as const) test('Escape gives up a drag: the light is where it was, still picked, and the view does not turn with the button still down, ' + mode, function () {
-  const t = new Trial(changed(function (r) { r.fixtures = r.fixtures.filter(function (f) { return f.id === 'head3'; }); put(r, 'head3', -1, 2); }));
-  t.room.look('top'); t.room.setMode(mode); t.again('head3');
-  const was = JSON.stringify(t.rig), at = t.spot(new THREE.Vector3(-1, 0, 2)), far = { x: at.x + 90, y: at.y + 40 };
-  let from = at;
-  if (mode === 'rotate') for (let r = 40; r < 110; r += 2) { t.again('head3'); t.drag({ x: at.x + r, y: at.y }, 0, 30); if (t.moved.length && t.light('head3').x === -1) { from = { x: at.x + r, y: at.y }; break; } }
-  t.again('head3'); t.stay();
-  t.press(from); t.pull(far);
-  assert.notEqual(JSON.stringify(t.rig), was, 'it was on its way');
-  assert.equal(t.room.cancel(), true);
-  assert.equal(JSON.stringify(t.rig), was);
-  t.pull({ x: far.x + 60, y: far.y }); t.release(far);
-  assert.deepEqual([JSON.stringify(t.rig) === was, t.picked, t.turned()], [true, 'head3', false]);
-  assert.equal(t.room.cancel(), false, 'there is none now');
-  t.drag({ x: WIDE / 2, y: HIGH - 40 }, 120, 0);
-  assert.equal(t.turned(), true, 'and the view turns again');
+/** Drags that are given up: what is dragged, from which view, how (by its number, its body or a handle), after what was dragged before it, and where to. */
+const UP = 1.5;
+const GIVEN_UP: Array<[string, string, View, 'number' | 'body' | 'arrow' | 'ring', number, number, number]> = [
+  // id, height, view, by, and how far
+  ['a head raised to 1.5 m, From the Crowd, by its number, upward (the read\'s own)', 'head3', 'crowd', 'number', UP, 0, -60],
+  ['the same, sideways and down', 'head3', 'crowd', 'number', UP, 40, 70],
+  ['a head on the floor, From the Crowd, by its number', 'head5', 'crowd', 'number', 0, 60, 20],
+  ['a bar, Floor Plan, by its number', 'bar2', 'top', 'number', 0, 90, 120],
+  ['a bar, Floor Plan, by its body', 'bar6', 'top', 'body', 0, -80, 60],
+  ['a head raised, From Above, by its body', 'head2', 'above', 'body', UP, 70, 50],
+  ['the big bar, From Above, by its number', 'bigbar1', 'above', 'number', 2.5, 50, 80],
+  ['a head, From Above, lifted by the green arrow', 'head3', 'above', 'arrow', 0, 0, -50],
+  ['a bar, Floor Plan, turned by a ring', 'bar3', 'top', 'ring', 0, 0, 50],
+  ['a head, From Above, turned by a ring', 'head6', 'above', 'ring', 0, 10, 50],
+  ['the booth, Floor Plan', 'booth', 'top', 'body', 0, 60, 70],
+  ['the booth, From Above', 'booth', 'above', 'body', 0, -60, 60],
+  ['the booth, turned', 'booth', 'top', 'ring', 0, 0, 60],
+  ['the crowd, Floor Plan', 'audience', 'top', 'body', 0, 70, 40],
+  ['the crowd, From Above', 'audience', 'above', 'body', 0, -70, 40],
+];
+for (const [what, id, view, by, y, dx, dy] of GIVEN_UP) test('Escape in a drag puts the whole rig back as it was when it began: ' + what, function () {
+  const t = new Trial(changed(function (r) { const f = r.fixtures.find(function (x) { return x.id === id; }); if (f) f.y = y; }));
+  t.room.look(view);
+  // Something else was dragged before, so that every handle has a start of its own to remember
+  t.again('bar7'); t.drag(t.spot(new THREE.Vector3(t.light('bar7').x, 0.05, t.light('bar7').z)), 20, 10);
+  const f = t.light(id), o = f || (id === 'booth' ? { ...t.rig.booth, y: 0.6 } : { ...t.rig.audience, y: 0 }), c = t.spot(new THREE.Vector3(o.x, o.y + 0.05, o.z)), was = rigText(t.rig);
+  // Every place around it where this way of dragging begins; at each: drag, Escape, go on with the button down, let go
+  let moved = 0, tried = 0;
+  t.room.setMode(by === 'ring' ? 'rotate' : 'translate');
+  for (let v = -110; v <= 110; v += by === 'body' ? 2 : 5) for (let h = -110; h <= 110; h += by === 'ring' || by === 'arrow' ? 5 : by === 'body' ? 2 : 3) {
+    const at = { x: Math.round(c.x) + h, y: Math.round(c.y) + v }, s = t.look(at);
+    if (f ? by === 'number' || by === 'body' ? !(s && s.id === id && s.what === by) : !!s : !!s || Math.hypot(h, v) > (by === 'ring' ? 90 : 14)) continue;
+    if (by === 'arrow' && Math.abs(h) > 8) continue;
+    t.room.pick(id); t.press(at);
+    t.pull({ x: at.x + dx / 2, y: at.y + dy / 2 }); t.pull({ x: at.x + dx, y: at.y + dy });
+    if (t.picked === id) { tried++; if (rigText(t.rig) !== was) moved++; }
+    if (t.escape()) { assert.equal(rigText(t.rig), was); t.pull({ x: at.x + dx + 40, y: at.y + dy + 40 }); }
+    t.release({ x: at.x + dx, y: at.y + dy });
+    assert.equal(rigText(t.rig), was, 'and once the button is up');
+    t.from(view);
+  }
+  assert.ok(tried > 5, tried + ' tried');
+  if (id !== 'head3' || view !== 'crowd') assert.ok(moved > 2, moved + ' of ' + tried + ' were on their way');
+});
+
+test('a light that is pressed where the floor at its height is not in the picture is picked and stays: it does not go where the last drag began', function () {
+  for (const y of [0, 1.5, 1.65, 2, 3]) for (const dy of [-60, 60, 150]) {
+    const t = new Trial(changed(function (r) { r.fixtures.find(function (x) { return x.id === 'head3'; })!.y = y; }));
+    t.room.look('crowd'); t.again('bar7');
+    const f = t.light('head3'), c = t.spot(new THREE.Vector3(f.x, f.y + 0.29, f.z));
+    t.stay(); t.drag({ x: c.x, y: c.y - 14 }, 0, dy);
+    const n = t.light('head3');
+    assert.equal(t.picked, 'head3', 'at ' + y);
+    assert.equal(n.y, y, 'a drag by the number never lifts nor drops: at ' + y + ', ' + dy);
+    assert.ok(t.moved.length || !t.turned(), 'and the view does not turn under it');
+  }
 });
