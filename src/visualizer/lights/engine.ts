@@ -140,8 +140,8 @@ export class Engine {
 
   /** The light with the master level over all of it, and over the ceiling its own (its lights have nothing to come on top of a full mix). */
   private open(light: Float32Array, master: number): Float32Array {
-    const { stage, level } = this.plot;
-    return light.map(function (v, j) { return (j < 3 * stage ? v : Math.min(1, v) * level * level) * master * master; });
+    const { stage, level } = this.plot, open = master * master;
+    return light.map(function (v, j) { return (j < 3 * stage ? v : Math.min(1, v) * level * level) * open; });
   }
 
   /** One frame of the lights, at `t` (seconds), `dt` after the last. `m` null: the show is not on yet, the lamps rest. */
