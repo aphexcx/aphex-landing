@@ -18,7 +18,7 @@ export function lightOf(f: Fixture, profile: Profile | undefined, values: Values
   const out = { r: 0, g: 0, b: 0, pan: null as number | null, tilt: null as number | null };
   if (!profile) return out;
   const names = profile.channels;
-  const at = function (i: number): number { return i < 0 ? 0 : Math.min(255, Math.max(0, values[f.address + i] || 0)); };
+  const at = function (i: number): number { return i < 0 ? 0 : Math.min(255, Math.max(0, Number(values[f.address + i]) || 0)); };
   names.forEach(function (n, i) {
     const c = COLOUR[n], v = at(i) / 255;
     if (c) { out.r += c[0] * v; out.g += c[1] * v; out.b += c[2] * v; }
@@ -37,4 +37,57 @@ export function lightOf(f: Fixture, profile: Profile | undefined, values: Values
 
 export function lightsOf(rig: Rig, values: Values): Map<string, Light> {
   return new Map(rig.fixtures.map(function (f): [string, Light] { return [f.id, lightOf(f, rig.profiles[f.profile], values)]; }));
+}
+
+/** The colour a screen shows for it, as CSS, at its own strength but never too dark to see; '' when it is dark. */
+export function screenColour(l: Light): string {
+  const most = Math.max(l.r, l.g, l.b);
+  if (most <= 0) return '';
+  const k = Math.max(0.25, Math.min(1, most)) / most;
+  return 'rgb(' + [l.r, l.g, l.b].map(function (v) { return Math.round(255 * Math.pow(v * k, 1 / 2.2)); }).join(',') + ')';
+}
+
+const FULL = ['red', 'green', 'blue', 'white', 'dimmer'];
+/** The values that light this one white and leave it pointing where it points; null when its profile names no colour. */
+export function whiteOf(f: Fixture, profile: Profile | undefined): Values | null {
+  const names = profile ? profile.channels : [], out: Values = {};
+  names.forEach(function (n, i) { if (FULL.indexOf(n) >= 0) out[f.address + i] = 255; else if (n === 'strobe' || COLOUR[n]) out[f.address + i] = 0; });
+  return names.some(function (n) { return COLOUR[n] && FULL.indexOf(n) >= 0; }) ? out : null;
+}
+
+/** The values on the line, wherever they are kept. `last`: the page is closing and will hear no answer. */
+export interface Line { read(): Promise<Values>; write(values: Values, last?: boolean): Promise<void> }
+
+/** Lights one real light for a while and then puts back what stood there: only its own channels, and only those nobody else has set meanwhile. One at a time: the next one ends the one before. */
+export class Identify {
+  private on: { set: Values; was: Values } | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private turn: Promise<void> = Promise.resolve();
+  constructor(private line: Line, private ms = 3000, private failed: (e: unknown) => void = function () { /* */ }) {}
+
+  /** Ends with an error when it could not be lit. */
+  start(set: Values): Promise<void> {
+    return this.next(async () => {
+      clearTimeout(this.timer);
+      await this.back();
+      const was = await this.line.read();
+      this.on = { set, was };
+      await this.line.write(Object.assign({}, was, set));
+      this.timer = setTimeout(() => { this.next(() => this.back()).catch(this.failed); }, this.ms);
+    });
+  }
+  /** The page is closing: `now` is what was last read from the line. */
+  leave(now: Values): void { if (this.on) this.line.write(this.without(now, this.on), true); }
+
+  private next(what: () => Promise<void>): Promise<void> { const p = this.turn.then(what); this.turn = p.catch(function () { /* said by whoever asked */ }); return p; }
+  private async back(): Promise<void> {
+    if (!this.on) return;
+    await this.line.write(this.without(await this.line.read(), this.on));
+    this.on = null;
+  }
+  private without(now: Values, on: { set: Values; was: Values }): Values {
+    const out = Object.assign({}, now);
+    Object.keys(on.set).forEach(function (c) { if ((now[c] || 0) !== on.set[c]) return; if (c in on.was) out[c] = on.was[c]; else delete out[c]; });
+    return out;
+  }
 }

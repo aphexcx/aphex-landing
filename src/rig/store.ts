@@ -1,8 +1,10 @@
 // Where the rig is kept. Served by the small server on the Mac at the lights, it is a file there; anywhere else it stays in
 // this browser. Both hold the same text (rig.ts), and neither ever throws away a rig it cannot read.
 
-/** What is kept, as text (null: nothing yet), and a way to keep a new one. */
-export interface Store { where: string; read(): Promise<string | null>; write(text: string): Promise<void> }
+import { Line, Values } from './dmx';
+
+/** What is kept, as text (null: nothing yet), and a way to keep a new one. `line`: the DMX line there, where there is one. */
+export interface Store { where: string; line: Line | null; read(): Promise<string | null>; write(text: string): Promise<void> }
 
 const FILE = '/local/rig.json';
 const KEY = 'aphex-rig';
@@ -10,6 +12,7 @@ const KEY = 'aphex-rig';
 function file(): Store {
   return {
     where: 'on this Mac',
+    line,
     read: async function () {
       const r = await fetch(FILE, { cache: 'no-store' });
       if (r.status === 204) return null;
@@ -26,6 +29,7 @@ function file(): Store {
 export function browser(at: Pick<Storage, 'getItem' | 'setItem'>, bad: (text: string) => boolean): Store {
   return {
     where: 'in this browser',
+    line: null,
     read: async function () { return at.getItem(KEY); },
     write: async function (text) {
       const was = at.getItem(KEY);
@@ -43,3 +47,18 @@ export async function findStore(bad: (text: string) => boolean): Promise<Store> 
   } catch (e) { /* no server there at all */ }
   return browser(localStorage, bad);
 }
+
+const LINE = '/local/dmx.json';
+/** The values on the DMX line, from the same server; only there. */
+export const line: Line = {
+  read: async function () {
+    const r = await fetch(LINE, { cache: 'no-store' });
+    if (r.status === 204) return {};
+    if (!r.ok) throw new Error('the server answered ' + r.status);
+    return await r.json() as Values;
+  },
+  write: async function (values, last) {
+    const r = await fetch(LINE, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(values), keepalive: last });
+    if (!r.ok) throw new Error(await r.text() || 'the server answered ' + r.status);
+  },
+};

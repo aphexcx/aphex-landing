@@ -1,0 +1,208 @@
+// The rig room (/live/rig/): the rig file's reading and writing, the two ways it is kept, and what the values on the DMX
+// line make of a light through its profile. Everything here is made up.
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import * as THREE from 'three';
+import { DARK, Identify, lightOf, lightsOf, screenColour, Values, whiteOf } from '../src/rig/dmx';
+import { anglesOf, turnOf } from '../src/rig/room';
+import { another, defaultRig, Fixture, parseRig, Rig, rigText } from '../src/rig/rig';
+import { browser } from '../src/rig/store';
+
+type Any = { [key: string]: any };
+/** The default rig as text, with something done to it. */
+function changed(how: (rig: Any) => void): string { const r = defaultRig() as Any; how(r); return JSON.stringify(r); }
+function big(r: Any): Any { return r.fixtures.find(function (f: Any) { return f.kind === 'bigbar'; }); }
+
+const GOOD: Array<[string, string]> = [
+  ['the rig a new room starts with', rigText(defaultRig())],
+  ['no lights at all', changed(function (r) { r.fixtures = []; })],
+  ['two lights on one address (they do the same)', changed(function (r) { r.fixtures[1].address = r.fixtures[0].address; })],
+  ['a profile nobody has written down yet', changed(function (r) { r.fixtures[0].profile = 'new'; })],
+  ['a head that turns by 630 degrees', changed(function (r) { r.profiles['head-wash'].panRange = 630; })],
+];
+for (const [what, text] of GOOD) test('a rig file with ' + what + ' is read, and written again as it was read', function () {
+  assert.deepEqual(JSON.parse(rigText(parseRig(text))), JSON.parse(text));
+});
+test('a rig file with a big bar without a length: it is a metre long', function () {
+  assert.equal(big(parseRig(changed(function (r) { delete big(r).length; }))).length, 1);
+});
+
+const BAD: Array<[string, string, RegExp]> = [
+  ['nothing in it', '', /not JSON/],
+  ['half a file', rigText(defaultRig()).slice(0, 400), /not JSON/],
+  ['a list', '[]', /not a rig file/],
+  ['null', 'null', /not a rig file/],
+  ['another file of the show', '{"tracks": []}', /version 1/],
+  ['a later version', changed(function (r) { r.v = 2; }), /version 1/],
+  ['a square room', changed(function (r) { r.room.shape = 'square'; }), /room\.shape/],
+  ['a room of no size', changed(function (r) { r.room.radius = 0; }), /room\.radius must be more/],
+  ['no booth', changed(function (r) { delete r.booth; }), /booth is missing/],
+  ['no lights', changed(function (r) { delete r.fixtures; }), /fixtures is not a list/],
+  ['a light that is null', changed(function (r) { r.fixtures[2] = null; }), /light 3/],
+  ['a light with no id', changed(function (r) { delete r.fixtures[0].id; }), /light 1 has no id/],
+  ['two lights of one name', changed(function (r) { r.fixtures[1].id = 'bar1'; }), /two lights are called bar1/],
+  ['a kind nobody knows', changed(function (r) { r.fixtures[0].kind = 'laser'; }), /bar1\.kind/],
+  ['a place that is a word', changed(function (r) { r.fixtures[0].x = '3'; }), /bar1\.x is not a number/],
+  ['a place that is null (NaN, written)', changed(function (r) { r.fixtures[0].z = null; }), /bar1\.z is not a number/],
+  ['address 0', changed(function (r) { r.fixtures[0].address = 0; }), /bar1\.address/],
+  ['address 513', changed(function (r) { r.fixtures[0].address = 513; }), /bar1\.address/],
+  ['address 1.5', changed(function (r) { r.fixtures[0].address = 1.5; }), /bar1\.address/],
+  ['a big bar of no length', changed(function (r) { big(r).length = 0; }), /bigbar1\.length/],
+  ['channels that are not names', changed(function (r) { r.profiles['bar-rgbw'].channels = [1, 2]; }), /bar-rgbw\.channels/],
+  ['no profiles', changed(function (r) { delete r.profiles; }), /profiles is missing/],
+];
+for (const [what, text, says] of BAD) test('a rig file with ' + what + ' is refused, and the reason names it', function () { assert.throws(function () { parseRig(text); }, says); });
+
+test('a field another program added lives through reading and writing', function () {
+  const rig = parseRig(changed(function (r) { r.universe = 0; r.fixtures[3].note = 'on a speaker'; r.profiles['bar-rgbw'].maker = 'x'; }));
+  const again = JSON.parse(rigText(rig)) as Any;
+  assert.deepEqual([again.universe, again.fixtures[3].note, again.profiles['bar-rgbw'].maker], [0, 'on a speaker', 'x']);
+});
+
+test('the rig a new room starts with: every light inside the room, no two on the same channels, left ones left of the booth', function () {
+  const rig = defaultRig();
+  rig.fixtures.forEach(function (f) { assert.ok(Math.hypot(f.x, f.z) < rig.room.radius && f.y < rig.room.height, f.id); });
+  const starts = rig.fixtures.map(function (f) { return f.address; }).sort(function (a, b) { return a - b; });
+  starts.slice(1).forEach(function (a, i) { assert.ok(a - starts[i] >= 10, a + ' after ' + starts[i]); });
+  const side = function (kind: string): string { return rig.fixtures.filter(function (f) { return f.kind === kind; }).map(function (f) { return f.x < 0 ? 'L' : f.x > 0 ? 'R' : 'M'; }).join(''); };
+  assert.deepEqual([side('bar'), side('head'), side('bigbar')], ['LLLRRRR', 'LLLLRRR', 'M']);
+});
+
+test('one more light gets a free name and free channels, also when its kind is new to an older file', function () {
+  const rig = defaultRig();
+  rig.fixtures = rig.fixtures.filter(function (f) { return f.id !== 'bar3' && f.kind !== 'bigbar'; });
+  delete rig.profiles.bigbar;
+  const bar = another(rig, 'bar'), over = another(rig, 'bigbar');
+  assert.deepEqual([bar.id, bar.address, bar.profile], ['bar3', 71, 'bar-rgbw']);
+  assert.deepEqual([over.id, over.address, over.y, over.length, rig.profiles[over.profile]], ['bigbar1', 301, 2.5, 1, { channels: [] }]);
+  parseRig(rigText(rig));
+});
+
+test('kept in the browser: a new rig keeps the one before, and one that cannot be read is put aside, not lost', async function () {
+  const held = new Map<string, string>();
+  const at = { getItem: function (k: string) { return held.has(k) ? held.get(k)! : null; }, setItem: function (k: string, v: string) { held.set(k, v); } };
+  const store = browser(at, function (t) { try { parseRig(t); return false; } catch (e) { return true; } });
+  const one = rigText(defaultRig()), two = one.replace('"radius": 6', '"radius": 7'), three = one.replace('"radius": 6', '"radius": 8');
+  assert.equal(await store.read(), null);
+  await store.write(one); await store.write(two);
+  assert.deepEqual([held.get('aphex-rig'), held.get('aphex-rig-before')], [two, one]);
+  held.set('aphex-rig', '{"half');
+  await store.write(three);
+  assert.deepEqual([held.get('aphex-rig'), held.get('aphex-rig-before'), held.get('aphex-rig-unreadable')], [three, one, '{"half']);
+});
+
+test('a light\'s angles: out of a rotation come the angles that make the same one, straight up and down too', function () {
+  for (const pitch of [-90, -45, 0, 30, 90]) for (const yaw of [-170, -52, 0, 45, 90]) for (const roll of [0, 20, -90]) {
+    const q = turnOf({ yaw, pitch, roll }), a = anglesOf(q);
+    assert.ok(q.angleTo(turnOf(a)) < 0.003, JSON.stringify({ yaw, pitch, roll, a }));
+    if (Math.abs(pitch) < 90) assert.deepEqual(a, { yaw, pitch, roll });
+  }
+  const out = function (p: { yaw: number; pitch: number; roll: number }): number[] { return new THREE.Vector3(0, 0, 1).applyQuaternion(turnOf(p)).toArray().map(function (v) { return Math.round(v) || 0; }); };
+  assert.deepEqual([out({ yaw: 0, pitch: 0, roll: 0 }), out({ yaw: 0, pitch: 90, roll: 0 }), out({ yaw: 90, pitch: 0, roll: 0 })], [[0, 0, 1], [0, 1, 0], [1, 0, 0]]);
+});
+
+const BAR = ['red', 'green', 'blue', 'white'], HEAD = ['pan', 'tilt', 'dimmer', 'red', 'green', 'blue', 'white', 'strobe'], FINE = ['pan', 'pan-fine', 'tilt', 'tilt-fine', 'red'];
+function at(address: number): Fixture { return { id: 'a', kind: 'bar', address, profile: 'p', x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 }; }
+/** What is on the line, for a light on `address` with these channels: what it gives [r, g, b, pan, tilt]. */
+const MAPPED: Array<[string, string[], number, Values, Array<number | null>]> = [
+  ['nothing', BAR, 1, {}, [0, 0, 0, null, null]],
+  ['red', BAR, 1, { 1: 255 }, [1, 0, 0, null, null]],
+  ['the last channel before it and the first after it are not its own', BAR, 11, { 10: 255, 15: 255 }, [0, 0, 0, null, null]],
+  ['yellow at an address of its own', BAR, 11, { 11: 255, 12: 204 }, [1, 0.8, 0, null, null]],
+  ['white adds to all three', BAR, 1, { 1: 255, 4: 255 }, [2, 1, 1, null, null]],
+  ['a value too large, and one that is no number', BAR, 1, { 1: 999, 2: 'x' as unknown as number }, [1, 0, 0, null, null]],
+  ['a dimmer that is shut', HEAD, 1, { 1: 128, 4: 255 }, [0, 0, 0, 0.5 / 255 * 540, -90]],
+  ['a dimmer a fifth open, turned all the way', HEAD, 1, { 1: 255, 2: 255, 3: 51, 6: 255 }, [0, 0, 0.2, 270, 90]],
+  ['fine channels: all of both is the end of the way', FINE, 1, { 1: 255, 2: 255, 3: 0, 4: 0, 5: 255 }, [1, 0, 0, 270, -90]],
+  ['a profile nobody has filled in', [], 1, { 1: 255 }, [0, 0, 0, null, null]],
+];
+for (const [what, channels, address, values, want] of MAPPED) test('from the line to a light: ' + what, function () {
+  const l = lightOf(at(address), { channels }, values);
+  [l.r, l.g, l.b, l.pan, l.tilt].forEach(function (v, i) { if (want[i] === null) assert.equal(v, null); else assert.ok(v !== null && Math.abs(v - want[i]!) < 1e-6, i + ': ' + v + ', not ' + want[i]); });
+});
+test('from the line to a light: every light of a rig, one without a profile dark, and a head with ways of its own', function () {
+  const rig: Rig = defaultRig();
+  rig.fixtures[1].profile = 'none';
+  rig.profiles['head-wash'] = { channels: HEAD, panRange: 360, tiltRange: 270 };
+  const l = lightsOf(rig, { 1: 255, 11: 255, 101: 255, 102: 0 });
+  assert.equal(l.size, rig.fixtures.length);
+  assert.deepEqual([l.get('bar1')!.r, l.get('bar2'), l.get('head1')!.pan, l.get('head1')!.tilt], [1, DARK, 180, -135]);
+});
+test('the colour on the screen: dark is none, full is full, faint can still be seen', function () {
+  const c = function (r: number, g: number, b: number): string { return screenColour({ r, g, b, pan: null, tilt: null }); };
+  assert.deepEqual([c(0, 0, 0), c(1, 0, 0), c(2, 2, 2)], ['', 'rgb(255,0,0)', 'rgb(255,255,255)']);
+  assert.equal(c(0.004, 0, 0), c(0.25, 0, 0));
+});
+
+test('to light a light white: its colours and its dimmer full, no strobe, and its aim is left alone', function () {
+  assert.deepEqual(whiteOf(at(31), { channels: BAR }), { 31: 255, 32: 255, 33: 255, 34: 255 });
+  assert.deepEqual(whiteOf(at(101), { channels: HEAD }), { 103: 255, 104: 255, 105: 255, 106: 255, 107: 255, 108: 0 });
+  assert.equal(whiteOf(at(101), { channels: [] }), null);
+  assert.equal(whiteOf(at(101), { channels: ['dimmer', 'pan'] }), null, 'a dimmer alone is no colour');
+  assert.equal(whiteOf(at(101), undefined), null);
+});
+
+/** Lets every promise that can go on do so. */
+async function settle(): Promise<void> { for (let i = 0; i < 40; i++) await Promise.resolve(); }
+function line(v: Values): { now: Values; lost: boolean; read(): Promise<Values>; write(x: Values): Promise<void> } {
+  return {
+    now: v, lost: false,
+    read: async function () { if (this.lost) throw new Error('gone'); return Object.assign({}, this.now); },
+    write: async function (x) { if (this.lost) throw new Error('gone'); this.now = x; },
+  };
+}
+/** A test with the clock in its own hand. */
+function timed(what: string, how: () => Promise<void>): void {
+  test(what, async function () {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try { await how(); } finally { mock.timers.reset(); }
+  });
+}
+timed('Identify: lit for its time, then exactly what stood there; the next one ends the one before', async function () {
+  const l = line({ 1: 40, 21: 255 }), id = new Identify(l, 3000);
+  await id.start({ 1: 255, 2: 255 });
+  assert.deepEqual(l.now, { 1: 255, 2: 255, 21: 255 });
+  mock.timers.tick(2900); await settle();
+  assert.deepEqual(l.now, { 1: 255, 2: 255, 21: 255 });
+  mock.timers.tick(200); await settle();
+  assert.deepEqual(l.now, { 1: 40, 21: 255 });
+  await id.start({ 1: 255 }); mock.timers.tick(1000); await id.start({ 11: 255 });
+  assert.deepEqual(l.now, { 1: 40, 11: 255, 21: 255 }, 'the first is back before its time');
+  mock.timers.tick(2100); await settle();
+  assert.equal(l.now[11], 255, 'and its clock does not end the second');
+  await id.start({ 11: 255 }); mock.timers.tick(3100); await settle();
+  assert.deepEqual(l.now, { 1: 40, 21: 255 }, 'the same one twice ends dark too');
+});
+timed('Identify: what another hand set meanwhile stays', async function () {
+  const l = line({}), id = new Identify(l, 3000);
+  await id.start({ 1: 255, 2: 255 });
+  l.now = { 1: 100, 2: 255, 9: 9 };
+  mock.timers.tick(3100); await settle();
+  assert.deepEqual(l.now, { 1: 100, 9: 9 });
+});
+timed('Identify: a line that cannot be reached is said, and what was lit is put back once it can', async function () {
+  const said: unknown[] = [], l = line({ 5: 5 }), id = new Identify(l, 3000, function (e) { said.push(e); });
+  l.lost = true;
+  await assert.rejects(id.start({ 1: 255 }), /gone/);
+  l.lost = false;
+  await id.start({ 1: 255 }); l.lost = true;
+  mock.timers.tick(3100); await settle();
+  assert.equal(said.length, 1);
+  l.lost = false;
+  await id.start({ 2: 255 });
+  assert.deepEqual(l.now, { 2: 255, 5: 5 });
+});
+timed('Identify: a page that closes puts the light back at once', async function () {
+  const l = line({ 1: 7 }), id = new Identify(l);
+  await id.start({ 1: 255 }); id.leave(l.now); await settle();
+  assert.deepEqual(l.now, { 1: 7 });
+});
+
+test('the page: it loads nothing from elsewhere, and every element its script asks for is there', function () {
+  const page = fs.readFileSync('live/rig/index.html', 'utf8'), script = fs.readFileSync('src/rig/main.ts', 'utf8');
+  assert.doesNotMatch(page.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, ''), /https?:/);
+  const asked = Array.from(script.matchAll(/\bel(?:<\w+>)?\('([\w-]+)'\)/g), function (m) { return m[1]; }).filter(function (id) { return id !== 'profile'; });
+  assert.ok(asked.length > 20);
+  asked.forEach(function (id) { assert.ok(page.includes('id="' + id + '"'), id); });
+});

@@ -5,7 +5,9 @@
 // Metres and degrees; y is up and the room's centre is 0, 0. What is turned by nothing looks along +z, and a positive yaw
 // turns it towards +x. A light's x, y, z is the spot it stands on: y is 0 on the floor and more on a speaker or a truss.
 
-export type Kind = 'bar' | 'head';
+/** A small bar and a moving head stand somewhere; a big bar hangs, and is as long as it is. */
+export type Kind = 'bar' | 'head' | 'bigbar';
+export const KINDS: Kind[] = ['bar', 'head', 'bigbar'];
 export interface Fixture {
   id: string; kind: Kind;
   /** The DMX channel, from 1, of the first thing its profile names. */
@@ -15,6 +17,8 @@ export interface Fixture {
   x: number; y: number; z: number;
   /** Turned about its own way out (roll), then up from the horizontal (pitch: 90 shines at the ceiling), then about the vertical (yaw). */
   yaw: number; pitch: number; roll: number;
+  /** Metres from end to end, of a big bar only. */
+  length?: number;
 }
 /** What each channel of a kind of light does, in order, by name; empty while nobody knows. */
 export interface Profile { channels: string[]; panRange?: number; tiltRange?: number }
@@ -72,10 +76,12 @@ export function parseRig(text: string): Rig {
     if (typeof f.id !== 'string' || !f.id) throw new Error('light ' + (i + 1) + ' has no id');
     if (seen.has(f.id)) throw new Error('two lights are called ' + f.id);
     seen.add(f.id);
-    if (f.kind !== 'bar' && f.kind !== 'head') throw new Error(f.id + '.kind is neither "bar" nor "head"');
+    if (KINDS.indexOf(f.kind as Kind) < 0) throw new Error(f.id + '.kind is none of ' + KINDS.join(', '));
     if (!isAddress(f.address)) throw new Error(f.id + '.address is not a whole number from 1 to ' + LAST);
     if (typeof f.profile !== 'string') throw new Error(f.id + '.profile is not a name');
     numbers(f, f.id, ['x', 'y', 'z', 'yaw', 'pitch', 'roll']);
+    if (f.kind === 'bigbar' && !('length' in f)) f.length = BIG;
+    if ('length' in f) numbers(f, f.id, ['length'], 0);
   });
   return raw as Rig;
 }
@@ -84,7 +90,11 @@ export function isAddress(v: unknown): boolean { return typeof v === 'number' &&
 
 export function rigText(rig: Rig): string { return JSON.stringify(rig, null, 2) + '\n'; }
 
-const PROFILE: { [kind in Kind]: string } = { bar: 'bar-rgbw', head: 'head-wash' };
+/** What a light of each kind starts with: its profile, and the address of the first one. */
+const START: { [kind in Kind]: { profile: string; address: number } } = {
+  bar: { profile: 'bar-rgbw', address: 1 }, head: { profile: 'head-wash', address: 101 }, bigbar: { profile: 'bigbar', address: 301 },
+};
+const BIG = 1; // metres: a big bar's length until somebody measures it
 
 function cm(v: number): number { return Math.round(v * 100) / 100 || 0; }
 
@@ -92,32 +102,40 @@ function cm(v: number): number { return Math.round(v * 100) / 100 || 0; }
 function around(kind: Kind, id: string, address: number, angle: number, r: number): Fixture {
   const a = angle * Math.PI / 180;
   return {
-    id, kind, address, profile: PROFILE[kind], x: cm(r * Math.sin(a)), y: 0, z: cm(-r * Math.cos(a)),
+    id, kind, address, profile: START[kind].profile, x: cm(r * Math.sin(a)), y: 0, z: cm(-r * Math.cos(a)),
     yaw: -angle, pitch: kind === 'bar' ? 90 : 0, roll: 0,
   };
 }
 
-/** The rig a page without a saved one starts from: bars along the wall and heads in front of them, either side of the booth. */
+/** A big bar over the booth, looking the way the booth looks. */
+function over(booth: Booth, room: Rig['room'], id: string, address: number): Fixture {
+  return { id, kind: 'bigbar', address, profile: START.bigbar.profile, x: booth.x, y: Math.min(2.5, cm(room.height - 0.2)), z: booth.z, yaw: booth.yaw, pitch: 0, roll: 0, length: BIG };
+}
+
+/** The rig a page without a saved one starts from: bars along the wall and heads in front of them, either side of the booth, and a big bar over it. */
 export function defaultRig(): Rig {
+  const room: Rig['room'] = { shape: 'round', radius: 6, height: 4 }, booth = { x: 0, z: -4, width: 2, depth: 1, height: 1.1, yaw: 0 };
   return {
-    v: 1,
-    room: { shape: 'round', radius: 6, height: 4 },
-    booth: { x: 0, z: -4, width: 2, depth: 1, height: 1.1, yaw: 0 },
+    v: 1, room, booth,
     audience: { x: 0, z: 1.5 },
     fixtures: [
-      ...[-52, -39, -26, 26, 39, 52, 65].map(function (a, i) { return around('bar', 'bar' + (i + 1), 1 + 10 * i, a, 5.4); }),
-      ...[-72, -58, -44, -30, 30, 44, 58].map(function (a, i) { return around('head', 'head' + (i + 1), 101 + 10 * i, a, 4.3); }),
+      ...[-52, -39, -26, 26, 39, 52, 65].map(function (a, i) { return around('bar', 'bar' + (i + 1), START.bar.address + 10 * i, a, 5.4); }),
+      ...[-72, -58, -44, -30, 30, 44, 58].map(function (a, i) { return around('head', 'head' + (i + 1), START.head.address + 10 * i, a, 4.3); }),
+      over(booth, room, 'bigbar1', START.bigbar.address),
     ],
-    profiles: { 'bar-rgbw': { channels: ['red', 'green', 'blue', 'white'] }, 'head-wash': { channels: [] } },
+    profiles: { 'bar-rgbw': { channels: ['red', 'green', 'blue', 'white'] }, 'head-wash': { channels: [] }, bigbar: { channels: [] } },
   };
 }
 
-/** One more light of this kind, in the middle of the room, under the first free name and ten channels after the last one of its kind. */
+/** Puts one more light of this kind into the rig, in the middle of the room (a big bar: over the booth), under the first free name and ten channels after the last one of its kind. */
 export function another(rig: Rig, kind: Kind): Fixture {
   let n = 1;
   while (rig.fixtures.some(function (f) { return f.id === kind + n; })) n++;
   const alike = rig.fixtures.filter(function (f) { return f.kind === kind; });
-  const next = alike.reduce(function (m, f) { return Math.max(m, f.address + 10); }, 1);
-  const last = alike[alike.length - 1];
-  return Object.assign(around(kind, kind + n, isAddress(next) ? next : 1, 0, 0), last ? { profile: last.profile } : {});
+  const next = alike.reduce(function (m, f) { return Math.max(m, f.address + 10); }, START[kind].address), address = isAddress(next) ? next : START[kind].address;
+  const f = kind === 'bigbar' ? over(rig.booth, rig.room, kind + n, address) : around(kind, kind + n, address, 0, 0);
+  if (alike.length) f.profile = alike[alike.length - 1].profile;
+  if (!(f.profile in rig.profiles)) rig.profiles[f.profile] = { channels: [] };
+  rig.fixtures.push(f);
+  return f;
 }

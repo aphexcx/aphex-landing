@@ -2,6 +2,7 @@
 // The rig (rig.ts) is the one thing that is true; the picture (room.ts) and the panel beside it are drawn from it after
 // every change, and every change goes through change().
 
+import { DARK, Identify, lightsOf, screenColour, Values, whiteOf } from './dmx';
 import { Room, View } from './room';
 import { another, Booth, defaultRig, Fixture, isAddress, Kind, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
@@ -94,13 +95,15 @@ function panel(): void {
     return tr;
   }));
   const f = light();
-  if (one.dataset.id !== (f ? f.id : '')) {
-    one.dataset.id = f ? f.id : '';
+  const which = f ? f.id + ' ' + (whiteOf(f, rig.profiles[f.profile]) !== null) + ' ' + !!store : '';
+  if (one.dataset.of !== which) {
+    one.dataset.of = which;
     one.hidden = !f;
     numbers = numbers.filter(function (n) { return !one.contains(n.box); });
     one.replaceChildren(...(f ? fields(f.id) : []));
   }
   if (f) el<HTMLSelectElement>('profile').replaceChildren(...Object.keys(rig.profiles).concat(f.profile in rig.profiles ? [] : f.profile).map(function (p) { return new Option(p, p, false, p === f.profile); }));
+  shine();
   numbers.forEach(function (n) { const v = String(n.now()); if (n.box.value !== v) n.box.value = v; });
   state();
 }
@@ -109,15 +112,23 @@ function light(): Fixture | undefined { return rig.fixtures.find(function (f) { 
 /** What can be typed about the light that is picked. */
 function fields(id: string): HTMLElement[] {
   const place = make('div'), wire = make('div'), row = make('div'), which = make('label', 'Profile'), select = make('select');
+  const note = make('p'); note.className = 'note';
   place.className = 'fields'; wire.className = 'fields two'; row.className = 'row';
   place.append(number('Left / right', light, 'x', 0.05), number('Height', light, 'y', 0.05, 0), number('Back / front', light, 'z', 0.05),
     number('Turned', light, 'yaw', 5), number('Tipped up', light, 'pitch', 5), number('Rolled', light, 'roll', 5));
+  if (light()!.kind === 'bigbar') place.append(number('Length', light as () => { length: number }, 'length', 0.1, 0.1, 20));
   select.id = 'profile';
   select.addEventListener('change', function () { change(function () { light()!.profile = select.value; }); });
   which.append(select);
   wire.append(number('DMX address', light, 'address', 1, 1, 512), which);
+  if (store && store.line) {
+    const f = light()!, ask = button('Light the real one', answer), known = whiteOf(f, rig.profiles[f.profile]) !== null;
+    ask.title = 'I'; ask.disabled = !known;
+    row.append(ask);
+    if (!known) note.textContent = 'The real one cannot be lit from here yet: profile ' + f.profile + ' does not say which channels are its colours.';
+  }
   row.append(button('Put on the floor', function () { change(function () { light()!.y = 0; }); }), button('Remove', remove));
-  return [make('h2', id), place, wire, row];
+  return [make('h2', id), place, wire, row, note];
 }
 
 function remove(): void {
@@ -125,16 +136,64 @@ function remove(): void {
   change(function () { rig.fixtures = rig.fixtures.filter(function (f) { return f.id !== chosen; }); });
 }
 function add(kind: Kind): void {
-  const f = another(rig, kind);
-  change(function () { rig.fixtures.push(f); });
-  room.pick(f.id);
+  let id = '';
+  change(function () { id = another(rig, kind).id; });
+  room.pick(id);
 }
 
+/** The text last read from the store, or written to it. */
+let seen: string | null = null;
+/** Looks whether what is kept has changed, by another hand than this page's. With nothing unsaved here the page takes it whole; else it takes the profiles, whose channels this page does not edit, and keeps what was done here. */
+async function look(): Promise<void> {
+  const text = await store!.read();
+  if (text === null || text === seen || dragged) return;
+  seen = text;
+  const there = parseRig(text);
+  if (rigText(rig) === saved || !saved && !before.length) { rig = there; before = []; } else {
+    const profiled = function (r: Rig): Rig { return Object.assign(r, { profiles: Object.assign({}, r.profiles, there.profiles) }); };
+    rig = profiled(rig);
+    before = before.map(function (t) { return rigText(profiled(parseRig(t))); });
+  }
+  saved = rigText(there);
+  room.show(rig);
+  panel();
+}
 async function save(): Promise<void> {
   if (!store) return;
+  try { await look(); } catch (e) { /* what cannot be read is kept beside the new one */ }
   const text = rigText(rig);
-  try { await store.write(text); saved = text; say(''); } catch (e) { say('Not saved: ' + why(e) + '. The rig is still here: press Save again, or Export it.'); }
+  try { await store.write(text); saved = seen = text; say(''); } catch (e) { say('Not saved: ' + why(e) + '. The rig is still here: press Save again, or Export it.'); }
   state();
+}
+
+/** What is on the DMX line now, and since when it could not be read. */
+let values: Values = {};
+let lost = 0;
+let identify: Identify | null = null;
+function shine(): void {
+  if (!store || !store.line) return;
+  const lights = lightsOf(rig, values);
+  room.shine(lights);
+  document.querySelectorAll<HTMLElement>('.dot').forEach(function (dot) {
+    dot.style.background = screenColour(lights.get(dot.dataset.light!) || DARK);
+  });
+}
+/** Reads the line ten times a second, for as long as the page is open. */
+async function follow(): Promise<void> {
+  try {
+    const now = await store!.line!.read();
+    if (lost) { lost = 0; el('line').hidden = true; }
+    if (JSON.stringify(now) !== JSON.stringify(values)) { values = now; shine(); }
+  } catch (e) {
+    lost = lost || Date.now();
+    if (Date.now() - lost > 2000) { el('line').textContent = 'The lights are not shown live: ' + why(e); el('line').hidden = false; }
+  }
+  setTimeout(follow, 100);
+}
+function answer(): void {
+  const f = light(), set = f && whiteOf(f, rig.profiles[f.profile]);
+  if (!identify || !set) return;
+  identify.start(set).then(function () { say(''); }, function (e) { say('The light was not lit: ' + why(e)); });
 }
 
 function download(): void {
@@ -166,6 +225,7 @@ el('import').addEventListener('click', function () { el('file').click(); });
 el('file').addEventListener('change', function () { const i = el<HTMLInputElement>('file'); if (i.files && i.files[0]) take(i.files[0]); i.value = ''; });
 el('add-bar').addEventListener('click', function () { add('bar'); });
 el('add-head').addEventListener('click', function () { add('head'); });
+el('add-bigbar').addEventListener('click', function () { add('bigbar'); });
 window.addEventListener('keydown', function (e) {
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
   if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); if (typing) (e.target as HTMLElement).blur(); save(); return; }
@@ -174,6 +234,7 @@ window.addEventListener('keydown', function (e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'm') mode('translate');
   else if (e.key === 't') mode('rotate');
+  else if (e.key === 'i') answer();
   else if (e.key === 'Escape') room.pick(null);
   else if (e.key === 'Delete' || e.key === 'Backspace') remove();
 });
@@ -188,11 +249,12 @@ el('audience').append(number('Left / right', crowd, 'x', 0.05), number('Back / f
 room.show(rig);
 panel();
 (async function () {
-  const at = await findStore(function (text) { try { parseRig(text); return false; } catch (e) { return true; } });
-  try {
-    const text = await at.read();
-    if (text !== null) { rig = parseRig(text); saved = rigText(rig); room.show(rig); }
-  } catch (e) { say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
-  store = at;
+  store = await findStore(function (text) { try { parseRig(text); return false; } catch (e) { return true; } });
+  try { await look(); } catch (e) { say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
   panel();
+  setInterval(function () { look().catch(function () { /* half written, or gone: the next look */ }); }, 2000);
+  if (!store.line) return;
+  identify = new Identify(store.line, 3000, function (e) { say('The light may still be lit: ' + why(e)); });
+  window.addEventListener('pagehide', function () { identify!.leave(values); });
+  follow();
 })();
