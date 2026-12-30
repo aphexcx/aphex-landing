@@ -95,30 +95,30 @@ The rig file:
 
 ### The room's lights
 
-When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). Without a rig, and at any other address, there are no lights and nothing is asked or sent.
+When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second, however many frames the picture draws, it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). The rig file is read again every few seconds: a light he moves or a number he changes while the show runs is taken over without a gap. Without a rig, and at any other address, there are no lights and nothing is asked or sent.
 
 The lights follow the same story as the picture, from the decks or from the microphone, in the colours the show has at that moment. This is the language every show has (`language.ts`):
 
 | Chapter | The bars | The heads | The big bar over the DJ |
 | --- | --- | --- | --- |
-| intro | one slow swell from side to side | low, on the wall behind the DJ | barely lit |
-| groove | carry the beat, in another figure every four bars: left against right, out from the booth, inner against outer, a run across | hold a look, change it every four bars, dimmed while they move | the bar's first beat |
-| breakdown | long waves from colour to colour, no beat | sweep slowly under the ceiling | a breath |
-| build | the light runs in from the outermost to the booth, a step a beat, then two, then four | draw together under the middle of the ceiling | rises in the second half |
-| drop | everything on; then the whole room on every beat, its two sides in two colours that change places | wide, over the crowd | with every beat |
-| peak | a chase across the bars and the big bar, there and back, other ways every four bars | fan out and in on the bar lines | part of the chase |
+| intro | one slow swell from side to side; where the track has its kick already, the two beside the booth beat with it, then more of them | low, on the wall behind the DJ | barely lit |
+| groove | carry the beat, in another figure every four bars: left against right, out from the booth, inner against outer, a run across | hold a look; through the last of every four bars they go to the next one and arrive on the line | the bar's first beat |
+| breakdown | long low waves from colour to colour, no beat | sweep slowly under the ceiling, wider and brighter as it goes on | a breath |
+| build | the light runs in from the outermost to the booth, a step a beat, two over the last sixteen beats before the drop, four over the last eight | draw together under the middle of the ceiling | rises in the second half |
+| drop | everything on; then the whole room on every beat, its two sides in two colours that change places; everything on once more in its middle | wide, over the crowd, one side against the other | with every beat |
+| peak | a chase across the bars and the big bar, there and back, other ways every four bars; every eight bars one beat of dark, and a hit | fan out and in on the bar lines, and for every other eight bars on the other side of the ceiling | part of the chase, and alone in that dark beat |
 | outro | the beat thins out, the outermost first, into the next intro's swell; it can be held | back to the wall | barely lit |
 
 When the decks say when the drop is, the last beat and a half before it is dark. From the microphone nobody knows, and the build goes on until the drop is heard. The light goes out ahead of the music by the time it takes to the lamps: `"latencyMs"` in the rig file, 60 when it is not given.
 
-A show can add to this in the same frame in which it draws the thing on the screen, with `stageLights` (`src/visualizer/lights/accents.ts`): a `flash`, a `wash` that takes lamps over, the `dark`, a point for the heads to `look` at. So far Rain Window (each lightning strike, from the side it comes from, and its sunrise in amber), Black Hole (dark as the hole takes the picture, its explosions) and Chamber (at the drop the heads meet in one column over the DJ, as the shaft of light does).
+A show can add to this in the same frame in which it draws the thing on the screen, with `stageLights` (`src/visualizer/lights/accents.ts`): a `flash`, a `wash` that takes lamps over, the `dark`, a point for the heads to `look` at. So far Rain Window (the cold of its storm, each lightning strike, from the side it comes from, and its sunrise in amber), Black Hole (dark as the hole takes the picture, its explosions) and Chamber (at the drop the heads meet in one column over the DJ, as the shaft of light does).
 
 What holds whatever a show or a key asks for:
 
 - At most three sharp changes in any second, a sharp one being a change of more than a quarter of the rig's light within a tenth of a second (`guard.ts`). What goes past that comes as a slower change.
 - A `strobe` channel, and every channel whose name the page does not know, stays 0. The page flashes by its own values.
 - A head is never sent faster than 90 degrees a second.
-- A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds, the bridge fades to a calm look that the page gave it: warm and low.
+- A page that is hidden sends nothing: of two open ones, the one that is seen has the lamps. When no page sends for two seconds (it is closed, or stands still), the bridge fades to a calm look that the page gave it: warm and low, or dark in a blackout.
 
 ### Live visualizer keys and options
 
@@ -134,7 +134,7 @@ A scene can be made of files, textures and models, in a folder of its own: `live
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 300 seconds; a locked scene whose story is told begins it again) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
 | `Shift`+`P` | Next palette |
-| `Shift`+`B` | The room's lights: blackout on and off |
+| `Shift`+`B` | The room's lights: blackout on and off (this and the master level outlive a reload of the page) |
 | `Shift`+`↑`, `Shift`+`↓` | Their master level, up and down by a tenth |
 | `Shift`+`K` | Keep their look as it is, on and off |
 | `Shift`+`Space` | All of them on, white, for as long as it is held down (not in a blackout) |
