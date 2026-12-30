@@ -1,8 +1,8 @@
 # The deck bridge
 
 A small program for the Mac beside the stage. It gives the visualizer at `/live/` what the page cannot hear: which track
-plays, its beats, its waveform and its phrases. And it sends the page's lights to the stage, as Art-Net. Kotlin on JDK 17,
-on Deep Symmetry's [beat-link](https://github.com/Deep-Symmetry/beat-link) 8.0.0.
+plays, its beats, its waveform and its phrases. And it sends the page's lights to the stage, as Art-Net, and to the room's LED
+ceiling, as KiNET. Kotlin on JDK 17, on Deep Symmetry's [beat-link](https://github.com/Deep-Symmetry/beat-link) 8.0.0.
 
 It is a project of its own. The site's `npm run build` and `npm test` do not touch it, and the deploy workflow does not
 build it: GitHub Pages publishes the checkout as it is, so these sources are only copied along with it.
@@ -41,7 +41,7 @@ the decks connected the show looks right without it, and then has nothing to go 
 | `--page <folder>` | the built site: the folder that holds `live/` and `dist/` |
 | `--media <folder>` | a folder of audio files, served under `/media/`, for rehearsal |
 | `--record <file>` | writes everything the page is told to a file. An older file is never written over |
-| `--lights <address>[:<universe>]` | the Art-Net node of the lights, by its address in numbers; universe 0 when none is given. Without it nothing below under "The lights" is there, and nothing is sent |
+| `--lights <address>[:<universe>]` | the Art-Net node of the lights, by its address in numbers; universe 0 when none is given. Without it nothing below under "The lights" and "The ceiling" is there, and nothing is sent |
 
 The terminal says what the decks do and how the lights are, one line per change. The details are in `~/.aphex-live/bridge.log`.
 
@@ -52,18 +52,20 @@ under the same number.
 
 ### The network on the night
 
-The Mac is on two networks at once, and neither has the internet:
+The Mac is on two networks at once, three with the ceiling, and none has the internet:
 
 - **by cable on the decks' switch**, for the tracks;
-- **by Wi-Fi on the node's own network** (the PKnight Easynode makes one; the node is `192.168.4.1` there), for the lights.
+- **by Wi-Fi on the node's own network** (the PKnight Easynode makes one; the node is `192.168.4.1` there), for the lights;
+- **by a second cable on the ceiling's switch**, for the ceiling ("The ceiling", below).
 
 macOS can leave a Wi-Fi without internet for another it knows: switch off Auto-Join for every other network in reach.
 
 Decks on a plain switch give themselves addresses that begin with `169.254`, and macOS sends what goes to such an address
-through one network only. It must be the cable. NOT VERIFIED with real decks, so look once everything is plugged in:
+through one network only. It must be the decks' cable. NOT VERIFIED with real decks, so look once everything is plugged in:
 
-1. In System Settings, Network, Set Service Order, the cable's adapter stands above Wi-Fi.
-2. `route -n get <a player's address>` names the cable's adapter as its `interface`, not the Wi-Fi (usually `en0`).
+1. In System Settings, Network, Set Service Order, the adapter of the decks' cable stands above the ceiling's and above Wi-Fi.
+2. `route -n get <a player's address>` names the decks' adapter as its `interface`, not the ceiling's and not the Wi-Fi
+   (usually `en0`).
 
 The wrong way would show as players that are `Found` and never name a track.
 
@@ -89,13 +91,53 @@ The terminal says:
 **One sender only.** A second `/live/` page on this bridge, or a second program that sends to the node (another bridge, a hand
 tool), makes every light flicker between the two. Close the other one.
 
+### The ceiling
+
+The room's ceiling hangs on three Philips Color Kinetics boxes that take KiNET. It rides in the same 512 channels: from 317 on
+they are the colours of up to 65 zones, and every light of the ceiling shows the colour of one zone. So the page needs nothing
+new. Each frame goes to the boxes right after it went to the node, 40 times a second, one packet for each output, always with
+all 512 channels of that output. When the page is silent the ceiling goes to the same rest look at the same pace.
+
+**The switch is the file `~/.aphex-live/ceiling.json`**, which the ceiling's tools write. There is no option for it: with the
+file and `--lights` the ceiling is on. The bridge looks at it every second, so a new one needs no restart. An output the new
+one does not have goes dark, and so does the whole ceiling when the file is taken away. Of what is in it the bridge needs:
+
+| Field | What it is |
+| --- | --- |
+| `v` | 1 |
+| `bind` | this Mac's own address on the ceiling's cable |
+| `boxes` | the name of each box and its address, which begins with `10.` (or `127.`, for a trial on this Mac) |
+| `zones` | `id`, and `address`: the channel of the zone's red, 317 to 509, with green and blue behind it. No two overlap |
+| `runs` | for each output with lights its `box`, its `output` (1 to 8), and in `zone` one entry for each light, the one nearest the box first: the `id` of its zone, or null for a light that stays dark |
+
+**On the night, look at the adapter on the ceiling's cable** (System Settings, Network): its address is set by hand, it is
+letter for letter the one under `bind`, the mask is `255.0.0.0` and the router is empty. The packets leave by the adapter that
+has this address and by no other. If the cable comes out, only the ceiling stops, and it goes on by itself.
+
+**One sender only, here too.** The ceiling's hand tool (`ceiling.py`) can go on sending in the background after a test: stop it
+before the show, or the whole ceiling flickers between the two. And stop the bridge before the hand tool films a map.
+
+**A trial lights the real ceiling** when its cable is in, also with `--lights 127.0.0.1` and also a `replay`: the bridge goes by
+the file. For a trial give it a home of its own: `JAVA_OPTS=-Duser.home=<an empty folder>` in front of `bridge`.
+
+The terminal says:
+
+| Line | What it means |
+| --- | --- |
+| `Ceiling: there is no .../ceiling.json, so nothing goes to the ceiling` | the ceiling is off |
+| `Ceiling: ceiling.json is read: 24 runs on the boxes 41, 42, 43, 1184 lights in 24 zones` | the file is in use; it comes again with each new one |
+| `Ceiling: ceiling.json is refused, and the last good one stays in use: zone c07: its address 512 is not from 317 to 509` | nothing of that file is used, and why. If there was no good one yet: `and nothing goes to the ceiling until it is right` |
+| `Ceiling: its cable is there, with this Mac's address ...` | the way is open. The boxes send no receipt either |
+| `Ceiling: this Mac has no address ..., so nothing goes to the ceiling. ...` | the cable or the adapter is out, or its address is another one. It is tried again every second |
+| `Ceiling: nothing gets out to box 42 (Host is down)` | that box does not answer on the network: its power, its cable. The others go on. All the boxes in one line: it is this Mac's own cable or adapter. When all is well again the line `its cable is there` comes ten seconds after the last failure, later than the light |
+
 ## `replay`: the night again, without decks
 
 ```sh
 build/install/bridge/bin/bridge replay ~/.aphex-live/recordings/set.jsonl --page ..
 ```
 
-It starts from the top each time a page connects, so a reload is a rerun. `--lights` works here too.
+It starts from the top each time a page connects, so a reload is a rerun. `--lights` works here too, and then so does the ceiling.
 
 ## What it serves
 
@@ -109,9 +151,10 @@ On `127.0.0.1:17352`, for pages loaded from this Mac and nothing else:
 | `/media/<name>` | the files of `--media` |
 | `/local/pairing.json`, `/local/corrections.json` | those two files of `~/.aphex-live/`, read at each request; empty when there is none |
 | `/local/rig.json` | which light stands where: `~/.aphex-live/rig.json`, read at each request, 204 while there is none. `PUT` writes it whole and keeps the one before as `rig.json.bak`; what is not a JSON object is refused (400) and nothing is written |
+| `/local/ceiling.json` | the ceiling file that is in use, as it was written; 204 while there is none |
 | `/local/dmx.json` | what the lights are sent now, `{"1":255,"12":128}`: the channels that are not 0 |
 
-`/lights` and the last two are there with `--lights` only.
+`/lights` and the last three are there with `--lights` only.
 
 The decks' socket sends one JSON object per message. A page that connects late first gets everything that still holds.
 
@@ -160,6 +203,8 @@ No player on number 5.
       players are `Found` and no track is named, look at the service order first ("The network on the night").
 - [ ] Reload the page while it lights the stage: the lights hold for two seconds, go to the rest look, and are the page's again
       as soon as it sends.
+- [ ] With the ceiling's cable in and `ceiling.json` there: `Ceiling: its cable is there`, and the ceiling follows the page. Pull
+      that cable for ten seconds: the stage lights and the decks do not notice, and the ceiling goes on when it is back.
 - [ ] Chrome has the microphone at <http://127.0.0.1:17352/live/>, and the page hears it with the decks' cable out.
 - [ ] No player shows a warning or drops off the network, at the start and after ten minutes.
 - [ ] Load a track, do not play it. Within a few seconds the terminal names it with `(beats, phrases, waveform, vocals)`.

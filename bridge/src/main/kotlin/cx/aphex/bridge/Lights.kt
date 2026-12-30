@@ -93,18 +93,24 @@ fun artDmx(universe: Int, sequence: Int, dmx: ByteArray): ByteArray = ByteBuffer
     .put(dmx)
     .array()
 
+/** An address in numbers; null when it is not that. */
+fun addressOf(text: String): InetAddress? {
+    if (!Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(text)) return null
+    val bytes = text.split('.').map { it.toInt() }
+    return if (bytes.any { it > 255 }) null else InetAddress.getByAddress(ByteArray(4) { bytes[it].toByte() })
+}
+
 /** `<address>[:<universe>]`, the address in numbers; null when it is not that. */
 fun nodeOf(text: String): Pair<InetAddress, Int>? {
-    val (address, universe) = Regex("""(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?""").matchEntire(text)?.destructured ?: return null
-    val bytes = address.split('.').map { it.toInt() }
+    val (address, universe) = Regex("""([\d.]+)(?::(\d{1,5}))?""").matchEntire(text)?.destructured ?: return null
     val number = if (universe.isEmpty()) 0 else universe.toInt()
-    if (bytes.any { it > 255 } || number > 0x7fff) return null
-    return InetAddress.getByAddress(ByteArray(4) { bytes[it].toByte() }) to number
+    return if (number > 0x7fff) null else addressOf(address)?.let { it to number }
 }
 
 /**
  * Sends the lights to one Art-Net node, forty packets a second from the first frame on, for as long as the bridge runs. Nobody
  * answers such a packet: what the terminal says of the node is whether this Mac is on its network and the packets get out.
+ * `ceiling` gets each frame right after the node.
  */
 class ArtNet(
     private val node: InetAddress,
@@ -113,6 +119,7 @@ class ArtNet(
     private val say: (String) -> Unit,
     port: Int = 6454,
     private val connected: (InetAddress) -> Boolean = ::onItsNetwork,
+    private val ceiling: (ByteArray) -> Unit = {},
 ) : AutoCloseable {
     private val to = InetSocketAddress(node, port)
     private val socket = DatagramChannel.open(StandardProtocolFamily.INET)
@@ -152,6 +159,7 @@ class ArtNet(
         } catch (e: IOException) {
             e.message ?: e.toString()
         }
+        ceiling(dmx)
     }
 
     internal fun check() {
