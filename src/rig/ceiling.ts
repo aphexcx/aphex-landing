@@ -10,8 +10,8 @@ import { numbers, part } from './rig';
 export interface Zone { id: string; address: number; x: number; y: number; z: number }
 /** A light that has a place, and the id of the zone it shows; null: none, it stays dark. `guessed`: nobody has measured the place yet. */
 export interface CeilingLight { x: number; y: number; z: number; zone: string | null; guessed: boolean }
-/** `unseen`: how many lights were looked for and not found. */
-export interface Ceiling { zones: Zone[]; lights: CeilingLight[]; unseen: number }
+/** `unseen`: how many lights were looked for and not found. `level`: how bright the ceiling is to be beside the stage lights, for who plays it: 0 to 1; NaN when the file says something else there, and left out when it says nothing. */
+export interface Ceiling { zones: Zone[]; lights: CeilingLight[]; unseen: number; level?: number }
 
 const FIRST = 317, LAST = 509; // where a zone's red may be: after the stage's lights, and with blue still on the line
 const MOST = 65;      // zones
@@ -87,7 +87,9 @@ export function parseCeiling(text: string): Ceiling {
     const run = runs.get(l.at);
     return { x: l.of.x as number, y: l.of.y as number, z: l.of.z as number, zone: run && run[l.n - 1] || null, guessed: l.of.seen === 0 };
   });
-  return { zones, lights, unseen: named('unseen').length };
+  const c: Ceiling = { zones, lights, unseen: named('unseen').length }, level = file.level;
+  if (level !== undefined) c.level = typeof level === 'number' && level >= 0 && level <= 1 ? level : NaN;
+  return c;
 }
 
 /** The colour of every zone, by id, from the values on the DMX line. */

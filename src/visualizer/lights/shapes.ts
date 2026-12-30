@@ -8,6 +8,8 @@ export interface Now {
   chapter: Chapter;
   p: number;
   beatsIn: number;
+  /** The same on the music's own clock: beats since the bar line nearest to where the chapter began (by ear one can begin in the middle of a beat). What comes again and again goes by this. */
+  count: number;
   /** Beats until the chapter ends, and until the drop; null: nobody knows. */
   ends: number | null;
   toDrop: number | null;
@@ -50,6 +52,6 @@ export function climb(n: Now): { q: number; rate: number; one: Rgb } {
 }
 /** Where a peak is: its phrase of four bars, the beats into its eight bars, the hit those begin with, and the beat for which it holds its breath before the next. */
 export function round(n: Now): { phrase: number; lift: number; breathes: boolean } {
-  const into = n.beatsIn - 32 * Math.floor(n.beatsIn / 32);
-  return { phrase: Math.max(0, Math.floor(n.beatsIn / 16)), lift: n.beatsIn >= 32 ? 0.85 * bang(into) : 0, breathes: into >= 31 && (n.ends === null || n.ends > 1.5) };
+  const into = n.count - 32 * Math.floor(n.count / 32);
+  return { phrase: Math.max(0, Math.floor(n.count / 16)), lift: n.count >= 32 ? 0.85 * bang(into) : 0, breathes: into >= 31 && (n.ends === null || n.ends > 1.5) };
 }

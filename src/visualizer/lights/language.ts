@@ -93,7 +93,7 @@ const FIGURES: Array<(c: Cell, k: number, x: number) => number> = [
 ];
 
 function groove(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
-  const phrase = Math.max(0, Math.floor(n.beatsIn / 16)), into = n.beatsIn - 16 * phrase, k = Math.floor(n.bar), x = n.bar - k;
+  const phrase = Math.max(0, Math.floor(n.count / 16)), into = n.count - 16 * phrase, k = Math.floor(n.bar), x = n.bar - k;
   const figure = FIGURES[phrase % FIGURES.length], full = lerp(0.35, 1, n.energy) * lerp(0.85, 1, smooth(n.p));
   const go = (into - 16 + MOVE) / MOVE, dip = 1 - DIP * Math.sin(Math.PI * clamp01(go)), land = left(into, 0.7);
   stage(plot).forEach(function (c, i) {
@@ -158,11 +158,11 @@ function swing(plot: Plot, c: Cell, bars: number): Vec {
 }
 
 function drop(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
-  const b = Math.max(0, n.beatsIn), k = Math.floor(n.beat + 1e-6), x = Math.max(0, n.beat - k), flash = Math.max(bang(b), b >= 8 ? bang(b - 8) : 0);
+  const b = Math.max(0, n.beatsIn), k = Math.floor(n.beat + 1e-6), x = Math.max(0, n.beat - k), flash = Math.max(bang(b), bang(n.count - 8)); // (the hit is the story's word, the one in the middle the music's)
   stage(plot).forEach(function (c, i) {
     const odd = mod(k + (c.side < 0 ? 0 : 1), 2) === 1;                                             // the room's two sides are in two colours that change places on every beat
     if (c.kind === 'head') {
-      aim[i] = swing(plot, c, b < 4 ? 0 : (b - 4) / 4);
+      aim[i] = swing(plot, c, Math.max(0, n.count - 4) / 4);
       put(i, blend(odd ? n.c : n.b, n.a, flash), Math.max(0.64 + (odd ? 0.36 : 0.12) * left(x, 1.6), 1.15 * flash));
     } else if (c.kind === 'big') put(i, blend(n.b, n.a, 0.4 + 0.6 * flash), Math.max(0.56 + 0.30 * left(x, 1.5), 1.2 * flash));
     else put(i, blend(odd ? n.b : n.c, n.a, Math.max(0.7 * flash, 0.25 * left(x, 2))), Math.max(0.50 + 0.46 * left(x, 1.6), 1.2 * flash));
@@ -178,13 +178,13 @@ function chase(row: number, q: number, bar: number, steps: number): number {
 
 function peak(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
   const more = clamp01((n.drops - 1) / 2), full = lerp(0.4, 1, n.energy), { phrase, lift, breathes } = round(n); // (every eight bars)
-  const k = Math.floor(n.bar), x = n.bar - k, bar = Math.round((n.beatsIn - n.bar) / 4), kick = left(x, 2.4);
-  const fresh = 1 - smooth((n.beatsIn - 8) / 16);                                                   // (it does not sag as the drop ends)
+  const k = Math.floor(n.bar), x = n.bar - k, bar = Math.round((n.count - n.bar) / 4), kick = left(x, 2.4);
+  const fresh = 1 - smooth((n.count - 8) / 16);                                                   // (it does not sag as the drop ends)
   // Eight phrases until all of it comes again: four ways across the row, each in two dresses, and then with the brightest colour as the one that runs
   const turn = phrase % 8, own = turn % 2 === 0 ? n.c : n.b, other = turn >= 4 ? n.a : turn % 2 === 0 ? n.b : n.c;
   stage(plot).forEach(function (c, i) {
     if (c.kind === 'head') {
-      aim[i] = swing(plot, c, n.beatsIn / 4 + BEFORE);                                              // (from where the drop has left them)
+      aim[i] = swing(plot, c, n.count / 4 + BEFORE);                                              // (from where the drop has left them)
       if (breathes) { put(i, n.b, 0); return; }
       put(i, blend(mod(Math.round(c.out * 3) + bar, 2) === 0 ? n.b : blend(n.c, n.a, 0.25), n.a, 0.8 * lift), Math.max(0.66 + 0.08 * more + 0.08 * fresh + 0.14 * kick * full, 1.08 * lift));
       return;

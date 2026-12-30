@@ -15,7 +15,7 @@ import { noLook, restLook } from '../src/visualizer/lights/language';
 import { aim, emit, LATENCY_MS, plotOf, rangeOf, Rgb, Turn, turned, Vec, write } from '../src/visualizer/lights/plot';
 import { Lights, openLights } from '../src/visualizer/lights/road';
 import { DARK } from '../src/visualizer/lights/shapes';
-import { Any, colours, given, moment, play, Sent, shows, told, TRACK } from './lights-player';
+import { Any, Bridge, colours, given, moment, play, Sent, shareOf, shows, told, TRACK } from './lights-player';
 
 /** The kinds of channel of each light, by what is sent on them. */
 function channels(rig: Rig): Array<{ name: string; at: number; id: string }> {
@@ -359,12 +359,15 @@ test('the rest look: low and warm, lit, the heads as far down as they go; and it
 // ---- The road to the bridge ----
 
 /** A page of this Mac: its files, its sockets and its timers in a test's hand. */
-async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; see: (seen: boolean) => void; tick: (ms: number) => Promise<void>; page: (at: number, open?: boolean) => void; lamps: (at: number) => void; frame: (at: number) => void }) => Promise<void>, kept: { [key: string]: string } = {}): Promise<void> {
+async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; see: (seen: boolean) => void; tick: (ms: number) => Promise<void>; page: (at: number, open?: boolean) => void; lamps: (at: number) => void; frame: (at: number) => void; begins: (socket: number, at: number) => Promise<void>; settle: () => Promise<void> }) => Promise<void>, kept: { [key: string]: string } = {}, bridge = new Bridge()): Promise<void> {
   const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout, setInterval: g.setInterval, sessionStorage: g.sessionStorage }, sockets: Any[] = [], beats: Array<() => void> = [], waits: Array<{ at: number; fn: () => void }> = [];
   let now = 0, clock = 0;
   const settle = async function (): Promise<void> { for (let i = 0; i < 12; i++) await Promise.resolve(); };
-  g.fetch = async function (url: string) { assert.match(url, /^\/local\/(rig|ceiling)\.json$/); const r = url === '/local/rig.json' ? rig() : { status: 204, text: '' }; return { ok: r.status === 200, status: r.status, text: async function () { return r.text; } }; };
-  g.WebSocket = class { readyState = 0; sent: unknown[] = []; constructor(public url: string) { sockets.push(this); } send(m: unknown): void { this.sent.push(typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array)); } };
+  g.fetch = async function (url: string) {
+    if (url === '/local/dmx.json') { const o: Values = {}; bridge.now(clock).forEach(function (v, i) { if (v) o[i + 1] = v; }); return { ok: true, status: 200, text: async function () { return JSON.stringify(o); } }; }
+    assert.match(url, /^\/local\/(rig|ceiling)\.json$/); const r = url === '/local/rig.json' ? rig() : { status: 204, text: '' }; return { ok: r.status === 200, status: r.status, text: async function () { return r.text; } };
+  };
+  g.WebSocket = class { readyState = 0; sent: unknown[] = []; constructor(public url: string) { sockets.push(this); } send(m: unknown): void { const x = typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array); this.sent.push(x); bridge.heard(x, clock); } };
   g.setTimeout = function (fn: () => void, ms: number) { waits.push({ at: now + ms, fn }); return 0; };
   g.setInterval = function (fn: () => void, ms: number) { assert.equal(ms, 1000 / RATE); beats.push(fn); return 0; };
   g.sessionStorage = { getItem: function (k: string) { return k in kept ? kept[k] : null; }, setItem: function (k: string, v: string) { kept[k] = v; } };
@@ -385,6 +388,9 @@ async function road(rig: () => { status: number; text: string }, run: (h: { ligh
       },
       /** One of the page's, and one of the lamps' with it. */
       frame: function (t: number): void { h.page(t); h.lamps(t); },
+      /** The bridge is there: the page asks it what it sends, and hears. The next frame is the first it sends. */
+      begins: async function (i: number, t: number): Promise<void> { sockets[i].readyState = 1; h.frame(t); await settle(); },
+      settle,
     } as Parameters<typeof run>[0];
     await run(h);
   } finally { Object.assign(g, was); stageLights.begin(); }
@@ -394,7 +400,7 @@ const SAVED = function (): { status: number; text: string } { return { status: 2
 test('with a rig the page sends the rest look once and then forty frames of 512 bytes a second, whether it draws twenty-two frames, sixty or a hundred and forty-four', async function () {
   for (const hz of [22, 60, 144]) await road(SAVED, async function (h) {
     assert.equal(h.sockets[0].url, 'ws://127.0.0.1:17352/lights');
-    h.sockets[0].readyState = 1;
+    await h.begins(0, 0);
     for (let i = 0, n = 0; i < 160; i++) { while (n / hz <= i / RATE) h.page(n++ / hz); h.lamps(i / RATE); }
     const rest = JSON.parse(h.sockets[0].sent[0]), frames = h.sockets[0].sent.slice(1);
     assert.equal(rest.t, 'rest');
@@ -407,7 +413,8 @@ test('with a rig the page sends the rest look once and then forty frames of 512 
 test('between two frames of the page the lamps\' beat goes on; when the page stands still it stops, and soon nothing is sent', async function () {
   await road(SAVED, async function (h) {
     const ws = h.sockets[0], bars = function (): number { return ws.sent[ws.sent.length - 1].slice(0, 70).reduce(function (a: number, v: number) { return a + v; }, 0); };
-    ws.readyState = 1;
+    await h.begins(0, 3.4);
+    for (let t = 3.5; t < 4.85; t += 0.1) h.frame(t);
     h.page(4.88);                                                        // 0.12 of a beat before the beat, at 60 a minute; with the lead of 0.06 the light is still the last beat's
     h.lamps(4.88);
     const before = bars();
@@ -439,14 +446,14 @@ test('a page of any other address has no lights: it does not even ask', function
 });
 test('the bridge goes and comes: the page connects again, and says the rest look again', async function () {
   await road(SAVED, async function (h) {
-    h.sockets[0].readyState = 1;
+    await h.begins(0, 0.4);
     h.frame(0.5);
     assert.equal(h.sockets[0].sent.length, 2);
     h.sockets[0].readyState = 3; h.sockets[0].onclose();
     h.frame(1); // (nobody is there: nothing breaks)
     assert.match(h.lights.line(), /NOT SENT/);
     await h.tick(1000);
-    h.sockets[1].readyState = 1;
+    await h.begins(1, 1.9);
     h.frame(2);
     assert.deepEqual([JSON.parse(h.sockets[1].sent[0]).t, h.sockets[1].sent.length], ['rest', 2]);
   });
@@ -455,7 +462,7 @@ test('he moves a light while the page is open: the new rig is used and its rest 
   let text = rigText(defaultRig());
   await road(function () { return { status: 200, text }; }, async function (h) {
     const ws = h.sockets[0], rests = function (): number { return ws.sent.filter(function (m: unknown) { return typeof m === 'string'; }).length; };
-    ws.readyState = 1;
+    await h.begins(0, 0);
     let t = 0;
     const later = async function (): Promise<number> { await h.tick(5000); h.frame(t += 0.1); h.frame(t += 0.1); return rests(); };
     h.lights.key('down');
@@ -466,7 +473,7 @@ test('he moves a light while the page is open: the new rig is used and its rest 
     text = '{"v": 1';
     assert.equal(await later(), 2);
     assert.match(h.lights.trouble(), /rig\.json cannot be used, the lights stay as they were: this is not JSON/);
-    h.frame(2.5);
+    h.frame(1.7);
     assert.match(h.lights.line(), /^lights 14 .* master 90%/);
   });
 });
@@ -478,12 +485,14 @@ test('a page that nobody sees says nothing to the lamps, no frame and no rest lo
     h.frame(0.1); h.frame(0.2);
     assert.deepEqual(said(), [], 'opened behind another page');
     h.see(true);
+    await h.begins(0, 0.25);
     h.frame(0.3); h.frame(0.4);
     assert.deepEqual(said(), ['rest', 'frame', 'frame']);
     h.see(false);
     for (let t = 0.5; t < 3; t += 0.1) h.frame(t);
     assert.deepEqual(said(), []);
     h.see(true);
+    await h.begins(0, 3);
     h.frame(3.1);
     assert.deepEqual(said(), ['rest', 'frame']);
   });
@@ -503,7 +512,7 @@ test('he saves the rig while the show runs: the room does not see it, the heads 
 test('a reload finds the blackout and the master level again; in a blackout the bridge is told to rest dark', async function () {
   const kept: { [key: string]: string } = {}, rest = function (ws: Any): number[] { const r = ws.sent.filter(function (m: unknown) { return typeof m === 'string'; }).pop(); return Array.from(atob(JSON.parse(r).dmx), function (c) { return c.charCodeAt(0); }); };
   await road(SAVED, async function (h) {
-    h.sockets[0].readyState = 1;
+    await h.begins(0, 0.9);
     h.frame(1);
     assert.ok(Math.max(...rest(h.sockets[0])) > 0);
     h.lights.key('down'); h.lights.key('down'); h.lights.key('blackout');
@@ -511,4 +520,179 @@ test('a reload finds the blackout and the master level again; in a blackout the 
     assert.equal(Math.max(...rest(h.sockets[0])), 0);
   }, kept);
   await road(SAVED, async function (h) { assert.match(h.lights.line(), /master 80% \u00b7 BLACKOUT/); }, kept);
+});
+
+// ---- What comes on the beat comes on the music's beat ----
+
+/** The groove, the drop and so on by ear, begun `late` of a beat after the music's own bar line at beat 100, without any lead: the light at every frame. */
+function heard(chapter: Chapter, late: number, beats: number, bpm = 140): Array<{ beat: number; light: number; all: Float32Array }> {
+  const e = new Engine(Object.assign(defaultRig(), { latencyMs: 0 }) as Rig), out: Array<{ beat: number; light: number; all: Float32Array }> = [];
+  for (let i = 0; ; i++) {
+    const beat = 100 + late + i / RATE * bpm / 60;
+    if (beat > 100 + beats) return out;
+    const s = Object.assign({}, STORY_AT_REST, { chapter, beatsIn: beat - 100 - late, p: (beat - 100) / 80, drops: 2, source: 'microphone' }) as Story, m = moment(s, beat, bpm), all = shows(e, e.step(i / RATE, 1 / RATE, m));
+    out.push({ beat, light: given(e, all), all });
+  }
+}
+const FRAME = 140 / 60 / RATE; // beats
+for (const late of [0, 0.25, 0.42, 0.75]) for (const [chapter, beats, least, times] of [['groove', 68, 0.12, 20], ['drop', 16, 0.15, 10], ['peak', 70, 0.12, 20], ['outro', 24, 0.1, 3]] as Array<[Chapter, number, number, number]>) test('by ear a ' + chapter + ' begins ' + late + ' of a beat late: every hit after that is within one frame of a kick', function () {
+  const f = heard(chapter, late, beats);
+  let hits = 0;
+  f.forEach(function (x, i) {
+    if (i < 8 || x.light - f[i - 1].light < least) return;
+    hits++;
+    assert.ok(x.beat % 1 < FRAME + 1e-6, 'a hit ' + (x.beat % 1).toFixed(2) + ' after the kick, at beat ' + (x.beat - 100).toFixed(2));
+  });
+  assert.ok(hits >= times, hits + ' hits');
+});
+for (const late of [0.25, 0.42, 0.75]) for (const [chapter, beats, from] of [['groove', 68, 1], ['build', 60, 6], ['drop', 16, 5], ['peak', 70, 1]] as Array<[Chapter, number, number]>) test('a ' + chapter + ' that begins ' + late + ' of a beat late does what one does that began in time: its figures, its steps and its chase are on the same beats', function () {
+  const now = heard(chapter, 0, beats), then = heard(chapter, late, beats), at = function (f: typeof now, beat: number): Float32Array { return f.filter(function (x) { return Math.abs(x.beat - beat) <= FRAME / 2 + 1e-9; })[0].all; };
+  let worst = 0, where = 0, n = 0;
+  for (let k = 100 + from; k < 100 + beats - 1; k++) for (const x of [0.42, 0.65, 0.9]) { // (no step of a figure falls on these: there two frames of one moment are alike)
+    const b = k + x, share = shareOf(new Engine(defaultRig())), d = changed(at(now, b), at(then, b), share);
+    n++;
+    if (d > worst) { worst = d; where = b - 100; }
+  }
+  assert.ok(n > 15 && worst < 0.08, 'at beat ' + where + ' they are ' + worst.toFixed(2) + ' apart');
+});
+
+// ---- Every beginning of the sending begins from what the bridge sends ----
+
+interface Told { t: number; bytes: Uint8Array; page: boolean }
+/** Runs the page from `from` to `to` (seconds), and keeps what the bridge sends the lamps at every frame; `page`: the page sent it. */
+function drive(h: { page: (t: number) => void; lamps: (t: number) => void }, b: Bridge, from: number, to: number, log: Told[], each: (t: number) => void = function () { /* */ }): void {
+  for (let i = 0; from + i / RATE < to - 1e-9; i++) { const t = from + i / RATE; each(t); h.page(t); h.lamps(t); log.push({ t: b.base + t, bytes: b.now(t), page: b.at === b.base + t }); }
+}
+/** The largest step of any head between two frames, the later of which the page sent (degrees in pan and in tilt). */
+function steps(log: Told[]): number {
+  const rig = defaultRig();
+  let most = 0;
+  log.forEach(function (x, i) { if (i && x.page) rig.fixtures.forEach(function (f) { if (f.kind === 'head') [[0, 540], [1, 180]].forEach(function (c) { most = Math.max(most, Math.max(0, Math.abs(x.bytes[f.address - 1 + c[0]] - log[i - 1].bytes[f.address - 1 + c[0]]) - 1) * c[1] / 255); }); }); });
+  return most;
+}
+function sharp(log: Told[]): { all: number; most: number } { const e = new Engine(defaultRig()); return countSharp(log.map(function (x) { return { t: x.t, light: shows(e, x.bytes) }; }), shareOf(e)); }
+/** From frame `at` of the log on: it goes on from the frame before it, no head too fast, and nothing sharp for a second. */
+function begun(log: Told[], at: number): void {
+  assert.ok(log[at].page, 'the page has not begun');
+  const e = new Engine(defaultRig()), was = shows(e, log[at - 1].bytes), is = shows(e, log[at].bytes); // (the light, not the bytes: white can come from the white LEDs or from the others)
+  is.forEach(function (v, i) { assert.ok(Math.abs(v - was[i]) < 0.03, 'a lamp begins with ' + v.toFixed(2) + ' after ' + was[i].toFixed(2)); });
+  e.plot.rig.fixtures.forEach(function (f) { if (f.kind === 'head') [0, 1].forEach(function (k) { assert.ok(Math.abs(log[at].bytes[f.address - 1 + k] - log[at - 1].bytes[f.address - 1 + k]) <= 2, f.id + ' begins somewhere else'); }); });
+  assert.ok(steps(log.slice(at - 1)) <= PACE / RATE + 1e-6, 'a head steps by ' + steps(log.slice(at - 1)) + ' degrees in a frame');
+  assert.equal(sharp(log.slice(at - 1, at + RATE)).all, 0, 'a sharp change in the first second');
+}
+const tap = function (h: { lights: Lights }, at: number[]): (t: number) => void { return function (t) { at.forEach(function (x) { if (Math.abs(t - x) < 1e-6) h.lights.key('flash'); if (Math.abs(t - x - 0.1) < 1e-6) h.lights.key('flash-end'); }); }; };
+/** Something the bridge may be sending: another page's frame, the heads far from the middle, every lamp on. */
+function strange(b: Bridge): void { const e = new Engine(defaultRig()); e.plot.rig.fixtures.forEach(function (f) { e.plot.rig.profiles[f.profile].channels.forEach(function (c, k) { b.frame[f.address - 1 + k] = c === 'pan' ? 30 : c === 'tilt' ? 215 : /red|dimmer/.test(c) ? 255 : 0; }); }); b.at = 0; }
+
+const BEGINNINGS: Array<[string, (log: Told[]) => Promise<number | [number, number]>]> = [ // where the page begins (and from where on it answers for the sharp changes: not for another page's)
+  ['the page is opened while the bridge sends something else', async function (log) {
+    const b = new Bridge(); let at = 0; strange(b);
+    await road(SAVED, async function (h) { log.push({ t: 0, bytes: b.now(0), page: false }); await h.begins(0, 0.05); at = log.length; drive(h, b, 0.1, 4, log); }, {}, b);
+    return at;
+  }],
+  ['the first page ever: the bridge has sent nothing yet', async function (log) {
+    const b = new Bridge(); let at = 0;
+    await road(SAVED, async function (h) { log.push({ t: 0, bytes: b.now(0), page: false }); await h.begins(0, 0.05); at = log.length; drive(h, b, 0.1, 6, log); }, {}, b);
+    return at;
+  }],
+  ['two taps of the flash key, a reload 0.3 seconds later, and two more', async function (log) {
+    const b = new Bridge(); let at = 0;
+    await road(SAVED, async function (h) { await h.begins(0, 0); drive(h, b, 0.025, 3.7, log, tap(h, [3.025, 3.275])); }, {}, b);
+    b.base = 4;
+    await road(SAVED, async function (h) { await h.begins(0, 0); at = log.length; drive(h, b, 0.025, 4, log, tap(h, [0.125, 0.375])); }, {}, b);
+    return at;
+  }],
+  ['five seconds hidden, by then the bridge is at rest', async function (log) {
+    const b = new Bridge(); let at = 0;
+    await road(SAVED, async function (h) { await h.begins(0, 0); drive(h, b, 0.025, 3, log); h.see(false); drive(h, b, 3, 8, log); assert.ok(!log[log.length - 1].page); h.see(true); await h.begins(0, 8); at = log.length; drive(h, b, 8.025, 12, log); }, {}, b);
+    return at;
+  }],
+  ['hidden for a moment, while the bridge is on its way to rest', async function (log) {
+    const b = new Bridge(); let at = 0;
+    await road(SAVED, async function (h) { await h.begins(0, 0); drive(h, b, 0.025, 3, log); h.see(false); drive(h, b, 3, 6, log); log.push({ t: 6, bytes: b.now(6), page: false }); h.see(true); await h.begins(0, 6); at = log.length; drive(h, b, 6.025, 9, log); }, {}, b);
+    return at;
+  }],
+  ['hidden for one second, in which another page has had the lamps', async function (log) {
+    const b = new Bridge(); let at = 0;
+    await road(SAVED, async function (h) { await h.begins(0, 0); drive(h, b, 0.025, 3, log); h.see(false); strange(b); b.at = 3.9; log.push({ t: 4, bytes: b.now(4), page: false }); h.see(true); await h.begins(0, 4); at = log.length; drive(h, b, 4.025, 8, log); }, {}, b);
+    return [at, at - 1];
+  }],
+  ['the socket is dropped, and there again after three seconds', async function (log) {
+    const b = new Bridge(); let at = 0;
+    await road(SAVED, async function (h) { await h.begins(0, 0); drive(h, b, 0.025, 3, log); h.sockets[0].readyState = 3; h.sockets[0].onclose(); drive(h, b, 3, 6, log); log.push({ t: 6, bytes: b.now(6), page: false }); await h.tick(1000); await h.begins(1, 6); at = log.length; drive(h, b, 6.025, 9, log); }, {}, b);
+    return at;
+  }],
+  ['the page stood still for three seconds', async function (log) {
+    const b = new Bridge(); let at = 0;
+    await road(SAVED, async function (h) { await h.begins(0, 0); drive(h, b, 0.025, 3, log); for (let t = 3; t < 6; t += 0.025) log.push({ t, bytes: b.now(t), page: false }); await h.begins(0, 6); at = log.length; drive(h, b, 6.025, 9, log); }, {}, b);
+    return at;
+  }],
+];
+for (const [what, run] of BEGINNINGS) test('the sending begins from what the bridge sends: ' + what, async function () {
+  const log: Told[] = [], r = await run(log), [at, from] = typeof r === 'number' ? [r, 0] : r, n = sharp(log.slice(from)).most;
+  begun(log, at);
+  assert.ok(n <= MOST, n + ' sharp changes in a second over all of it');
+});
+test('an answer of the bridge that is late or fails: nothing is sent before one is there, and it is asked again', async function () {
+  const g = globalThis as Any;
+  await road(SAVED, async function (h) {
+    const real = g.fetch; let asked = 0;
+    g.fetch = async function (url: string) { if (url === '/local/dmx.json') { asked++; if (asked < 3) throw new Error('away'); } return real(url); };
+    await h.begins(0, 0);
+    h.frame(0.1); h.frame(0.2);
+    assert.deepEqual([asked, h.sockets[0].sent.length], [1, 0]);
+    await h.tick(1000); h.frame(0.3); await h.settle();
+    await h.tick(1000); h.frame(0.4); await h.settle(); h.frame(0.5);
+    assert.deepEqual([asked, h.sockets[0].sent.length], [3, 2]);
+  });
+});
+
+// ---- A protected channel is 0 whatever the rig says ----
+
+const OVER: Array<[string, (r: Rig) => void, number[], RegExp]> = [
+  ['a bar at 311 beside the big bar at 301: its strobe, its programme and that one\'s speed', function (r) { r.fixtures[6].address = 311; }, [313, 314, 315], /bar7 and bigbar1 \(channels 311 to 314\)/],
+  ['a bar over the two last channels of a head', function (r) { r.fixtures[0].address = 108; }, [108, 109], /bar1 and head1 \(channels 108 to 109\)/],
+  ['a head over a head, one channel on', function (r) { r.fixtures[8].address = 102; }, [108, 109, 110], /head1 and head2 \(channels 102 to 109\)/],
+  ['two lights on one address, both known', function (r) { r.fixtures[1].address = 1; }, [], /bar1 and bar2 \(channels 1 to 4\)/],
+];
+for (const [what, how, zero, says] of OVER) test('a strobe and an unknown channel stay 0 also under another light: ' + what, async function () {
+  const rig = defaultRig(); how(rig);
+  const e = new Engine(rig), sent: Uint8Array[] = [e.rest()];
+  e.key('flash');
+  for (let i = 0; i < 120; i++) sent.push(Uint8Array.from(e.step(i / RATE, 1 / RATE, moment(told(TRACK, 98 + i / 20), 98 + i / 20, 120))));
+  assert.ok(sent[sent.length - 1].filter(function (v) { return v === 255; }).length > 30, 'everything is on');
+  sent.forEach(function (f) { zero.forEach(function (c) { assert.equal(f[c - 1], 0, 'channel ' + c); }); });
+  const was = console.warn, lines: string[] = [];
+  console.warn = function (x: string) { lines.push(x); };
+  try { await road(function () { return { status: 200, text: rigText(rig) }; }, async function (h) { await h.tick(5000); await h.tick(5000); }); } finally { console.warn = was; }
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], says);
+});
+
+// ---- Dark stays dark ----
+
+const DARKS: Array<[string, Key[], number]> = [ // the rest look's light beside that of the full master level
+  ['nothing pressed', [], 1], ['the master level at 0', new Array(10).fill('down'), 0], ['at a half', new Array(5).fill('down'), 0.25], ['blackout', ['blackout'], 0],
+  ['down to 0 and all the way up again', new Array(10).fill('down').concat(new Array(10).fill('up')), 1], ['blackout and out of it', ['blackout', 'blackout'], 1], ['blackout at half the level, and out of it', new Array(5).fill('down').concat('blackout', 'blackout') as Key[], 0.25],
+];
+for (const [what, keys, share] of DARKS) test('the page is hidden: the bridge rests as dark as the room was, ' + what, async function () {
+  const b = new Bridge(), e = new Engine(defaultRig()), full = given(e, shows(e, e.rest()));
+  await road(SAVED, async function (h) {
+    await h.begins(0, 0);
+    drive(h, b, 0.025, 2, []);
+    keys.forEach(function (k) { h.lights.key(k); });
+    drive(h, b, 2, 2.1, []);
+    h.see(false);
+    const is = given(e, shows(e, b.now(10)));
+    assert.ok(Math.abs(is - share * full) < 0.012, is + ' of ' + full);
+    if (keys.length === 1) assert.ok(b.now(10).every(function (v) { return v === 0; }), 'in a blackout every channel is 0');
+  }, {}, b);
+});
+
+test('a server without a rig file for good (404: a bridge without lights) is asked once; one that has none yet (204) again and again', async function () {
+  for (const [status, times] of [[404, 1], [204, 4]]) {
+    let asked = 0;
+    await road(function () { asked++; return { status, text: '' }; }, async function (h) { for (let i = 0; i < 3; i++) await h.tick(5000); });
+    assert.equal(asked, times, String(status));
+  }
 });

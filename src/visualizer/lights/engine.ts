@@ -13,7 +13,7 @@ import { Chapter, Story } from '../story';
 import { Accents, full, Where } from './accents';
 import { Guard } from './guard';
 import { Look, lookOf, noLook, restLook } from './language';
-import { add, aim, Cell, Plot, plotOf, Rgb, shown, Turn, Vec, write } from './plot';
+import { add, aim, Cell, Plot, plotOf, Rgb, shown, standing, Turn, Vec, write } from './plot';
 import { Now } from './shapes';
 
 /** Frames a second. */
@@ -22,6 +22,8 @@ export const RATE = 40;
 export const PACE = 90;
 /** Beats over which a chapter's look takes over from the one before (0: with its first beat, which is the one that counts). */
 const COME: { [c in Chapter]: number } = { intro: 8, groove: 0, breakdown: 6, build: 4, drop: 0, peak: 0, outro: 8 };
+/** Seconds the lamps take from where the bridge has them to the look, whenever the sending begins (begin()). */
+export const GLIDE = 1;
 /** The master level goes in steps of this. */
 export const STEP = 0.1;
 
@@ -38,8 +40,10 @@ export type Key = 'blackout' | 'hold' | 'up' | 'down' | 'flash' | 'flash-end';
 export function ahead(m: Moment, beats: number, called = false): Now {
   const s = m.story, drops = s.toDrop !== null && s.toDrop <= beats && !called;
   const on = s.beatsLeft === null ? beats : Math.min(beats, Math.max(0, s.beatsLeft - 0.01)); // (no other chapter is told ahead: this one does not begin its next figure)
+  // The chapter's count goes from a bar line of the music's clock: it says which bar this is, and never where in the beat
+  const began = drops ? m.beatPos + s.toDrop! : m.beatPos - s.beatsIn, line = m.beatPos - m.bar, first = line + 4 * Math.round((began - line) / 4);
   return {
-    chapter: drops ? 'drop' : s.chapter, p: drops ? 0 : s.p, beatsIn: drops ? beats - s.toDrop! : s.beatsIn + on,
+    chapter: drops ? 'drop' : s.chapter, p: drops ? 0 : s.p, beatsIn: drops ? beats - s.toDrop! : s.beatsIn + on, count: m.beatPos + (drops ? beats : on) - first,
     ends: s.beatsLeft === null || drops ? null : Math.max(0, s.beatsLeft - beats), toDrop: s.toDrop === null || drops ? null : Math.max(0, s.toDrop - beats), drops: s.drops + (drops ? 1 : 0),
     beat: m.beatPos + beats, bar: (m.bar + beats) % 4, energy: Math.min(1, Math.max(0, m.energy)), a: full(m.colors.a), b: tint(m.colors.b), c: tint(m.colors.c),
   };
@@ -78,10 +82,11 @@ export class Engine {
   private lastBeat = NaN;
   private foretold = 0;            // seconds since a drop was told ahead of the story (0: none is)
   private called = false;          // and it did not come: a loop held before it
+  private start: { light: Float32Array; t: number } | null = null; // where the lamps stood when the sending began, and when that was
   private made: Float32Array;      // the look with the scenes' words in it: what `hold` keeps
 
-  constructor(rig: Rig, zones: Zone[] = []) {
-    const plot = this.plot = plotOf(rig, zones), n = plot.cells.length;
+  constructor(rig: Rig, zones: Zone[] = [], level?: number) {
+    const plot = this.plot = plotOf(rig, zones, level), n = plot.cells.length;
     this.guard = new Guard(plot.shares);
     this.look = noLook(plot);
     this.from = new Float32Array(3 * n);
@@ -110,15 +115,33 @@ export class Engine {
       const k = its.rig.fixtures.findIndex(function (g) { return g.id === f.id; });
       if (k >= 0 && this.turns[n] && was.turns[k]) { this.turns[n] = was.turns[k]; this.speed[n] = was.speed[k]; }
     });
+    if (was.start) { this.start = { light: new Float32Array(3 * from.length), t: was.start.t }; take(this.start.light, was.start.light); }
     this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; });
   }
 
-  /** The calm look, whole and at once: what the bridge shows when the page is gone. In a blackout it is dark too. */
+  /**
+   * The sending begins, or begins again, at `t`: from `frame`, which is what the bridge sends the lamps now. From there they glide to the look, and for as
+   * long nothing is sharp: whatever was before (another page, this one before a reload, the bridge's rest look) cannot add up with what comes.
+   */
+  begin(t: number, frame: ArrayLike<number>): void {
+    const stood = standing(this.plot, frame);
+    this.turns = stood.turns; this.speed = stood.turns.map(function () { return { pan: 0, tilt: 0 }; });
+    this.start = { light: stood.light, t };
+    this.guard.begin(t, stood.light);
+  }
+
+  /** The calm look, whole and at once: what the bridge shows when the page is gone, at the master level. In a blackout it is dark too. */
   rest(): Uint8Array {
     if (this.blackout) return new Uint8Array(512);
     const plot = this.plot, l = restLook(plot, noLook(plot));
     const turns = plot.rig.fixtures.map(function (f, n) { const i = plot.cells.findIndex(function (c) { return c.fixture === n; }); return f.kind === 'head' && i >= 0 ? aim(plot.rig, plot.cells[i], l.aim[i], { pan: 0, tilt: 0 }) : null; });
-    return write(plot, l.light, turns, new Uint8Array(512));
+    return write(plot, this.open(l.light, this.master), turns, new Uint8Array(512));
+  }
+
+  /** The light with the master level over all of it, and over the ceiling its own (its lights have nothing to come on top of a full mix). */
+  private open(light: Float32Array, master: number): Float32Array {
+    const { stage, level } = this.plot;
+    return light.map(function (v, j) { return (j < 3 * stage ? v : Math.min(1, v) * level * level) * master * master; });
   }
 
   /** One frame of the lights, at `t` (seconds), `dt` after the last. `m` null: the show is not on yet, the lamps rest. */
@@ -129,8 +152,10 @@ export class Engine {
       if (m) this.listen(light, said, m.story);
       this.turn(light, dt);
     }
-    const open = this.blackout ? 0 : this.master * this.master, out = this.flashing ? this.made.map(function () { return 2 * open; }) : this.made.map(function (v) { return v * open; });
-    return write(this.plot, this.guard.step(t, shown(this.plot, out)), this.turns, this.frame);
+    const out = shown(this.plot, this.open(this.flashing ? this.made.map(function () { return 2; }) : this.made, this.blackout ? 0 : this.master));
+    const from = this.start, k = from ? smooth((t - from.t) / GLIDE) : 1;
+    if (from) { for (let j = 0; j < out.length; j++) out[j] = from.light[j] + (out[j] - from.light[j]) * k; if (k >= 1) this.start = null; }
+    return write(this.plot, this.guard.step(t, out), this.turns, this.frame);
   }
 
   /** The language's look of this moment, and the way there from the last chapter's. */

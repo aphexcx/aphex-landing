@@ -2,7 +2,7 @@
 // serves on this Mac. Anywhere else, and where no rig is saved, there are no lights: nothing is worked out, asked or sent.
 //
 //   GET /local/rig.json   which lights there are and where (README, "The rig room"); read again every two seconds: he may still move one
-//   GET /local/ceiling.json   the zones of the LED ceiling, where there is one, read as often: its map gets better while the page runs
+//   GET /local/ceiling.json   the zones of the LED ceiling, where there is one, and its level, read as often: its map gets better while the page runs
 //   socket /lights        a binary message of 512 bytes, forty times a second: the whole DMX line, channel 1 first; and once for every
 //                         connection and every new rig {"t":"rest","dmx":"<512 bytes as base64>"}: what to show when the page is gone
 //
@@ -11,6 +11,9 @@
 //
 // The lamps have a clock of their own: forty frames a second also while a heavy picture draws thirty. Each is worked out from what the page's last
 // frame said, its beat run on by the time since. A page that stands still soon falls silent, and the bridge brings the rest look.
+//
+// Every time the sending begins (the page opens, is reloaded, comes to the front, finds the bridge again, or stood still for long) it begins from what the
+// bridge is sending: GET /local/dmx.json, {"<channel>": <1 to 255>}. Before that is known nothing is sent (Engine.begin).
 
 import { parseCeiling, Zone } from '../../rig/ceiling';
 import { parseRig, Rig } from '../../rig/rig';
@@ -20,11 +23,14 @@ import { Story } from '../story';
 import { bridgeUrl } from '../story/decks';
 import { Accents, stageLights } from './accents';
 import { Engine, Key, Moment, RATE } from './engine';
+import { LEVEL } from './plot';
 
-const RIG = '/local/rig.json', CEILING = '/local/ceiling.json';
+const RIG = '/local/rig.json', CEILING = '/local/ceiling.json', LINE = '/local/dmx.json';
 const READ_SEC = 2, RETRY_SEC = 1;
 /** The beat is run on for so long after the page's last frame; and after so long without one nothing is sent (seconds). */
 const RUN_ON = 0.1, STILL = 0.5;
+/** After so long without a frame the bridge is about to leave the last one (it does after two seconds): the sending begins anew. */
+const PAUSE = 1.5;
 /** Where a reload finds the master level and the blackout again (sessionStorage). */
 const HAND = 'aphex-lights';
 
@@ -45,6 +51,7 @@ export class Lights {
   private text = { rig: '', ceiling: '' };
   private rig: Rig | null = null;
   private zones: Zone[] = [];
+  private level = LEVEL;
   /** What is wrong: with each of them, and with the engine. */
   private wrong = { rig: '', ceiling: '', engine: '' };
   private ws: WebSocket | null = null;
@@ -53,6 +60,9 @@ export class Lights {
   private last = NaN;           // when the last frame for the lamps was
   private sent = 0;             // frames sent; and in the last whole second
   private second = { from: 0, sent: 0, rate: 0 };
+  private begun = false;        // this page's frames follow on what the bridge sends
+  private asked = 0;            // what it sends has been asked for: a number for each time (0: it has not)
+  private times = 0;
   private rested = false;       // the rest look has been said: on this connection, of this rig, since the page came to the front
 
   /** `host`: the bridge's; null: this page has none. `clock`: the page's, in seconds. */
@@ -64,8 +74,8 @@ export class Lights {
         if (why !== this.wrong.engine) console.error(this.wrong.engine = why, e);
       }
     }, 1000 / RATE);
-    page.addEventListener('visibilitychange', () => { this.rested = false; });
-    const read = (): void => { this.read().then(function () { setTimeout(read, READ_SEC * 1000); }); };
+    page.addEventListener('visibilitychange', () => { this.anew(); });
+    const read = (): void => { this.read().then(function (on) { if (on) setTimeout(read, READ_SEC * 1000); }); };
     read();
   }
 
@@ -82,6 +92,8 @@ export class Lights {
   private tick(): void {
     const e = this.engine, told = this.told, now = this.clock();
     if (!e || !told || this.page.hidden || now - told.at > STILL) return;
+    if (this.begun && now - this.last > PAUSE) this.anew();
+    if (!this.begun) { this.ask(); return; }
     const m = told.m && Object.assign({}, told.m, { old: Math.min(RUN_ON, now - told.at) });
     const frame = e.step(now, this.last === this.last ? now - this.last : 0, m, told.heard);
     this.last = now;
@@ -93,11 +105,27 @@ export class Lights {
     if (now - this.second.from >= 1) this.second = { from: now, sent: this.sent, rate: (this.sent - this.second.sent) / (now - this.second.from) };
   }
 
+  /** The sending begins anew, from what the bridge sends by then. */
+  private anew(): void { this.begun = this.rested = false; this.asked = 0; this.last = NaN; }
+
+  /** Asks what the bridge sends now, and begins from there. An answer that comes after another beginning is dropped; without one it is asked again in a second. */
+  private ask(): void {
+    if (this.asked || !this.ws || this.ws.readyState !== 1) return;
+    const mine = this.asked = ++this.times;
+    fetch(LINE, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); }).then((text) => {
+      if (this.asked !== mine || !this.engine) return;
+      const values = JSON.parse(text) as { [channel: string]: number }, frame = new Uint8Array(512);
+      for (const c of Object.keys(values)) frame[Number(c) - 1] = values[c];
+      this.engine.begin(this.clock(), frame);
+      this.begun = true;
+    }).catch(() => { setTimeout(() => { if (this.asked === mine) this.asked = 0; }, RETRY_SEC * 1000); });
+  }
+
   key(k: Key): void {
     const e = this.engine;
     if (!e) return;
     e.key(k);
-    if (k === 'blackout') this.rested = false; // (dark is then what rests, too)
+    if (k === 'blackout' || k === 'up' || k === 'down') this.rested = false; // (what rests is as dark)
     try { sessionStorage.setItem(HAND, JSON.stringify({ blackout: e.blackout, master: e.master })); } catch (x) { /* a reload then begins at full */ }
   }
 
@@ -110,25 +138,32 @@ export class Lights {
       (e.blackout ? ' · BLACKOUT' : '') + (e.hold ? ' · HELD' : '');
   }
 
-  private async read(): Promise<void> {
+  /** Reads the two files. False when this server has no rig to give, now or later (404: a bridge without lights): then neither is asked for again. */
+  private async read(): Promise<boolean> {
     const [rig, ceiling] = await Promise.all([this.file(RIG), this.file(CEILING)]), said = function (e: unknown): string { return e instanceof Error ? e.message : String(e); };
     let fresh = false;
+    if (rig === false) return false;
     if (rig && rig !== this.text.rig) { // (a rig file that is gone changes nothing: the lamps still stand there)
       this.text.rig = rig;
       try { this.rig = parseRig(rig); this.wrong.rig = ''; fresh = true; } catch (e) { this.wrong.rig = 'rig.json cannot be used, ' + (this.rig ? 'the lights stay as they were' : 'no lights') + ': ' + said(e); }
     }
-    if (ceiling !== null && ceiling !== this.text.ceiling) { // (a ceiling file that is gone is the ceiling switched off: the bridge sends it nothing either)
+    if (typeof ceiling === 'string' && ceiling !== this.text.ceiling) { // (a ceiling file that is gone is the ceiling switched off: the bridge sends it nothing either)
       this.text.ceiling = ceiling;
-      try { this.zones = ceiling ? parseCeiling(ceiling).zones : []; this.wrong.ceiling = ''; fresh = true; } catch (e) { this.wrong.ceiling = 'ceiling.json cannot be used, ' + (this.zones.length ? 'the ceiling stays as it was' : 'no ceiling') + ': ' + said(e); }
+      try {
+        const c = ceiling ? parseCeiling(ceiling) : null, level = c && c.level;
+        this.zones = c ? c.zones : []; this.level = typeof level === 'number' && level >= 0 ? level : LEVEL; fresh = true;
+        this.wrong.ceiling = level !== level ? 'ceiling.json: its level is not a number from 0 to 1, the ceiling plays at ' + LEVEL : '';
+      } catch (e) { this.wrong.ceiling = 'ceiling.json cannot be used, ' + (this.zones.length ? 'the ceiling stays as it was' : 'no ceiling') + ': ' + said(e); }
     }
-    if (fresh && this.rig) this.take(new Engine(this.rig, this.zones));
+    if (fresh && this.rig) this.take(new Engine(this.rig, this.zones, this.level));
+    return true;
   }
 
-  /** One of the bridge's files: '' when there is none, null when the bridge does not answer (then what was read stands). */
-  private async file(url: string): Promise<string | null> {
+  /** One of the bridge's files: '' when there is none yet, false when it has none to give, null when it does not answer (then what was read stands). */
+  private async file(url: string): Promise<string | false | null> {
     try {
       const r = await fetch(url, { cache: 'no-store' });
-      return r.status === 204 || r.status === 404 ? '' : r.ok ? await r.text() : null;
+      return r.status === 404 ? false : r.status === 204 ? '' : r.ok ? await r.text() : null;
     } catch (e) { return null; }
   }
 
@@ -141,12 +176,13 @@ export class Lights {
     } catch (x) { /* nothing was kept */ }
     this.engine = e;
     this.rested = false;
+    if (e.plot.overlaps.length) console.warn('rig.json: lights that lie on one another: ' + e.plot.overlaps.join(', ') + '. A strobe or an unknown channel stays 0 all the same.');
     if (!this.ws) this.connect();
   }
 
   private connect(): void {
     const ws = this.ws = new WebSocket('ws://' + this.host + '/lights');
-    this.rested = false;
+    this.anew();
     ws.onclose = () => { setTimeout(() => this.connect(), RETRY_SEC * 1000); };
   }
 }

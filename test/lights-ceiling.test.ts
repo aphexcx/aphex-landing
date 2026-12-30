@@ -6,12 +6,12 @@ import { Zone } from '../src/rig/ceiling';
 import { defaultRig, rigText } from '../src/rig/rig';
 import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Accents } from '../src/visualizer/lights/accents';
-import { Engine, Key, RATE } from '../src/visualizer/lights/engine';
+import { Engine, GLIDE, Key, RATE } from '../src/visualizer/lights/engine';
 import { changed, countSharp, Guard, MOST } from '../src/visualizer/lights/guard';
-import { plotOf } from '../src/visualizer/lights/plot';
+import { LEVEL, plotOf } from '../src/visualizer/lights/plot';
 import { openLights } from '../src/visualizer/lights/road';
 import { DARK } from '../src/visualizer/lights/shapes';
-import { Any, colours, given, moment, play, Sent, shows, told, TRACK } from './lights-player';
+import { Any, Bridge, colours, given, moment, play, Sent, shows, told, TRACK } from './lights-player';
 
 const TOP = 4;
 /** A mapped ceiling: eight rows of eight over the round room. */
@@ -146,7 +146,7 @@ test('the keys act on the ceiling as on every lamp', function () {
   assert.ok(plain > 0.03);
   assert.equal(end(['blackout']), 0);
   assert.equal(end(['blackout', 'flash']), 0);
-  assert.ok(end(['flash']) > 0.99);
+  assert.ok(Math.abs(end(['flash']) - LEVEL * LEVEL) < 0.01, 'all of it, as far as its own level lets it');
   assert.ok(half > 0.15 * plain && half < 0.4 * plain);
 });
 test('a scene\'s words reach the ceiling: by its own name, and with `all`; a strike is over the side it comes from; the bars\' words leave it alone', function () {
@@ -154,7 +154,7 @@ test('a scene\'s words reach the ceiling: by its own name, and with `all`; a str
   const say = function (how: (a: Accents) => void): Sent { return play(new Engine(defaultRig(), mapped()), { from: 20, to: 24, each: function (b, a) { if (b > 21) how(a); } }).pop()!; };
   const strike = say(function (a) { a.flash(1, [1, 1, 1], 'ceiling', -1); }), dark = say(function (a) { a.dark(1); }), bars = say(function (a) { a.wash(1, [1, 0, 0], 'bars', 1); });
   cells.forEach(function (c, i) {
-    if (c.u < -0.9) assert.ok(zone(e, strike, i) > 0.95); else if (c.u > 0.9) assert.ok(zone(e, strike, i) < 0.6);
+    if (c.u < -0.9) assert.ok(zone(e, strike, i) > 0.95 * LEVEL * LEVEL); else if (c.u > 0.9) assert.ok(zone(e, strike, i) < 0.6 * LEVEL * LEVEL);
     assert.equal(zone(e, dark, i), 0);
     assert.ok(Math.abs(zone(e, bars, i) - zone(e, base, i)) < 0.01);
   });
@@ -163,18 +163,50 @@ test('a scene\'s words reach the ceiling: by its own name, and with `all`; a str
 test('at rest the ceiling is a low warm glow, in a blackout dark', function () {
   const e = new Engine(defaultRig(), mapped()), light = shows(e, e.rest());
   mapped().forEach(function (_, k) { const i = 3 * (e.plot.stage + k); assert.ok(light[i] > 0.03 && light[i] < 0.12 && light[i + 1] < light[i] && light[i + 2] < 0.01); });
+  // As dark as the room was when the page went: at half the master level a quarter of it, in a blackout nothing
+  const red = function (of: Engine): number { return shows(of, of.rest())[3 * of.plot.stage]; }, full = red(e);
+  for (let i = 0; i < 5; i++) e.key('down');
+  assert.ok(Math.abs(red(e) - full / 4) < 0.004, 'at half the master level: ' + red(e) + ' of ' + full);
+  assert.ok(red(new Engine(defaultRig(), mapped(), 0.45)) < 0.3 * full && red(new Engine(defaultRig(), mapped(), 0)) === 0, 'and by the ceiling\'s own level');
   e.key('blackout');
   assert.ok(e.rest().every(function (b) { return b === 0; }));
 });
 
+// ---- The music's beat, by ear ----
+
+/** A chapter by ear, begun `late` of a beat after the music's own bar line at beat 100, without any lead: the ceiling at every frame. */
+function heard(zones: Zone[], chapter: Chapter, late: number, beats: number): Array<{ beat: number; light: Float32Array; much: number }> {
+  const e = new Engine(Object.assign(defaultRig(), { latencyMs: 0 }), zones), out: Array<{ beat: number; light: Float32Array; much: number }> = [];
+  for (let i = 0; ; i++) {
+    const beat = 100 + late + i / RATE * 140 / 60;
+    if (beat > 100 + beats) return out;
+    const s = Object.assign({}, STORY_AT_REST, { chapter, beatsIn: beat - 100 - late, p: (beat - 100) / 80, drops: 2, source: 'microphone' }) as Story, light = shows(e, e.step(i / RATE, 1 / RATE, moment(s, beat, 140)));
+    out.push({ beat, light, much: given(e, light, true) });
+  }
+}
+for (const late of [0.25, 0.42, 0.75]) for (const [chapter, beats, from] of [['groove', 68, 1], ['drop', 16, 5], ['peak', 70, 1]] as Array<[Chapter, number, number]>) test('a ' + chapter + ' that begins ' + late + ' of a beat late: the ceiling\'s waves and hits are where they are in one that began in time', function () {
+  const now = heard(mapped(), chapter, 0, beats), then = heard(mapped(), chapter, late, beats), e = new Engine(defaultRig(), mapped()), step = 140 / 60 / RATE;
+  const at = function (f: typeof now, b: number): Float32Array { return f.filter(function (x) { return Math.abs(x.beat - b) <= step / 2 + 1e-9; })[0].light; };
+  let n = 0;
+  for (let b = 100 + from; b < 100 + beats - 1; b++) for (const x of [0.42, 0.65, 0.9]) { n++; const d = changed(at(now, b + x), at(then, b + x), [e.plot.shares[1]]); assert.ok(d < 0.08, 'at beat ' + (b + x - 100) + ' they are ' + d.toFixed(2) + ' apart'); }
+  assert.ok(n > 15);
+  // and its hits (the drop's second one, a peak's after eight bars) come within one frame of a kick
+  const hits = then.filter(function (x, i) { return i > 8 && x.much - then[i - 1].much > 0.2; });
+  assert.ok(hits.length >= (chapter === 'groove' ? 0 : 1) && hits.every(function (x) { return x.beat % 1 < step + 1e-6; }), hits.map(function (x) { return x.beat.toFixed(2); }).join());
+});
+
 // ---- The file, as the page reads it ----
 
-async function page(files: { [url: string]: () => { status: number; text?: string } | null }, run: (h: { trouble: () => string; line: () => string; frame: () => Promise<Uint8Array | null>; rests: () => number }) => Promise<void>): Promise<void> {
-  const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout, setInterval: g.setInterval, sessionStorage: g.sessionStorage }, sent: unknown[] = [];
+/** The page and the bridge that serves it; `frame`: the files are read again, and the show plays on for `sec` seconds, standing at one beat; what the bridge sends then (null: the page has sent nothing). */
+async function page(files: { [url: string]: () => { status: number; text?: string } | null }, run: (h: { trouble: () => string; line: () => string; frame: (sec?: number) => Promise<Uint8Array | null>; rests: () => number; bridge: Bridge; sent: unknown[] }) => Promise<void>): Promise<void> {
+  const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout, setInterval: g.setInterval, sessionStorage: g.sessionStorage }, sent: unknown[] = [], bridge = new Bridge();
   let waits: Array<() => void> = [], beat: () => void = function () { /* */ }, clock = 0;
   const settle = async function (): Promise<void> { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-  g.fetch = async function (url: string) { const r = files[url](); if (!r) throw new Error('the bridge is away'); return { ok: r.status === 200, status: r.status, text: async function () { return r.text || ''; } }; };
-  g.WebSocket = class { readyState = 1; send(m: unknown): void { sent.push(typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array)); } };
+  g.fetch = async function (url: string) {
+    if (url === '/local/dmx.json') { const o: Any = {}; bridge.now(clock).forEach(function (v, i) { if (v) o[i + 1] = v; }); return { ok: true, status: 200, text: async function () { return JSON.stringify(o); } }; }
+    const r = files[url](); if (!r) throw new Error('the bridge is away'); return { ok: r.status === 200, status: r.status, text: async function () { return r.text || ''; } };
+  };
+  g.WebSocket = class { readyState = 1; send(m: unknown): void { const x = typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array); sent.push(x); bridge.heard(x, clock); } };
   g.setTimeout = function (fn: () => void) { waits.push(fn); return 0; };
   g.setInterval = function (fn: () => void) { beat = fn; return 0; };
   g.sessionStorage = { getItem: function () { return null; }, setItem: function () { /* */ } };
@@ -182,13 +214,15 @@ async function page(files: { [url: string]: () => { status: number; text?: strin
     const lights = openLights({ protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:17352' }, { hidden: false, addEventListener: function () { /* */ } } as unknown as Document, function () { return clock; });
     await settle();
     await run({
-      trouble: function () { return lights.trouble(); }, line: function () { return lights.line(); }, rests: function () { return sent.filter(function (m) { return typeof m === 'string'; }).length; },
-      frame: async function () { // the files are read again, and then one frame is sent
+      trouble: function () { return lights.trouble(); }, line: function () { return lights.line(); }, rests: function () { return sent.filter(function (m) { return typeof m === 'string'; }).length; }, bridge, sent,
+      frame: async function (sec = GLIDE + 0.5) {
         const w = waits; waits = []; w.forEach(function (fn) { fn(); }); await settle();
-        clock += 0.1;
         const n = sent.length, slot = { unseen: false, clock: { story: told(TRACK, 20) }, frame: { colors: colours(1) } };
-        lights.step({ beatPos: 20, beatInBar: 0, beatPhase: 0, bpm: 120, intensity: 1 } as never, { open: true, cur: slot, prev: null });
-        beat();
+        for (let i = 0; i < sec * RATE; i++) {
+          clock += 1 / RATE;
+          lights.step({ beatPos: 20, beatInBar: 0, beatPhase: 0, bpm: 120, intensity: 1 } as never, { open: true, cur: slot, prev: null } as never);
+          beat(); await settle();
+        }
         return sent.length > n ? sent[sent.length - 1] as Uint8Array : null;
       },
     });
@@ -237,4 +271,33 @@ test('a zone that keeps its name keeps its light when the map changes under it',
   const bytes = now.step(last.t + 1 / RATE, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1)), light = shows(now, bytes);
   assert.ok(given(now, light, true) > 0.1);
   assert.ok(changed(last.light.slice(0, 3 * was.plot.stage), light.slice(0, 3 * now.plot.stage), [now.plot.shares[0].slice(0, now.plot.stage)]) < 0.3, 'the stage did not notice');
+});
+
+test('the ceiling\'s own level, one number in its file: over everything it does, taken in while the page runs; one that is no number from 0 to 1 is said, and the zones play on at the usual one', async function () {
+  let level: unknown;
+  const rows: Array<[unknown, number, RegExp]> = [[undefined, LEVEL, /^$/], [0.5, 0.5, /^$/], [0, 0, /^$/], [1, 1, /^$/], [-0.1, LEVEL, /level is not a number/], [2, LEVEL, /level is not a number/], ['0.5', LEVEL, /level is not a number/], [null, LEVEL, /level is not a number/], [0.5, 0.5, /^$/]];
+  await page({ '/local/rig.json': RIG, '/local/ceiling.json': function () { return { status: 200, text: JSON.stringify(Object.assign(JSON.parse(file(mapped())), level === undefined ? {} : { level })) }; } }, async function (h) {
+    let one = 0, stage = '';
+    await h.frame(6); // (the heads get to their places)
+    for (const [says, is, trouble] of rows) {
+      level = says;
+      const f = (await h.frame())!, much = over(f) / (LEVEL * LEVEL), now = f.slice(0, 316).join();
+      one = one || much; stage = stage || now;
+      assert.ok(Math.abs(over(f) - one * is * is) < 0.04 * one, JSON.stringify(says) + ': ' + over(f) + ' of ' + one);
+      assert.equal(now, stage, 'the stage does not change with it');
+      assert.match(h.trouble(), trouble);
+      assert.match(h.line(), /and 64 ceiling zones/);
+    }
+  });
+});
+test('the sending begins from what the bridge sends the ceiling too, and for a second nothing there is sharp', async function () {
+  await page({ '/local/rig.json': RIG, '/local/ceiling.json': function () { return { status: 200, text: file(mapped()) }; } }, async function (h) {
+    for (let i = 316; i < 316 + 3 * 64; i += 3) h.bridge.frame[i] = 255; // (another page's last frame: the whole ceiling red)
+    h.bridge.at = 0;
+    const e = new Engine(defaultRig(), mapped()), end = (await h.frame())!, frames = h.sent.filter(function (m): m is Uint8Array { return typeof m !== 'string'; });
+    assert.ok(frames[0][316] > 250 && frames[0][317] < 3 && frames[0][505] > 250, 'the first frame: ' + frames[0].slice(316, 322));
+    assert.ok(end[316] < 200 && end[317] + end[318] > 5, 'and a second later its own look: ' + end.slice(316, 322));
+    const n = countSharp(frames.map(function (f, i) { return { t: i / RATE, light: shows(e, f) }; }).filter(function (x) { return x.t < GLIDE; }), e.plot.shares);
+    assert.equal(n.all, 0);
+  });
 });

@@ -55,3 +55,12 @@ export function play(e: Engine, o: { bpm?: number; ear?: boolean; palette?: numb
 }
 /** How much of all their light the stage's lamps give; with `ceiling` the zones over the crowd. */
 export function given(e: Engine, light: ArrayLike<number>, ceiling = false): number { return changed(new Float32Array(light.length), light, [e.plot.shares[ceiling ? 1 : 0]]); }
+/** What the flash limit goes by. */
+export function shareOf(e: Engine): number[][] { return e.plot.shares; }
+
+/** The bridge as the page knows it: it sends the lamps the newest frame, and two seconds after the last one fades over two seconds to the rest look. It outlives the page. */
+export class Bridge {
+  frame = new Uint8Array(512); rest = new Uint8Array(512); at = -Infinity; base = 0;
+  heard(m: unknown, t: number): void { if (typeof m === 'string') this.rest = Uint8Array.from(atob(JSON.parse(m).dmx), function (c) { return c.charCodeAt(0); }); else { this.frame = m as Uint8Array; this.at = this.base + t; } }
+  now(t: number): Uint8Array { const k = Math.min(1, Math.max(0, (this.base + t - this.at - 2) / 2)); return Uint8Array.from(this.frame, (v, i) => Math.round(v + (this.rest[i] - v) * k)); }
+}

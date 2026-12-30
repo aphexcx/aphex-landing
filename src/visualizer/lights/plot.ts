@@ -4,6 +4,7 @@
 // lamp, address or venue is known here.
 
 import { Zone } from '../../rig/ceiling';
+import { lightsOf, Values } from '../../rig/dmx';
 import { Fixture, Rig } from '../../rig/rig';
 
 /** An amount of red, green and blue light: 1 is a colour's LEDs full on. Up to 2: then the white LEDs come on top of a full mix. */
@@ -48,12 +49,19 @@ export interface Plot {
   radius: number; height: number;
   /** How much earlier than the music the lights are told (ms). */
   latencyMs: number;
+  /** How bright the ceiling is beside the stage, 0 to 1 as the eye sees it: over everything it does, a flash too. */
+  level: number;
+  /** The channels, from 0, that stay 0 whatever else lies on them: a strobe's, and any that nobody knows, of any light. And the lights that lie on one another, in words. */
+  never: number[];
+  overlaps: string[];
 }
 
 /** The light a lamp of each kind can give beside the others (its LEDs, roughly). */
 const POWER = { bar: 1, head: 0.8, big: 0.7 };
 /** From the page to the lit lamp, unless the rig file knows better: Wi-Fi, the node, the lamp itself (ms). */
 export const LATENCY_MS = 60;
+/** The ceiling beside the stage, unless its file knows better. */
+export const LEVEL = 0.9;
 const DEG = Math.PI / 180;
 /** The lens of a head over the spot it stands on (m). */
 const LENS = 0.2;
@@ -86,6 +94,22 @@ export function sectionsOf(channels: string[]): number[] {
 
 function channelsOf(rig: Rig, f: Fixture): string[] { const p = rig.profiles[f.profile]; return p ? p.channels : []; }
 
+/** What this page knows how to use: every other channel stays 0. */
+const KNOWN = COLOURS.concat('dimmer', 'pan', 'pan-fine', 'tilt', 'tilt-fine');
+function neverOf(rig: Rig): number[] {
+  const out: number[] = [];
+  rig.fixtures.forEach(function (f) { channelsOf(rig, f).forEach(function (name, k) { if (KNOWN.indexOf(name) < 0) out.push(f.address - 1 + k); }); });
+  return out;
+}
+function overlapsOf(rig: Rig): string[] {
+  const out: string[] = [], last = function (f: Fixture): number { return f.address + channelsOf(rig, f).length - 1; };
+  rig.fixtures.forEach(function (f, i) { rig.fixtures.slice(i + 1).forEach(function (g) {
+    const from = Math.max(f.address, g.address), to = Math.min(last(f), last(g));
+    if (from <= to) out.push(f.id + ' and ' + g.id + ' (channels ' + from + ' to ' + to + ')');
+  }); });
+  return out;
+}
+
 /**
  * Where the zones hang, in metres from the room's middle. The ones that share one spot have no place yet (until somebody has mapped the ceiling the file
  * has them all in the middle): they are laid out over the whole of it in their order, from the middle outwards, so that every look has its ways to go.
@@ -100,7 +124,7 @@ function hang(zones: Zone[], radius: number): Array<[number, number]> {
   });
 }
 
-export function plotOf(rig: Rig, zones: Zone[] = []): Plot {
+export function plotOf(rig: Rig, zones: Zone[] = [], level = LEVEL): Plot {
   const dx = rig.audience.x - rig.booth.x, dz = rig.audience.z - rig.booth.z, d = Math.hypot(dx, dz);
   const yaw = rig.booth.yaw * DEG, front: Vec = d > 0.01 ? [dx / d, 0, dz / d] : [Math.sin(yaw), 0, Math.cos(yaw)], right: Vec = [front[2], 0, -front[0]]; // (the crowd looks at the booth)
   const booth: Vec = [rig.booth.x, rig.booth.height, rig.booth.z], cells: Cell[] = [];
@@ -145,6 +169,7 @@ export function plotOf(rig: Rig, zones: Zone[] = []): Plot {
   return {
     rig, cells, stage, zones: zones.map(function (z) { return z.address; }), shares, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
     latencyMs: typeof said === 'number' && said >= 0 && said <= 1000 ? said : LATENCY_MS,
+    level, never: neverOf(rig), overlaps: overlapsOf(rig),
   };
 }
 export function add(a: Vec, b: Vec): Vec { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
@@ -205,6 +230,19 @@ export function shown(plot: Plot, light: Float32Array): Float32Array {
   return light;
 }
 
+/** What the lamps show and where the heads stand in a frame that is being sent, by the rig room's own reader. (Nothing sent yet is all zeros too: a head told 0 goes to 0.) */
+export function standing(plot: Plot, frame: ArrayLike<number>): { light: Float32Array; turns: Array<Turn | null> } {
+  const values: Values = {}, light = new Float32Array(3 * plot.cells.length);
+  for (let i = 0; i < frame.length; i++) values[i + 1] = frame[i];
+  const lights = lightsOf(plot.rig, values);
+  plot.cells.forEach(function (c, i) {
+    if (c.kind === 'zone') { for (let j = 0; j < 3; j++) light[3 * i + j] = (frame[plot.zones[i - plot.stage] - 1 + j] || 0) / 255; return; }
+    const s = lights.get(plot.rig.fixtures[c.fixture].id)!.sections[c.section];
+    light.set([s.r, s.g, s.b], 3 * i);
+  });
+  return { light, turns: plot.rig.fixtures.map(function (f) { const l = lights.get(f.id)!; return f.kind === 'head' ? { pan: l.pan || 0, tilt: l.tilt || 0 } : null; }) };
+}
+
 /**
  * The whole line: every lamp's light (`light`: red, green, blue for each cell) and every head's turn (by fixture), through the lights' profiles. A channel that
  * nobody knows, or that makes a lamp strobe or run a programme of its own, stays 0. The ceiling's zones have no profile: three channels each.
@@ -230,5 +268,6 @@ export function write(plot: Plot, light: ArrayLike<number>, turns: Array<Turn | 
     });
   });
   plot.zones.forEach(function (address, k) { for (let j = 0; j < 3; j++) to[address - 1 + j] = byte(light[3 * (plot.stage + k) + j]); });
+  plot.never.forEach(function (ch) { if (ch < to.length) to[ch] = 0; }); // (last: also where another light's colour lies on it)
   return to;
 }
