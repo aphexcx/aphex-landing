@@ -95,7 +95,7 @@ The rig file:
 
 ### The room's lights
 
-When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second, however many frames the picture draws, it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). The rig file is read again every few seconds: a light he moves or a number he changes while the show runs is taken over without a gap. Without a rig, and at any other address, there are no lights and nothing is asked or sent.
+When the deck bridge serves the page and a rig is saved (`~/.aphex-live/rig.json`, see "The rig room"), the page also plays the room's lights (`src/visualizer/lights/`): forty times a second, however many frames the picture draws, it works out all 512 values of the DMX line and sends them to the bridge, which sends them to the lamps (`bridge/README.md`). The rig file is read again every few seconds: a light he moves or a number he changes while the show runs is taken over without a gap. Without a rig there are no lights and nothing is sent; at any other address the page does not even ask for one.
 
 The lights follow the same story as the picture, from the decks or from the microphone, in the colours the show has at that moment. This is the language every show has (`language.ts`):
 
