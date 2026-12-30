@@ -2,7 +2,8 @@
 // The rig (rig.ts) is the one thing that is true; the picture (room.ts) and the panel beside it are drawn from it after
 // every change, and every change goes through change().
 
-import { DARK, Identify, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
+import { Ceiling, ceilingLine, parseCeiling, unplaced, zoneColours } from './ceiling';
+import { DARK, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { Room, View } from './room';
 import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
@@ -193,24 +194,57 @@ async function write(): Promise<void> {
 let values: Values = {};
 let lost = 0;
 let identify: Identify | null = null;
+/** The ceiling as its file has it, whether it is shown, and that file's text. */
+let ceiling: Ceiling | null = null;
+let overhead = true;
+let ceilingText: string | null = null;
 function shine(): void {
   if (!store || !store.line) return;
-  const lights = lightsOf(rig, values);
-  room.shine(lights);
+  const lights = lightsOf(rig, values), zones = ceiling ? zoneColours(ceiling, unheard() ? {} : values) : new Map();
+  room.shine(lights, zones);
+  document.querySelectorAll<HTMLElement>('#strip span').forEach(function (s) { s.style.setProperty('--now', 'rgb(' + lampColour(zones.get(s.dataset.zone!) || DARK.sections[0]).map(function (v) { return Math.round(255 * v); }).join(',') + ')'); });
   document.querySelectorAll<HTMLElement>('.dot').forEach(function (dot) {
     const l = lights.get(dot.dataset.light!) || DARK, n = l.sections.length;
     dot.style.background = !screenColour(mean(l)) ? '' : 'linear-gradient(90deg,' + l.sections.map(function (c, i) { return (screenColour(c) || '#000') + ' ' + 100 * i / n + '% ' + 100 * (i + 1) / n + '%'; }).join(',') + ')';
   });
 }
+/** Draws the ceiling: its lights in the room, and beside the picture a strip with the zones that have no place in it yet. */
+function hang(): void {
+  const shown = overhead ? ceiling : null, strip = shown ? unplaced(shown) : [];
+  room.hang(shown);
+  el('strip').replaceChildren(...strip.map(function (z) { const s = make('span', z.id); s.dataset.zone = z.id; return s; }));
+  el('strip').hidden = !strip.length;
+  el('overhead').hidden = !ceiling;
+  el('overhead').setAttribute('aria-pressed', String(overhead));
+  shine();
+}
+/** Looks every two seconds whether the ceiling file has changed. */
+async function watch(): Promise<void> {
+  try {
+    const text = await store!.ceiling();
+    if (text !== ceilingText) {
+      ceilingText = text; ceiling = null;
+      let line = NO_CEILING + '.';
+      if (text !== null) try { ceiling = parseCeiling(text); line = ceilingLine(ceiling); } catch (e) { line = NO_CEILING + ', its file is refused: ' + why(e) + '.'; }
+      el('ceiling').textContent = line;
+      hang();
+    }
+  } catch (e) { /* the server is gone: follow() says so */ }
+  setTimeout(watch, 2000);
+}
+const NO_CEILING = 'There is no ceiling map';
+/** The line has not been read for so long that the page says so. */
+function unheard(): boolean { return lost > 0 && Date.now() - lost > 2000; }
 /** Reads the line ten times a second, for as long as the page is open. */
 async function follow(): Promise<void> {
   try {
     const now = await store!.line!.read();
-    if (lost) { lost = 0; el('line').hidden = true; }
-    if (JSON.stringify(now) !== JSON.stringify(values)) { values = now; shine(); }
+    const back = lost > 0;
+    if (back) { lost = 0; el('line').hidden = true; }
+    if (back || JSON.stringify(now) !== JSON.stringify(values)) { values = now; shine(); }
   } catch (e) {
     lost = lost || Date.now();
-    if (Date.now() - lost > 2000) { el('line').textContent = 'The lights are not shown live: ' + why(e); el('line').hidden = false; }
+    if (unheard() && el('line').hidden) { el('line').textContent = 'The lights are not shown live: ' + why(e); el('line').hidden = false; shine(); }
   }
   setTimeout(follow, 100);
 }
@@ -242,6 +276,7 @@ function mode(m: 'translate' | 'rotate'): void {
 el('move').addEventListener('click', function () { mode('translate'); });
 el('turn').addEventListener('click', function () { mode('rotate'); });
 (['above', 'top', 'crowd'] as View[]).forEach(function (v) { el(v).addEventListener('click', function () { room.look(v); }); });
+el('overhead').addEventListener('click', function () { overhead = !overhead; hang(); });
 el('undo').addEventListener('click', undo);
 el('bring-in').addEventListener('click', function () { change(function () { bringIn(rig); }); });
 el('save').addEventListener('click', save);
@@ -282,6 +317,7 @@ panel();
   store = await findStore(function (text) { try { parseRig(text); return false; } catch (e) { return true; } });
   try { await inTurn(look); } catch (e) { unread = true; say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
   panel();
+  watch();
   setInterval(function () { inTurn(look).catch(function () { /* half written, or gone: the next look */ }); }, 2000);
   if (!store.line) return;
   if (store.mayLight) identify = new Identify(store.line, 3000, function (e) { say(e === null ? '' : 'The light may still be lit (' + why(e) + '). Trying again until it is put back.'); });

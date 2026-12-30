@@ -36,12 +36,12 @@ export interface Rig {
 const LAST = 512; // a DMX universe
 type Loose = { [key: string]: unknown };
 
-function part(of: Loose, key: string, where: string): Loose {
+export function part(of: Loose, key: string, where: string): Loose {
   const v = of[key];
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error(where + key + ' is missing');
   return v as Loose;
 }
-function numbers(of: Loose, where: string, keys: string[], above = -Infinity): void {
+export function numbers(of: Loose, where: string, keys: string[], above = -Infinity): void {
   keys.forEach(function (k) {
     const v = of[k];
     if (typeof v !== 'number' || !isFinite(v)) throw new Error(where + '.' + k + ' is not a number');
