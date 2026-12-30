@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { DARK, Light, lightOf, mean, screenColour } from './dmx';
+import { Ceiling } from './ceiling';
+import { Colour, DARK, Light, lightOf, mean, screenColour } from './dmx';
 import { Fixture, Kind, reach, Rig } from './rig';
 
 export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }
@@ -213,6 +214,72 @@ class Lamp {
   }
 }
 
+/** The ceiling's lights, all of them in one draw: points as large as their distance makes them. One that is not lit is still there, a dim grey dot. */
+class Overhead {
+  readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** The picture's height in its own pixels, and how many of them are one of the page's. */
+  readonly tall = { value: 1 };
+  readonly ratio = { value: 1 };
+  private zones: Array<string | null> = [];
+
+  constructor() {
+    this.points = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+      uniforms: { tall: this.tall, ratio: this.ratio },
+      vertexShader: `
+        attribute vec3 light;
+        uniform float tall; uniform float ratio;
+        varying vec3 c; varying float lit; varying float over;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0), e = viewMatrix * w;
+          c = light; lit = step(1e-4, max(light.r, max(light.g, light.b)));
+          over = step(w.y, cameraPosition.y);
+          gl_Position = projectionMatrix * e;
+          // Seen from the room, a lamp and its glow. Looked down on, only a dot: what stands on the floor is what one looks for from there.
+          gl_PointSize = max(3.0 * ratio, mix(0.34, 0.055, over) * projectionMatrix[1][1] * tall * 0.5 / max(0.1, -e.z));
+        }`,
+      fragmentShader: `
+        varying vec3 c; varying float lit; varying float over;
+        void main() {
+          float r = length(gl_PointCoord - 0.5) * 2.0;
+          if (r > 1.0) discard;
+          float lamp = 1.0 - smoothstep(mix(0.16, 0.7, over), mix(0.24, 1.0, over), r), glow = lit * (1.0 - over) * pow(1.0 - r, 2.5);
+          vec3 k = mix(vec3(0.2, 0.22, 0.27), pow(min(c, 1.0), vec3(1.0 / 2.2)), lit);
+          float a = lamp * mix(1.0, 0.75, over);
+          gl_FragColor = vec4(k * (a + 0.55 * glow * (1.0 - a)), a);
+        }`,
+      // Drawn after the room and before everything that stands in it, whatever is nearer: no light of the ceiling ever hides a
+      // stage light, a handle or an address. (That is also why it is not called transparent: those are drawn last.)
+      depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    }));
+    this.points.renderOrder = -1;
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+  }
+
+  hang(c: Ceiling | null): void {
+    const lights = c ? c.lights : [], g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(lights.reduce(function (all, l) { all.push(l.x, l.y, l.z); return all; }, [] as number[]), 3));
+    g.setAttribute('light', new THREE.BufferAttribute(new Float32Array(lights.length * 3), 3));
+    this.points.geometry.dispose();
+    this.points.geometry = g;
+    this.points.visible = lights.length > 0;
+    this.zones = lights.map(function (l) { return l.zone; });
+  }
+
+  /** Gives every light its zone's colour; says whether any is lit. */
+  shine(colours: Map<string, Colour>): boolean {
+    const a = this.points.geometry.getAttribute('light') as THREE.BufferAttribute;
+    let lit = false;
+    this.zones.forEach(function (id, i) {
+      const c = id !== null && colours.get(id) || DARK.sections[0];
+      a.setXYZ(i, c.r, c.g, c.b);
+      lit = lit || c.r + c.g + c.b > 0;
+    });
+    if (a) a.needsUpdate = true;
+    return lit;
+  }
+}
+
 /** The room and everything in it. `show` draws a rig as it is; what is dragged is told, never kept here. */
 export class Room {
   private scene = new THREE.Scene();
@@ -224,6 +291,7 @@ export class Room {
   private booth = new THREE.Group();
   private crowd = new THREE.Group();
   private sides = [sign(), sign()];
+  private overhead = new Overhead();
   private boothName = sign();
   private crowdName = sign();
   private size = { value: new THREE.Vector2(6, 4) };
@@ -239,7 +307,8 @@ export class Room {
     this.scene.background = new THREE.Color(0x08090c);
     this.boothName.write('DJ', false); this.crowdName.write('crowd', false);
     this.sides[0].write('LEFT', false); this.sides[1].write('RIGHT', false);
-    this.scene.add(this.house, this.shell, this.booth, this.crowd, this.sides[0].sprite, this.sides[1].sprite);
+    this.shell.renderOrder = -2;
+    this.scene.add(this.house, this.shell, this.overhead.points, this.booth, this.crowd, this.sides[0].sprite, this.sides[1].sprite);
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.15));
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x7fd1ff }));
     ring.position.y = 0.012;
@@ -280,7 +349,9 @@ export class Room {
     this.stale = false;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
-    this.gl.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    const ratio = Math.min(2, window.devicePixelRatio);
+    this.gl.setPixelRatio(ratio);
+    this.overhead.ratio.value = ratio; this.overhead.tall.value = h * ratio;
     this.gl.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -334,6 +405,7 @@ export class Room {
     const table = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.depth).translate(0, b.height / 2, 0), new THREE.MeshStandardMaterial({ color: 0x3a4660, roughness: 0.7 }));
     const front = new THREE.Mesh(new THREE.PlaneGeometry(b.width * 0.94, b.height * 0.86).translate(0, b.height / 2, b.depth / 2 + 0.004), new THREE.MeshStandardMaterial({ color: 0x5b7bb8, roughness: 0.7 }));
     this.boothName.sprite.position.y = b.height + 0.25;
+    table.renderOrder = front.renderOrder = -2;
     this.booth.add(table, front, this.boothName.sprite);
     this.booth.position.set(b.x, 0, b.z);
     this.booth.rotation.set(0, b.yaw * DEG, 0);
@@ -386,9 +458,12 @@ export class Room {
     this.again();
   }
 
-  /** What every light gives now. The more light there is, the lower the house lights, so that it shows. */
-  shine(lights: Map<string, Light>): void {
-    let lit = false;
+  /** Hangs this ceiling, whatever hung before; null: none. Its lights are only looked at: nothing here can be pressed. */
+  hang(c: Ceiling | null): void { this.overhead.hang(c); this.again(); }
+
+  /** What every light gives now, and every zone of the ceiling. The more light there is, the lower the house lights, so that it shows. */
+  shine(lights: Map<string, Light>, zones: Map<string, Colour>): void {
+    let lit = this.overhead.shine(zones);
     this.lamps.forEach(function (l, id) { const now = lights.get(id) || DARK; l.shine(now); lit = lit || screenColour(mean(now)) !== ''; });
     this.house.intensity = lit ? 0.9 : 2;
     this.again();

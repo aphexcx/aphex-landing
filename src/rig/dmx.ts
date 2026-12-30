@@ -27,7 +27,7 @@ function sectionsOf(channels: string[]): number[] {
   });
 }
 
-export function lightOf(f: Fixture, profile: Profile | undefined, values: Values): Light {
+export function lightOf(f: Pick<Fixture, 'address'>, profile: Profile | undefined, values: Values): Light {
   const names = profile ? profile.channels : [], section = sectionsOf(names);
   const at = function (i: number): number { return i < 0 ? 0 : Math.min(255, Math.max(0, Number(values[f.address + i]) || 0)); };
   const dim = names.indexOf('dimmer') >= 0 ? at(names.indexOf('dimmer')) / 255 : 1;
