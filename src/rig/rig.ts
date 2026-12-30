@@ -20,7 +20,7 @@ export interface Fixture {
   /** Metres from end to end, of a big bar only. */
   length?: number;
 }
-/** What each channel of a kind of light does, in order, by name; empty while nobody knows. A light with sections names its colours again for each of them, from left to right as one sees who looks into it. */
+/** What each channel of a kind of light does, in order, by name; empty while nobody knows. `panRange` and `tiltRange`: degrees a head turns from 0 to 255, less than 0 when it turns the other way. A light with sections names its colours again for each of them, from left to right as one sees who looks into it. */
 export interface Profile { channels: string[]; panRange?: number; tiltRange?: number }
 export interface Booth { x: number; z: number; width: number; depth: number; height: number; yaw: number }
 export interface Rig {
@@ -67,7 +67,7 @@ export function parseRig(text: string): Rig {
   Object.keys(named).forEach(function (name) {
     const p = part(named, name, 'profiles.'), c = p.channels;
     if (!Array.isArray(c) || c.some(function (x) { return typeof x !== 'string'; })) throw new Error('profiles.' + name + '.channels is not a list of names');
-    numbers(p, 'profiles.' + name, ['panRange', 'tiltRange'].filter(function (k) { return k in p; }), 0);
+    numbers(p, 'profiles.' + name, ['panRange', 'tiltRange'].filter(function (k) { return k in p; }));
     if (!c.length && known[name]) p.channels = known[name].channels; // written down before anybody knew
   });
   if (!Array.isArray(rig.fixtures)) throw new Error('fixtures is not a list');
@@ -139,16 +139,40 @@ export function defaultRig(): Rig {
 const WALL = 0.05; // metres a thing keeps from the wall and the ceiling
 /** How far from the middle a thing may be. */
 export function reach(rig: Rig): number { return rig.room.radius - WALL; }
-/** Brings back in what stands outside the wall or over the ceiling. When the room has just shrunk (`was`: its radius before), a thing left outside keeps its distance from the wall, so that rows stay rows. */
-export function keepIn(rig: Rig, was = rig.room.radius): void {
-  const most = reach(rig);
-  [rig.booth, rig.audience, ...rig.fixtures].forEach(function (o) {
-    const d = Math.hypot(o.x, o.z);
+function far(o: { x: number; z: number }): number { return Math.hypot(o.x, o.z); }
+/** What stands outside the wall or over the ceiling, by name. The page says so and moves nothing by itself: a size typed wrong must not cost a place. */
+export function outside(rig: Rig): string[] {
+  const most = reach(rig) + 0.005;
+  return (far(rig.booth) > most ? ['the booth'] : []).concat(far(rig.audience) > most ? 'the crowd' : [],
+    rig.fixtures.filter(function (f) { return far(f) > most || f.y > rig.room.height; }).map(function (f) { return f.id; }));
+}
+/** Brings all of that in: straight towards the middle, all by the same way, so that rows stay rows. */
+export function bringIn(rig: Rig): void {
+  const all = [rig.booth, rig.audience, ...rig.fixtures], most = reach(rig), over = Math.max(...all.map(far)) - most;
+  all.forEach(function (o) {
+    const d = far(o);
     if (d <= most) return;
-    const k = Math.max(0, Math.min(most, d - Math.max(0, was - rig.room.radius))) / d;
+    const k = Math.max(0, d - over) / d;
     o.x = Math.trunc(o.x * k * 100) / 100 || 0; o.z = Math.trunc(o.z * k * 100) / 100 || 0;
   });
-  rig.fixtures.forEach(function (f) { f.y = Math.max(0, Math.min(f.y, cm(rig.room.height - WALL))); });
+  rig.fixtures.forEach(function (f) { f.y = Math.min(f.y, cm(rig.room.height - WALL)); });
+}
+
+type Tree = { [key: string]: unknown };
+function isTree(v: unknown): v is Tree { return typeof v === 'object' && v !== null && !Array.isArray(v); }
+function same(a: unknown, b: unknown): boolean { return JSON.stringify(a) === JSON.stringify(b); }
+function merged(base: unknown, mine: unknown, theirs: unknown): unknown {
+  if (same(mine, base)) return theirs;
+  if (same(theirs, base) || !isTree(mine) || !isTree(theirs)) return mine;
+  const out: Tree = {}, was = isTree(base) ? base : {};
+  Object.keys(Object.assign({}, theirs, mine)).forEach(function (k) { const v = merged(was[k], mine[k], theirs[k]); if (v !== undefined) out[k] = v; });
+  return out;
+}
+/** Two hands on one rig: what was changed here since `base` stays, down to a single number of a single light, and all else is as it is there. */
+export function merge(base: Rig, mine: Rig, theirs: Rig): Rig {
+  const byId = function (r: Rig): Tree { return Object.assign({} as Tree, r, { fixtures: r.fixtures.reduce(function (t, f) { t[f.id] = f; return t; }, {} as Tree) }); };
+  const m = merged(byId(base), byId(mine), byId(theirs)) as Tree, lights = m.fixtures as Tree;
+  return JSON.parse(JSON.stringify(Object.assign(m, { fixtures: Object.keys(lights).map(function (id) { return lights[id]; }) }))) as Rig;
 }
 
 /** Puts one more light of this kind into the rig, in the middle of the room (a big bar: over the booth), under the first free name and ten channels after the last one of its kind. */

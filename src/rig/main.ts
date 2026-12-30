@@ -4,7 +4,7 @@
 
 import { DARK, Identify, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { Room, View } from './room';
-import { another, Booth, defaultRig, Fixture, isAddress, keepIn, Kind, parseRig, Rig, rigText } from './rig';
+import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
 
 function el<T extends HTMLElement>(id: string): T { return document.getElementById(id) as T; }
@@ -19,7 +19,7 @@ let chosen: string | null = null;
 let dragged = '';
 
 const room = new Room(el<HTMLCanvasElement>('room'), {
-  picked: function (id) { chosen = id; panel(); },
+  picked: function (id) { typed(); chosen = id; panel(); },
   moved: function (id, pose) {
     if (!dragged) dragged = rigText(rig);
     if (id === 'booth') Object.assign(rig.booth, { x: pose.x, z: pose.z, yaw: pose.yaw });
@@ -31,6 +31,8 @@ const room = new Room(el<HTMLCanvasElement>('room'), {
   dropped: function () { if (dragged) remember(dragged); dragged = ''; },
 });
 
+/** Takes in a number that is still being typed, for the light it was typed for. */
+function typed(): void { const a = document.activeElement; if (a instanceof HTMLInputElement) a.blur(); }
 function remember(was: string): void {
   if (was !== rigText(rig)) before = before.concat(was).slice(-200);
   state();
@@ -74,28 +76,41 @@ function number<K extends string>(label: string, of: () => { [k in K]: number } 
   box.addEventListener('change', function () {
     const v = box.valueAsNumber, o = of();
     if (!o || !isFinite(v) || v < min || v > max || key === 'address' && !isAddress(v)) { box.value = String(now()); return; }
-    const was = rig.room.radius;
-    change(function () { o[key] = v as typeof o[K]; keepIn(rig, was); });
+    change(function () { o[key] = v as typeof o[K]; });
   });
   box.addEventListener('keydown', function (e) { if (e.key === 'Enter') box.blur(); }); // so that the keys are the room's again
+  box.addEventListener('wheel', function () { box.blur(); }, { passive: true }); // the wheel is for the panel, not for the number under it
   numbers.push({ box, now });
   l.append(box);
   return l;
 }
 function button(text: string, press: () => void): HTMLButtonElement { const b = make('button', text); b.addEventListener('click', press); return b; }
 
+/** A light's line in the list. */
+function row(id: string): HTMLElement {
+  const tr = make('tr'), dot = make('span'), first = make('td');
+  tr.dataset.id = dot.dataset.light = id;
+  dot.className = 'dot';
+  first.append(dot);
+  tr.append(first, make('td'), make('td'), make('td'));
+  tr.addEventListener('click', function () { room.pick(id); });
+  return tr;
+}
 /** Everything beside the picture, from the rig as it is now. */
 function panel(): void {
   const list = el('list'), one = el('one');
-  list.replaceChildren(...rig.fixtures.map(function (f) {
-    const tr = make('tr'), dot = make('span');
-    dot.className = 'dot'; dot.dataset.light = f.id;
-    const first = make('td'); first.append(dot);
-    tr.append(first, make('td', f.id), make('td', String(f.address)), make('td', f.profile));
+  // A row stays the same element as long as its light is there: one that is replaced under the pointer cannot be clicked.
+  const rows = new Map(Array.from(list.children, function (r): [string, Element] { return [(r as HTMLElement).dataset.id!, r]; }));
+  const now = rig.fixtures.map(function (f) {
+    const tr = rows.get(f.id) || row(f.id);
+    [f.id, String(f.address), f.profile].forEach(function (t, i) { const td = tr.children[i + 1]; if (td.textContent !== t) td.textContent = t; });
     tr.classList.toggle('on', f.id === chosen);
-    tr.addEventListener('click', function () { room.pick(f.id); });
     return tr;
-  }));
+  });
+  if (now.length !== list.children.length || now.some(function (r, i) { return list.children[i] !== r; })) list.replaceChildren(...now);
+  const out = outside(rig);
+  el('outside').hidden = !out.length;
+  el('outside-who').textContent = out.slice(0, 4).join(', ') + (out.length > 4 ? ' and ' + (out.length - 4) + ' more' : '') + (out.length > 1 ? ' stand' : ' stands') + ' outside the wall or over the ceiling. Is the size right?';
   const f = light();
   const which = f ? f.id + ' ' + (whiteOf(f, rig.profiles[f.profile]) !== null) + ' ' + !!store : '';
   if (one.dataset.of !== which) {
@@ -113,23 +128,25 @@ function panel(): void {
 function light(): Fixture | undefined { return rig.fixtures.find(function (f) { return f.id === chosen; }); }
 /** What can be typed about the light that is picked. */
 function fields(id: string): HTMLElement[] {
+  // Of this light, whichever one is picked by the time a number is taken in.
+  const own = function (): Fixture | undefined { return rig.fixtures.find(function (f) { return f.id === id; }); };
   const place = make('div'), wire = make('div'), row = make('div'), which = make('label', 'Profile'), select = make('select');
   const note = make('p'); note.className = 'note';
   place.className = 'fields'; wire.className = 'fields two'; row.className = 'row';
-  place.append(number('Left / right', light, 'x', 0.05), number('Height', light, 'y', 0.05, 0), number('Back / front', light, 'z', 0.05),
-    number('Turned', light, 'yaw', 5), number('Tipped up', light, 'pitch', 5), number('Rolled', light, 'roll', 5));
-  if (light()!.kind === 'bigbar') place.append(number('Length', light as () => { length: number }, 'length', 0.1, 0.1, 20));
+  place.append(number('Left / right', own, 'x', 0.05), number('Height', own, 'y', 0.05, 0), number('Back / front', own, 'z', 0.05),
+    number('Turned', own, 'yaw', 5), number('Tipped up', own, 'pitch', 5), number('Rolled', own, 'roll', 5));
+  if (own()!.kind === 'bigbar') place.append(number('Length', own as () => { length: number }, 'length', 0.1, 0.1, 20));
   select.id = 'profile';
-  select.addEventListener('change', function () { change(function () { light()!.profile = select.value; }); });
+  select.addEventListener('change', function () { change(function () { own()!.profile = select.value; }); });
   which.append(select);
-  wire.append(number('DMX address', light, 'address', 1, 1, 512), which);
+  wire.append(number('DMX address', own, 'address', 1, 1, 512), which);
   if (store && store.line) {
-    const f = light()!, ask = button('Light the real one', answer), known = whiteOf(f, rig.profiles[f.profile]) !== null;
+    const f = own()!, ask = button('Light the real one', answer), known = whiteOf(f, rig.profiles[f.profile]) !== null;
     ask.title = 'I'; ask.disabled = !known;
     row.append(ask);
     if (!known) note.textContent = 'The real one cannot be lit from here yet: profile ' + f.profile + ' does not say which channels are its colours.';
   }
-  row.append(button('Put on the floor', function () { change(function () { light()!.y = 0; }); }), button('Remove', remove));
+  row.append(button('Put on the floor', function () { change(function () { own()!.y = 0; }); }), button('Remove', remove));
   return [make('h2', id), place, wire, row, note];
 }
 
@@ -145,25 +162,25 @@ function add(kind: Kind): void {
 
 /** The text last read from the store, or written to it. */
 let seen: string | null = null;
+/** The page says that it cannot be read. */
+let unread = false;
 /** One look or save after the other: a look that was already on its way when a rig was saved must not bring the old one back. */
 let turn: Promise<void> = Promise.resolve();
 function inTurn(what: () => Promise<void>): Promise<void> { const p = turn.then(what); turn = p.catch(function () { /* said by whoever asked */ }); return p; }
-/** Looks whether what is kept has changed, by another hand than this page's. With nothing unsaved here the page takes it whole; else it takes the profiles, whose channels this page does not edit, and keeps what was done here. */
+/** Looks whether what is kept has changed, by another hand than this page's (a second tab, a program, an editor), and takes that in: what was changed here and is not saved yet stays, down to a single number, and all else is as it is there. What can be undone keeps it too. */
 async function look(): Promise<void> {
   const text = await store!.read();
   if (text === null || text === seen || dragged) return;
   seen = text;
-  const there = parseRig(text);
-  if (rigText(rig) === saved || !saved && !before.length) { rig = there; before = []; } else {
-    const profiled = function (r: Rig): Rig { return Object.assign(r, { profiles: Object.assign({}, r.profiles, there.profiles) }); };
-    rig = profiled(rig);
-    before = before.map(function (t) { return rigText(profiled(parseRig(t))); });
-  }
+  const there = parseRig(text), base = saved ? parseRig(saved) : defaultRig();
+  rig = merge(base, rig, there);
+  before = before.map(function (t) { return rigText(merge(base, parseRig(t), there)); });
   saved = rigText(there);
+  if (unread) { unread = false; say(''); }
   room.show(rig);
   panel();
 }
-function save(): void { if (store) inTurn(write); }
+function save(): void { typed(); if (store) inTurn(write); }
 async function write(): Promise<void> {
   try { await look(); } catch (e) { /* what cannot be read is kept beside the new one */ }
   const text = rigText(rig);
@@ -225,6 +242,7 @@ el('move').addEventListener('click', function () { mode('translate'); });
 el('turn').addEventListener('click', function () { mode('rotate'); });
 (['above', 'top', 'crowd'] as View[]).forEach(function (v) { el(v).addEventListener('click', function () { room.look(v); }); });
 el('undo').addEventListener('click', undo);
+el('bring-in').addEventListener('click', function () { change(function () { bringIn(rig); }); });
 el('save').addEventListener('click', save);
 el('export').addEventListener('click', download);
 el('import').addEventListener('click', function () { el('file').click(); });
@@ -234,15 +252,20 @@ el('add-head').addEventListener('click', function () { add('head'); });
 el('add-bigbar').addEventListener('click', function () { add('bigbar'); });
 window.addEventListener('keydown', function (e) {
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
-  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); if (typing) (e.target as HTMLElement).blur(); save(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); save(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'z') {
+    // In a box it takes back what is being typed there; else the last change. (The browser's own would show one number and keep another.)
+    const n = numbers.find(function (x) { return x.box === e.target; });
+    e.preventDefault();
+    if (n && n.box.value !== String(n.now())) n.box.value = String(n.now()); else undo();
+    return;
+  }
   if (typing) return;
-  if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'm') mode('translate');
   else if (e.key === 't') mode('rotate');
   else if (e.key === 'i') answer();
   else if (e.key === 'Escape') room.pick(null);
-  else if (e.key === 'Delete' || e.key === 'Backspace') remove();
 });
 window.addEventListener('beforeunload', function (e) { if (saved && rigText(rig) !== saved || !saved && before.length) e.preventDefault(); });
 
@@ -256,7 +279,7 @@ room.show(rig);
 panel();
 (async function () {
   store = await findStore(function (text) { try { parseRig(text); return false; } catch (e) { return true; } });
-  try { await inTurn(look); } catch (e) { say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
+  try { await inTurn(look); } catch (e) { unread = true; say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
   panel();
   setInterval(function () { inTurn(look).catch(function () { /* half written, or gone: the next look */ }); }, 2000);
   if (!store.line) return;

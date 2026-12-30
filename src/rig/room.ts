@@ -44,7 +44,6 @@ function sign(): { sprite: THREE.Sprite; write(text: string, on: boolean, edge?:
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, sizeAttenuation: false }));
-  sprite.scale.set(0.075, 0.028, 1);
   sprite.renderOrder = 10;
   let shown = '';
   return {
@@ -61,6 +60,9 @@ function sign(): { sprite: THREE.Sprite; write(text: string, on: boolean, edge?:
       g.fillStyle = on ? '#111' : '#f2f4f8';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(text, 128, 50, 236);
+      // Only what is drawn: a sign has no empty edge that could be pressed.
+      map.repeat.set((w + 10) / 256, 90 / 96); map.offset.set((246 - w) / 512, 3 / 96);
+      sprite.userData.size = [0.075 * (w + 10) / 256, 0.028 * 90 / 96];
       map.needsUpdate = true;
     },
   };
@@ -126,6 +128,8 @@ class Lamp {
     } else {
       add(this.body, new THREE.CylinderGeometry(0.08, 0.095, 0.085, 28), 0, 0.0425, 0);
       add(this.pan, new THREE.CylinderGeometry(0.075, 0.075, 0.015, 28), 0, 0.0925, 0);
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(0.055, 0.03), new THREE.MeshBasicMaterial({ color: 0xff4a3d })); // its display: this side is its front
+      front.position.set(0, 0.045, 0.0945); this.body.add(front);
       add(this.pan, new THREE.BoxGeometry(0.016, 0.14, 0.06), -0.083, 0.16, 0);
       add(this.pan, new THREE.BoxGeometry(0.016, 0.14, 0.06), 0.083, 0.16, 0);
       add(this.tilt, new THREE.CylinderGeometry(0.072, 0.055, 0.11, 28).rotateX(Math.PI / 2), 0, 0, 0);
@@ -173,7 +177,8 @@ class Lamp {
     }
     const back = q.clone().invert();
     this.body.position.set(0, -low, 0).applyQuaternion(back);
-    this.name.sprite.position.set(0, 0.42, 0).applyQuaternion(back);
+    this.name.sprite.position.set(0, this.kind === 'head' ? 0.29 : 0.1, 0).applyQuaternion(back);
+    this.name.sprite.center.set(0.5, -0.4); // over it on the screen from everywhere, so that it never covers it
     this.group.add(this.name.sprite);
   }
 
@@ -243,11 +248,18 @@ export class Room {
 
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.minDistance = 0.3; this.orbit.maxDistance = 60;
+    this.orbit.zoomToCursor = true;
     this.hand = new TransformControls(this.camera, canvas);
     this.hand.minY = 0;
     this.hand.setSize(0.75);
     this.hand.setRotationSnap(5 * DEG);
     this.scene.add(this.hand.getHelper());
+    // Of its handles: the arrows, the square on the floor and the three rings. The others move or tumble a light in the
+    // plane of the screen, which lifts it or tips it over without one meaning to.
+    const kit = this.hand.getHelper().children[0] as unknown as { [part in 'gizmo' | 'picker']: { [mode: string]: THREE.Object3D } };
+    [kit.gizmo.translate, kit.picker.translate, kit.gizmo.rotate, kit.picker.rotate].forEach(function (o) {
+      o.children.filter(function (h) { return !/^(X|Y|Z|XZ)$/.test(h.name); }).forEach(function (h) { o.remove(h); });
+    });
     const again = this.again.bind(this);
     this.orbit.addEventListener('change', again);
     this.hand.addEventListener('change', again);
@@ -271,6 +283,8 @@ export class Room {
     this.gl.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    const k = Math.tan(this.camera.fov / 2 * DEG) / Math.tan(22.5 * DEG); // signs are the same size on the screen however wide one looks
+    this.scene.traverse(function (o) { if (o instanceof THREE.Sprite) o.scale.set(o.userData.size[0] * k, o.userData.size[1] * k, 1); });
     this.gl.render(this.scene, this.camera);
   }
 
@@ -354,12 +368,15 @@ export class Room {
   look(from: View): void {
     const o = this.orbit, r = this.size.value.x;
     o.maxPolarAngle = from === 'crowd' ? 0.93 * Math.PI : 0.5 * Math.PI;
+    this.camera.fov = from === 'crowd' ? 75 : 45;
     if (from === 'crowd' && this.rig) {
       const a = this.rig.audience, b = this.rig.booth, to = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
-      this.camera.position.set(a.x, 1.65, a.z);
-      o.target.set(a.x + to.x * 0.8, 1.7, a.z + to.z * 0.8); // so near that dragging turns the head
+      const eye = new THREE.Vector3(a.x, 0, a.z).addScaledVector(to, -1.5), most = reach(this.rig) - 0.2; // from its last row one sees every light
+      if (eye.length() > most) eye.setLength(most);
+      this.camera.position.set(eye.x, 1.65, eye.z);
+      o.target.set(eye.x + to.x * 0.8, 1.7, eye.z + to.z * 0.8); // so near that dragging turns the head
     } else {
-      this.camera.position.set(0, from === 'top' ? r * 2.7 : r * 1.4, from === 'top' ? 0.01 : r * 1.9);
+      this.camera.position.set(0, from === 'top' ? r * 2.7 : r * 1.9, from === 'top' ? 0.01 : r * 1.5);
       o.target.set(0, 0, from === 'top' ? 0 : -r * 0.15);
     }
     o.update();
@@ -389,29 +406,34 @@ export class Room {
       const r = c.getBoundingClientRect();
       return { x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2, button: e.button };
     };
-    const under = (e: PointerEvent): string | null => {
+    /** What is under the pointer: an address, which is drawn over everything; else a thing itself; else the light it is nearest to. */
+    const under = (e: PointerEvent): { id: string; sign: boolean } | null => {
       const p = at(e);
       ray.setFromCamera(new THREE.Vector2(p.x, p.y), this.camera);
-      const things = Array.from(this.lamps.keys()).concat('booth', 'audience').map((id) => ({ id, hits: ray.intersectObject(this.thing(id)!, true) })).filter(function (t) { return t.hits.length > 0; });
-      // An address is drawn over everything, so it is what one means to press; else the nearest thing.
-      const score = function (t: typeof things[0]): number { return t.hits.some(function (h) { return h.object instanceof THREE.Sprite; }) ? t.hits[0].distance - 1000 : t.hits[0].distance; };
-      things.sort(function (a, b) { return score(a) - score(b); });
-      return things.length ? things[0].id : null;
+      let best: { id: string; sign: boolean } | null = null, least = Infinity;
+      Array.from(this.lamps.keys()).concat('booth', 'audience').forEach((id) => {
+        ray.intersectObject(this.thing(id)!, true).forEach(function (h) {
+          const sign = h.object instanceof THREE.Sprite, around = !sign && !((h.object as THREE.Mesh).material as THREE.Material).visible;
+          const rank = sign ? h.distance : around ? 2000 + ray.ray.distanceToPoint(h.object.getWorldPosition(new THREE.Vector3())) : 1000 + h.distance;
+          if (rank < least) { least = rank; best = { id, sign }; }
+        });
+      });
+      return best;
     };
     let down: { x: number; y: number } | null = null;
     // After the controls' own listeners: whoever presses a light itself, not one of its handles, drags it over the floor.
     c.addEventListener('pointerdown', (e) => {
       down = null;
       if (e.button !== 0) return;
-      const held = this.hand.dragging ? this.hand.axis || '' : null;
-      // The arrows and the rings do what they say; but only the arrow up lifts a light, and not when one looks down on its point.
-      if (held !== null && (this.hand.mode === 'rotate' || /^(X|Z|XZ)$/.test(held) || held === 'Y' && this.orbit.getPolarAngle() > 20 * DEG)) return;
-      const id = held !== null ? this.chosen : under(e);
+      const on = under(e), held = this.hand.dragging ? this.hand.axis : null;
+      // A handle does what it says, unless it was an address that was pressed. The arrow up, looked at from its point, slides.
+      if (held && !(on && on.sign) && !(held === 'Y' && this.hand.mode === 'translate' && this.orbit.getPolarAngle() < 20 * DEG)) return;
+      const id = on ? on.id : held ? this.chosen : null;
+      this.hand.dragging = false;
       if (id === null) { down = { x: e.clientX, y: e.clientY }; return; }
       this.pick(id);
       this.hand.setMode('translate');
       this.hand.setSpace('world');
-      this.hand.dragging = false;
       this.hand.axis = 'XZ';
       this.hand.getHelper().updateMatrixWorld(true);
       this.hand.pointerDown(at(e) as unknown as PointerEvent);

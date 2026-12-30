@@ -47,6 +47,7 @@
     .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
     .fields + .fields { margin-top: 10px; }
     .row + .note { margin-top: 8px; }
+    #outside { margin-top: 10px; } #outside-who { color: var(--on); margin-bottom: 8px; }
     .note { color: var(--dim); font-size: 13px; }
   </style>
 </head>
@@ -70,7 +71,7 @@
   <div id="picture">
     <canvas id="room"></canvas>
     <p id="line" role="status" hidden></p>
-    <p id="how">Drag a light to where it stands; the green arrow lifts it, Turn turns it. Drag beside it to look around, scroll to come closer.</p>
+    <p id="how">Drag a light to where it stands; the green arrow lifts it, Turn turns it. Drag beside it to look around (with Shift: to slide), scroll to come closer.</p>
   </div>
   <aside>
     <section id="one" hidden></section>
@@ -79,7 +80,8 @@
       <table><thead><tr><th></th><th>Light</th><th>Address</th><th>Profile</th></tr></thead><tbody id="list"></tbody></table>
       <div class="row"><button id="add-bar">Add a bar</button><button id="add-head">Add a head</button><button id="add-bigbar">Add a big bar</button></div>
     </section>
-    <section><h2>Room, in metres</h2><div id="size" class="fields two"></div></section>
+    <section><h2>Room, in metres</h2><div id="size" class="fields two"></div>
+      <div id="outside" hidden><p id="outside-who" class="note"></p><button id="bring-in">Bring them in</button></div></section>
     <section><h2>DJ booth</h2><div id="booth" class="fields"></div></section>
     <section><h2>Where the crowd stands</h2><div id="audience" class="fields two"></div></section>
   </aside>
