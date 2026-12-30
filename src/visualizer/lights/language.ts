@@ -21,7 +21,7 @@
 
 import { ceilingOf, REST } from './ceiling';
 import { add, Cell, Plot, Rgb, Vec } from './plot';
-import { bang, blend, clamp01, climb, DARK, DARK_FROM, left, lerp, mod, Now, Put, round, smooth, wave } from './shapes';
+import { bang, blend, clamp01, climb, DARK, DARK_FROM, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';
 
 export interface Look {
   /** Red, green and blue of each cell. */
@@ -93,7 +93,7 @@ const FIGURES: Array<(c: Cell, k: number, x: number) => number> = [
 ];
 
 function groove(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
-  const phrase = Math.max(0, Math.floor(n.count / 16)), into = n.count - 16 * phrase, k = Math.floor(n.bar), x = n.bar - k;
+  const { nth: phrase, into } = stretch(n.count, 16), k = Math.floor(n.bar), x = n.bar - k;
   const figure = FIGURES[phrase % FIGURES.length], full = lerp(0.35, 1, n.energy) * lerp(0.85, 1, smooth(n.p));
   const go = (into - 16 + MOVE) / MOVE, dip = 1 - DIP * Math.sin(Math.PI * clamp01(go)), land = left(into, 0.7);
   stage(plot).forEach(function (c, i) {

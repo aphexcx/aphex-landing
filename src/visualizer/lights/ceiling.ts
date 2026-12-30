@@ -19,7 +19,7 @@
 // for the hits, where the stage's are.
 
 import { Cell, Plot, Rgb } from './plot';
-import { bang, blend, clamp01, climb, crest, left, lerp, mod, Now, Put, round, smooth, wave } from './shapes';
+import { bang, blend, clamp01, climb, crest, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';
 
 /** A number of its own for each zone, 0 to 1. */
 function own(k: number): number { const x = Math.sin(k * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); }
@@ -47,8 +47,8 @@ function zone(n: Now, c: Cell, k: number): [Rgb, number] {
   switch (n.chapter) {
     case 'intro': return breath(n, smooth(n.p), c);
     case 'groove': {
-      const phrase = Math.max(0, Math.floor(n.count / 16)), hit = WAYS[phrase % 3](c, bars) * full;
-      return [blend(n.c, blend(n.b, n.a, 0.25 * hit), 0.15 + 0.85 * hit), 0.28 + 0.05 * smooth(n.p) + 0.30 * hit + 0.10 * left(n.count - 16 * phrase, 0.7)];
+      const { nth, into } = stretch(n.count, 16), hit = WAYS[nth % 3](c, bars) * full;
+      return [blend(n.c, blend(n.b, n.a, 0.25 * hit), 0.15 + 0.85 * hit), 0.28 + 0.05 * smooth(n.p) + 0.30 * hit + 0.10 * left(into, 0.7)];
     }
     case 'breakdown': {
       const way = smooth(n.p), sky = 0.5 + 0.28 * Math.sin(2 * Math.PI * (n.beat / 32 + 0.55 * c.u + 0.2 * c.far)) + 0.22 * Math.sin(2 * Math.PI * (n.beat / 44 - 0.7 * c.far + 0.3 * c.u));

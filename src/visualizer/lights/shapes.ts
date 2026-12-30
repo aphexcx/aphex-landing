@@ -50,8 +50,13 @@ export function climb(n: Now): { q: number; rate: number; one: Rgb } {
   const q = clamp01(n.toDrop === null ? n.p : n.beatsIn / Math.max(1, n.beatsIn + n.toDrop - DARK));
   return { q, rate: n.toDrop === null ? (q < 0.4 ? 1 : q < 0.72 ? 2 : 4) : n.toDrop > 16 ? 1 : n.toDrop > 8 ? 2 : 4, one: blend(n.b, n.a, smooth(1.2 * q - 0.2)) };
 }
+/**
+ * Which stretch of `n` beats a count is in, and how far into it. By ear a chapter can begin up to two beats before the bar line its count goes from: that is
+ * the first stretch, which has not begun (`into` is below 0 then), and never the end of one before it.
+ */
+export function stretch(count: number, n: number): { nth: number; into: number } { const nth = Math.max(0, Math.floor(count / n)); return { nth, into: count - n * nth }; }
 /** Where a peak is: its phrase of four bars, the beats into its eight bars, the hit those begin with, and the beat for which it holds its breath before the next. */
 export function round(n: Now): { phrase: number; lift: number; breathes: boolean } {
-  const into = n.count - 32 * Math.floor(n.count / 32);
-  return { phrase: Math.max(0, Math.floor(n.count / 16)), lift: n.count >= 32 ? 0.85 * bang(into) : 0, breathes: into >= 31 && (n.ends === null || n.ends > 1.5) };
+  const { nth, into } = stretch(n.count, 32);
+  return { phrase: stretch(n.count, 16).nth, lift: nth > 0 ? 0.85 * bang(into) : 0, breathes: into >= 31 && (n.ends === null || n.ends > 1.5) };
 }

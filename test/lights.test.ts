@@ -535,6 +535,27 @@ function heard(chapter: Chapter, late: number, beats: number, bpm = 140): Array<
   }
 }
 const FRAME = 140 / 60 / RATE; // beats
+/** The same out of the chapter before it, sixteen beats of that first: `off` beats from the bar line at beat 100 the chapter begins. How much light the room has at every frame of its first three bars, the ceiling's apart. */
+function entered(chapter: Chapter, off: number, bpm: number): Array<{ into: number; stage: number; ceiling: number }> {
+  const zones = Array.from({ length: 25 }, function (_, i) { return { id: 'c' + i, address: 317 + 3 * i, x: 2 * (i % 5) - 4, y: 4, z: 2 * Math.floor(i / 5) - 4 }; });
+  const e = new Engine(Object.assign(defaultRig(), { latencyMs: 0 }) as Rig, zones), before = ({ groove: 'intro', drop: 'build', peak: 'drop' } as { [c: string]: Chapter })[chapter], out: Array<{ into: number; stage: number; ceiling: number }> = [];
+  for (let i = 0; ; i++) {
+    const beat = 100 + off - 16 + i / RATE * bpm / 60, into = beat - 100 - off, on = into >= 0;
+    if (into > 12) return out;
+    const s = Object.assign({}, STORY_AT_REST, { chapter: on ? chapter : before, beatsIn: on ? into : into + 16, p: on ? into / 80 : 0.5, drops: 1, source: 'microphone' }) as Story, all = shows(e, e.step(i / RATE, 1 / RATE, moment(s, beat, bpm)));
+    if (into > -0.1) out.push({ into, stage: given(e, all), ceiling: given(e, all, true) }); // (the last ones before it too: it can begin with a hit)
+  }
+}
+// (The heads turn to a groove's first look as it begins, dimmed on their way: that is what the 0.6 is for. A count of beats from the bar line NEAREST to a chapter's beginning is below 0 for up to two beats: that is no end of the phrase before. The read of #245 found the peak right after the drop dark for 600 ms, at 100 beats a minute.)
+for (const bpm of [100, 140]) for (const chapter of ['groove', 'drop', 'peak'] as Chapter[]) for (const off of [-3, -2, -1.4, -1, -0.5, 1, 2, 3]) test('by ear, ' + bpm + ' beats a minute, a ' + chapter + ' that begins ' + Math.abs(off) + (off < 0 ? ' before' : ' after') + ' a bar line: no dark beat and no hit that one begun on the line does not have', function () {
+  const line = entered(chapter, 0, bpm), it = entered(chapter, off, bpm);
+  for (const of of ['stage', 'ceiling'] as const) {
+    const low = function (f: typeof it): number { return Math.min(...f.filter(function (x) { return x.into > 0.2; }).map(function (x) { return x[of]; })); };
+    const hits = function (f: typeof it): number { return f.filter(function (x, i) { return i > 0 && x[of] - f[i - 1][of] > 0.2; }).length; };
+    assert.ok(low(it) > 0.6 * low(line), 'the ' + of + ' goes down to ' + low(it).toFixed(3) + ', on the line to ' + low(line).toFixed(3));
+    assert.ok(hits(it) <= hits(line), 'the ' + of + ' has ' + hits(it) + ' hits, on the line ' + hits(line));
+  }
+});
 for (const late of [0, 0.25, 0.42, 0.75]) for (const [chapter, beats, least, times] of [['groove', 68, 0.12, 20], ['drop', 16, 0.15, 10], ['peak', 70, 0.12, 20], ['outro', 24, 0.1, 3]] as Array<[Chapter, number, number, number]>) test('by ear a ' + chapter + ' begins ' + late + ' of a beat late: every hit after that is within one frame of a kick', function () {
   const f = heard(chapter, late, beats);
   let hits = 0;
