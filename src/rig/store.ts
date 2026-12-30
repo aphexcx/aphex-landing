@@ -3,16 +3,18 @@
 
 import { Line, Values } from './dmx';
 
-/** What is kept, as text (null: nothing yet), and a way to keep a new one. `line`: the DMX line there, where there is one. */
-export interface Store { where: string; line: Line | null; read(): Promise<string | null>; write(text: string): Promise<void> }
+/** What is kept, as text (null: nothing yet), and a way to keep a new one. `line`: the DMX line there, where there is one; `mayLight`: this page may light a light on it. */
+export interface Store { where: string; line: Line | null; mayLight: boolean; read(): Promise<string | null>; write(text: string): Promise<void> }
 
 const FILE = '/local/rig.json';
+const LINE = '/local/dmx.json';
 const KEY = 'aphex-rig';
 
-function file(): Store {
+function file(mayLight: boolean): Store {
   return {
     where: 'on this Mac',
     line,
+    mayLight,
     read: async function () {
       const r = await fetch(FILE, { cache: 'no-store' });
       if (r.status === 204) return null;
@@ -30,6 +32,7 @@ export function browser(at: Pick<Storage, 'getItem' | 'setItem'>, bad: (text: st
   return {
     where: 'in this browser',
     line: null,
+    mayLight: false,
     read: async function () { return at.getItem(KEY); },
     write: async function (text) {
       const was = at.getItem(KEY);
@@ -39,16 +42,15 @@ export function browser(at: Pick<Storage, 'getItem' | 'setItem'>, bad: (text: st
   };
 }
 
-/** The Mac's own file when the page comes from the server that has it (it answers 204 while there is none), else the browser. */
+/** The Mac's own file when the page comes from the server that has it (it answers 204 while there is none), else the browser. In a show the lights are the show's, and its server takes no values from anybody else (405): that is asked once, with nothing in it, which no server takes for values. */
 export async function findStore(bad: (text: string) => boolean): Promise<Store> {
   try {
     const r = await fetch(FILE, { cache: 'no-store' });
-    if (r.status === 204 || r.ok && /json/.test(r.headers.get('content-type') || '')) return file();
+    if (r.status === 204 || r.ok && /json/.test(r.headers.get('content-type') || '')) return file((await fetch(LINE, { method: 'PUT', body: '' })).status === 400);
   } catch (e) { /* no server there at all */ }
   return browser(localStorage, bad);
 }
 
-const LINE = '/local/dmx.json';
 /** The values on the DMX line, from the same server; only there. */
 export const line: Line = {
   read: async function () {

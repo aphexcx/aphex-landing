@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import { DARK, Identify, lightOf, lightsOf, mean, screenColour, Values, whiteOf } from '../src/rig/dmx';
 import { anglesOf, turnOf } from '../src/rig/room';
-import { another, defaultRig, Fixture, keepIn, parseRig, Rig, rigText } from '../src/rig/rig';
-import { browser } from '../src/rig/store';
+import { another, bringIn, defaultRig, Fixture, merge, outside, parseRig, Rig, rigText } from '../src/rig/rig';
+import { browser, findStore } from '../src/rig/store';
 
 type Any = { [key: string]: any };
 /** The default rig as text, with something done to it. */
@@ -84,23 +84,43 @@ test('one more light gets a free name and free channels, also when its kind is n
   parseRig(rigText(rig));
 });
 
-test('a room that is made smaller keeps everything inside its wall and under its ceiling, and leaves alone what still fits', function () {
-  for (const radius of [5.9, 5, 4, 3, 1]) {
+test('a room that is too small names what stands outside and moves nothing; asked to, it brings that in and leaves alone what fits', function () {
+  assert.deepEqual(outside(defaultRig()), []);
+  for (const radius of [5, 4, 3, 1]) {
     const rig = defaultRig(), before = defaultRig();
     rig.room.radius = radius; rig.room.height = 2.4;
-    keepIn(rig, before.room.radius);
+    const out = outside(rig);
+    assert.ok(out.includes('bar1') && out.includes('bigbar1'), radius + ': ' + out);
+    assert.deepEqual(rig.fixtures, before.fixtures);
+    bringIn(rig);
+    assert.deepEqual(outside(rig), []);
     [rig.booth, rig.audience, ...rig.fixtures].forEach(function (o, i) {
-      const was = [before.booth, before.audience, ...before.fixtures][i], d = Math.hypot(was.x, was.z), now = Math.hypot(o.x, o.z);
-      assert.ok(now <= radius - 0.05 + 1e-9, radius + ' m, thing ' + i + ': ' + now);
-      if (d <= radius - 0.05) assert.deepEqual([o.x, o.z], [was.x, was.z]);
+      const was = [before.booth, before.audience, ...before.fixtures][i];
+      if (Math.hypot(was.x, was.z) <= radius - 0.05) assert.deepEqual([o.x, o.z], [was.x, was.z]);
     });
-    rig.fixtures.forEach(function (f) { assert.ok(f.y >= 0 && f.y <= 2.35, f.id + ' at ' + f.y); });
     parseRig(rigText(rig));
   }
-  const four = defaultRig(); four.room.radius = 4; keepIn(four, 6);
-  assert.ok(Math.abs(Math.hypot(four.fixtures[0].x, four.fixtures[0].z) - 3.4) < 0.02, 'a bar 0.6 m from the wall still is');
-  const typed = defaultRig(); typed.fixtures[0].x = -9; typed.fixtures[0].z = 0; keepIn(typed);
-  assert.deepEqual([typed.fixtures[0].x, typed.fixtures[0].z], [-5.95, 0], 'a number typed too large ends at the wall');
+  const four = defaultRig(); four.room.radius = 4; bringIn(four);
+  const r = function (id: string): number { const f = four.fixtures.find(function (x) { return x.id === id; })!; return Math.hypot(f.x, f.z); };
+  assert.ok(Math.abs(r('bar1') - 3.95) < 0.02 && Math.abs(r('head1') - 2.85) < 0.02, 'the heads are still 1.1 m before the bars');
+});
+
+/** The default rig with one thing done to it, as three hands do it: before, here, there; and what must come of it. */
+const HANDS: Array<[string, (r: Any) => void, (r: Any) => void, (r: Any) => void]> = [
+  ['nothing done here: it is as there', function () { /* */ }, function (r) { r.fixtures[0].x = 1; r.fixtures.pop(); r.room.radius = 5; }, function (r) { r.fixtures[0].x = 1; r.fixtures.pop(); r.room.radius = 5; }],
+  ['nothing done there: it is as here', function (r) { r.fixtures[1].z = 2; r.fixtures.shift(); }, function () { /* */ }, function (r) { r.fixtures[1].z = 2; r.fixtures.shift(); }],
+  ['two lights moved, one by each', function (r) { r.fixtures[0].x = 1; }, function (r) { r.fixtures[4].x = 2; }, function (r) { r.fixtures[0].x = 1; r.fixtures[4].x = 2; }],
+  ['one light: moved here, its address corrected there', function (r) { r.fixtures[0].x = 1; }, function (r) { r.fixtures[0].address = 200; }, function (r) { r.fixtures[0].x = 1; r.fixtures[0].address = 200; }],
+  ['the same number by both: this one', function (r) { r.fixtures[0].x = 1; }, function (r) { r.fixtures[0].x = 2; }, function (r) { r.fixtures[0].x = 1; }],
+  ['a profile written down there, a light moved here', function (r) { r.fixtures[8].x = 1; }, function (r) { r.profiles['head-wash'].channels = ['red']; }, function (r) { r.fixtures[8].x = 1; r.profiles['head-wash'].channels = ['red']; }],
+  ['removed here, untouched there', function (r) { r.fixtures.splice(2, 1); }, function (r) { r.booth.x = 1; }, function (r) { r.fixtures.splice(2, 1); r.booth.x = 1; }],
+  ['removed there, moved here: it stays', function (r) { r.fixtures[14].x = 1; }, function (r) { r.fixtures.pop(); }, function (r) { r.fixtures[14].x = 1; }],
+  ['one more light by each', function (r) { another(r as Rig, 'bar'); }, function (r) { another(r as Rig, 'head'); }, function (r) { another(r as Rig, 'head'); another(r as Rig, 'bar'); }],
+];
+for (const [what, here, there, want] of HANDS) test('two hands on one rig: ' + what, function () {
+  const made = function (how: (r: Any) => void): Rig { return parseRig(changed(how)); }, base = defaultRig();
+  assert.deepEqual(parseRig(rigText(merge(base, made(here), made(there)))), made(want));
+  assert.deepEqual(base, defaultRig());
 });
 
 test('kept in the browser: a new rig keeps the one before, and one that cannot be read is put aside, not lost', async function () {
@@ -114,6 +134,28 @@ test('kept in the browser: a new rig keeps the one before, and one that cannot b
   held.set('aphex-rig', '{"half');
   await store.write(three);
   assert.deepEqual([held.get('aphex-rig'), held.get('aphex-rig-before'), held.get('aphex-rig-unreadable')], [three, one, '{"half']);
+});
+
+/** What a server answers: GET rig.json, PUT dmx.json with nothing in it; and what the page makes of it. */
+const SERVERS: Array<[string, [number, string], number, string, boolean, boolean]> = [
+  ['the one for setting up', [200, 'application/json'], 400, 'on this Mac', true, true],
+  ['the same without a rig yet', [204, ''], 400, 'on this Mac', true, true],
+  ['the deck bridge, in a show', [200, 'application/json; charset=UTF-8'], 405, 'on this Mac', true, false],
+  ['a plain one, or aphex.cx', [404, 'text/html'], 405, 'in this browser', false, false],
+  ['one that answers every path with a page', [200, 'text/html'], 200, 'in this browser', false, false],
+];
+for (const [what, [status, type], put, where, line, mayLight] of SERVERS) test('where the rig is kept, and whether a real light may be lit: ' + what, async function () {
+  const g = globalThis as Any, was = g.fetch, had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), sent: string[] = [];
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: function () { return null; }, setItem: function () { /* */ } } });
+  g.fetch = async function (url: string, o: Any) {
+    if (o && o.method) { sent.push(o.method + ' ' + url + ' ' + JSON.stringify(o.body)); return new Response('', { status: put }); }
+    return new Response(status === 204 ? null : '{}', { status, headers: { 'content-type': type } });
+  };
+  try {
+    const s = await findStore(function () { return false; });
+    assert.deepEqual([s.where, !!s.line, s.mayLight], [where, line, mayLight]);
+    assert.deepEqual(sent, line ? ['PUT /local/dmx.json ""'] : [], 'asked once, with no values');
+  } finally { g.fetch = was; if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete g.localStorage; }
 });
 
 test('a light\'s angles: out of a rotation come the angles that make the same one, straight up and down too', function () {
@@ -197,24 +239,41 @@ function timed(what: string, how: () => Promise<void>): void {
     try { await how(); } finally { mock.timers.reset(); }
   });
 }
+/** Asks for it and lets the dark moment before it pass. */
+async function ask(id: Identify, set: Values): Promise<void> { const p = id.start(set); p.catch(function () { /* the caller's */ }); await settle(); mock.timers.tick(400); await settle(); return p; }
+timed('Identify: a light that is white already goes dark first, so that it answers too', async function () {
+  const l = line({ 4: 255 }), id = new Identify(l), p = id.start({ 1: 0, 4: 255 });
+  await settle();
+  assert.deepEqual(l.now, { 1: 0, 4: 0 });
+  l.now[9] = 9; // set by another hand in that moment
+  mock.timers.tick(400); await p;
+  assert.deepEqual(l.now, { 1: 0, 4: 255, 9: 9 });
+  mock.timers.tick(3100); await settle();
+  assert.deepEqual(l.now, { 4: 255, 9: 9 });
+});
+timed('Identify: a page that closes in the dark moment puts the light back too', async function () {
+  const l = line({ 4: 200 }), id = new Identify(l);
+  id.start({ 4: 255 }); await settle(); id.leave(l.now); await settle();
+  assert.deepEqual(l.now, { 4: 200 });
+});
 timed('Identify: lit for its time, then exactly what stood there; the next one ends the one before', async function () {
   const l = line({ 1: 40, 21: 255 }), id = new Identify(l, 3000);
-  await id.start({ 1: 255, 2: 255 });
+  await ask(id, { 1: 255, 2: 255 });
   assert.deepEqual(l.now, { 1: 255, 2: 255, 21: 255 });
   mock.timers.tick(2900); await settle();
   assert.deepEqual(l.now, { 1: 255, 2: 255, 21: 255 });
   mock.timers.tick(200); await settle();
   assert.deepEqual(l.now, { 1: 40, 21: 255 });
-  await id.start({ 1: 255 }); mock.timers.tick(1000); await id.start({ 11: 255 });
+  await ask(id, { 1: 255 }); mock.timers.tick(1000); await ask(id, { 11: 255 });
   assert.deepEqual(l.now, { 1: 40, 11: 255, 21: 255 }, 'the first is back before its time');
   mock.timers.tick(2100); await settle();
   assert.equal(l.now[11], 255, 'and its clock does not end the second');
-  await id.start({ 11: 255 }); mock.timers.tick(3100); await settle();
+  await ask(id, { 11: 255 }); mock.timers.tick(3100); await settle();
   assert.deepEqual(l.now, { 1: 40, 21: 255 }, 'the same one twice ends dark too');
 });
 timed('Identify: what another hand set meanwhile stays', async function () {
   const l = line({}), id = new Identify(l, 3000);
-  await id.start({ 1: 255, 2: 255 });
+  await ask(id, { 1: 255, 2: 255 });
   l.now = { 1: 100, 2: 255, 9: 9 };
   mock.timers.tick(3100); await settle();
   assert.deepEqual(l.now, { 1: 100, 9: 9 });
@@ -222,24 +281,24 @@ timed('Identify: what another hand set meanwhile stays', async function () {
 timed('Identify: a line that cannot be reached is said, and what was lit is put back as soon as it can', async function () {
   const said: unknown[] = [], l = line({ 5: 5 }), id = new Identify(l, 3000, function (e) { said.push(e); });
   l.lost = true;
-  await assert.rejects(id.start({ 1: 255 }), /gone/);
+  await assert.rejects(ask(id, { 1: 255 }), /gone/);
   l.lost = false;
-  await id.start({ 1: 255 }); l.lost = true;
+  await ask(id, { 1: 255 }); l.lost = true;
   mock.timers.tick(3100); await settle();
   mock.timers.tick(1100); await settle();
   assert.deepEqual([said.length, l.now], [2, { 1: 255, 5: 5 }]);
   l.lost = false;
   mock.timers.tick(1100); await settle();
   assert.deepEqual([l.now, said[2]], [{ 5: 5 }, null]);
-  await id.start({ 1: 255 }); l.lost = true;
-  await assert.rejects(id.start({ 2: 255 }), /gone/, 'the next one cannot be lit');
+  await ask(id, { 1: 255 }); l.lost = true;
+  await assert.rejects(ask(id, { 2: 255 }), /gone/, 'the next one cannot be lit');
   l.lost = false;
   mock.timers.tick(1100); await settle();
   assert.deepEqual(l.now, { 5: 5 }, 'and the first one is still put back');
 });
 timed('Identify: a page that closes puts the light back at once', async function () {
   const l = line({ 1: 7 }), id = new Identify(l);
-  await id.start({ 1: 255 }); id.leave(l.now); await settle();
+  await ask(id, { 1: 255 }); id.leave(l.now); await settle();
   assert.deepEqual(l.now, { 1: 7 });
 });
 
