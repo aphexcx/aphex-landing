@@ -19,6 +19,10 @@
     #picture { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
     #how { position: absolute; left: 14px; bottom: 12px; color: var(--dim); font-size: 13px; pointer-events: none; }
     #line { position: absolute; left: 14px; top: 12px; color: var(--on); font-size: 13px; pointer-events: none; }
+    /* The ceiling's zones that have no place in the picture yet */
+    #strip { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; margin-top: 8px; }
+    #strip span { border: 1px solid #5a6275; border-radius: 5px; overflow: hidden; background: linear-gradient(var(--now, #5a5e69) 14px, transparent 14px); padding-top: 14px; color: var(--dim); font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
+    #ceiling { margin-top: 10px; }
     aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; min-height: 0; }
     section { padding: 14px; border-bottom: 1px solid var(--line); }
     button { font: inherit; color: var(--text); background: #1d212b; border: 1px solid #343a48; border-radius: 7px; padding: 6px 11px; cursor: pointer; }
@@ -60,6 +64,7 @@
     <button id="above">From above</button>
     <button id="top">Floor plan</button>
     <button id="crowd">From the crowd</button>
+    <button id="overhead" aria-pressed="true" title="Show or hide the ceiling's lights" hidden>Ceiling</button>
     <span class="gap"></span>
     <button id="undo" title="Cmd+Z" disabled>Undo</button>
     <span id="state" class="push" role="status"></span>
@@ -79,6 +84,8 @@
       <h2>Lights</h2>
       <table><thead><tr><th></th><th>Light</th><th>Address</th><th>Profile</th></tr></thead><tbody id="list"></tbody></table>
       <div class="row"><button id="add-bar">Add a bar</button><button id="add-head">Add a head</button><button id="add-bigbar">Add a big bar</button></div>
+      <p id="ceiling" class="note">There is no ceiling map.</p>
+      <div id="strip" hidden></div>
     </section>
     <section><h2>Room, in metres</h2><div id="size" class="fields two"></div>
       <div id="outside" hidden><p id="outside-who" class="note"></p><button id="bring-in">Bring them in</button></div></section>

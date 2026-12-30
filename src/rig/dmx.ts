@@ -27,7 +27,7 @@ function sectionsOf(channels: string[]): number[] {
   });
 }
 
-export function lightOf(f: Fixture, profile: Profile | undefined, values: Values): Light {
+export function lightOf(f: Pick<Fixture, 'address'>, profile: Profile | undefined, values: Values): Light {
   const names = profile ? profile.channels : [], section = sectionsOf(names);
   const at = function (i: number): number { return i < 0 ? 0 : Math.min(255, Math.max(0, Number(values[f.address + i]) || 0)); };
   const dim = names.indexOf('dimmer') >= 0 ? at(names.indexOf('dimmer')) / 255 : 1;
@@ -61,6 +61,15 @@ export function screenColour(c: Colour): string {
   if (most <= 0) return '';
   const k = Math.max(0.25, Math.min(1, most)) / most;
   return 'rgb(' + [c.r, c.g, c.b].map(function (v) { return Math.round(255 * Math.pow(v * k, 1 / 2.2)); }).join(',') + ')';
+}
+
+/** Amounts of light: of a lamp that is not lit, so that one still sees where it is; and what each colour counts for the eye. */
+const UNLIT = [0.1, 0.11, 0.14], EYE = [0.2126, 0.7152, 0.0722];
+function bright(c: number[]): number { return c.reduce(function (n, v, i) { return n + v * EYE[i]; }, 0); }
+/** How a small lamp looks on the screen (red, green and blue, 0 to 1): its own colour, and while that is less light than the grey of an unlit one, as much of the grey as is missing. So one that fades never gets darker than one that is off. */
+export function lampColour(c: Colour): [number, number, number] {
+  const own = [c.r, c.g, c.b].map(function (v) { return Math.min(1, v); }), grey = Math.max(0, 1 - bright(own) / bright(UNLIT));
+  return own.map(function (v, i) { return Math.pow(Math.min(1, v + UNLIT[i] * grey), 1 / 2.2); }) as [number, number, number];
 }
 
 /** The values that light this one as white as it can be: its white LEDs alone, or its red, green, blue and amber together where it has none, in every section; the dimmer open and no strobe. What aims it and what nobody knows is not among them. Null when its profile names no colour. */

@@ -3,11 +3,12 @@
 
 import { Line, Values } from './dmx';
 
-/** What is kept, as text (null: nothing yet), and a way to keep a new one. `line`: the DMX line there, where there is one; `mayLight`: this page may light a light on it. */
-export interface Store { where: string; line: Line | null; mayLight: boolean; read(): Promise<string | null>; write(text: string): Promise<void> }
+/** What is kept, as text (null: nothing yet), and a way to keep a new one. `line`: the DMX line there, where there is one; `mayLight`: this page may light a light on it. `ceiling`: the ceiling file there (ceiling.ts), which this page only reads; null: there is none. */
+export interface Store { where: string; line: Line | null; mayLight: boolean; read(): Promise<string | null>; write(text: string): Promise<void>; ceiling(): Promise<string | null> }
 
 const FILE = '/local/rig.json';
 const LINE = '/local/dmx.json';
+const CEILING = '/local/ceiling.json';
 const KEY = 'aphex-rig';
 
 function file(mayLight: boolean): Store {
@@ -25,6 +26,12 @@ function file(mayLight: boolean): Store {
       const r = await fetch(FILE, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: text });
       if (!r.ok) throw new Error(await r.text() || 'the server answered ' + r.status);
     },
+    ceiling: async function () {
+      const r = await fetch(CEILING, { cache: 'no-store' });
+      if (r.status === 204 || r.status === 404) return null;
+      if (!r.ok) throw new Error('the server answered ' + r.status);
+      return r.text();
+    },
   };
 }
 
@@ -39,6 +46,7 @@ export function browser(at: Pick<Storage, 'getItem' | 'setItem'>, bad: (text: st
       if (was !== null && was !== text) at.setItem(KEY + (bad(was) ? '-unreadable' : '-before'), was);
       at.setItem(KEY, text);
     },
+    ceiling: async function () { return null; },
   };
 }
 
