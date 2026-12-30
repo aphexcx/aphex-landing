@@ -59,7 +59,7 @@ test('the ceiling counts as much as the stage: either of them flashing alone is 
     ['half of each', function (i) { const v = i % 4 < 2 ? 1 : 0; return Float32Array.from([v, v, v, 0, 0, 0, v, v, v, 0, 0, 0]); }],
   ];
   for (const [what, want] of wants) {
-    const g = new Guard(shares), sent = [{ t: -1e-9, light: new Float32Array(12) }];
+    const g = new Guard(shares[0], [317, 320]), sent = [{ t: -1e-9, light: new Float32Array(12) }];
     for (let i = 0; i < 160; i++) sent.push({ t: i / 40, light: g.step(i / 40, want(i)) });
     for (const s of [shares, [shares[0]], [shares[1]], [[0.25, 0.25, 0.25, 0.25]], [[0.05, 0.05, 0.45, 0.45]]]) assert.ok(countSharp(sent, s).most <= MOST, what);
   }

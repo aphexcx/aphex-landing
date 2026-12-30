@@ -13,7 +13,7 @@ import { Chapter, Story } from '../story';
 import { Accents, full, Where } from './accents';
 import { Guard } from './guard';
 import { Look, lookOf, noLook, restLook } from './language';
-import { add, aim, Cell, Plot, plotOf, Rgb, shown, standing, Turn, Vec, write } from './plot';
+import { add, aim, Cell, leave, Plot, plotOf, Rgb, shown, standing, Turn, Vec, write } from './plot';
 import { Now } from './shapes';
 
 /** Frames a second. */
@@ -87,7 +87,7 @@ export class Engine {
 
   constructor(rig: Rig, zones: Zone[] = [], level?: number) {
     const plot = this.plot = plotOf(rig, zones, level), n = plot.cells.length;
-    this.guard = new Guard(plot.shares, plot.parts);
+    this.guard = new Guard(plot.shares[0], plot.zones, function (light) { return standing(plot, write(plot, light, [], new Uint8Array(512))).light; });
     this.look = noLook(plot);
     this.from = new Float32Array(3 * n);
     this.shown = new Float32Array(3 * n);
@@ -116,8 +116,7 @@ export class Engine {
       if (k >= 0 && this.turns[n] && was.turns[k]) { this.turns[n] = was.turns[k]; this.speed[n] = was.speed[k]; }
     });
     if (was.start) { this.start = { light: new Float32Array(3 * from.length), t: was.start.t }; take(this.start.light, was.start.light); }
-    const hangs = function (p: Plot): string { return JSON.stringify([p.zones, p.cells.slice(p.stage).map(function (c) { return [c.id, c.at]; })]); };
-    this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; }, hangs(mine) === hangs(its));
+    this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; });
   }
 
   /**
@@ -156,7 +155,8 @@ export class Engine {
     const out = shown(this.plot, this.open(this.flashing ? this.made.map(function () { return 2; }) : this.made, this.blackout ? 0 : this.master));
     const from = this.start, k = from ? smooth((t - from.t) / GLIDE) : 1;
     if (from) { for (let j = 0; j < out.length; j++) out[j] = from.light[j] + (out[j] - from.light[j]) * k; if (k >= 1) this.start = null; }
-    return write(this.plot, this.guard.step(t, out), this.turns, this.frame);
+    write(this.plot, this.guard.step(t, out), this.turns, this.frame);
+    return leave(this.plot, this.guard.leaving, this.frame);
   }
 
   /** The language's look of this moment, and the way there from the last chapter's. */

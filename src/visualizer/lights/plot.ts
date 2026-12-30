@@ -41,8 +41,8 @@ export interface Plot {
   stage: number;
   /** The first channel of each zone, in the cells' order. */
   zones: number[];
-  /** How much of the stage's light each cell has, and (with a ceiling) how much of the ceiling's; and of each part of it that one person has over them: what the flash limit goes by (guard.ts). */
-  shares: number[][]; parts: number[][];
+  /** How much of the stage's light each cell has, and (with a ceiling) how much of the ceiling's: what the flash limit goes by (guard.ts). */
+  shares: number[][];
   /** The crowd's right, and the way from the booth to the crowd. */
   right: Vec; front: Vec;
   booth: Vec; crowd: Vec;
@@ -178,15 +178,9 @@ export function plotOf(rig: Rig, all: Zone[] = [], level = LEVEL): Plot {
   const power = cells.slice(0, stage).reduce(function (s, c) { return s + POWER[c.kind as keyof typeof POWER]; }, 0);
   const shares = [cells.map(function (c, i) { return i < stage ? POWER[c.kind as keyof typeof POWER] / power : 0; })];
   if (zones.length) shares.push(cells.map(function (_, i) { return i < stage ? 0 : 1 / zones.length; }));
-  // (The quarter of them around each: in a room of eleven metres that is what hangs within some three metres of a person)
-  const quarters = zones.map(function (_, k) {
-    const away = zones.map(function (_z, j) { return { j, d: Math.hypot(hung[j][0] - hung[k][0], hung[j][1] - hung[k][1]) }; }).sort(function (a, b) { return a.d - b.d || a.j - b.j; });
-    return away.slice(0, Math.ceil(zones.length / 4)).map(function (x) { return x.j; }).sort(function (a, b) { return a - b; });
-  });
-  const parts = quarters.filter(function (q, k) { return quarters.findIndex(function (o) { return o.join() === q.join(); }) === k; }).map(function (q) { return cells.map(function (_, i) { return q.indexOf(i - stage) < 0 ? 0 : 1 / q.length; }); });
   const said = (rig as { latencyMs?: unknown }).latencyMs;
   return {
-    rig, cells, stage, zones: zones.map(function (z) { return z.address; }), shares, parts, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
+    rig, cells, stage, zones: zones.map(function (z) { return z.address; }), shares, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
     latencyMs: typeof said === 'number' && said >= 0 && said <= 1000 ? said : LATENCY_MS,
     level, never: neverOf(rig), overlaps: overlapsOf(rig), clashes,
   };
@@ -288,5 +282,10 @@ export function write(plot: Plot, light: ArrayLike<number>, turns: Array<Turn | 
   });
   plot.zones.forEach(function (address, k) { for (let j = 0; j < 3; j++) to[address - 1 + j] = byte(light[3 * (plot.stage + k) + j]); });
   plot.never.forEach(function (ch) { if (ch < to.length) to[ch] = 0; }); // (last: also where another light's colour lies on it)
+  return to;
+}
+/** And onto it what is still on channels that no zone of the ceiling has any more (guard.ts): but where a light of the stage has them now. */
+export function leave(plot: Plot, leaving: Array<[number, number]>, to: Uint8Array): Uint8Array {
+  for (const [c, v] of leaving) if (!plot.rig.fixtures.some(function (f) { return c >= f.address - 1 && c < f.address - 1 + channelsOf(plot.rig, f).length; })) to[c] = byte(v);
   return to;
 }

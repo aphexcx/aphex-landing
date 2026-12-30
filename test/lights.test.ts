@@ -242,7 +242,7 @@ const STROBES: Array<[string, (i: number) => number[], number]> = [ // of forty 
   ['short flashes, five a second', function (i) { return all(i % 8 === 0 ? 1 : 0); }, 10],
 ];
 for (const [what, light, asked] of STROBES) test('the flash limit: ' + what, function () {
-  const g = new Guard(SHARE), sent = [{ t: -1e-9, light: new Float32Array(12) }], want = [{ t: -1e-9, light: new Float32Array(12) }];
+  const g = new Guard(SHARE[0]), sent = [{ t: -1e-9, light: new Float32Array(12) }], want = [{ t: -1e-9, light: new Float32Array(12) }];
   for (let i = 0; i < 160; i++) { const w = Float32Array.from(light(i + 1)); want.push({ t: i / 40, light: w }); sent.push({ t: i / 40, light: g.step(i / 40, w) }); }
   assert.ok(countSharp(sent, SHARE).most <= MOST, 'sent ' + countSharp(sent, SHARE).most);
   // and by eye, without the counter: how often the whole rig together jumps by more than a quarter from one frame to the next
@@ -257,13 +257,13 @@ test('the flash limit leaves alone what is no flash: a hit a beat that dies away
     function (t) { return all(0.2).map(function (v, k) { return Math.floor(k / 3) === Math.floor(t * 12) % 4 ? 0.95 : v; }).map(function (v, k) { return k < 3 ? v : 0.2; }); },
     function (t) { return all(0.5 - 0.5 * Math.cos(t * 2)); },
   ];
-  for (const f of calm) { const g = new Guard(SHARE); for (let i = 0; i < 200; i++) { const w = Float32Array.from(f(i / 40)), out = g.step(i / 40, w); if (i > 4) assert.deepEqual(Array.from(out), Array.from(w), 'at ' + i); } }
+  for (const f of calm) { const g = new Guard(SHARE[0]); for (let i = 0; i < 200; i++) { const w = Float32Array.from(f(i / 40)), out = g.step(i / 40, w); if (i > 4) assert.deepEqual(Array.from(out), Array.from(w), 'at ' + i); } }
 });
 test('the flash limit holds for any light at all, also over a page that stands still', function () {
   let s = 11;
   const rnd = function (): number { s = s * 16807 % 2147483647; return s / 2147483647; };
   for (let run = 0; run < 150; run++) {
-    const g = new Guard(SHARE), sent = [{ t: -1e-9, light: new Float32Array(12) }];
+    const g = new Guard(SHARE[0]), sent = [{ t: -1e-9, light: new Float32Array(12) }];
     let t = 0, w = new Float32Array(12);
     for (let i = 0; i < 160; i++) {
       t += rnd() < 0.02 ? 0.4 : 0.017 + 0.016 * rnd();
