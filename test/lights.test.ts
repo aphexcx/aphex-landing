@@ -386,7 +386,7 @@ test('the rest look: low and warm, lit, the heads as far down as they go; and it
 // ---- The road to the bridge ----
 
 /** A page of this Mac: its files, its sockets and its timers in a test's hand. */
-async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; tick: (ms: number) => Promise<void>; frame: (now: number, open?: boolean) => void }) => Promise<void>): Promise<void> {
+async function road(rig: () => { status: number; text: string }, run: (h: { lights: Lights; sockets: Any[]; see: (seen: boolean) => void; tick: (ms: number) => Promise<void>; frame: (now: number, open?: boolean) => void }) => Promise<void>): Promise<void> {
   const g = globalThis as Any, was = { fetch: g.fetch, WebSocket: g.WebSocket, setTimeout: g.setTimeout }, sockets: Any[] = [], waits: Array<{ at: number; fn: () => void }> = [];
   let now = 0;
   const settle = async function (): Promise<void> { for (let i = 0; i < 12; i++) await Promise.resolve(); };
@@ -394,10 +394,13 @@ async function road(rig: () => { status: number; text: string }, run: (h: { ligh
   g.WebSocket = class { readyState = 0; sent: unknown[] = []; constructor(public url: string) { sockets.push(this); } send(m: unknown): void { this.sent.push(typeof m === 'string' ? m : Uint8Array.from(m as Uint8Array)); } };
   g.setTimeout = function (fn: () => void, ms: number) { waits.push({ at: now + ms, fn }); return 0; };
   try {
-    const lights = openLights({ protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:17352' });
+    let heard: () => void = function () { /* */ };
+    const page: Any = { hidden: false, addEventListener: function (what: string, fn: () => void) { assert.equal(what, 'visibilitychange'); heard = fn; } };
+    const lights = openLights({ protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:17352' }, page as Document);
     await settle();
     await run({
       lights, sockets,
+      see: function (seen) { page.hidden = !seen; heard(); },
       tick: async function (ms) { now += ms; for (const w of waits.splice(0)) if (w.at <= now) w.fn(); else waits.push(w); await settle(); },
       frame: function (t, open = true) {
         const slot = { unseen: false, clock: { story: told(TRACK, 20 + t) }, frame: { colors: colours(1) } };
@@ -411,7 +414,7 @@ const SAVED = function (): { status: number; text: string } { return { status: 2
 test('with a rig the page sends the rest look once and then forty frames of 512 bytes a second, on a screen of any rate', async function () {
   for (const hz of [60, 120, 144]) await road(SAVED, async function (h) {
     assert.equal(h.sockets[0].url, 'ws://127.0.0.1:17352/lights');
-    h.sockets[0].readyState = 1; h.sockets[0].onopen();
+    h.sockets[0].readyState = 1;
     for (let i = 0; i < 4 * hz; i++) h.frame(i / hz);
     const rest = JSON.parse(h.sockets[0].sent[0]), frames = h.sockets[0].sent.slice(1);
     assert.equal(rest.t, 'rest');
@@ -436,17 +439,19 @@ test('a page of any other address has no lights: it does not even ask', function
   const g = globalThis as Any, was = g.fetch;
   let asked = 0;
   g.fetch = function () { asked++; return Promise.reject(new Error('no')); };
-  try { for (const at of [{ protocol: 'https:', hostname: 'aphex.cx', host: 'aphex.cx' }, { protocol: 'http:', hostname: '192.168.1.5', host: '192.168.1.5:80' }]) { const l = openLights(at); l.step(1, {} as AudioFrame, {} as never); assert.equal(l.line(), ''); } } finally { g.fetch = was; }
+  try { for (const at of [{ protocol: 'https:', hostname: 'aphex.cx', host: 'aphex.cx' }, { protocol: 'http:', hostname: '192.168.1.5', host: '192.168.1.5:80' }]) { const l = openLights(at, { hidden: false, addEventListener: function () { asked++; } } as unknown as Document); l.step(1, {} as AudioFrame, {} as never); assert.equal(l.line(), ''); } } finally { g.fetch = was; }
   assert.equal(asked, 0);
 });
 test('the bridge goes and comes: the page connects again, and says the rest look again', async function () {
   await road(SAVED, async function (h) {
-    h.sockets[0].readyState = 1; h.sockets[0].onopen();
+    h.sockets[0].readyState = 1;
+    h.frame(0.5);
+    assert.equal(h.sockets[0].sent.length, 2);
     h.sockets[0].readyState = 3; h.sockets[0].onclose();
     h.frame(1); // (nobody is there: nothing breaks)
     assert.match(h.lights.line(), /NOT SENT/);
     await h.tick(1000);
-    h.sockets[1].readyState = 1; h.sockets[1].onopen();
+    h.sockets[1].readyState = 1;
     h.frame(2);
     assert.deepEqual([JSON.parse(h.sockets[1].sent[0]).t, h.sockets[1].sent.length], ['rest', 2]);
   });
@@ -455,18 +460,36 @@ test('he moves a light while the page is open: the new rig is used and its rest 
   let text = rigText(defaultRig());
   await road(function () { return { status: 200, text }; }, async function (h) {
     const ws = h.sockets[0], rests = function (): number { return ws.sent.filter(function (m: unknown) { return typeof m === 'string'; }).length; };
-    ws.readyState = 1; ws.onopen();
+    ws.readyState = 1;
+    let t = 0;
+    const later = async function (): Promise<number> { await h.tick(5000); h.frame(t += 0.1); h.frame(t += 0.1); return rests(); };
     h.lights.key('down');
-    await h.tick(5000);
-    assert.equal(rests(), 1, 'the same file: nothing to say');
+    assert.equal(await later(), 1);
+    assert.equal(await later(), 1, 'the same file: nothing to say');
     const r = defaultRig(); r.fixtures.pop(); text = rigText(r);
-    await h.tick(5000);
-    assert.equal(rests(), 2);
+    assert.equal(await later(), 2);
     text = '{"v": 1';
-    await h.tick(5000);
-    assert.equal(rests(), 2);
+    assert.equal(await later(), 2);
     assert.match(h.lights.trouble(), /rig\.json cannot be used, the lights stay as they were: this is not JSON/);
-    h.frame(1); h.frame(2.5);
+    h.frame(2.5);
     assert.match(h.lights.line(), /^lights 14 .* master 90%/);
+  });
+});
+test('a page that nobody sees says nothing to the lamps, no frame and no rest look; seen again it begins with its rest look', async function () {
+  await road(SAVED, async function (h) {
+    const ws = h.sockets[0], said = function (): string[] { return ws.sent.splice(0).map(function (m: unknown) { return typeof m === 'string' ? 'rest' : 'frame'; }); };
+    h.see(false);
+    ws.readyState = 1;
+    h.frame(0.1); h.frame(0.2);
+    assert.deepEqual(said(), [], 'opened behind another page');
+    h.see(true);
+    h.frame(0.3); h.frame(0.4);
+    assert.deepEqual(said(), ['rest', 'frame', 'frame']);
+    h.see(false);
+    for (let t = 0.5; t < 3; t += 0.1) h.frame(t);
+    assert.deepEqual(said(), []);
+    h.see(true);
+    h.frame(3.1);
+    assert.deepEqual(said(), ['rest', 'frame']);
   });
 });

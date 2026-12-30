@@ -237,7 +237,7 @@ interface Stage {
   }
   setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
 
-  const lights = openLights(location); // the room's, when the bridge serves this page and knows a rig
+  const lights = openLights(location, document); // the room's, when the bridge serves this page and knows a rig
 
   // ---- Keep the screen awake ----
   const nav = navigator as Navigator & { wakeLock?: WakeLockApi };

@@ -1,7 +1,7 @@
 // Performance mode: (state, input) -> effect.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Act, decide, Effect, Input, keyCode, Mode } from '../src/visualizer/controls';
+import { Act, decide, Effect, FLASH_KEY, Input, keyCode, Mode } from '../src/visualizer/controls';
 
 function key(code: string, more?: Partial<Input>): Input { return Object.assign({ type: 'key', code } as Input, more || {}); }
 function shift(code: string): Input { return key(code, { shift: true }); }
@@ -47,6 +47,12 @@ const ROWS: Array<[string, Mode, Input, Effect]> = [
   ['show: Shift+L back to automatic', 'show', shift('KeyL'), fx('show', 'enter', 'auto', 'xp')],
   ['show: Shift+0 back to automatic', 'show', shift('Digit0'), fx('show', 'enter', 'auto', 'xp')],
   ['show: Shift+P palette', 'show', shift('KeyP'), fx('show', 'enter', 'palette', 'xp')],
+  ['show: Shift+B the lights\' blackout', 'show', shift('KeyB'), fx('show', 'enter', { lights: 'blackout' }, 'xp')],
+  ['show: Shift+K keeps the lights\' look', 'show', shift('KeyK'), fx('show', 'enter', { lights: 'hold' }, 'xp')],
+  ['show: Shift+Up brighter lights', 'show', shift('ArrowUp'), fx('show', 'enter', { lights: 'up' }, 'xp')],
+  ['show: Shift+Down dimmer lights', 'show', shift('ArrowDown'), fx('show', 'enter', { lights: 'down' }, 'xp')],
+  ['show: Shift+Space flashes the lights', 'show', shift(FLASH_KEY), fx('show', 'enter', { lights: 'flash' }, 'xp')],
+  ['show: a held Shift+Space flashes once', 'show', key(FLASH_KEY, { shift: true, repeat: true }), fx('show', null, null, 'x')],
   ['show: Shift+F fullscreen on and off', 'show', shift('KeyF'), fx('show', 'toggle', null, 'xp')],
   ['show: Shift+another key does nothing', 'show', shift('KeyQ'), fx('show', 'enter', null, 'x')],
   // SHOW: the browser's own actions held back, but never Escape
