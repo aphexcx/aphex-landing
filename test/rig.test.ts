@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { DARK, Identify, lightOf, lightsOf, mean, screenColour, Values, whiteOf } from '../src/rig/dmx';
 import { anglesOf, turnOf } from '../src/rig/room';
 import { another, bringIn, defaultRig, Fixture, merge, outside, parseRig, Rig, rigText } from '../src/rig/rig';
-import { browser } from '../src/rig/store';
+import { browser, findStore } from '../src/rig/store';
 
 type Any = { [key: string]: any };
 /** The default rig as text, with something done to it. */
@@ -134,6 +134,28 @@ test('kept in the browser: a new rig keeps the one before, and one that cannot b
   held.set('aphex-rig', '{"half');
   await store.write(three);
   assert.deepEqual([held.get('aphex-rig'), held.get('aphex-rig-before'), held.get('aphex-rig-unreadable')], [three, one, '{"half']);
+});
+
+/** What a server answers: GET rig.json, PUT dmx.json with nothing in it; and what the page makes of it. */
+const SERVERS: Array<[string, [number, string], number, string, boolean, boolean]> = [
+  ['the one for setting up', [200, 'application/json'], 400, 'on this Mac', true, true],
+  ['the same without a rig yet', [204, ''], 400, 'on this Mac', true, true],
+  ['the deck bridge, in a show', [200, 'application/json; charset=UTF-8'], 405, 'on this Mac', true, false],
+  ['a plain one, or aphex.cx', [404, 'text/html'], 405, 'in this browser', false, false],
+  ['one that answers every path with a page', [200, 'text/html'], 200, 'in this browser', false, false],
+];
+for (const [what, [status, type], put, where, line, mayLight] of SERVERS) test('where the rig is kept, and whether a real light may be lit: ' + what, async function () {
+  const g = globalThis as Any, was = g.fetch, had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), sent: string[] = [];
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: function () { return null; }, setItem: function () { /* */ } } });
+  g.fetch = async function (url: string, o: Any) {
+    if (o && o.method) { sent.push(o.method + ' ' + url + ' ' + JSON.stringify(o.body)); return new Response('', { status: put }); }
+    return new Response(status === 204 ? null : '{}', { status, headers: { 'content-type': type } });
+  };
+  try {
+    const s = await findStore(function () { return false; });
+    assert.deepEqual([s.where, !!s.line, s.mayLight], [where, line, mayLight]);
+    assert.deepEqual(sent, line ? ['PUT /local/dmx.json ""'] : [], 'asked once, with no values');
+  } finally { g.fetch = was; if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete g.localStorage; }
 });
 
 test('a light\'s angles: out of a rotation come the angles that make the same one, straight up and down too', function () {

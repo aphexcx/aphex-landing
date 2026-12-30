@@ -142,9 +142,10 @@ function fields(id: string): HTMLElement[] {
   wire.append(number('DMX address', own, 'address', 1, 1, 512), which);
   if (store && store.line) {
     const f = own()!, ask = button('Light the real one', answer), known = whiteOf(f, rig.profiles[f.profile]) !== null;
-    ask.title = 'I'; ask.disabled = !known;
+    ask.title = 'I'; ask.disabled = !known || !store.mayLight;
     row.append(ask);
-    if (!known) note.textContent = 'The real one cannot be lit from here yet: profile ' + f.profile + ' does not say which channels are its colours.';
+    if (!store.mayLight) note.textContent = 'The real one cannot be lit from here: the show is running the lights.';
+    else if (!known) note.textContent = 'The real one cannot be lit from here yet: profile ' + f.profile + ' does not say which channels are its colours.';
   }
   row.append(button('Put on the floor', function () { change(function () { own()!.y = 0; }); }), button('Remove', remove));
   return [make('h2', id), place, wire, row, note];
@@ -283,7 +284,7 @@ panel();
   panel();
   setInterval(function () { inTurn(look).catch(function () { /* half written, or gone: the next look */ }); }, 2000);
   if (!store.line) return;
-  identify = new Identify(store.line, 3000, function (e) { say(e === null ? '' : 'The light may still be lit (' + why(e) + '). Trying again until it is put back.'); });
-  window.addEventListener('pagehide', function () { identify!.leave(values); });
+  if (store.mayLight) identify = new Identify(store.line, 3000, function (e) { say(e === null ? '' : 'The light may still be lit (' + why(e) + '). Trying again until it is put back.'); });
+  window.addEventListener('pagehide', function () { if (identify) identify.leave(values); });
   follow();
 })();
