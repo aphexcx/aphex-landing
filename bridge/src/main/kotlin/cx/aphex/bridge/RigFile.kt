@@ -13,7 +13,6 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -42,15 +41,24 @@ class RigFile(private val file: Path) {
         beside.moveTo(file, ATOMIC_MOVE, REPLACE_EXISTING)
     }
 
-    private fun isObject(text: String) = runCatching { json.parseToJsonElement(text) }.getOrNull().let { it is JsonObject && strict(it) }
+    private fun isObject(text: String) = runCatching { browserObject(text) }.isSuccess
+}
 
-    /** Our parser lets a bare word through as a value (`{"v":rig}`), and a browser could not read that file again. */
-    private fun strict(value: JsonElement): Boolean = when (value) {
-        is JsonObject -> value.values.all(::strict)
-        is JsonArray -> value.all(::strict)
-        is JsonNull -> true
-        is JsonPrimitive -> value.isString || value.content == "true" || value.content == "false" || NUMBER.matches(value.content)
+/** The JSON object `text` is; an IllegalArgumentException when it is none that a browser can read. */
+fun browserObject(text: String): JsonObject {
+    val value = json.parseToJsonElement(text)
+    require(value is JsonObject) { "it is not a JSON object" }
+    strict(value)
+    return value
+}
+
+private val WORD = Regex("""null|true|false|-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?""")
+
+/** Our parser lets a bare word through as a value (`{"v":rig}`), and a browser does not. */
+private fun strict(value: JsonElement) {
+    when (value) {
+        is JsonObject -> value.values.forEach(::strict)
+        is JsonArray -> value.forEach(::strict)
+        is JsonPrimitive -> require(value.isString || WORD.matches(value.content)) { "${value.content} is no JSON value" }
     }
-
-    private companion object { val NUMBER = Regex("""-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?""") }
 }

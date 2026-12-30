@@ -50,6 +50,7 @@ class Server(
     private val local: Path = localData,
     port: Int = PORT,
     private val lights: Lights? = null,
+    private val ceiling: CeilingFile = CeilingFile(local.resolve("ceiling.json")) {},
     private val onConnect: () -> Unit = {},
 ) {
     private val rig = RigFile(local.resolve("rig.json"))
@@ -107,10 +108,8 @@ class Server(
                     }
                 }
                 get("/local/dmx.json") { call.respondText(channels(lights.now()), ContentType.Application.Json) }
-                get("/local/rig.json") {
-                    val text = rig.read()
-                    if (text == null) call.respond(HttpStatusCode.NoContent) else call.respondText(text, ContentType.Application.Json)
-                }
+                get("/local/ceiling.json") { call.respondOrNothing(ceiling.now()?.text) }
+                get("/local/rig.json") { call.respondOrNothing(rig.read()) }
                 put("/local/rig.json") {
                     if (rig.write(call.receiveText())) call.respondText("ok")
                     else call.respondText("this is not a JSON object", status = HttpStatusCode.BadRequest)
@@ -133,6 +132,9 @@ class Server(
         val file = local.resolve(name)
         respondText(if (file.exists()) file.readText() else whenMissing, ContentType.Application.Json)
     }
+
+    private suspend fun ApplicationCall.respondOrNothing(text: String?) =
+        if (text == null) respond(HttpStatusCode.NoContent) else respondText(text, ContentType.Application.Json)
 
     /** The port it listens on, once it does. */
     fun start(): Int {
