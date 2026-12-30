@@ -127,6 +127,21 @@ export function defaultRig(): Rig {
   };
 }
 
+const WALL = 0.05; // metres a thing keeps from the wall and the ceiling
+/** How far from the middle a thing may be. */
+export function reach(rig: Rig): number { return rig.room.radius - WALL; }
+/** Brings back in what stands outside the wall or over the ceiling. When the room has just shrunk (`was`: its radius before), a thing left outside keeps its distance from the wall, so that rows stay rows. */
+export function keepIn(rig: Rig, was = rig.room.radius): void {
+  const most = reach(rig);
+  [rig.booth, rig.audience, ...rig.fixtures].forEach(function (o) {
+    const d = Math.hypot(o.x, o.z);
+    if (d <= most) return;
+    const k = Math.max(0, Math.min(most, d - Math.max(0, was - rig.room.radius))) / d;
+    o.x = Math.trunc(o.x * k * 100) / 100 || 0; o.z = Math.trunc(o.z * k * 100) / 100 || 0;
+  });
+  rig.fixtures.forEach(function (f) { f.y = Math.max(0, Math.min(f.y, cm(rig.room.height - WALL))); });
+}
+
 /** Puts one more light of this kind into the rig, in the middle of the room (a big bar: over the booth), under the first free name and ten channels after the last one of its kind. */
 export function another(rig: Rig, kind: Kind): Fixture {
   let n = 1;

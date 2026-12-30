@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { DARK, Light, screenColour } from './dmx';
-import { Fixture, Kind, Rig } from './rig';
+import { Fixture, Kind, reach, Rig } from './rig';
 
 export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; roll: number }
 export type View = 'above' | 'top' | 'crowd';
@@ -367,7 +367,7 @@ export class Room {
   private tell(): void {
     const o = this.hand.object, id = this.chosen;
     if (!o || id === null || !this.rig) return;
-    const far = Math.hypot(o.position.x, o.position.z), most = this.rig.room.radius - 0.05;
+    const far = Math.hypot(o.position.x, o.position.z), most = reach(this.rig);
     if (far > most) { o.position.x *= most / far; o.position.z *= most / far; }
     const cm = function (v: number): number { return Math.round(v * 100) / 100 || 0; };
     this.heard.moved(id, Object.assign({ x: cm(o.position.x), y: cm(o.position.y), z: cm(o.position.z) }, anglesOf(o.quaternion)));

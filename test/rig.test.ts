@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import { DARK, Identify, lightOf, lightsOf, screenColour, Values, whiteOf } from '../src/rig/dmx';
 import { anglesOf, turnOf } from '../src/rig/room';
-import { another, defaultRig, Fixture, parseRig, Rig, rigText } from '../src/rig/rig';
+import { another, defaultRig, Fixture, keepIn, parseRig, Rig, rigText } from '../src/rig/rig';
 import { browser } from '../src/rig/store';
 
 type Any = { [key: string]: any };
@@ -77,6 +77,25 @@ test('one more light gets a free name and free channels, also when its kind is n
   assert.deepEqual([bar.id, bar.address, bar.profile], ['bar3', 71, 'bar-rgbw']);
   assert.deepEqual([over.id, over.address, over.y, over.length, rig.profiles[over.profile]], ['bigbar1', 301, 2.5, 1, { channels: [] }]);
   parseRig(rigText(rig));
+});
+
+test('a room that is made smaller keeps everything inside its wall and under its ceiling, and leaves alone what still fits', function () {
+  for (const radius of [5.9, 5, 4, 3, 1]) {
+    const rig = defaultRig(), before = defaultRig();
+    rig.room.radius = radius; rig.room.height = 2.4;
+    keepIn(rig, before.room.radius);
+    [rig.booth, rig.audience, ...rig.fixtures].forEach(function (o, i) {
+      const was = [before.booth, before.audience, ...before.fixtures][i], d = Math.hypot(was.x, was.z), now = Math.hypot(o.x, o.z);
+      assert.ok(now <= radius - 0.05 + 1e-9, radius + ' m, thing ' + i + ': ' + now);
+      if (d <= radius - 0.05) assert.deepEqual([o.x, o.z], [was.x, was.z]);
+    });
+    rig.fixtures.forEach(function (f) { assert.ok(f.y >= 0 && f.y <= 2.35, f.id + ' at ' + f.y); });
+    parseRig(rigText(rig));
+  }
+  const four = defaultRig(); four.room.radius = 4; keepIn(four, 6);
+  assert.ok(Math.abs(Math.hypot(four.fixtures[0].x, four.fixtures[0].z) - 3.4) < 0.02, 'a bar 0.6 m from the wall still is');
+  const typed = defaultRig(); typed.fixtures[0].x = -9; typed.fixtures[0].z = 0; keepIn(typed);
+  assert.deepEqual([typed.fixtures[0].x, typed.fixtures[0].z], [-5.95, 0], 'a number typed too large ends at the wall');
 });
 
 test('kept in the browser: a new rig keeps the one before, and one that cannot be read is put aside, not lost', async function () {

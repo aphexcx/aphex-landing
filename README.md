@@ -1,10 +1,11 @@
 # aphex-landing
 
-The Aphex site. Three pages:
+The Aphex site. Four pages:
 
 - `/` is the landing page: a single `index.html` plus a Three.js particle scene in `src/particles.ts`. Add `?show` or `#show` to the URL for kiosk mode (logo and Instagram QR) at live shows.
 - `/live/` is the live visualizer for the screen behind the decks: `live/index.html` plus `src/visualizer/`. The microphone starts by itself as the page opens; click once for fullscreen (in a browser that holds sound back until a click, that click also starts the listening). From then on it runs by itself: it follows the kick, the tempo, breakdowns and drops from the microphone and moves through a set of logo scenes.
 - `/press/` is the press kit: the logos to download, white and black on a transparent background (SVG and PNG, made from `aphex-logo.svg`, in `press/`), white on black (`aphex-logo-black.png`), and all of them as one zip. `/logos/` opens it (`logos/index.html` sends the browser on).
+- `/live/rig/` is the rig room: a 3D picture of a round room in which the show's lights are dragged to where they stand (`live/rig/index.html` plus `src/rig/`; see "The rig room").
 
 ### The story, and when the show changes
 
@@ -54,6 +55,43 @@ The first bar of a chapter is told to its end when the leading deck goes back ou
 
 Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `pairing.json`, `{ "<track id>": "<scene name>" }`, and `corrections.json`, a list of `{ "id": "<track id>", "starts": [{ "chapter": "drop", "bar": 65 }] }`. The page reads them as it opens. What it cannot use it leaves out, and says so on the setup screen and in the stats overlay.
 
+### The rig room
+
+`/live/rig/` is where one says which lights stand where. It shows the room, the DJ booth, the crowd's place and every light, true to size, with its DMX address over it. Drag a light over the floor, lift it with the green arrow, turn it with the rings (`T`; `M` goes back to moving), or type its numbers; the room's size, the booth and the crowd's place change the same way. `Cmd`+`Z` undoes, `Delete` removes the light that is picked, `Cmd`+`S` saves. The camera and the handles are three.js's own.
+
+Where it saves depends on who serves it. A server on the same Mac that answers `GET` and `PUT` on `/local/rig.json` (204 while there is no rig yet) keeps the file, `~/.aphex-live/rig.json`; anywhere else the rig stays in the browser, and Export and Import carry the same JSON. A rig that cannot be read is refused with the reason, and never overwritten without a copy. When the file is changed by another hand while the page is open, the page takes it in; if something here is not saved yet, it takes only the profiles.
+
+With such a server that also has `/local/dmx.json` (`{ "<channel>": <0 to 255> }`, what the DMX line carries now), the room shows every light as it is lit, read ten times a second, and "Light the real one" (`I`) turns the picked light white for three seconds and then puts back what stood there. It needs the light's colours in its profile.
+
+The rig file:
+
+```json
+{
+  "v": 1,
+  "room": { "shape": "round", "radius": 6, "height": 4 },
+  "booth": { "x": 0, "z": -4, "width": 2, "depth": 1, "height": 1.1, "yaw": 0 },
+  "audience": { "x": 0, "z": 1.5 },
+  "fixtures": [
+    { "id": "bar1", "kind": "bar", "address": 1, "profile": "bar-rgbw", "x": -3, "y": 0, "z": -4, "yaw": 0, "pitch": 90, "roll": 0 },
+    { "id": "head1", "kind": "head", "address": 101, "profile": "head-wash", "x": -3.5, "y": 1, "z": -3.5, "yaw": 0, "pitch": 0, "roll": 0 },
+    { "id": "bigbar1", "kind": "bigbar", "address": 301, "profile": "bigbar", "x": 0, "y": 2.5, "z": -4, "yaw": 0, "pitch": 0, "roll": 0, "length": 1 }
+  ],
+  "profiles": {
+    "bar-rgbw": { "channels": ["red", "green", "blue", "white"] },
+    "head-wash": { "channels": [] },
+    "bigbar": { "channels": [] }
+  }
+}
+```
+
+- Metres and degrees; `y` is up; the room's centre is 0, 0. A light's `x`, `y`, `z` is the spot it stands on (`y` 0 is the floor).
+- What is turned by nothing faces `+z`, and a positive `yaw` turns it towards `+x`. `pitch` tips it up: a bar at 90 shines at the ceiling; a head at 0 stands upright on its base. `roll` turns it about its own way out. They apply in the order roll, pitch, yaw.
+- `audience` is where the crowd looks from, towards the booth: left and right are as seen from there.
+- `kind` is `bar`, `head` or `bigbar`; only a big bar has a `length`. `id` is unique and does not change when a light is moved.
+- `address` is the light's first DMX channel, 1 to 512. Its profile's `channels` says what that channel and the ones after it do, in order: `red`, `green`, `blue`, `white`, `amber`, `uv`, `dimmer`, `strobe`, `pan`, `pan-fine`, `tilt`, `tilt-fine`; any other name (`speed`, `unknown`) holds its place and is not drawn. An empty list means nobody knows yet.
+- A head's `pan` and `tilt` are drawn from the middle of their way: there it points straight away from its base. A profile can say how many degrees they go from 0 to 255: `panRange` (540 when it is not given) and `tiltRange` (180).
+- A field this page does not know stays in the file when it saves.
+
 ### Live visualizer keys and options
 
 Until its first click or key the page is setting up. First it gets every scene ready, so that no scene's first frame, nor a part of a scene that first shows later (a burst, a dive), holds up the picture in the show (the intro counts them: getting scenes ready: 7 of 24; meanwhile the screen shows the logo, still). The intro stays up until 12 seconds after they are ready, and a line says so if the microphone is blocked or missing. The first click or key starts the show (one made before the scenes are ready starts it once they are, unless a scene was left out: then the page says which, and the next click or key starts the show; the second click of a double-click does not), which is a performance mode until the page is closed: nothing but the picture is drawn (what the page has to say is in the stats overlay), the cursor stays hidden, a click or any key goes into fullscreen when the page is not in it, a double-click, a right-click, a pinch or a swipe does nothing, the browser's own shortcuts are held back (Esc still leaves fullscreen), and a key does something only with Shift held:
@@ -86,7 +124,7 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 
 ```sh
 npm ci
-npm run build   # type-checks, then bundles dist/particles.js (the landing page) and dist/visualizer.js (/live/)
+npm run build   # type-checks, then bundles dist/particles.js (the landing page), dist/visualizer.js (/live/) and dist/rig.js (/live/rig/)
 npm test        # bundles test/*.test.ts for node with esbuild and runs them with node --test; among them a table of the detector's decisions on named signals (printed, and in dist/test/)
 npm run detect -- recording.wav   # what the detector decides on a recording
 node tools/mic-check.mjs <recording>   # can the microphone be trusted where the laptop stands? One plain line, from 3 to 5 minutes recorded there with QuickTime (how: the head of the file); --room far tries a clean track in a made-up room

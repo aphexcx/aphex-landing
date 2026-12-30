@@ -4,7 +4,7 @@
 
 import { DARK, Identify, lightsOf, screenColour, Values, whiteOf } from './dmx';
 import { Room, View } from './room';
-import { another, Booth, defaultRig, Fixture, isAddress, Kind, parseRig, Rig, rigText } from './rig';
+import { another, Booth, defaultRig, Fixture, isAddress, keepIn, Kind, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
 
 function el<T extends HTMLElement>(id: string): T { return document.getElementById(id) as T; }
@@ -74,8 +74,10 @@ function number<K extends string>(label: string, of: () => { [k in K]: number } 
   box.addEventListener('change', function () {
     const v = box.valueAsNumber, o = of();
     if (!o || !isFinite(v) || v < min || v > max || key === 'address' && !isAddress(v)) { box.value = String(now()); return; }
-    change(function () { o[key] = v as typeof o[K]; });
+    const was = rig.room.radius;
+    change(function () { o[key] = v as typeof o[K]; keepIn(rig, was); });
   });
+  box.addEventListener('keydown', function (e) { if (e.key === 'Enter') box.blur(); }); // so that the keys are the room's again
   numbers.push({ box, now });
   l.append(box);
   return l;
@@ -143,6 +145,9 @@ function add(kind: Kind): void {
 
 /** The text last read from the store, or written to it. */
 let seen: string | null = null;
+/** One look or save after the other: a look that was already on its way when a rig was saved must not bring the old one back. */
+let turn: Promise<void> = Promise.resolve();
+function inTurn(what: () => Promise<void>): Promise<void> { const p = turn.then(what); turn = p.catch(function () { /* said by whoever asked */ }); return p; }
 /** Looks whether what is kept has changed, by another hand than this page's. With nothing unsaved here the page takes it whole; else it takes the profiles, whose channels this page does not edit, and keeps what was done here. */
 async function look(): Promise<void> {
   const text = await store!.read();
@@ -158,11 +163,11 @@ async function look(): Promise<void> {
   room.show(rig);
   panel();
 }
-async function save(): Promise<void> {
-  if (!store) return;
+function save(): void { if (store) inTurn(write); }
+async function write(): Promise<void> {
   try { await look(); } catch (e) { /* what cannot be read is kept beside the new one */ }
   const text = rigText(rig);
-  try { await store.write(text); saved = seen = text; say(''); } catch (e) { say('Not saved: ' + why(e) + '. The rig is still here: press Save again, or Export it.'); }
+  try { await store!.write(text); saved = seen = text; say(''); } catch (e) { say('Not saved: ' + why(e) + '. The rig is still here: press Save again, or Export it.'); }
   state();
 }
 
@@ -250,9 +255,9 @@ room.show(rig);
 panel();
 (async function () {
   store = await findStore(function (text) { try { parseRig(text); return false; } catch (e) { return true; } });
-  try { await look(); } catch (e) { say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
+  try { await inTurn(look); } catch (e) { say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
   panel();
-  setInterval(function () { look().catch(function () { /* half written, or gone: the next look */ }); }, 2000);
+  setInterval(function () { inTurn(look).catch(function () { /* half written, or gone: the next look */ }); }, 2000);
   if (!store.line) return;
   identify = new Identify(store.line, 3000, function (e) { say('The light may still be lit: ' + why(e)); });
   window.addEventListener('pagehide', function () { identify!.leave(values); });
