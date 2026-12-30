@@ -259,7 +259,7 @@ panel();
   panel();
   setInterval(function () { inTurn(look).catch(function () { /* half written, or gone: the next look */ }); }, 2000);
   if (!store.line) return;
-  identify = new Identify(store.line, 3000, function (e) { say('The light may still be lit: ' + why(e)); });
+  identify = new Identify(store.line, 3000, function (e) { say(e === null ? '' : 'The light may still be lit (' + why(e) + '). Trying again until it is put back.'); });
   window.addEventListener('pagehide', function () { identify!.leave(values); });
   follow();
 })();

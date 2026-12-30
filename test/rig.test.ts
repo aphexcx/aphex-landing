@@ -208,17 +208,23 @@ timed('Identify: what another hand set meanwhile stays', async function () {
   mock.timers.tick(3100); await settle();
   assert.deepEqual(l.now, { 1: 100, 9: 9 });
 });
-timed('Identify: a line that cannot be reached is said, and what was lit is put back once it can', async function () {
+timed('Identify: a line that cannot be reached is said, and what was lit is put back as soon as it can', async function () {
   const said: unknown[] = [], l = line({ 5: 5 }), id = new Identify(l, 3000, function (e) { said.push(e); });
   l.lost = true;
   await assert.rejects(id.start({ 1: 255 }), /gone/);
   l.lost = false;
   await id.start({ 1: 255 }); l.lost = true;
   mock.timers.tick(3100); await settle();
-  assert.equal(said.length, 1);
+  mock.timers.tick(1100); await settle();
+  assert.deepEqual([said.length, l.now], [2, { 1: 255, 5: 5 }]);
   l.lost = false;
-  await id.start({ 2: 255 });
-  assert.deepEqual(l.now, { 2: 255, 5: 5 });
+  mock.timers.tick(1100); await settle();
+  assert.deepEqual([l.now, said[2]], [{ 5: 5 }, null]);
+  await id.start({ 1: 255 }); l.lost = true;
+  await assert.rejects(id.start({ 2: 255 }), /gone/, 'the next one cannot be lit');
+  l.lost = false;
+  mock.timers.tick(1100); await settle();
+  assert.deepEqual(l.now, { 5: 5 }, 'and the first one is still put back');
 });
 timed('Identify: a page that closes puts the light back at once', async function () {
   const l = line({ 1: 7 }), id = new Identify(l);

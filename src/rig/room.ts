@@ -176,9 +176,9 @@ class Lamp {
     this.edge = screenColour(l);
     this.name.write(this.text, this.on, this.edge);
     const most = Math.max(l.r, l.g, l.b), c = new THREE.Color(l.r, l.g, l.b);
-    this.spot.color.copy(c); this.spot.intensity = this.kind === 'head' ? 110 : this.kind === 'bar' ? 26 : 45;
+    this.spot.color.copy(c); this.spot.intensity = most > 0 ? this.kind === 'head' ? 110 : this.kind === 'bar' ? 26 : 45 : 0;
     this.air.material.uniforms.color.value.copy(c);
-    this.air.visible = this.spot.visible = most > 0;
+    this.air.visible = most > 0; // the spot stays, at nothing: another number of lights makes three.js compile every surface again
     if (most > 0) this.glass.color.copy(c).multiplyScalar(1 / Math.max(1, most)).lerp(new THREE.Color(1, 1, 1), 0.25 * Math.min(1, most));
     else this.glass.color.set(0x6f7788);
     this.pan.rotation.y = (l.pan || 0) * DEG;

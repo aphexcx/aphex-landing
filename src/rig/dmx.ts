@@ -62,32 +62,39 @@ export function whiteOf(f: Fixture, profile: Profile | undefined): Values | null
 /** The values on the line, wherever they are kept. `last`: the page is closing and will hear no answer. */
 export interface Line { read(): Promise<Values>; write(values: Values, last?: boolean): Promise<void> }
 
-/** Lights one real light for a while and then puts back what stood there: only its own channels, and only those nobody else has set meanwhile. One at a time: the next one ends the one before. */
+/** Lights one real light for a while and then puts back what stood there: only its own channels, and only those nobody else has set meanwhile. One at a time: the next one ends the one before. A light that cannot be put back is tried again every second until it is; `failed` hears why, and null once it is back. */
 export class Identify {
   private on: { set: Values; was: Values } | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private turn: Promise<void> = Promise.resolve();
   constructor(private line: Line, private ms = 3000, private failed: (e: unknown) => void = function () { /* */ }) {}
+  private missed = false;
 
   /** Ends with an error when it could not be lit. */
   start(set: Values): Promise<void> {
     return this.next(async () => {
       clearTimeout(this.timer);
-      await this.back();
-      const was = await this.line.read();
-      this.on = { set, was };
-      await this.line.write(Object.assign({}, was, set));
-      this.timer = setTimeout(() => { this.next(() => this.back()).catch(this.failed); }, this.ms);
+      try {
+        await this.back();
+        const was = await this.line.read();
+        this.on = { set, was };
+        await this.line.write(Object.assign({}, was, set));
+        this.later(this.ms);
+      } catch (e) { if (this.on) this.later(1000); throw e; }
     });
   }
   /** The page is closing: `now` is what was last read from the line. */
   leave(now: Values): void { if (this.on) this.line.write(this.without(now, this.on), true); }
 
+  private later(ms: number): void {
+    this.timer = setTimeout(() => { this.next(() => this.back()).catch((e) => { this.missed = true; this.failed(e); this.later(1000); }); }, ms);
+  }
   private next(what: () => Promise<void>): Promise<void> { const p = this.turn.then(what); this.turn = p.catch(function () { /* said by whoever asked */ }); return p; }
   private async back(): Promise<void> {
     if (!this.on) return;
     await this.line.write(this.without(await this.line.read(), this.on));
     this.on = null;
+    if (this.missed) { this.missed = false; this.failed(null); }
   }
   private without(now: Values, on: { set: Values; was: Values }): Values {
     const out = Object.assign({}, now);
