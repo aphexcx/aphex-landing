@@ -74,8 +74,12 @@ export interface DeckShown {
   pitch: number | null;
   /** Where it is in its track. */
   ms: number;
+  /** Its track's name, '' when that is not known; and what is wrong where there is nothing more of it ('' when there is). */
+  title: string;
+  artist: string;
+  lack: string;
+  /** The track and its map: only what the decks themselves could read and can follow, else null, both. */
   data: TrackAnalysis | null;
-  /** null: the track cannot be followed. */
   map: TrackMap | null;
 }
 
@@ -237,6 +241,9 @@ export function decode(text: string): DeckMessage | null {
 }
 
 // ---- The beat grid ----
+
+/** A grid that can be followed: two beats or more, each with its time. */
+function isGrid(beats: unknown): boolean { return Array.isArray(beats) && beats.length > 1 && beats.every(function (b) { return !!b && isFinite(b.ms); }); }
 
 /** Where in the grid a position lies, in beats (3.25: a quarter past beat 3); it runs on before the first and after the last. */
 export function beatAt(beats: TrackAnalysis['beats'], ms: number): number {
@@ -454,7 +461,7 @@ export class Decks {
       const k = d.data && d.data.id === a.id ? d.data : null; // it may begin again with the first part: what was here stays
       const all = d.data = k ? Object.assign({}, a, { wave: a.wave || k.wave, phrases: a.phrases || k.phrases, vocal: a.vocal || k.vocal }) : a;
       d.id = String(a.id);
-      if (!Array.isArray(all.beats) || all.beats.length < 2) throw new Error('it has no beat grid');
+      if (!isGrid(all.beats)) throw new Error('it has no beat grid');
       const map = buildMap(all, this.corrections);
       if (!map.chapters.length) throw new Error('it has no map');
       d.track = { data: all, map, loud: loudOf(all) };
@@ -755,8 +762,13 @@ export class Decks {
   shown(): DeckShown[] {
     return this.linked.filter((n) => !this.decks.some(function (d) { return d.n === n; })).map(function (n): Deck { return Object.assign({ n, ref: null, load: 0 }, unheard()); })
       .concat(this.decks.filter((d) => d.quiet < QUIET_SEC || this.linked.indexOf(d.n) >= 0)).sort(function (x, y) { return x.n - y.n; })
-      .map((d) => ({ n: d.n, heard: d.quiet < QUIET_SEC, loaded: typeof d.ref === 'string', leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, synced: d.synced, loop: d.loop, cue: d.cue, bpm: d.bpm, pitch: d.pitch,
-        ms: d.pos === d.pos ? d.pos : 0, data: d.data, map: d.track && d.track.map }));
+      .map((d) => {
+        const loaded = typeof d.ref === 'string', text = function (x: unknown): string { return typeof x === 'string' ? x : ''; };
+        return { n: d.n, heard: d.quiet < QUIET_SEC, loaded, leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, synced: d.synced, loop: d.loop, cue: d.cue, bpm: d.bpm, pitch: d.pitch, ms: d.pos === d.pos ? d.pos : 0,
+          title: text(d.data && d.data.title), artist: text(d.data && d.data.artist),
+          lack: d.track ? '' : !loaded ? 'no track' : !d.data ? 'no data yet' : isGrid(d.data.beats) ? 'cannot be read' : 'no beat grid',
+          data: d.track && d.track.data, map: d.track && d.track.map };
+      });
   }
 
   /** For the stats: which deck leads and at what tempo; empty when none does. */
