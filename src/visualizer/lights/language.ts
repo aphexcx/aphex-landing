@@ -151,7 +151,7 @@ function build(n: Now, plot: Plot, put: Put, aim: Vec[]): number {
 const FANS = [[1, 0.55], [0.3, 0.45], [0.75, 0.9], [0.5, 0.4]], SWING = 2.5;
 /** And in every other eight bars of a peak, across: each to a spot on the other side of the ceiling (the share of the room's radius it lies out). */
 const CROSS = [-0.55, -0.2, -0.4, -0.05];
-/** The bars of it that a drop has before its peak. (They change on the lines, which are counted from the drop: four bars into the peak, and every eight from there.) */
+/** The bars of it that a drop has before its peak. (They change four bars into the peak and every eight from there: on its lines, where those are 32 beats apart.) */
 const BEFORE = 3;
 function swing(plot: Plot, c: Cell, bars: number): Vec {
   const across = function (bar: number): boolean { return bar >= BEFORE && Math.floor((bar - BEFORE + 4) / 8) % 2 === 1; };
@@ -236,8 +236,8 @@ export function lookOf(n: Now, plot: Plot, to: Look): Look {
   return to;
 }
 
-/** The accent of the line, over the light that is there. A lamp is taken over as far as the accent is bright on it: light, not a mix with what was. */
-export function struck(n: Now, plot: Plot, light: Float32Array): void {
+/** The accent of the line, over the light that is there; `left`: how much of it the dark before a drop, or a scene's, leaves. A lamp is taken over as far as the accent is bright on it: light, not a mix with what was. */
+export function struck(n: Now, plot: Plot, light: Float32Array, left = 1): void {
   const h = n.hit;
   if (!h) return;
   const s = h.since, down = bang(s), slow = smooth(s / 2.5) * (1 - smooth((s - 3) / 7)), rises = 1 - smooth((s - 1) / 5), out = 1.5 * (1 - Math.exp(-0.9 * s)) - 0.1;
@@ -251,7 +251,7 @@ export function struck(n: Now, plot: Plot, light: Float32Array): void {
     } else if (h.kind === 'soft') level = slow * (zone ? 0.85 * crest(c.far - 0.21 * s + 0.2, 0.5) : c.kind === 'head' ? 0.66 : 0.45 * crest(c.out - 0.21 * s + 0.3, 0.6));
     else level = rises * (zone ? 0.7 * crest(1 - c.rim - 0.5 * s, 0.5) : c.kind === 'bar' ? 0.95 * crest(1 - c.out - 0.5 * s, 0.5) : 0.45 * smooth(s));
     level *= h.much;
-    const v = level * level, k = Math.min(1, v);
+    const v = level * level * left, k = Math.min(1, v);
     for (let j = 0; j < 3; j++) light[3 * i + j] = light[3 * i + j] * (1 - k) + colour[j] * v;
   });
 }

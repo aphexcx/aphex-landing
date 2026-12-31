@@ -31,7 +31,7 @@ export const FIGURES = 3;
 /** How long each is seen, in beats. */
 export const LASTS: { [k in Kind]: number } = { crash: 6, soft: 10, lift: 7 };
 /** A line is struck while it is this near (beats): a frame that comes late, or a cue that lands on it, is on it. */
-const FRESH = 0.3;
+const FRESH = 0.5;
 /** After a strike the next one comes no sooner (beats): a loop over a line is a strike a bar at the most. */
 const REST_BEATS = 3.8;
 
@@ -55,11 +55,17 @@ export function strikeOf(at: Stand, s: Pick<Story, 'chapter' | 'p' | 'drops'>, e
 /** Strikes on the lines: once each, on the page's own beats from there on. The picture has one, and the lamps, which are told `ahead`, another. */
 export class Strikes {
   private at = -Infinity;
+  private last = NaN;
   private what: Omit<Accent, 'since'> | null = null;
 
-  /** One frame at the page's beat `beat`; `ahead`: beats that what is said now will be seen later. */
-  step(beat: number, m: Between | null, s: Pick<Story, 'chapter' | 'p' | 'drops' | 'beatsIn'>, energy: number, ahead = 0): Accent | null {
+  /**
+   * One frame at the page's beat `beat`; `ahead`: beats that what is said now will be seen later; `frame`: how many beats this frame lasts at the music's
+   * tempo. A strike runs out at that pace when the beat stands still (the deck was stopped).
+   */
+  step(beat: number, m: Between | null, s: Pick<Story, 'chapter' | 'p' | 'drops' | 'beatsIn'>, energy: number, ahead = 0, frame = 0): Accent | null {
     const now = beat + ahead;
+    if (now - this.last < 0.1 * frame) this.at -= frame;
+    this.last = now;
     if (m) {
       const early = m.left <= ahead, since = early ? ahead - m.left : m.since + ahead, line = now - since;
       if (since < FRESH && line - this.at >= REST_BEATS) {

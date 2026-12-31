@@ -405,7 +405,7 @@ interface Stage {
         if (lastShown) stage.pace(now, interval); // before drawing: a resize clears the canvas
         stage.director.update(a, decks.step(a, stage.director)); // the deck that leads, or null: the microphone
         stage.hints.update(a, decks.coming, decks.leaving, stage.director, stage.director.cur.frame.colors);
-        shown = stage.draw(a, now, dt, strikes.step(a.beatPos, decks.between, stage.director.cur.clock.story, a.intensity));
+        shown = stage.draw(a, now, dt, strikes.step(a.beatPos, decks.between, stage.director.cur.clock.story, a.intensity, 0, dt * a.bpm / 60));
       }
     } catch (e) {
       errors++;

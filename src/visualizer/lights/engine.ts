@@ -151,13 +151,15 @@ export class Engine {
 
   /** One frame of the lights, at `t` (seconds), `dt` after the last. `m` null: the show is not on yet, the lamps rest. */
   step(t: number, dt: number, m: Moment | null, said: Accents['heard'] = []): Uint8Array {
+    let lit = this.made; // (a held look is the look without a line's accent: that would stand in the room at its brightest)
     if (!this.hold) {
       if (m) this.speak(m, dt); else { restLook(this.plot, this.look); this.shown.set(this.look.light); this.chapter = null; }
-      const light = this.made = Float32Array.from(this.shown);
-      if (m) { struck(this.now!, this.plot, light); this.listen(light, said, m.story); }
+      const light = lit = this.made = Float32Array.from(this.shown);
+      const left = m ? this.listen(light, said, m.story) : 0;
       this.turn(light, dt);
+      if (m) struck(this.now!, this.plot, lit = Float32Array.from(light), left);
     }
-    const out = shown(this.plot, this.open(this.flashing ? this.made.map(function () { return 2; }) : this.made, this.blackout ? 0 : this.master));
+    const out = shown(this.plot, this.open(this.flashing ? this.made.map(function () { return 2; }) : lit, this.blackout ? 0 : this.master));
     const from = this.start, k = from ? smooth((t - from.t) / GLIDE) : 1;
     if (from) { for (let j = 0; j < out.length; j++) out[j] = from.light[j] + (out[j] - from.light[j]) * k; if (k >= 1) this.start = null; }
     return write(this.plot, this.guard.step(t, out), this.turns, this.frame);
@@ -171,7 +173,7 @@ export class Engine {
     if (s.chapter === 'drop' || s.toDrop === null || s.toDrop > 16) this.called = false;
     else if (this.foretold > 0 && (!early || this.foretold > 0.4)) this.called = true;
     this.foretold = early && !this.called ? this.foretold + Math.max(1e-6, dt) : 0;
-    const n = this.now = ahead(m, lead, this.called, this.strikes.step(m.beatPos, m.between, s, m.energy, lead)), step = this.lastBeat === this.lastBeat ? Math.min(1, Math.max(0, n.beat - this.lastBeat)) : 0;
+    const n = this.now = ahead(m, lead, this.called, this.strikes.step(m.beatPos, m.between, s, m.energy, lead, dt * m.bpm / 60)), step = this.lastBeat === this.lastBeat ? Math.min(1, Math.max(0, n.beat - this.lastBeat)) : 0;
     this.lastBeat = n.beat;
     if (n.chapter !== this.chapter) {
       this.over = this.chapter === 'drop' && n.chapter === 'build' ? 0.5 : COME[n.chapter]; // (a drop that did not come leaves nothing behind)
@@ -182,8 +184,8 @@ export class Engine {
     for (let j = 0; j < this.shown.length; j++) this.shown[j] = this.from[j] + (L.light[j] - this.from[j]) * k;
   }
 
-  /** The scenes' words of this frame, over the language's light: first what takes the lamps over, then the dark (a drop's hit is not held back by a scene's), then what flashes in it. */
-  private listen(light: Float32Array, said: Accents['heard'], s: Readonly<Story>): void {
+  /** The scenes' words of this frame, over the language's light: first what takes the lamps over, then the dark (a drop's hit is not held back by a scene's), then what flashes in it. Gives how much of the light the dark leaves, 0 to 1. */
+  private listen(light: Float32Array, said: Accents['heard'], s: Readonly<Story>): number {
     const plot = this.plot, L = this.look, hits = this.chapter === 'drop' && (s.chapter !== 'drop' || s.beatsIn < 1);
     let dark = 0;
     for (const w of said) {
@@ -201,6 +203,7 @@ export class Engine {
       const v = Math.pow(Math.min(1.4, w.much), 2) * (w.at === null ? 1 : 1 - 0.67 * smooth(Math.abs(c.u - w.at) / 1.6)), k = Math.min(1, v);
       for (let j = 0; j < 3; j++) light[3 * i + j] = light[3 * i + j] * (1 - k) + w.colour[j] * v; // (it takes the lamp over as far as it is bright: white light, not a mix with what was there)
     });
+    return L.open * (1 - dark);
   }
 
   private point(p: [number, number, number], c: Cell): Vec {

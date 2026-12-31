@@ -14,7 +14,7 @@ import { between, LINE_BEATS, linesOf } from '../src/visualizer/story/lines';
 import { TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { heard } from './booth';
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
-import { given, mapped, partsOf, play, TRACK } from './lights-player';
+import { colours, given, mapped, partsOf, play, shows, TRACK } from './lights-player';
 
 // ---- Which beats are lines ----
 
@@ -149,6 +149,25 @@ function ear(b: number, origin: number, more: Partial<AudioFrame> = {}): AudioFr
 }
 const SHOW = { cur: { scene: { name: 'x' } }, scenes: [], keyed: false, handOver: function () { /* */ } };
 
+test('a deck stopped just after a line: what is in the air runs out at the music\'s pace, on the screen and in the lamps', function () {
+  const { r, d } = booth(LINES[2] - 2), s = new Strikes(), e = new Engine(defaultRig());
+  let seen: Accent | null = null, light = 0;
+  r.each = function () {
+    const story = r.director.cur.clock.story;
+    seen = s.step(r.a.beatPos, r.page.between, story, r.a.intensity, 0, r.a.dt * r.a.bpm / 60);
+    e.step(r.t, r.a.dt, { story, beatPos: r.a.beatPos, bar: r.a.beatInBar + r.a.beatPhase, bpm: r.a.bpm, energy: r.a.intensity, colors: colours(1), between: r.page.between });
+    light = given(e, shows(e, e.frame));
+  };
+  r.run(2.6 * BEAT / 1000);
+  assert.ok(seen && (seen as Accent).kind === 'crash' && light > 0.6, 'it is struck: ' + light);
+  d.playing = false;
+  const beat = r.a.beatPos;
+  r.run(1.6);
+  assert.ok(r.a.beatPos - beat < 1.3, 'the page\'s beat stands still meanwhile: ' + (r.a.beatPos - beat));
+  assert.ok(!seen || (seen as Accent).since > 3, 'the picture');
+  assert.ok(light < 0.45, 'the lamps: ' + light);
+});
+
 test('by ear: on every 32nd beat of its own count, from the drop on from there, and in a silent room on none', function () {
   const run = function (more: Partial<AudioFrame>): number[] {
     const decks = new Decks(function () { return 0; }), s = new Strikes(), c = counted();
@@ -231,6 +250,16 @@ for (const [what, zones] of [['the stage alone', []], ['with a ceiling', mapped(
   }
   const calm = of('breakdown'), soft = sent.filter(function (s) { return s.beat > calm + 8 && s.beat < calm + 31; });
   assert.equal(countSharp(soft, e.plot.shares).all, 0, 'a breakdown is calm');
+});
+
+test('the hold key on a line keeps the look, not the accent: the room does not stand at its brightest', function () {
+  const groove = 16, line = groove + 32;
+  for (const at of [line - 0.05, line + 0.5, line + 2]) {
+    const e = new Engine(defaultRig());
+    let held = false;
+    const sent = play(e, { to: line + 12, each: function (beat) { if (!held && beat >= at) { held = true; e.key('hold'); } } }), light = function (from: number, to: number): number { return Math.max(...sent.filter(function (s) { return s.beat >= from && s.beat < to; }).map(function (s) { return given(e, s.light); })); };
+    assert.ok(light(at + 2, line + 12) < 1.2 * light(line - 16, line - 1), 'held at ' + (at - line) + ': ' + light(at + 2, line + 12).toFixed(2));
+  }
 });
 
 test('an accent never becomes a fourth sharp change: over every line, with a hand hammering the flash key, at any speed', function () {
