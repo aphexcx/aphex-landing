@@ -127,7 +127,7 @@ export const written = function (p: Player): number { return (inside(p.scene).gl
 /** The same track as the microphone alone tells it (StoryClock.reach): how far a groove or a breakdown is it can only guess, and what comes nobody knows. */
 export function heard(track: Part[], b: number): Story {
   const s = at(track, b), c = s.chapter, p = c === 'groove' || c === 'breakdown' ? 1 - Math.exp(-s.beatsIn / (c === 'groove' ? 64 : 40)) : c === 'peak' ? Math.min(1, s.beatsIn / 128) : s.p;
-  return Object.assign(s, { p, toDrop: null, source: 'microphone' as const }, c === 'groove' || c === 'breakdown' || c === 'build' || c === 'peak' ? { beatsLeft: null } : {});
+  return Object.assign(s, { p, toDrop: null, toBreak: null, source: 'microphone' as const }, c === 'groove' || c === 'breakdown' || c === 'build' || c === 'peak' ? { beatsLeft: null } : {});
 }
 
 /** What stands on the sill: the places it reaches furthest to, all round (room units). */

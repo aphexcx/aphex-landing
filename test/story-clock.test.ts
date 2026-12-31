@@ -29,6 +29,7 @@ function run(script: Ev[], beats: number, o: { bpm?: number; start?: number; fps
     const s = c.update(a);
     const at = 'beat ' + beat.toFixed(2) + ' ' + s.chapter;
     assert.ok(s.p >= 0 && s.p <= 1 && s.beatsIn >= 0 && (s.beatsLeft === null || s.beatsLeft >= 0), at + ': p ' + s.p + ' in ' + s.beatsIn + ' left ' + s.beatsLeft);
+    assert.ok(s.toDrop === null && s.toBreak === null, at + ': by ear nobody knows what comes');
     assert.equal(s.entered, !was || was.chapter !== s.chapter, at + ': entered on the frame the chapter changes, and only then');
     if (!was) assert.equal(s.from, null, 'nothing before the first chapter');
     else if (s.entered) assert.equal(s.from, was.chapter, at + ': from');
