@@ -30,9 +30,15 @@ the Mac awake. The first run on a Mac needs the internet, later ones do not. Opt
 build/install/bridge/bin/bridge run --player 5 --page .. --record ~/.aphex-live/recordings/set.jsonl --lights 192.168.4.1
 ```
 
-Then open <http://127.0.0.1:17352/live/> in Chrome. Close rekordbox on this Mac first: it holds the same network ports.
+Then open <https://aphex.cx/live/> in Chrome on this Mac: the page comes from the internet, and finds the bridge here. The first
+time in a Chrome open <https://aphex.cx/live/?hud> and click Allow before full screen; the site's README ("The show at the
+decks") has the steps, and what the page's stats say when something is missing. **The way back, without the internet, is
+<http://127.0.0.1:17352/live/>**, this bridge's own page. Close rekordbox on this Mac first: it holds the same network ports.
 
-**Allow the microphone at this address, before the show.** To Chrome it is another site than aphex.cx, so it asks again. With
+**After a merge, pull `main` and start the bridge again** (`show.sh` builds what is checked out). The page at aphex.cx is the
+newest `main` within minutes; the bridge stays what it was when it was built. The terminal says its commit as it starts, and the page's stats say whether the two are the same.
+
+**Allow the microphone at both addresses, before the show.** To Chrome they are two sites, so it asks for each. With
 the decks connected the show looks right without it, and then has nothing to go on when the cable comes out.
 
 | Option | What it does |
@@ -52,7 +58,8 @@ under the same number.
 
 ### The network on the night
 
-The Mac is on two networks at once, three with the ceiling, and none has the internet:
+The Mac is on two networks at once, three with the ceiling, and none of them has the internet. The page at aphex.cx needs one
+more that has it (a phone by USB, the house's by cable) whenever it is opened or reloaded:
 
 - **by cable on the decks' switch**, for the tracks;
 - **by Wi-Fi on the node's own network** (the PKnight Easynode makes one; the node is `192.168.4.1` there), for the lights;
@@ -141,7 +148,9 @@ It starts from the top each time a page connects, so a reload is a rerun. `--lig
 
 ## What it serves
 
-On `127.0.0.1:17352`, for pages loaded from this Mac and nothing else:
+On `127.0.0.1:17352`, for pages loaded from this Mac, and for the page at `https://aphex.cx`, letter for letter. That one gets the
+two sockets and the files under `/local/`, not the built site and not `/media/`. Every other site is refused (403), whatever its
+name looks like. And Chrome itself lets aphex.cx through only once that was allowed on this Mac.
 
 | Address | What it is |
 | --- | --- |
@@ -159,12 +168,15 @@ On `127.0.0.1:17352`, for pages loaded from this Mac and nothing else:
 The decks' socket sends one JSON object per message. A page that connects late first gets everything that still holds.
 
 ```
+{"t":"build","build":"<commit, 40 characters> <its time, in seconds>"}
 {"t":"hello","v":1,"player":5}
 {"t":"devices","decks":[{"n":1,"name":"CDJ-3000"}],"mixer":true}
 {"t":"track","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","analysis":{...}}
 {"t":"pos","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","ms":183042.5,"bpm":138.02,"playing":true,"onAir":true,"master":false,"at":5123.456}
 ```
 
+- `build` is what this bridge was built from. It comes first, once for each page. It is not in a recording, and a bridge built
+  without git does not say it.
 - `ref` names the track a deck holds, as the deck's own status does: the player whose stick or disc it is on, which of the
   two, and its number there. It is null when the deck holds none, or one without a name. The same track keeps its name over
   a lost network and a restart of the bridge, so another `ref` is a load, and nothing else is: not a null `analysis`, not
@@ -207,7 +219,8 @@ No player on number 5.
       as soon as it sends.
 - [ ] With the ceiling's cable in and `ceiling.json` there: `Ceiling: its cable is there`, and the ceiling follows the page. Pull
       that cable for ten seconds: the stage lights and the decks do not notice, and the ceiling goes on when it is back.
-- [ ] Chrome has the microphone at <http://127.0.0.1:17352/live/>, and the page hears it with the decks' cable out.
+- [ ] <https://aphex.cx/live/> connects as it opens, and its stats (Shift+H) say `the same build as this page`.
+- [ ] Chrome has the microphone there and at <http://127.0.0.1:17352/live/>, and the page hears it with the decks' cable out.
 - [ ] No player shows a warning or drops off the network, at the start and after ten minutes.
 - [ ] Load a track, do not play it. Within a few seconds the terminal names it with `(beats, phrases, waveform, vocals)`.
       Write down any part that is missing. `vocals` is the open question: nobody is known to have read them over the link.

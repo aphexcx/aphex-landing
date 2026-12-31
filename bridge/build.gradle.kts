@@ -24,11 +24,16 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+// What this is built from, for the page to compare with its own build: read from git at every build. Without git there is no word, and still a bridge.
+val commit = runCatching {
+    providers.exec { commandLine("git", "log", "-1", "--format=%H-%ct"); isIgnoreExitValue = true }.standardOutput.asText.get().trim()
+}.getOrDefault("")
+
 application {
     mainClass.set("cx.aphex.bridge.MainKt")
     applicationName = "bridge"
     // beat-link hands its news out on Swing's thread; headless keeps Java out of the Dock and off the screen.
-    applicationDefaultJvmArgs = listOf("-Djava.awt.headless=true")
+    applicationDefaultJvmArgs = listOf("-Djava.awt.headless=true", "-Dbridge.build=$commit")
 }
 
 tasks.test {

@@ -12,7 +12,8 @@ import kotlin.system.exitProcess
 
 private const val USAGE = """
 bridge run [--player 5] [--page <built site>] [--media <folder>] [--record <file>] [--lights <address>[:<universe>]]
-    Joins the decks' network as one more player and serves the page and its data on http://127.0.0.1:$PORT/live/
+    Joins the decks' network as one more player and gives its data to the page: https://aphex.cx/live/ on this Mac, or the
+    built site that --page names, on http://127.0.0.1:$PORT/live/
     With --lights it also sends the page's lights to the Art-Net node at that address, for example --lights 192.168.4.1,
     and to the room's ceiling when there is a ~/.aphex-live/ceiling.json
 
@@ -47,6 +48,9 @@ class Words(args: List<String>, allowed: Set<String>) {
 
     operator fun get(name: String) = named[name]
 }
+
+/** The commit this program was built from and that commit's time, as git wrote them at the build (build.gradle.kts); null when there was no git. */
+private val BUILD = System.getProperty("bridge.build")?.replace('-', ' ')?.ifBlank { null }
 
 val localData: Path = Path.of(System.getProperty("user.home"), ".aphex-live")
 
@@ -100,13 +104,14 @@ private fun serve(words: Words, hub: Hub, onConnect: () -> Unit = {}) {
         val (node, universe) = nodeOf(it) ?: throw UsageError("--lights is the node's address in numbers, with :<universe> behind it if that is not 0")
         ArtNet(node, universe, Lights(), ::say, ceiling = ceiling::send)
     }
-    val server = Server(hub, page, folder(words, "--media"), lights = artNet?.lights, ceiling = ceilingFile, onConnect = onConnect)
+    val server = Server(hub, page, folder(words, "--media"), lights = artNet?.lights, ceiling = ceilingFile, build = BUILD, onConnect = onConnect)
     try {
         server.start()
     } catch (e: BindException) {
         throw Trouble("port $PORT is taken: another bridge is running on this Mac")
     }
-    say(if (page != null) "Open http://127.0.0.1:$PORT/live/ in Chrome" else "Only the data is served, at ws://127.0.0.1:$PORT/deck: no --page was given")
+    say("Open https://aphex.cx/live/ in Chrome on this Mac" + if (page != null) ", or without the internet http://127.0.0.1:$PORT/live/" else ". There is no page here: no --page was given")
+    say(if (BUILD != null) "This bridge is of ${BUILD.take(8)}: the page's stats (Shift+H) say if the page is too" else "This bridge does not know what it was built from: there was no git")
     if (artNet != null) { artNet.start(); ceiling.start() }
 }
 

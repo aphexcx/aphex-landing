@@ -50,8 +50,8 @@ import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, FLASH_KEY, Input, keyCode, Mode, Stats } from './controls';
 import { DeckPanel } from './deck-panel';
+import { bridgeOf, linkText, PAGE } from '../bridge';
 import { Quality } from './quality';
-import { bridgeUrl } from './story/decks';
 import { openKnobs } from './story/knobs';
 import { openDecks } from './story/rehearse';
 import { stageLights } from './lights/accents';
@@ -240,7 +240,7 @@ interface Stage {
   const startT = clock.last;
   const audio = new AudioEngine();
   let demo: DemoSource | null = null;
-  const { decks, sounds } = openDecks(params, audio); // the decks on the network, or one track rehearsed (?rehearse)
+  const { decks, sounds, link } = openDecks(params, audio); // the decks on the network, or one track rehearsed (?rehearse)
   if (params.has('demo')) {
     demo = new DemoSource();
     audio.useSource(demo.ctx, demo.output);
@@ -249,10 +249,10 @@ interface Stage {
   }
   setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
 
-  // The mixer's LOW knobs, for the page of the deck bridge: the bass swap moves the lead
-  const knobs = !sounds && !demo && bridgeUrl(location) ? openKnobs(navigator, decks) : null;
+  // The mixer's LOW knobs, for a page that has a deck bridge: the bass swap moves the lead
+  const knobs = !sounds && !demo && bridgeOf(location) ? openKnobs(navigator, decks) : null;
 
-  const lights = openLights(location, document); // the room's, when the bridge serves this page and knows a rig
+  const lights = openLights(location, document); // the room's, when this page has a bridge that knows a rig
 
   // ---- Keep the screen awake ----
   const nav = navigator as Navigator & { wakeLock?: WakeLockApi };
@@ -282,8 +282,10 @@ interface Stage {
   }
   const stats = new Stats(params.has('hud')); // ?hud begins with them on
   const panel = new DeckPanel(pageElement(document, 'decks'));
+  const opened = function (): void { if (stats.on && link) link.ask(); }; // only who runs the show opens them: Chrome may ask now if the page may reach the bridge
+  opened();
   function act(a: Act): void {
-    if (a === 'hud') { stats.key(); return; }
+    if (a === 'hud') { stats.key(); opened(); return; }
     if (typeof a === 'object') { lights.key(a.lights); return; }
     if (!stage) return;
     const d = stage.director;
@@ -296,7 +298,7 @@ interface Stage {
   function input(inp: Input, ev: Event): void {
     const e = decide(mode, inp);
     if (e.cancel && ev.cancelable) ev.preventDefault();
-    if (knobs && e.mode === 'show' && mode === 'setup') knobs.ask(); // the click that starts the show, and never after it
+    if (knobs && link && link.may === 'granted' && e.mode === 'show' && mode === 'setup') knobs.ask(); // the click that starts the show, and never after it
     if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(!((ev as UIEvent).detail > 1)); }
     if (e.poke) {
       audio.poke();
@@ -366,7 +368,7 @@ interface Stage {
       overlay.style.display = 'block';
       const story = d ? storyText(d.cur.clock.story) : '', hint = stage ? stage.hints.line() : '', faults = errors + (stage ? stage.faults() : 0);
       const said = [
-        [(cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : ''), story, hint, lights.line()],
+        [(cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : ''), story, hint, lights.line(), linkText(link, PAGE)],
         [a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) + (decks.line() ? ' · ' + decks.line() : ''),
           'beat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16',
           'bass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2),

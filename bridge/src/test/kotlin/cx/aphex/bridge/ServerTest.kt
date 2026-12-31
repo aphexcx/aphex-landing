@@ -141,9 +141,9 @@ class ServerTest {
     }
 
     /** The answer to a request written by hand: Java's own client sends no empty Origin and no Host but the true one. */
-    private fun status(port: Int, path: String, host: String, origin: String?): Int = Socket("127.0.0.1", port).use { socket ->
+    private fun status(port: Int, path: String, host: String, origin: String?, method: String = "GET"): Int = Socket("127.0.0.1", port).use { socket ->
         val lines = listOfNotNull(
-            "GET $path HTTP/1.1", "Host: $host", origin?.let { "Origin: $it" }, "Upgrade: websocket", "Connection: Upgrade",
+            "$method $path HTTP/1.1", "Host: $host", origin?.let { "Origin: $it" }, "Upgrade: websocket", "Connection: Upgrade",
             "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
         )
         socket.soTimeout = 5000
@@ -169,6 +169,81 @@ class ServerTest {
             }
         }
         assertEquals(emptyList(), wrong)
+    }
+
+    /** What the page of https://aphex.cx takes from the bridge, and what each answers. */
+    private val sevenRoutes = listOf(
+        "/deck" to 101, "/lights" to 101, "/local/pairing.json" to 200, "/local/corrections.json" to 200, "/local/rig.json" to 204,
+        "/local/ceiling.json" to 204, "/local/dmx.json" to 200,
+    )
+
+    @Test
+    fun `the public page gets in, letter for letter and to its seven routes alone, and nobody who looks like it`() {
+        val site = dir.resolve("site").also { it.resolve("live").createDirectories(); it.resolve("live/index.html").writeText("the page") }
+        val media = dir.resolve("media").createDirectories().also { it.resolve("a.wav").writeBytes(ByteArray(8)) }
+        val port = serve(Server(hub, site, media, dir, port = 0, lights = Lights()))
+        val lookAlikes = listOf(
+            "http://aphex.cx", "https://www.aphex.cx", "https://aphex.cx.evil.example", "https://evil.example/https://aphex.cx", "https://aphex.cx@evil.example",
+            "https://evilaphex.cx", "https://aphex.cx:443", "https://aphex.cx:8443", "https://aphex.cx/", "HTTPS://APHEX.CX", "https://aphex.cx https://evil.example",
+            "https://aphex.cx, https://evil.example", "null", "", "aphex.cx",
+        )
+        val wrong = buildList {
+            fun check(want: Int, method: String, path: String, host: String, origin: String?) {
+                val got = status(port, path, host, origin, method)
+                if (got != want) add("$method $path asked as '$host' from '$origin': $got, not $want")
+            }
+            for ((path, ok) in sevenRoutes) {
+                check(ok, "GET", path, "127.0.0.1:$port", "https://aphex.cx")
+                check(204, "OPTIONS", path, "127.0.0.1:$port", "https://aphex.cx")
+                for (method in listOf("GET", "OPTIONS")) lookAlikes.forEach { check(403, method, path, "127.0.0.1:$port", it) }
+                for (host in listOf("aphex.cx", "aphex.cx:$port", "127.0.0.1.evil.example")) check(403, "GET", path, host, "https://aphex.cx")
+            }
+            for (path in listOf("/live/", "/live/index.html", "/media/a.wav", "/local/../media/a.wav", "/local/", "/", "/deck/")) check(403, "GET", path, "127.0.0.1:$port", "https://aphex.cx")
+            check(200, "GET", "/media/a.wav", "127.0.0.1:$port", "http://127.0.0.1:$port")
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    @Test
+    fun `the public page may read the answers, and write the rig, and no other page may`() {
+        val port = serve(Server(hub, local = dir, port = 0, lights = Lights()))
+        fun ask(method: String, path: String, vararg headers: String, body: String = "") = HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).headers(*headers).method(method, HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
+        fun HttpResponse<*>.says(name: String) = headers().allValues(name)
+        val site = arrayOf("Origin", "https://aphex.cx")
+
+        // What Chrome asks before the PUT of the rig room
+        val may = ask("OPTIONS", "/local/rig.json", *site, "Access-Control-Request-Method", "PUT", "Access-Control-Request-Headers", "content-type")
+        assertEquals(listOf(204, listOf("https://aphex.cx"), listOf("GET, PUT"), listOf("content-type"), listOf("Origin")),
+            listOf(may.statusCode(), may.says("Access-Control-Allow-Origin"), may.says("Access-Control-Allow-Methods"), may.says("Access-Control-Allow-Headers"), may.says("Vary")))
+        val put = ask("PUT", "/local/rig.json", *site, "Content-Type", "application/json", body = """{"v":1}""")
+        assertEquals(200 to listOf("https://aphex.cx"), put.statusCode() to put.says("Access-Control-Allow-Origin"))
+        val got = ask("GET", "/local/rig.json", *site)
+        assertEquals(Triple(200, """{"v":1}""", listOf("https://aphex.cx")), Triple(got.statusCode(), got.body(), got.says("Access-Control-Allow-Origin")))
+        // A refusal is read too, and the lamps are nobody's to write
+        assertEquals(400 to listOf("https://aphex.cx"), ask("PUT", "/local/rig.json", *site, body = "no").let { it.statusCode() to it.says("Access-Control-Allow-Origin") })
+        assertEquals(405 to listOf("https://aphex.cx"), ask("PUT", "/local/dmx.json", *site).let { it.statusCode() to it.says("Access-Control-Allow-Origin") })
+
+        // The bridge's own page is answered as ever, and a stranger is told nothing
+        val own = ask("GET", "/local/rig.json", "Origin", "http://127.0.0.1:$port")
+        assertEquals(listOf(200, emptyList<String>(), emptyList<String>()), listOf(own.statusCode(), own.says("Access-Control-Allow-Origin"), own.says("Vary")))
+        val stranger = ask("GET", "/local/rig.json", "Origin", "https://aphex.cx.evil.example")
+        assertEquals(403 to emptyList(), stranger.statusCode() to stranger.says("Access-Control-Allow-Origin"))
+    }
+
+    @Test
+    fun `the first message on the decks' socket names the build, where the bridge knows it, and no recording has it`() {
+        val build = "0123456789012345678901234567890123456789 1798690000"
+        val heard = mutableListOf<Frame>().also { list -> hub.tap(list::add) }
+        hub.send(Hello(1, 5))
+        val page = Client(serve(Server(hub, port = 0, build = build)))
+        assertEquals("""{"t":"build","build":"$build"}""", page.text())
+        assertEquals(Hello(1, 5), page.next())
+        page.leave()
+        assertEquals(listOf<Frame>(Hello(1, 5)), heard)
+        val unknown = Client(serve(Server(hub, port = 0)))
+        assertEquals(Hello(1, 5), unknown.next())
+        unknown.leave()
     }
 
     @Test
