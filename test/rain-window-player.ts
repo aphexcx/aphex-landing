@@ -38,7 +38,9 @@ export function at(track: Part[], b: number, mic = false): Story {
   if (track[i][0] === 'drop') drops++;
   let ahead: number | null = null, acc = from + track[i][1];
   for (let j = i + 1; j < track.length && ahead === null; j++) { if (track[j][0] === 'drop') ahead = acc - b; acc += track[j][1]; }
-  return told(track[i][0], b - from, track[i][1], drops, { dropAhead: ahead, mic });
+  let calm: number | null = null;                          // the next breakdown, where no drop comes before it
+  for (let j = i + 1, a = from + track[i][1]; j < track.length && calm === null && track[j][0] !== 'drop'; a += track[j][1], j++) if (track[j][0] === 'breakdown') calm = a - b;
+  return Object.assign(told(track[i][0], b - from, track[i][1], drops, { dropAhead: ahead, mic }), { toBreak: mic ? null : calm });
 }
 export function length(track: Part[]): number { return track.reduce(function (n, p) { return n + p[1]; }, 0); }
 

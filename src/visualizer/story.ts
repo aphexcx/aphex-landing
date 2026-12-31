@@ -51,7 +51,7 @@ export const STORY_AT_REST: Readonly<Story> = Object.freeze({
 } as Story);
 
 /** This build leads to no drop: it is the end of a groove, whose kick goes on in it, and at its end the track falls into a breakdown. False when nobody knows. */
-export function falls(s: Pick<Story, 'chapter' | 'toBreak'>): boolean { return s.chapter === 'build' && s.toBreak !== null; }
+export function falls(s: Pick<Story, 'chapter' | 'toBreak'>): boolean { return s.chapter === 'build' && typeof s.toBreak === 'number'; }
 /**
  * The story for a show whose build begins where a breakdown has left it: in the dark, or high over the clouds. A build that falls
  * comes out of a groove, so there it begins `from` of the way up. Every other moment of the story is as it is.

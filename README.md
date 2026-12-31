@@ -16,12 +16,14 @@ One show tells one track's story, in chapters that follow the music. A breakdown
 | intro | the show comes in | its first 4 bars |
 | groove | the kick is in | until a breakdown |
 | breakdown | the kick and the bass are gone: gentle, floating | until a build or a drop; when it was only a dip (under 8 bars) the chapter before it goes on once the kick has been back two bars |
-| build | it builds up to the drop | while one is heard |
+| build | it builds up to the drop; from the decks also the end of a groove that rises for 16 or 32 beats and then falls into a breakdown | while one is heard |
 | drop | the drop's first 4 bars | from the kick that comes back after a build or 8 bars of breakdown, or when the detector calls it. When that kick proves a lone hit, the breakdown goes on where it was |
 | peak | the groove after a drop: the show at its fullest | 32 bars |
 | outro | the track winds down | 4 bars, from a phrase line |
 
 From the decks (see below) the chapters are the track's own: a map of them is worked out from its beat grid, its waveform and its phrases before it plays, and the page follows the deck's position in it, so it knows a drop is coming, and a cue or a loop lands in the right chapter at once (but not out of a chapter's first bar, below). A track is one show: the one `pairing.json` names for it, else the one shown longest ago.
+
+Many a track fakes its drop: over the last 4 or 8 bars of a groove a riser climbs, and then it falls into the breakdown. The map calls that stretch a build, and the breakdown begins where the riser falls away, also when the kick has gone before. Through such a build the page keeps the groove's kick and level, and both go on the breakdown's first beat; no drop strikes, nothing goes dark before it, and the stats say how far the breakdown is. A show asks `falls(story)`; how far the next breakdown is stands in `Story.toBreak`.
 
 From the microphone a show hands over to the next one on the phrase line its outro ends on. A show still in its groove 300 seconds after it came in goes to its outro too; a breakdown heard in an outro takes the story on instead. The next show is the one shown longest ago; a show that throws or does not compile is passed over. The keys win at any moment.
 
@@ -53,7 +55,7 @@ The beat is the deck's own. A chapter counts once the deck has played 70 ms into
 
 The first bar of a chapter is told to its end when the leading deck goes back out of it; then the story is with the deck again. So a loop of less than a bar held over a drop flashes and bursts about once a bar, not at every turn; and a cue back that comes to the same drop again before that bar is over does not strike it again. Another drop he cues to does, also out of the middle of this one. Whatever he does with cues and faders, the leading track's drop does not strike within 0.9 seconds of the last one: a drop he comes to sooner plays without its flash, it never flashes late.
 
-Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `pairing.json`, `{ "<track id>": "<scene name>" }`, and `corrections.json`, a list of `{ "id": "<track id>", "starts": [{ "chapter": "drop", "bar": 65 }] }`. The page reads them as it opens. What it cannot use it leaves out, and says so on the setup screen and in the stats overlay.
+Two files beside the bridge say what a person knows better (`~/.aphex-live/`): `pairing.json`, `{ "<track id>": "<scene name>" }`, and `corrections.json`, a list of `{ "id": "<track id>", "starts": [{ "chapter": "drop", "bar": 65 }] }`. The starts are all of the track's chapters; a build in them leads to a drop, or falls into a breakdown less than 16 bars later. The page reads them as it opens. What it cannot use it leaves out, and says so on the setup screen and in the stats overlay.
 
 ### The rig room
 
@@ -108,7 +110,7 @@ The lights follow the same story as the picture, from the decks or from the micr
 | intro | one slow swell from side to side; where the track has its kick already, the two beside the booth beat with it, then more of them | low, on the wall behind the DJ | barely lit |
 | groove | carry the beat, in another figure every four bars: left against right, out from the booth, inner against outer, a run across | hold a look; through the last of every four bars they go to the next one and arrive on the line | the bar's first beat |
 | breakdown | long low waves from colour to colour, no beat | sweep slowly under the ceiling, wider and brighter as it goes on | a breath |
-| build | the light runs in from the outermost to the booth, a step a beat, two over the last sixteen beats before the drop, four over the last eight | draw together under the middle of the ceiling | rises in the second half |
+| build | the light runs in from the outermost to the booth, a step a beat, two over the last sixteen beats before the drop (or before it falls into a breakdown), four over the last eight | draw together under the middle of the ceiling | rises in the second half |
 | drop | everything on; then the whole room on every beat, its two sides in two colours that change places; everything on once more in its middle | wide, over the crowd, one side against the other | with every beat |
 | peak | a chase across the bars and the big bar, there and back, other ways every four bars; every eight bars one beat of dark, and a hit | fan out and in on the bar lines, and for every other eight bars on the other side of the ceiling | part of the chase, and alone in that dark beat |
 | outro | the beat thins out, the outermost first, into the next intro's swell; it can be held | back to the wall | barely lit |
@@ -129,7 +131,7 @@ A look goes by where the zones hang. Where they are strips side by side, a cable
 
 How bright the ceiling is beside the stage is one number in its file, `"level"`, from 0 to 1 and 0.9 when it is not given: over everything the ceiling does, a flash and the calm look too, and taken over within two seconds while the show runs.
 
-When the decks say when the drop is, the last beat and a half before it is dark. From the microphone nobody knows, and the build goes on until the drop is heard. The light goes out ahead of the music by the time it takes to the lamps: `"latencyMs"` in the rig file, 60 when it is not given.
+When the decks say when the drop is, the last beat and a half before it is dark. A build that falls into a breakdown has no such dark: it climbs to its end, and the light goes down with the music within two beats. From the microphone nobody knows, and the build goes on until the drop is heard. The light goes out ahead of the music by the time it takes to the lamps: `"latencyMs"` in the rig file, 60 when it is not given.
 
 A show can add to this in the same frame in which it draws the thing on the screen, with `stageLights` (`src/visualizer/lights/accents.ts`): a `flash`, a `wash` that takes lamps over (each of them for `bars`, `heads`, `big`, `ceiling` or `all`), the `dark`, a point for the heads to `look` at. So far Rain Window (the cold of its storm, each lightning strike, from the side it comes from, and its sunrise in amber, on the ceiling too), Black Hole (dark as the hole takes the picture, its explosions) and Chamber (at the drop the heads meet in one column over the DJ, as the shaft of light does).
 

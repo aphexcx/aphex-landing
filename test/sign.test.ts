@@ -77,7 +77,7 @@ type Track = Array<[Chapter, number]>;
 function told(chapter: Chapter, beatsIn: number, last: Chapter | null, len: number | null = null, toDrop: number | null = null, drops = chapter === 'drop' || chapter === 'peak' ? 1 : 0): Story {
   return {
     chapter, p: len === null ? 1 - Math.exp(-beatsIn / 40) : Math.min(1, beatsIn / len), beatsIn, beatsLeft: len === null ? null : Math.max(0, len - beatsIn),
-    toDrop, drops, vocal: 0, source: len === null ? 'microphone' : 'decks', entered: chapter !== last, from: last,
+    toDrop, toBreak: null, drops, vocal: 0, source: len === null ? 'microphone' : 'decks', entered: chapter !== last, from: last,
   };
 }
 /** Where beat b of a track is: from the decks every length is known; from the microphone none, and no drop ahead. */
@@ -87,7 +87,9 @@ function storyOf(track: Track, b: number, last: Chapter | null, mic = false): St
   let toDrop: number | null = null, end = at;
   for (let j = i; j < track.length - 1 && toDrop === null; j++) { end += track[j][1]; if (track[j + 1][0] === 'drop') toDrop = end - b; }
   const len = mic || track[i][1] > 1e8 ? null : track[i][1];
-  return told(track[i][0], b - at, last, len, mic ? null : toDrop, drops);
+  const story = told(track[i][0], b - at, last, len, mic ? null : toDrop, drops);
+  if (!mic && i < track.length - 1 && track[i][0] === 'build' && track[i + 1][0] === 'breakdown') story.toBreak = at + track[i][1] - b;
+  return story;
 }
 
 interface Run { frames: number; dives: number; diveStarts: number[]; diveFrames: number; maxStep: number; bad: string | null }
@@ -341,6 +343,22 @@ function numberOn(s: Sign): number {
   }
   return 0;
 }
+
+test('Sign: a build that falls into a breakdown shows its word whole at its end, no number and no dark', function () {
+  for (const len of [16, 32]) {
+    const s = new Sign(), track: Track = [['groove', 16], ['build', len], ['breakdown', 64], ['build', 32], ['drop', 16], ['peak', 1e9]];
+    const own = s as unknown as { dark: number; drawRise: (word: string, k: number, beat: number, phase: number) => void }, draw = own.drawRise;
+    let risen = 0, numbers = 0, dark = 0;
+    own.drawRise = function (word, k, beat, phase) { risen = k; draw.call(s, word, k, beat, phase); };
+    play(s, (16 + len - 0.1) * 60 / 126, { track, each: function (sign, _, story) {
+      if (story.chapter !== 'build') return;
+      if (numberOn(sign)) numbers++;
+      dark = Math.max(dark, own.dark);
+    } });
+    assert.ok(numbers === 0 && dark < 0.01, len + ' beats: ' + numbers + ' frames with a number, dark ' + dark);
+    assert.ok(risen > 0.95, len + ' beats: it has risen ' + risen + ' of its way');
+  }
+});
 
 test('Sign: with the drop\'s beat known a build counts down to it from ten, two beats a number, and goes dark for the last half beat; unknown, it shows a rise and no number', function () {
   // (beats to the drop, how far into the beat; the clocks a little apart in the last three: it still turns on the kick)
