@@ -33,6 +33,8 @@ export interface Rig {
   audience: { x: number; z: number };
   fixtures: Fixture[];
   profiles: { [name: string]: Profile };
+  /** What stands among the file's sticks and cannot be one, as it stands there, and why. It is kept through a save, and costs no other light anything. */
+  odd?: Array<{ what: unknown; why: string }>;
 }
 
 const LAST = 512; // a DMX universe
@@ -54,17 +56,18 @@ export function numbers(of: Loose, where: string, keys: string[], above = -Infin
 /** How far up a stick its section `k` of `n` is, 0 at the foot to 1 at the top; `first`: its profile's. */
 export function upStick(first: Profile['first'], k: number, n: number): number { const at = (k + 0.5) / n; return first === 'top' ? 1 - at : at; }
 
-/** Whether two sticks are one lamp that stands in two places: they hear the same channels and understand the same by them. */
-export function alike(a: Fixture, b: Fixture): boolean { return a.kind === 'stick' && b.kind === 'stick' && a.address === b.address && a.profile === b.profile; }
-/**
- * Whose channels this stick lies on, by name: another light's, the ceiling's (`zones`: three channels each), or those of a stick before it in the rig that
- * is played and shows something else. The channels are theirs, and it is not played: an address typed wrong at a stick must not cost any other light its values.
- */
-export function beneath(rig: Rig, f: Fixture, zones: Array<{ address: number }> = []): string[] {
-  const last = function (g: Fixture): number { const p = rig.profiles[g.profile]; return g.address + Math.max(1, p ? p.channels.length : 1) - 1; }, me = rig.fixtures.indexOf(f);
-  if (f.kind !== 'stick') return [];
-  return rig.fixtures.filter(function (g, i) { return g !== f && g.address <= last(f) && last(g) >= f.address && (g.kind !== 'stick' || (i < me && !alike(f, g) && !beneath(rig, g, zones).length)); }).map(function (g) { return g.id; })
-    .concat(zones.some(function (z) { return z.address <= last(f) && z.address + 2 >= f.address; }) ? 'the ceiling' : []);
+/** Whether this is a light, by a name that none has yet (`seen`); an error says what is wrong with it. `where`: what it is called while it has no name. */
+function check(f: Loose | null, where: string, seen: Set<unknown>): void {
+  if (typeof f !== 'object' || f === null) throw new Error(where + ' is not a light');
+  if (typeof f.id !== 'string' || !f.id) throw new Error(where + ' has no id');
+  if (seen.has(f.id)) throw new Error('two lights are called ' + f.id);
+  seen.add(f.id);
+  if (KINDS.indexOf(f.kind as Kind) < 0) throw new Error(f.id + '.kind is none of ' + KINDS.join(', '));
+  if (!isAddress(f.address)) throw new Error(f.id + '.address is not a whole number from 1 to ' + LAST);
+  if (typeof f.profile !== 'string') throw new Error(f.id + '.profile is not a name');
+  numbers(f, f.id, ['x', 'y', 'z', 'yaw', 'pitch', 'roll']);
+  if (f.kind === 'bigbar' && !('length' in f)) f.length = BIG;
+  if ('length' in f) numbers(f, f.id, ['length'], 0);
 }
 
 /** The rig in this text, or an error that says in plain words what is wrong with it. What it does not know it leaves in place, so that a field another program added lives through a save. */
@@ -89,33 +92,34 @@ export function parseRig(text: string): Rig {
     if (!c.length && known[name]) p.channels = known[name].channels; // written down before anybody knew
   });
   if (!Array.isArray(rig.fixtures)) throw new Error('fixtures is not a list');
-  // The sticks have a list of their own in the file: a page from before there were any leaves it alone and plays all the others, where a kind it does not know would cost it the whole rig
-  if ('sticks' in rig) {
-    if (!Array.isArray(rig.sticks)) throw new Error('sticks is not a list');
-    rig.fixtures = rig.fixtures.concat(rig.sticks.map(function (f: unknown) { return typeof f === 'object' && f !== null ? Object.assign({}, f, { kind: 'stick' }) : f; }));
-    delete rig.sticks;
-  }
   const seen = new Set<unknown>();
-  (rig.fixtures as Loose[]).forEach(function (f, i) {
-    if (typeof f !== 'object' || f === null) throw new Error('light ' + (i + 1) + ' is not a light');
-    if (typeof f.id !== 'string' || !f.id) throw new Error('light ' + (i + 1) + ' has no id');
-    if (seen.has(f.id)) throw new Error('two lights are called ' + f.id);
-    seen.add(f.id);
-    if (KINDS.indexOf(f.kind as Kind) < 0) throw new Error(f.id + '.kind is none of ' + KINDS.join(', '));
-    if (!isAddress(f.address)) throw new Error(f.id + '.address is not a whole number from 1 to ' + LAST);
-    if (typeof f.profile !== 'string') throw new Error(f.id + '.profile is not a name');
-    numbers(f, f.id, ['x', 'y', 'z', 'yaw', 'pitch', 'roll']);
-    if (f.kind === 'bigbar' && !('length' in f)) f.length = BIG;
-    if ('length' in f) numbers(f, f.id, ['length'], 0);
-  });
+  delete rig.odd; // (this page's own word)
+  rig.fixtures.forEach(function (f: Loose, i: number) { check(f, 'light ' + (i + 1), seen); });
+  // The sticks have a list of their own in the file: a page from before there were any leaves it alone and plays all the others, where a kind it does not know
+  // would cost it the whole rig. And whatever is wrong with one of them costs only that one
+  if ('sticks' in rig) {
+    const list = Array.isArray(rig.sticks), odd: NonNullable<Rig['odd']> = [];
+    (list ? rig.sticks as unknown[] : [rig.sticks]).forEach(function (what, i) {
+      try {
+        if (!list) throw new Error('sticks is not a list');
+        const f = typeof what === 'object' && what !== null && !Array.isArray(what) ? Object.assign({}, what, { kind: 'stick' }) as Loose : null, names = new Set(seen);
+        check(f, 'stick ' + (i + 1) + ' of the list', names);
+        if (f!.id as string in {} || f!.profile as string in {}) throw new Error(f!.id + ' has a name that no light can have'); // (what every object of the page has by itself)
+        seen.add(f!.id);
+        (rig.fixtures as unknown[]).push(f);
+      } catch (e) { odd.push({ what, why: (e as Error).message }); }
+    });
+    delete rig.sticks;
+    if (odd.length) rig.odd = odd;
+  }
   return raw as Rig;
 }
 
 export function isAddress(v: unknown): boolean { return typeof v === 'number' && Math.floor(v) === v && v >= 1 && v <= LAST; }
 
 export function rigText(rig: Rig): string {
-  const is = function (f: Fixture): boolean { return f.kind === 'stick'; }, sticks = rig.fixtures.filter(is);
-  return JSON.stringify(sticks.length ? Object.assign({}, rig, { fixtures: rig.fixtures.filter(function (f) { return !is(f); }), sticks }) : rig, null, 2) + '\n';
+  const is = function (f: Fixture): boolean { return f.kind === 'stick'; }, sticks = (rig.fixtures.filter(is) as unknown[]).concat((rig.odd || []).map(function (o) { return o.what; }));
+  return JSON.stringify(sticks.length ? Object.assign({}, rig, { fixtures: rig.fixtures.filter(function (f) { return !is(f); }), sticks, odd: undefined }) : rig, null, 2) + '\n';
 }
 
 /** What a light of each kind starts with: its profile, and the address of the first one. */

@@ -7,8 +7,8 @@
 // channels of another light, or of the ceiling, is no lamp here at all: the channels are the other's.
 
 import { Zone } from '../../rig/ceiling';
-import { lightsOf, Values } from '../../rig/dmx';
-import { alike, beneath, Fixture, Rig, STICK, upStick } from '../../rig/rig';
+import { alike, idle, lightsOf, Values } from '../../rig/dmx';
+import { Fixture, Rig, STICK, upStick } from '../../rig/rig';
 
 /** An amount of red, green and blue light: 1 is a colour's LEDs full on. Up to 2: then the white LEDs come on top of a full mix. */
 export type Rgb = [number, number, number];
@@ -65,6 +65,8 @@ export interface Plot {
   /** The channels, from 0, that stay 0 whatever else lies on them: a strobe's, and any that nobody knows, of any light. And the lights that lie on one another, in words. */
   never: number[];
   overlaps: string[];
+  /** The sticks that are not played, and why, in words. */
+  aside: string[];
   /** The zones that are not played, because a light of the stage lies on their channels, in words. */
   clashes: string[];
 }
@@ -147,15 +149,15 @@ function clear(rig: Rig, zones: Zone[]): { zones: Zone[]; clashes: string[] } {
   }) };
 }
 
-/** The rig with one stick for every address they have, after all the other lights; where each of those stands; and the ones that lie on something else, in words. */
+/** The rig with one stick for every address they have, after all the other lights; where each of those stands; and the ones that are not played, in words. */
 function lone(rig: Rig, zones: Zone[]): { rig: Rig; sticks: Fixture[][]; aside: string[] } {
-  const sticks: Fixture[][] = [], aside: string[] = [], others = rig.fixtures.filter(function (f) { return f.kind !== 'stick'; });
+  const sticks: Fixture[][] = [], aside = (rig.odd || []).map(function (o) { return o.why; }), others = rig.fixtures.filter(function (f) { return f.kind !== 'stick'; });
   rig.fixtures.forEach(function (f) {
     if (f.kind !== 'stick') return;
-    const under = beneath(rig, f, zones), same = sticks.filter(function (s) { return alike(s[0], f); })[0];
-    if (under.length) aside.push(f.id + ' on ' + under.join(' and ') + ' (it is not played)'); else if (same) same.push(f); else sticks.push([f]);
+    const why = idle(rig, f, zones), same = sticks.filter(function (s) { return alike(s[0], f); })[0];
+    if (why) aside.push(why); else if (same) same.push(f); else sticks.push([f]);
   });
-  return { sticks, aside, rig: sticks.length ? Object.assign({}, rig, { fixtures: others.concat(sticks.map(function (s) { return s[0]; })) }) : rig };
+  return { sticks, aside, rig: others.length < rig.fixtures.length ? Object.assign({}, rig, { fixtures: others.concat(sticks.map(function (s) { return s[0]; })) }) : rig };
 }
 
 export function plotOf(file: Rig, all: Zone[] = [], level = LEVEL): Plot {
@@ -225,9 +227,9 @@ export function plotOf(file: Rig, all: Zone[] = [], level = LEVEL): Plot {
   const roof = JSON.stringify(cells.slice(stage).map(function (c, k) { return [c.id, zones[k].address, c.at]; })), areas = (zones.length ? [roof] : []).concat(lit ? JSON.stringify([bodies, cells.slice(lamps, stage).map(function (c) { return c.id; })]) : [], parts.map(function (_, k) { return k + ' of ' + roof; }));
   const said = (rig as { latencyMs?: unknown }).latencyMs;
   return {
-    rig, lights: file.fixtures.length - aside.length, cells, lamps, stage, zones: zones.map(function (z) { return z.address; }), shares, parts, areas, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
+    rig, lights: rig.fixtures.length + sticks.reduce(function (n, s) { return n + s.length - 1; }, 0), cells, lamps, stage, zones: zones.map(function (z) { return z.address; }), shares, parts, areas, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
     latencyMs: typeof said === 'number' && said >= 0 && said <= 1000 ? said : LATENCY_MS,
-    level, never: neverOf(rig), overlaps: overlapsOf(rig).concat(aside), clashes,
+    level, never: neverOf(rig), overlaps: overlapsOf(rig), aside, clashes,
   };
 }
 export function add(a: Vec, b: Vec): Vec { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }

@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { lightOf, Values } from '../src/rig/dmx';
-import { another, beneath, defaultRig, Fixture, parseRig, Rig, rigText, STICK } from '../src/rig/rig';
+import { idle, lightOf, Values } from '../src/rig/dmx';
+import { another, defaultRig, Fixture, parseRig, Rig, rigText, STICK } from '../src/rig/rig';
 import { Accents } from '../src/visualizer/lights/accents';
 import { Engine, Key, RATE } from '../src/visualizer/lights/engine';
 import { countSharp, MOST } from '../src/visualizer/lights/guard';
@@ -33,17 +33,49 @@ test('in the file the sticks have a list of their own: a page from before there 
   assert.ok(!('sticks' in JSON.parse(rigText(defaultRig()))) && !/stick/.test(rigText(defaultRig())), 'a rig without any says nothing of them');
 });
 
-const BAD: Array<[string, (sticks: Any[], raw: Any) => void, RegExp]> = [
-  ['no list', function (_, r) { r.sticks = {}; }, /sticks is not a list/],
-  ['a stick that is nothing', function (s) { s[0] = null; }, /is not a light/],
-  ['one without a place', function (s) { delete s[1].x; }, /stick2\.x/],
-  ['one without an address', function (s) { s[2].address = 0; }, /stick3\.address/],
-  ['the name of another light', function (s) { s[3].id = 'bar1'; }, /two lights are called bar1/],
+/** What a person can get wrong in the file's `sticks`: how many of the four are played all the same, and what the rig says of the others. */
+const TYPED: Array<[string, (sticks: Any[], raw: Any) => void, number, RegExp[]]> = [
+  ['an empty list', function (_, r) { r.sticks = []; }, 0, []],
+  ['no list but a word', function (_, r) { r.sticks = 'four'; }, 0, [/^sticks is not a list/]],
+  ['no list but one stick', function (s, r) { r.sticks = s[0]; }, 0, [/^sticks is not a list/]],
+  ['nothing', function (_, r) { r.sticks = null; }, 0, [/^sticks is not a list/]],
+  ['a number among them', function (s) { s[0] = 171; }, 3, [/^stick 1 of the list is not a light/]],
+  ['a list among them', function (s) { s[1] = [171]; }, 3, [/^stick 2 of the list is not a light/]],
+  ['nothing among them', function (s) { s[3] = null; }, 3, [/^stick 4 of the list is not a light/]],
+  ['one without a name', function (s) { delete s[1].id; }, 3, [/^stick 2 of the list has no id/]],
+  ['one without an address', function (s) { delete s[2].address; }, 3, [/^stick3\.address is not a whole number from 1 to 512/]],
+  ['a word for an address', function (s) { s[0].address = '171'; }, 3, [/^stick1\.address/]],
+  ['addresses there are not', function (s) { s[0].address = 0; s[1].address = 513; s[2].address = -171; s[3].address = 171.5; }, 0, [/^stick1\.address/, /^stick2\.address/, /^stick3\.address/, /^stick4\.address/]],
+  ['one without a place', function (s) { delete s[1].x; }, 3, [/^stick2\.x is not a number/]],
+  ['a word for a place', function (s) { s[1].z = 'left'; }, 3, [/^stick2\.z is not a number/]],
+  ['one without a profile', function (s) { delete s[1].profile; }, 3, [/^stick2\.profile is not a name/]],
+  ['a profile that is not there', function (s) { s[1].profile = 'stick-49'; }, 3, [/^stick2: profile stick-49 names no colours/]],
+  ['another light\'s profile', function (s) { s[0].profile = 'bigbar'; s[1].profile = 'bigbar'; }, 4, []],
+  ['the same stick twice', function (s) { s.push(Object.assign({}, s[3])); }, 4, [/^two lights are called stick4/]],
+  ['the name of another light', function (s) { s[3].id = 'bar1'; }, 3, [/^two lights are called bar1/]],
+  ['another kind', function (s) { s[0].kind = 'bar'; s[1].kind = 7; }, 4, []],
+  ['far outside', function (s) { s[0].x = 1e9; s[1].z = -1e200; s[2].y = -4; }, 4, []],
+  ['one alone, 17 for 171', function (s, r) { s[0].address = 17; r.sticks = [s[0]]; }, 0, [/^stick1 lies on bar3, bar4, bar5, bar6, bar7$/]],
+  ['one alone, on the ceiling', function (s, r) { s[0].address = 321; r.sticks = [s[0]]; }, 0, [/^stick1 lies on the ceiling$/]],
+  ['every one of them on other lights', function (s) { s[0].address = 1; s[1].address = 101; s[2].address = 290; s[3].address = 400; }, 0, [/^stick1 lies on bar1/, /^stick2 lies on head1/, /^stick3 lies on bigbar1, the ceiling$/, /^stick4 lies on the ceiling$/]],
 ];
-for (const [what, spoil, why] of BAD) test('a rig file with sticks that cannot be read, ' + what + ': it says so', function () {
-  const raw = JSON.parse(rigText(four())) as Any;
+for (const [what, spoil, played, why] of TYPED) test('typed into the file\'s sticks: ' + what + '. All other lights play as if there were none; ' + played + ' sticks play; it says why the others do not; and it is kept', function () {
+  const raw = JSON.parse(rigText(four())) as Any, zones = mapped(), f = new Engine(defaultRig(), zones);
   spoil(raw.sticks, raw);
-  assert.throws(function () { parseRig(JSON.stringify(raw)); }, why);
+  const rig = parseRig(JSON.stringify(raw)), e = new Engine(rig, zones), own = new Set<number>(), p = e.plot;
+  p.rig.fixtures.forEach(function (g) { if (g.kind === 'stick') p.rig.profiles[g.profile].channels.forEach(function (_, k) { own.add(g.address - 1 + k); }); });
+  const quiet = function (b: Uint8Array): number[] { return Array.from(b, function (v, ch) { return own.has(ch) ? 0 : v; }); };
+  const before = new Engine(defaultRig(), zones), sent = play(e, { from: 92, to: 112 }), bare = play(f, { from: 92, to: 112 });
+  sent.forEach(function (s, i) { assert.deepEqual(quiet(s.bytes), Array.from(bare[i].bytes), 'at beat ' + s.beat); });
+  assert.deepEqual(quiet(e.rest()), Array.from(f.rest()));
+  play(before, { from: 92, to: 96 });
+  const next = new Engine(rig, zones);                                                             // (and when the file comes while the show runs)
+  next.follow(before); next.begin(9, before.frame); play(next, { from: 96, to: 98 });
+  assert.equal(p.lights, defaultRig().fixtures.length + played);
+  assert.equal(p.aside.length, why.length, p.aside.join('; '));
+  why.forEach(function (w, i) { assert.match(p.aside[i], w); });
+  if (raw.sticks && raw.sticks.length !== 0) assert.deepEqual([].concat(JSON.parse(rigText(rig)).sticks).length, Array.isArray(raw.sticks) ? raw.sticks.length : 1, 'a save loses none');
+  assert.equal(rigText(parseRig(rigText(rig))), rigText(rig));
 });
 
 test('one more stick has channels of its own while there is room before the big bar; then it shows what another one shows', function () {
@@ -54,7 +86,7 @@ test('one more stick has channels of its own while there is room before the big 
 
 test('the rig file that the README shows is one that the page plays, every light of it', function () {
   const rig = parseRig(/```json\n(\{[\s\S]*?"sticks"[\s\S]*?)```/.exec(fs.readFileSync('README.md', 'utf8'))![1]), p = plotOf(rig);
-  assert.deepEqual([p.cells.filter(function (c) { return c.kind === 'stick'; }).length, p.lights, p.overlaps], [16, rig.fixtures.length, []]);
+  assert.deepEqual([p.cells.filter(function (c) { return c.kind === 'stick'; }).length, p.lights, p.overlaps.concat(p.aside)], [16, rig.fixtures.length, []]);
 });
 
 // ---- The bytes ----
@@ -107,10 +139,9 @@ for (const [what, change, on, at] of WRONG) test('a stick on channels that are a
   at.forEach(function (a) { for (let k = 0; k < 48; k++) own.add(a - 1 + k); });
   const sent = play(e, { each: hand(e), from: 90, to: 180 }), bare = play(f, { each: hand(f), from: 90, to: 180 });
   sent.forEach(function (s, i) { s.bytes.forEach(function (b, ch) { if (!own.has(ch) && b !== bare[i].bytes[ch]) assert.fail('channel ' + (ch + 1) + ' at beat ' + s.beat); }); });
-  const it = rig.fixtures.filter(function (g) { return beneath(rig, g, zones).length > 0; });
+  const it = rig.fixtures.filter(function (g) { return idle(rig, g, zones); });
   assert.equal(it.length, 1);
-  assert.deepEqual(beneath(rig, it[0], zones), on);
-  assert.deepEqual([p.overlaps, p.lights], [[it[0].id + ' on ' + on.join(' and ') + ' (it is not played)'], rig.fixtures.length - 1]);
+  assert.deepEqual([p.aside, p.overlaps, p.lights], [[it[0].id + ' lies on ' + on.join(', ')], [], rig.fixtures.length - 1]);
   assert.ok(countSharp(sent, [p.shares[2]]).most <= MOST);
 });
 

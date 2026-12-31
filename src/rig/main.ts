@@ -4,10 +4,10 @@
 
 import { Book } from './book';
 import { Ceiling, ceilingLine, fingerprint, parseCeiling, unplaced, zoneColours } from './ceiling';
-import { DARK, follow, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
+import { alike, DARK, follow, Identify, idle, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { command } from './keys';
 import { Room, View } from './room';
-import { alike, another, beneath, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
+import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
 
 function el<T extends HTMLElement>(id: string): T { return document.getElementById(id) as T; }
@@ -205,6 +205,7 @@ function panel(): void {
   if (f && floor) floor.disabled = f.y === 0;
   const says = one.querySelector<HTMLElement>('.says');
   if (f && says) says.textContent = about(f);
+  aside();
   shine();
   numbers.forEach(function (n) { const v = String(n.now()); if (n.box.value !== v) n.box.value = v; });
   state();
@@ -225,10 +226,18 @@ function place(id: string): HTMLElement[] {
   return [head(id, NAMES[id]), set(number('Radius', function () { return rig.room; }, 'radius', { unit: 'm', step: 0.1, min: 1, max: 50 }), number('Ceiling Height', function () { return rig.room; }, 'height', { unit: 'm', step: 0.1, min: 1, max: 30 })),
     note('Drag a light, or its number, to where it stands. The green arrow lifts it; Turn (T) turns it.'), note('Drag beside it to look around, with Shift to slide, and scroll to come closer.')];
 }
+/** Why this one is a stick that the show does not play; '' for all others. */
+function resting(f: Fixture): string { return idle(rig, f, ceiling ? ceiling.zones : []); }
+/** The sticks that are not played, below the list. */
+function aside(): void {
+  const all = (rig.odd || []).map(function (o) { return o.why; }).concat(rig.fixtures.map(resting).filter(Boolean));
+  el('aside').textContent = 'Not played: ' + all.join('; ') + '.';
+  el('aside').hidden = !all.length;
+}
 /** What there is to say of a light beside its button. */
 function about(f: Fixture): string {
-  const under = beneath(rig, f, ceiling ? ceiling.zones : []), same = rig.fixtures.filter(function (g) { return g !== f && alike(f, g); }).map(function (g) { return g.id; });
-  return under.length ? 'Lies on ' + under.slice(0, 2).join(', ') + (under.length > 2 ? ' ...' : '') + ': stays dark.' : same.length ? 'Shows the same as ' + same.join(' and ') + '.' : !store || !store.line ? ''
+  const same = rig.fixtures.filter(function (g) { return g !== f && alike(f, g); }).map(function (g) { return g.id; });
+  return resting(f) ? 'Not played: see below the list.' : same.length ? 'Shows the same as ' + same.join(' and ') + '.' : !store || !store.line ? ''
     : !store.mayLight ? 'The show is running the lights.' : whiteOf(f, rig.profiles[f.profile]) === null ? 'Profile ' + f.profile + ' names no colours.' : 'White for 3 seconds (I)';
 }
 /** What can be typed about the light that is picked, and done with it. */
@@ -336,6 +345,7 @@ async function watch(): Promise<void> {
       if (text !== null) try { ceiling = parseCeiling(text); line = ceilingLine(ceiling); } catch (e) { line = NO_CEILING + ', its file is refused: ' + why(e) + '.'; }
       el('ceiling').textContent = line;
       hang();
+      aside();
     }
   } catch (e) { /* the server is gone: missed() says so */ }
   setTimeout(watch, 2000);
@@ -356,7 +366,7 @@ function missed(e: unknown): void {
 }
 function answer(): void {
   const f = light(), set = f && whiteOf(f, rig.profiles[f.profile]);
-  if (!identify || !set) return;
+  if (!identify || !set || resting(f!)) return;
   identify.start(set).then(function () { say(''); }, function (e) { say('The light was not lit: ' + why(e)); });
 }
 
