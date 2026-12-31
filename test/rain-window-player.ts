@@ -38,7 +38,9 @@ export function at(track: Part[], b: number, mic = false): Story {
   if (track[i][0] === 'drop') drops++;
   let ahead: number | null = null, acc = from + track[i][1];
   for (let j = i + 1; j < track.length && ahead === null; j++) { if (track[j][0] === 'drop') ahead = acc - b; acc += track[j][1]; }
-  return told(track[i][0], b - from, track[i][1], drops, { dropAhead: ahead, mic });
+  let calm: number | null = null;                          // the next breakdown, where no drop comes before it
+  for (let j = i + 1, a = from + track[i][1]; j < track.length && calm === null && track[j][0] !== 'drop'; a += track[j][1], j++) if (track[j][0] === 'breakdown') calm = a - b;
+  return Object.assign(told(track[i][0], b - from, track[i][1], drops, { dropAhead: ahead, mic }), { toBreak: mic ? null : calm });
 }
 export function length(track: Part[]): number { return track.reduce(function (n, p) { return n + p[1]; }, 0); }
 
@@ -125,7 +127,7 @@ export const written = function (p: Player): number { return (inside(p.scene).gl
 /** The same track as the microphone alone tells it (StoryClock.reach): how far a groove or a breakdown is it can only guess, and what comes nobody knows. */
 export function heard(track: Part[], b: number): Story {
   const s = at(track, b), c = s.chapter, p = c === 'groove' || c === 'breakdown' ? 1 - Math.exp(-s.beatsIn / (c === 'groove' ? 64 : 40)) : c === 'peak' ? Math.min(1, s.beatsIn / 128) : s.p;
-  return Object.assign(s, { p, toDrop: null, source: 'microphone' as const }, c === 'groove' || c === 'breakdown' || c === 'build' || c === 'peak' ? { beatsLeft: null } : {});
+  return Object.assign(s, { p, toDrop: null, toBreak: null, source: 'microphone' as const }, c === 'groove' || c === 'breakdown' || c === 'build' || c === 'peak' ? { beatsLeft: null } : {});
 }
 
 /** What stands on the sill: the places it reaches furthest to, all round (room units). */

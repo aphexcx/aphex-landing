@@ -36,8 +36,9 @@
 import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
 import { OwnTrack } from '../scene';
-import { Chapter, Story } from '../story';
-import { buildMap, Correction, readAnalysis, readCorrection, sameTrack, storyAt, TrackAnalysis, TrackMap } from './map';
+import { Chapter, falls, Story } from '../story';
+import { Between, between, LINE_BEATS, linesOf } from './lines';
+import { buildMap, Correction, fallsAt, readAnalysis, readCorrection, sameTrack, storyAt, TrackAnalysis, TrackMap } from './map';
 
 /** The track the story follows, and where in it the music is. */
 export interface Lead {
@@ -147,8 +148,8 @@ export const DROP_NEAR = 16;
 /** How soon a closed socket is tried again (seconds). */
 const RETRY_SEC = 1;
 
-/** A track that can be followed: its data with a beat grid, and its map. */
-interface Track { data: TrackAnalysis; map: TrackMap; loud: Loud | null }
+/** A track that can be followed: its data with a beat grid, its map, and the lines its music changes on. */
+interface Track { data: TrackAnalysis; map: TrackMap; lines: number[]; loud: Loud | null }
 
 /** One load as its hint knows it: kept also when its deck holds another track by then. */
 interface Voice {
@@ -256,8 +257,8 @@ function sinceLine(t: Track, ms: number, every: number): number {
   return mod(beat - phraseFrom(t, beat), every);
 }
 
-/** A chapter without the kick. */
-function kickless(c: Chapter): boolean { return c === 'breakdown' || c === 'build'; }
+/** The track's i-th chapter has no kick: a breakdown, and the build before a drop (one that falls into a breakdown is the end of a groove). */
+function kickless(m: TrackMap, i: number): boolean { return m.chapters[i].chapter === 'breakdown' || (m.chapters[i].chapter === 'build' && !fallsAt(m, i)); }
 
 /** The index of the chapter the track's map has at `ms`. */
 function chapterAt(t: Track, ms: number): number {
@@ -334,6 +335,8 @@ export class Decks {
   private lows: { [channel: number]: number } = {};
   /** The track that led last (nameOf), also while none does: one that comes back is known; and the one before the last hand-over. */
   private last: { deck: Deck; name: string; voice: Voice } | null = null;
+  /** Where the music is between its lines of 32 beats, as of this frame; null: none plays. */
+  between: Between | null = null;
   /** The next track, once it is mixed in and as long as it does not lead; and the one whose scene the last hand-over took off the screen. */
   coming: Tease | null = null;
   leaving: Tease | null = null;
@@ -453,7 +456,7 @@ export class Decks {
       if (!Array.isArray(all.beats) || all.beats.length < 2) throw new Error('it has no beat grid');
       const map = buildMap(all, this.corrections);
       if (!map.chapters.length) throw new Error('it has no map');
-      d.track = { data: all, map, loud: loudOf(all) };
+      d.track = { data: all, map, lines: linesOf(all, map), loud: loudOf(all) };
     } catch (e) { this.cannot(d, e); }
   }
 
@@ -701,6 +704,7 @@ export class Decks {
     if (d && d.track && s && b && b.track) {
       this.byTrack(a, b, b.track, s);
       lead = { map: d.track.map, analysis: d.track.data, positionMs: d.told };
+      this.between = b.playing ? between(b.track.lines, b.track.map, beatAt(b.track.data.beats, b.pos)) : null;
     } else this.byEar(a);
     if (next) show.handOver(next.scene, a, next.drop); // on the frame's own beat: only now does it have one
     this.tease(now);
@@ -732,8 +736,8 @@ export class Decks {
       const o = v.own!, t = d.track, w = t && t.data.wave, L = t && t.loud;
       if (v.airAt !== now || !t || !w || !L) return o; // nothing of it is heard at this moment
       const of = function (b: Uint8Array, loud: number, from: number, to: number): number { return level(b, w.perSecond, loud, d.pos + from, d.pos + to); };
-      const c = t.map.chapters[chapterAt(t, d.pos)].chapter;
-      return Object.assign({}, o, { low: of(w.low, L.low, -50, 0), mid: of(w.mid, L.mid, -50, 0), high: of(w.high, L.high, -50, 0), onKick: o.onBeat && c !== 'breakdown' && c !== 'build' && of(w.low, L.low, 0, 80) > 0.55 });
+      const quiet = kickless(t.map, chapterAt(t, d.pos));
+      return Object.assign({}, o, { low: of(w.low, L.low, -50, 0), mid: of(w.mid, L.mid, -50, 0), high: of(w.high, L.high, -50, 0), onKick: o.onBeat && !quiet && of(w.low, L.low, 0, 80) > 0.55 });
     };
     const d = !l ? undefined : this.decks.filter((y) => y !== l.deck && this.hints(y.voice, 'coming', now) && y.since >= (l.deck.since === l.deck.since ? l.since : -Infinity) &&
       this.nameOf(y) !== this.nameOf(l.deck)).sort(newest)[0];
@@ -802,6 +806,9 @@ export class Decks {
     this.broke = a.breakdown;
     this.drop = a.dropFlash;
     this.kick = a.kick;
+    // Its own count: from the last drop, where there was one
+    const since = mod(a.beatIndex + a.beatPhase, LINE_BEATS), on = { chapter: null, first: false };
+    this.between = a.hasSignal ? { nth: Math.floor(a.beatIndex / LINE_BEATS), since, left: LINE_BEATS - since, on, next: on } : null;
     if (this.beat !== this.beat) return; // no deck has ever led: untouched
     const own = a.beatPos;
     if (this.src === '' && this.off === Math.round(this.off)) this.beat = a.beatPos = own + this.off; // on its beats: all its own again
@@ -815,7 +822,7 @@ export class Decks {
   }
 
   /** A deck leads: the breakdown and the drops are its story's (s); the beat clock, the kick, and the levels where no microphone hears, those of the deck that is heard. */
-  private byTrack(a: AudioFrame, d: Deck, t: Track, s: Pick<Story, 'chapter' | 'p' | 'beatsIn'>): void {
+  private byTrack(a: AudioFrame, d: Deck, t: Track, s: Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'toBreak'>): void {
     const an = t.data;
     const bpm = d.bpm > 0 ? d.bpm : an.bpm;
     const was = this.beat === this.beat ? this.beat : a.beatPos;
@@ -830,8 +837,9 @@ export class Decks {
     if (beat - this.phrasedAt < HOLD_BEATS) a.onPhrase = false; // a roll on a phrase line
     if (a.onPhrase) this.phrasedAt = beat;
 
-    // The chapters decide: a breakdown is one until its drop, and the drop is on its first beat
-    const low = kickless(s.chapter);
+    // The chapters decide: a breakdown is one until its drop, and the drop is on its first beat. A build that falls into a
+    // breakdown is still the groove, with its kick and its level: both go on the breakdown's first beat
+    const low = s.chapter === 'breakdown' || (s.chapter === 'build' && !falls(s));
     a.breakdown = low;
     a.onBreakdown = low && !this.broke;
     a.onFalseReturn = false;
@@ -853,7 +861,7 @@ export class Decks {
     // The kick is the track's own: of a loud master's kicks the microphone hears one in ten. It comes as the deck that is heard
     // plays over a beat of its grid, and that beat's chapter decides, on that deck's map: the story above is the leading deck's,
     // and it turns only once it is sure
-    const on = timeOf(an.beats, Math.floor(at)), quiet = kickless(t.map.chapters[chapterAt(t, on)].chapter);
+    const on = timeOf(an.beats, Math.floor(at)), quiet = kickless(t.map, chapterAt(t, on));
     const left = this.kick * Math.exp(-a.dt * 9);
     a.onKick = played && !quiet && left < SPENT && level(w.low, w.perSecond, L.low, on, on + 80) > 0.55;
     a.kick = this.kick = a.onKick ? 1 : left;

@@ -2,6 +2,7 @@
 // phrases, on made-up tracks; the story at any position of the deck; and the corrections, which win.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { falls } from '../src/visualizer/story';
 import { buildMap, Correction, readAnalysis, storyAt, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { correctionOf, unusable } from '../tools/map-drawing';
 import { madeUp, Options, phrasesOf, Section } from './made-up-tracks';
@@ -121,6 +122,72 @@ const CASES: Case[] = [
   { name: 'silence after a track that never winds down: the last 16 bars that sound',
     track: [['drums', 16], ['full', 32], ['pads', 24], ['rise', 8], ['full', 48]], o: { tail: 8 },
     want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a riser over the last 4 bars of a groove is a build that falls into the breakdown',
+    track: [['drums', 16], ['full', 28], ['lift', 4], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 45, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'the same over its last 8 bars',
+    track: [['drums', 16], ['full', 24], ['lift', 8], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 41, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'the kick stops and the riser goes on for 4 bars: the breakdown begins where it falls away',
+    track: [['drums', 16], ['full', 28], ['surge', 4], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 45, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'the kick stops half way up a riser of 8 bars',
+    track: [['drums', 16], ['full', 24], ['lift', 4], ['surge', 4], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 41, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'the kick stops as a riser of 8 bars begins',
+    track: [['drums', 16], ['full', 24], ['surge', 8], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 41, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a peak that rises and falls into the second breakdown',
+    track: [['drums', 16], ['full', 24], ['pads', 16], ['rise', 8], ['full', 28], ['lift', 4], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 41, build 57, drop 65, peak 69, build 93, breakdown 97, build 121, drop 129, peak 133, outro 161' },
+  { name: 'a hiss that sinks from the moment the kick stops is no riser',
+    track: [['drums', 16], ['full', 32], ['crash', 4], ['pads', 20], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'one loud bar of hiss in a breakdown is no riser',
+    track: [['drums', 16], ['full', 32], ['gust', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'nor does it hide the riser that fell away before it',
+    track: [['drums', 16], ['full', 28], ['lift', 4], ['gust', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 45, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'nor is one at the end of a groove',
+    track: [['drums', 16], ['full', 30], ['puff', 2], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a riser over the end of a groove of 12 bars: too short to say what is usual in it',
+    track: [['drums', 16], ['full', 8], ['lift', 4], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 29, build 53, drop 61, peak 65, outro 93' },
+  { name: 'a hiss that goes on through the breakdown and falls away nowhere is no riser',
+    track: [['drums', 16], ['full', 32], ['windy', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a crash inside a breakdown, 4 bars into it, does not put the breakdown off',
+    track: [['drums', 16], ['full', 32], ['pads', 4], ['crash', 4], ['pads', 16], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'nor does a riser inside it',
+    track: [['drums', 16], ['full', 32], ['pads', 4], ['surge', 4], ['pads', 16], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'nor a crash after a riser that fell where the breakdown began',
+    track: [['drums', 16], ['full', 28], ['lift', 4], ['pads', 4], ['crash', 4], ['pads', 16], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 45, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a hiss that comes in 8 bars before a breakdown and stays through it is no riser: it falls nowhere',
+    track: [['drums', 16], ['full', 24], ['haze', 8], ['air', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a little more hiss over the last 4 bars of a groove is no riser',
+    track: [['drums', 16], ['full', 28], ['shine', 4], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a groove of 8 bars, and a breakdown whose own hiss comes in with it and wanders: no riser, however far that hiss sinks now and then',
+    track: [['drums', 16], ['full', 8], ['breeze', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 25, build 49, drop 57, peak 61, outro 89' },
+  { name: 'one loud last bar is a fill, no riser',
+    track: [['drums', 16], ['full', 31], ['puff', 1], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a riser that ends in a crash on the breakdown\'s first beat is one: the hiss falls away under it',
+    track: [['drums', 16], ['full', 28], ['lift', 4], ['crash', 4], ['pads', 20], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 45, breakdown 49, build 73, drop 81, peak 85, outro 113' },
+  { name: 'a riser before a short break that goes straight up to its drop is no build of its own',
+    track: [['drums', 16], ['full', 28], ['lift', 4], ['pads', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 49, build 53, drop 57, peak 61, outro 89' },
+  { name: 'a riser inside a groove that goes on is no build',
+    track: [['drums', 16], ['full', 12], ['lift', 4], ['full', 24], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, breakdown 57, build 81, drop 89, peak 93, outro 121' },
   { name: 'the sound half a beat behind the grid', track: PLAIN, o: { soundLate: 0.5 }, want: PLAIN_MAP },
   { name: 'three beats before the first downbeat', track: PLAIN, o: { pickup: 3, firstMs: 900 }, want: PLAIN_MAP },
   { name: 'silence after the end', track: PLAIN, o: { tail: 6 }, want: PLAIN_MAP },
@@ -171,6 +238,18 @@ test('a phrase settles the first bar of a breakdown: the bass sinks a bar before
   const track: Section[] = [['drums', 16], ['full', 28], ['half', 1], ['pads', 27], ['rise', 8], ['full', 32], ['drums', 16]];
   const a = madeUp(track, { phrases: [['Intro 1', 16], ['Chorus 1', 28], ['Down', 28], ['Up 3', 8], ['Chorus 1', 32], ['Outro 1', 16]] });
   assert.equal(chapters(buildMap(a), a).split(', ')[2], 'breakdown 45');
+});
+
+test('a phrase of another kind says that the build before a breakdown is 8 bars long, where only the last 4 rise', function () {
+  const track: Section[] = [['drums', 16], ['full', 28], ['surge', 4], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]];
+  const build = function (phrases: Options['phrases']): string {
+    const a = madeUp(track, { phrases });
+    return chapters(buildMap(a), a).split(', ').slice(2, 4).join(', ');
+  };
+  const rest: [string, number][] = [['Up 1', 24], ['Up 3', 8], ['Chorus 1', 32], ['Outro 1', 16]];
+  assert.equal(build([['Intro 1', 16], ['Chorus 1', 24], ['Down', 8], ...rest]), 'build 41, breakdown 49');
+  assert.equal(build([['Intro 1', 16], ['Chorus 1', 24], ['Chorus 1', 8], ...rest]), 'build 45, breakdown 49', 'the same kind again says nothing');
+  assert.equal(build(null), 'build 45, breakdown 49');
 });
 
 test('confidence: right phrases raise it, late ones lower it, and a map without a waveform hardly has any', function () {
@@ -268,6 +347,18 @@ test('the story at a position: the chapter, how far, how long, and the way to th
   assert.equal(at(20, 0).vocal, 0); assert.equal(at(46, 2).vocal, 1);
 });
 
+test('a build that falls into a breakdown says so, and every other build that a drop comes', function () {
+  const a = madeUp([['drums', 16], ['full', 24], ['lift', 8], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]]), m = buildMap(a), said: string[] = [];
+  for (let k = 0; k < a.beats.length; k++) {
+    const s = storyAt(m, a, a.beats[k].ms), left = 192 - k;
+    if (falls(s) && !said.length) assert.ok(s.toDrop! > s.beatsLeft! + 60, 'the drop it knows of is the one after the breakdown');
+    if (falls(s)) said.push(s.chapter);
+    // how far the breakdown is, every chapter before it knows; from its first beat on a drop comes first, and then none
+    if (left > 0) assert.ok(Math.abs(s.toBreak! - left) < 0.02, 'at beat ' + k + ': ' + s.toBreak); else assert.equal(s.toBreak, null, 'at beat ' + k);
+  }
+  assert.deepEqual(said, new Array(32).fill('build'), 'for its 32 beats, and in no other chapter');
+});
+
 test('a jump, a loop, a needle search: the story is a function of the position and nothing else', function () {
   const a = madeUp(TWICE.track), m = buildMap(a), end = a.beats[a.beats.length - 1].ms;
   const inOrder: string[] = [];
@@ -328,6 +419,8 @@ test('the shapes a track can have are taken as a correction, a drop or a build l
     ['a breakdown between', 'intro 1, build 25, drop 33, breakdown 57, build 65, drop 73', 'intro 1, build 25, drop 33, peak 37, breakdown 57, build 65, drop 73, peak 77'],
     ['three drops in a row', 'groove 1, build 17, drop 25, build 41, drop 49, build 65, drop 73', 'groove 1, build 17, drop 25, peak 29, build 41, drop 49, peak 53, build 65, drop 73, peak 77'],
     ['a second build as soon as the drop is over', 'build 25, drop 33, build 37, drop 45', 'intro 1, build 25, drop 33, build 37, drop 45, peak 49'],
+    ['a build that falls into a breakdown', 'intro 1, groove 9, build 41, breakdown 49, build 57, drop 65', 'intro 1, groove 9, build 41, breakdown 49, build 57, drop 65, peak 69'],
+    ['the same after a drop, the peak written and not', 'build 25, drop 33, build 57, breakdown 65, build 81, drop 89, peak 93, build 113, breakdown 121', 'intro 1, build 25, drop 33, peak 37, build 57, breakdown 65, build 81, drop 89, peak 93, build 113, breakdown 121'],
     ['a second drop with no build', 'build 25, drop 33, drop 73', 'intro 1, build 25, drop 33, peak 37, drop 73, peak 77'],
   ];
   const wrong: [string, string, RegExp][] = [
@@ -336,6 +429,9 @@ test('the shapes a track can have are taken as a correction, a drop or a build l
     ['the same, a breakdown between', 'build 25, drop 21, breakdown 57, build 65, drop 73', /build at bar 25.*after the drop at bar 21/],
     ['a build left behind when its drop was taken out', 'build 25, drop 33, build 65, outro 120', /build at bar 65.*after the drop at bar 33/],
     ['a build left behind at the end', 'build 25, drop 33, build 65', /build at bar 65.*after the drop at bar 33/],
+    ['a build that goes back into its groove, a breakdown later', 'groove 9, build 33, groove 37, breakdown 49, build 57, drop 65', /build at bar 33 leads to no drop and falls into no breakdown/],
+    ['a build with nothing after it, and no drop before', 'groove 9, build 33', /build at bar 33 leads to no drop/],
+    ['a build of 16 bars before a breakdown', 'groove 9, build 33, breakdown 49, build 57, drop 65', /build at bar 33 leads to no drop/],
   ];
   const bad: string[] = [];
   for (const [name, typed, want] of right) {

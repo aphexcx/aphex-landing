@@ -10,6 +10,7 @@
 //   bass   how loud the low band is
 //   kick   how hard the low and the mid band beat once per beat, wherever in the beat that falls (a grid can be off)
 //   drive  the mean of the two: near 1 in a groove, near 0.4 in a breakdown
+//   hiss   how loud the high band stays between the beats: a riser and a roll fill those gaps, hats do not
 // The rules:
 //   breakdown  8 bars or more without drive, after a groove of 12 bars or more (or 16 bars without drive, whatever
 //              came before). The lift inside an opening of drums is not one
@@ -17,12 +18,14 @@
 //              its weight that ends in a fill, is still the build
 //   build      the end of a breakdown from where it starts to rise, 16 bars at most; its last 8 bars when nothing
 //              rises; never more than half of it
+//   the fall   the last 4 or 8 bars of a groove with a riser over them are a build too, one that leads to no drop: the
+//              breakdown begins where the riser falls away, and that can be up to 8 bars after the kick has gone
 //   intro      up to the first full groove. An opening of 16 bars or more without drive ends in a build and a drop,
 //              and one much longer than that floats, as a breakdown does, before it builds
 //   outro      from where the last groove loses its weight for good; else rekordbox's Outro; else the last 16 bars
 // Every boundary is a bar line of the track's own grid.
 
-import { Chapter, CHAPTERS, Story } from '../story';
+import { Chapter, CHAPTERS, Told } from '../story';
 
 export interface TrackAnalysis {
   /** `${title}|${artist}|${Math.round(durationSec)}` */
@@ -63,6 +66,9 @@ const BUILD_MOST = 16;      // the longest: over a longer rise the breakdown goe
 const FLOAT_BARS = 32;      // a quiet opening longer than this is an intro and then a breakdown
 const LONG_BARS = 16;       // an opening this long without drive ends in a drop
 const GROOVE_BARS = 12;     // a shorter groove cannot break down: what follows is a dip, unless it is LONG_BARS itself
+const HISS = 0.3;           // so much hiss between the beats is plainly there, and so much less of it is plainly less
+const RISER = 1.75;         // a riser's last 2 bars have this many times the groove's hiss (both and HISS: many a groove has none)
+const STANDS = 1.15;        // and at the least so many times all the way, two bars at a time: under that it has not begun, or is over
 const HALF_BARS = 16;       // how long the kick may be back at half weight before the drop
 const OUTRO_BARS = 16;      // an outro nobody can see
 const DRIVE = 0.61;         // the middle between a groove and a breakdown
@@ -114,6 +120,8 @@ interface Bars {
   body: number[];
   /** What climbs through a build: the highs first, then the mids and the kick. */
   air: number[];
+  /** What is left of the highs where they are quietest in the beat. */
+  hiss: number[];
 }
 
 function mean(v: number[], from = 0, to = v.length): number {
@@ -131,7 +139,7 @@ function clamp01(x: number): number { return x > 0 ? Math.min(1, x) : 0; }
 function listen(a: TrackAnalysis, g: Grid): Bars | null {
   const w = a.wave;
   if (!w || !a.beats.length || !(w.perSecond > 0) || !w.low.length) return null;
-  const level = [[], [], []] as number[][], pulse = [[], [], []] as number[][];
+  const level = [[], [], []] as number[][], pulse = [[], [], []] as number[][], floor: number[] = [];
   const bands = [w.low, w.mid, w.high], fold = new Float64Array(BINS);
   g.starts.forEach(function (from, b) {
     const to = b + 1 < g.starts.length ? g.starts[b + 1] : g.total;
@@ -150,6 +158,7 @@ function listen(a: TrackAnalysis, g: Grid): Bars | null {
       for (let j = 0; j < BINS; j++) { lo = Math.min(lo, fold[j]); hi = Math.max(hi, fold[j]); all += fold[j] / BINS; }
       level[k].push(all);
       pulse[k].push(hi - lo);
+      if (k === 2) floor.push(lo);
     });
   });
   const over = function (v: number[], most = 1.2): number[] { const ref = Math.max(4, part(v, 0.85)); return v.map(function (x) { return Math.min(most, x / ref); }); };
@@ -163,6 +172,7 @@ function listen(a: TrackAnalysis, g: Grid): Bars | null {
     weight: bass.map(function (x, b) { return (x + mid[b] + high[b]) / 3; }),
     body: bass.map(function (x, b) { return (4 * x + mid[b] + high[b]) / 6; }),
     air: bass.map(function (_, b) { return 0.6 * highs[b] + 0.2 * mid[b] + 0.2 * kick[b]; }),
+    hiss: over(floor, 3),
   };
 }
 
@@ -344,6 +354,33 @@ function breakStart(s: Bars, gap: number, since: number, to: number, labels: Lab
   return gap;
 }
 
+/**
+ * The build that falls into a breakdown: a riser over the end of the groove that began at `since`. `gap`: where the kick
+ * leaves; `to`: where the next groove begins. Null: there is none, and the breakdown begins at `gap`.
+ */
+function fallAt(s: Bars, since: number, gap: number, to: number, labels: Labels): { build: number; gap: number; rise: number } | null {
+  const usual = function (b: number): number { return part(s.hiss.slice(Math.max(since, b - 24), Math.max(since, b - 8)), 0.5); }; // the groove's own, up to 8 bars before b
+  const over = function (from: number, to: number, b: number): number { return (mean(s.hiss, from, to) + HISS) / (usual(b) + HISS); };
+  const top = function (b: number): number { return mean(s.hiss, b - 2, b); };
+  // A riser that ends at b: its last 2 bars stand far over the groove, each of them, up to the last
+  const riser = function (b: number): boolean { return over(b - 2, b, b) >= RISER && over(b - 2, b - 1, b) >= STANDS && s.hiss[b - 1] >= 0.75 * top(b); };
+  // The kick has gone at `gap`, and the riser may go on from there without a break: up to the line of 4 bars, or of a phrase,
+  // where most of it falls away. (A calm bar or two, and what comes is a sound of the breakdown's own; what sinks from there on is a crash)
+  const falls = function (b: number): number { return top(b) - mean(s.hiss, b, b + 2); };
+  const goesOn = function (b: number): boolean { for (let i = gap; i < b; i += 2) if (over(i, i + 2, b) < STANDS) return false; return top(b) >= mean(s.hiss, gap, gap + 2); };
+  let end = gap;
+  for (let b = gap + 1; b <= gap + BREAK_BARS; b++) if (((b - since) % 4 === 0 || labels.at[b]) && falls(b) > Math.max(HISS, falls(end)) && riser(b) && goesOn(b)) end = b;
+  // (a shorter break goes straight up to its drop, a shorter groove says nothing of what is usual)
+  if (to - end < LONG_BARS || end - since < LONG_BARS || !riser(end)) return null;
+  // and the hiss is gone soon after: at once, or under the crash that the breakdown begins with. One that stays is the track's air
+  let least = Infinity;
+  for (let i = end; i < end + BREAK_BARS - 1; i++) least = Math.min(least, mean(s.hiss, i, i + 2));
+  if (top(end) - least < HISS) return null;
+  // 8 bars, where the first 4 of them rise already or rekordbox hears another part begin there; else 4
+  const early = mean(s.hiss, end - 8, end - 4) - usual(end) >= HISS, other = labels.at[end - 8] && labels.kind[end - 8] !== labels.kind[end - 9];
+  return { build: end - (early || other ? 8 : 4), gap: end, rise: over(end - 2, end, end) };
+}
+
 /** Where the last groove loses its weight for good, a whole number of 4 bars after it began. -1: it does not. */
 function windDown(s: Bars, from: number, to: number, end: number, labels: Labels): { bar: number; step: number } {
   let bar = -1, most = 0.12, step = 0;
@@ -419,7 +456,10 @@ function fromWave(s: Bars, labels: Labels): Start[] {
     while (to > from && s.drive[to - 1] >= DRIVE + DRIVE_SOFT) to--;
     if (to - from < BREAK_BARS) continue;
     const gap = breakStart(s, from, since, to, labels), len = to - gap;
-    if (len >= LONG_BARS || gap - since >= GROOVE_BARS) since = land(gap, grooves[i], true);
+    if (len < LONG_BARS && gap - since < GROOVE_BARS) continue;
+    const fall = fallAt(s, since, gap, to, labels);
+    if (fall) out.push({ chapter: 'build', bar: fall.build, confidence: sure(fall.rise - 1, fall.build, labels) });
+    since = land(fall ? fall.gap : gap, grooves[i], true);
   }
 
   // the end
@@ -512,13 +552,20 @@ export function readCorrection(typed: unknown, bars = Infinity): Correction & { 
   starts.sort(function (x, y) { return x.bar - y.bar; });
   starts.forEach(function (s, i) {
     const next = starts[i + 1];
+    // every build leads to a drop or falls into a breakdown. One right after a drop that does neither: that drop was moved, or its own taken away (said there)
+    if (s.chapter === 'build' && !leads(s.bar, starts.slice(i).filter(function (q) { return q.chapter !== 'build'; })[0]) && !(i > 0 && starts[i - 1].chapter === 'drop')) slips.push(`the build at bar ${s.bar} leads to no drop and falls into no breakdown`);
     if (s.chapter !== 'drop' || !next) return;
     if (next.bar === s.bar) slips.push(`the drop at bar ${s.bar} is lost: the ${next.chapter} begins in the same bar`);
     else if (next.bar < s.bar + DROP_BEATS / 4) slips.push(`the drop at bar ${s.bar} is cut: the ${next.chapter} begins at bar ${next.bar}`);
-    // a second build may follow the peak at once, if it leads to a drop of its own; else its drop was moved or taken away
-    else if (next.chapter === 'build' && (!starts[i + 2] || starts[i + 2].chapter !== 'drop')) slips.push(`the build at bar ${next.bar} comes after the drop at bar ${s.bar} and leads to no drop`);
+    // a second build may follow the peak, if it leads to a drop of its own or falls into a breakdown; else its drop was moved or taken away
+    else if (next.chapter === 'build' && !leads(next.bar, starts[i + 2])) slips.push(`the build at bar ${next.bar} comes after the drop at bar ${s.bar} and leads to no drop`);
   });
   return { id, starts, slips };
+}
+
+/** A build at `bar` leads to a drop, or falls into a breakdown before it is as long as no build is. */
+function leads(bar: number, next?: Correction['starts'][0]): boolean {
+  return !!next && (next.chapter === 'drop' || (next.chapter === 'breakdown' && next.bar - bar < BUILD_MOST));
 }
 
 export function buildMap(a: TrackAnalysis, corrections: Correction[] = []): TrackMap {
@@ -535,17 +582,24 @@ export function buildMap(a: TrackAnalysis, corrections: Correction[] = []): Trac
   return { id: a.id, chapters: chaptersOf(starts, g), source: 'computed' };
 }
 
-export function storyAt(map: TrackMap, a: TrackAnalysis, positionMs: number):
-  Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'beatsLeft' | 'toDrop' | 'drops' | 'vocal'> {
+/** The i-th chapter is a build that falls into a breakdown (story.ts, falls). */
+export function fallsAt(map: TrackMap, i: number): boolean {
+  const next = map.chapters[i + 1];
+  return map.chapters[i].chapter === 'build' && !!next && next.chapter === 'breakdown';
+}
+
+export function storyAt(map: TrackMap, a: TrackAnalysis, positionMs: number): Told {
   const all = map.chapters, total = all[all.length - 1].toBeat, beat = beatAt(a, positionMs, total);
-  let c = all[0], toDrop: number | null = null, drops = 0;
-  for (const x of all) {
-    if (x.fromBeat <= beat) { c = x; if (x.chapter === 'drop') drops++; }
-    else if (x.chapter === 'drop') { toDrop = x.fromBeat - beat; break; }
+  let at = 0, toDrop: number | null = null, toBreak: number | null = null, drops = 0;
+  for (let i = 0; i < all.length; i++) {
+    if (all[i].fromBeat <= beat) { at = i; if (all[i].chapter === 'drop') drops++; }
+    else if (all[i].chapter === 'drop') { toDrop = all[i].fromBeat - beat; break; }
+    else if (all[i].chapter === 'breakdown' && toBreak === null) toBreak = all[i].fromBeat - beat;
   }
+  const c = all[at];
   return {
     chapter: c.chapter, p: clamp01((beat - c.fromBeat) / (c.toBeat - c.fromBeat)),
-    beatsIn: beat - c.fromBeat, beatsLeft: Math.max(0, c.toBeat - beat), toDrop, drops, vocal: vocalAt(a, positionMs),
+    beatsIn: beat - c.fromBeat, beatsLeft: Math.max(0, c.toBeat - beat), toDrop, toBreak, drops, vocal: vocalAt(a, positionMs),
   };
 }
 

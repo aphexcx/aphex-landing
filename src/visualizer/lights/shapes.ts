@@ -1,5 +1,6 @@
 // What the lights' looks are made of (language.ts, ceiling.ts): the moment they are looks of, and a few curves.
 
+import { Accent } from '../accent';
 import { Chapter } from '../story';
 import { Rgb } from './plot';
 
@@ -13,7 +14,12 @@ export interface Now {
   /** Beats until the chapter ends, and until the drop; null: nobody knows. */
   ends: number | null;
   toDrop: number | null;
+  /** A build that leads to no drop: it falls into a breakdown. */
+  falls: boolean;
   drops: number;
+  /** The line the music has come over (a line every 32 beats, on which it changes), while its strike lasts; and beats until the next one: null, nobody knows. */
+  hit: Accent | null;
+  toLine: number | null;
   /** The music's beats, whole on the beat; and how far into its bar it is, 0 to 4. */
   beat: number;
   bar: number;
@@ -42,21 +48,23 @@ export function crest(d: number, wide: number): number { return 1 - smooth(Math.
 
 /** The last of the light goes over this stretch before a drop (beats), and stays away until it: the lamps are dark, the heads turn to where the drop has them. */
 export const DARK_FROM = 2.25, DARK = 1.5;
+/** A build that falls into a breakdown comes out of a groove, or of a peak: it begins so far up, where the lamps are about as bright as they were. */
+const FROM_GROOVE = 0.6, FROM_PEAK = 0.75;
 /**
- * How far up a build is, 0 to 1: by the drop's own beat where it is known (the way is as long as the chapter), else as far as the ear says; how many steps
- * it takes to a beat (they double on the bar lines before a known drop, as a snare roll does); and the one colour everything rises into.
+ * How far up a build is, 0 to 1: by the beat of its top where that is known (the drop, or where it falls into a breakdown: the way is as long as the chapter),
+ * else as far as the ear says; the beats to that top; how many steps it takes to a beat (they double on the bar lines before a known top, as a snare roll
+ * does); and the one colour everything rises into.
  */
-export function climb(n: Now): { q: number; rate: number; one: Rgb } {
-  const q = clamp01(n.toDrop === null ? n.p : n.beatsIn / Math.max(1, n.beatsIn + n.toDrop - DARK));
-  return { q, rate: n.toDrop === null ? (q < 0.4 ? 1 : q < 0.72 ? 2 : 4) : n.toDrop > 16 ? 1 : n.toDrop > 8 ? 2 : 4, one: blend(n.b, n.a, smooth(1.2 * q - 0.2)) };
+export function climb(n: Now): { q: number; top: number | null; rate: number; one: Rgb } {
+  const top = n.falls ? n.ends : n.toDrop, way = clamp01(top === null ? n.p : n.beatsIn / Math.max(1, n.beatsIn + top - DARK)), q = n.falls ? lerp(n.drops > 0 ? FROM_PEAK : FROM_GROOVE, 1, way) : way;
+  return { q, top, rate: top === null ? (q < 0.4 ? 1 : q < 0.72 ? 2 : 4) : top > 16 ? 1 : top > 8 ? 2 : 4, one: blend(n.b, n.a, smooth(1.2 * q - 0.2)) };
 }
 /**
  * Which stretch of `n` beats a count is in, and how far into it. By ear a chapter can begin up to two beats before the bar line its count goes from: that is
  * the first stretch, which has not begun (`into` is below 0 then), and never the end of one before it.
  */
 export function stretch(count: number, n: number): { nth: number; into: number } { const nth = Math.max(0, Math.floor(count / n)); return { nth, into: count - n * nth }; }
-/** Where a peak is: its phrase of four bars, the beats into its eight bars, the hit those begin with, and the beat for which it holds its breath before the next. */
-export function round(n: Now): { phrase: number; lift: number; breathes: boolean } {
-  const { nth, into } = stretch(n.count, 32);
-  return { phrase: stretch(n.count, 16).nth, lift: nth > 0 ? 0.85 * bang(into) : 0, breathes: into >= 31 && (n.ends === null || n.ends > 1.5) };
+/** Where a peak is: its phrase of four bars, and the beat for which it holds its breath before the hit on the next line. */
+export function round(n: Now): { phrase: number; breathes: boolean } {
+  return { phrase: stretch(n.count, 16).nth, breathes: n.toLine !== null && n.toLine <= 1 && (n.ends === null || n.ends > 1.5) };
 }

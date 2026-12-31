@@ -9,8 +9,8 @@
 //   build      a ring closes: it runs in from the walls to the middle through most of the build, and what it has passed is in the one colour everything
 //              rises into, wave after wave running in behind it. Dark before the drop
 //   drop       all of it with the hit; then on every beat a new colour rolls out from the booth over the crowd
-//   peak       a wave a bar over the chase and in its direction, another way every four bars; dark for the breath every eight bars, and all of it with the
-//              hit after that
+//   peak       a wave a bar over the chase and in its direction, another way every four bars; dark for the breath before a line, and all of it with the
+//              hit on it (language.ts, struck)
 //   outro      it goes out from the back to the booth, into the next intro's swell
 //
 // A zone has a colour and a place and nothing else. Its place is four numbers (plot.ts): `u` from the left (-1) to the right (1), `far` how far from the
@@ -58,8 +58,8 @@ function zone(n: Now, c: Cell, k: number): [Rgb, number] {
       return [blend(blend(n.c, n.b, sky), n.a, 0.75 * star), lerp(0.18, 0.21, way) + lerp(0.18, 0.30, way) * sky + 0.32 * star];
     }
     case 'build': {
-      const { q, rate, one } = climb(n), r = lerp(1.3, -0.3, q);                                     // (the ring is in the middle with a fifth of the way to go)
-      const at = n.toDrop === null ? n.beat / 2 : -n.toDrop * Math.min(2, rate) / 2;                         // (counted from the drop: so they go on evenly where they double)
+      const { q, top, rate, one } = climb(n), r = lerp(1.3, -0.3, q);                                     // (the ring is in the middle with a fifth of the way to go)
+      const at = top === null ? n.beat / 2 : -top * Math.min(2, rate) / 2;                                   // (counted from the top: so they go on evenly where they double)
       const past = smooth((c.rim - r) / 0.35), ring = crest(c.rim - r, 0.38), run = wave(1.2 * c.rim + at); // (and behind it wave after wave runs in, one in two beats, then one a beat)
       return [blend(blend(n.c, n.b, smooth(2 * q)), one, Math.max(past, 0.8 * ring)), Math.max(lerp(lerp(0.24, 0.18, q), 0.26 + 0.24 * q * q + (0.10 + 0.14 * q) * run, past), (0.52 + 0.14 * q) * ring)];
     }
@@ -70,10 +70,10 @@ function zone(n: Now, c: Cell, k: number): [Rgb, number] {
       return [blend(blend(odd ? other : n.b, odd ? n.b : other, come), n.a, flash), Math.max(0.52 + 0.14 * crest(c.far + 0.2 - 1.7 * x, 0.45), flash)];
     }
     case 'peak': {
-      const { phrase, lift, breathes } = round(n), more = clamp01((n.drops - 1) / 2), turn = phrase % 8, fresh = 1 - smooth((n.count - 8) / 16);
+      const { phrase, breathes } = round(n), more = clamp01((n.drops - 1) / 2), turn = phrase % 8, fresh = 1 - smooth((n.count - 8) / 16);
       if (breathes) return [n.b, 0];
       const under = turn % 2 === 0 ? n.c : n.b, over = turn >= 4 ? n.a : turn % 2 === 0 ? n.b : n.c, hit = PEAK[turn](c, bars) * full;
-      return [blend(blend(under, over, hit), n.a, Math.max(0.2 * hit, 0.8 * lift)), Math.max(0.36 + 0.06 * more + 0.08 * fresh + 0.28 * hit + 0.08 * full * left(n.bar - Math.floor(n.bar), 2.4), lift)];
+      return [blend(blend(under, over, hit), n.a, 0.2 * hit), 0.36 + 0.06 * more + 0.08 * fresh + 0.28 * hit + 0.08 * full * left(n.bar - Math.floor(n.bar), 2.4)];
     }
     case 'outro': {
       const gone = Math.max(1 - Math.exp(-Math.max(0, n.beatsIn) / 28), smooth(n.p)), lives = smooth((1.3 - 1.3 * gone - 0.5 * c.far) / 0.35), [hue, level] = breath(n, 0, c);

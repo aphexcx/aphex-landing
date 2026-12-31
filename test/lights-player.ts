@@ -5,7 +5,9 @@ import { Zone } from '../src/rig/ceiling';
 import { lightOf, lightsOf, Values } from '../src/rig/dmx';
 import { Fixture } from '../src/rig/rig';
 import { PALETTES } from '../src/visualizer/scene';
-import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Chapter, falls, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { between, Between, LINE_BEATS, linesOf } from '../src/visualizer/story/lines';
+import { TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { Accents } from '../src/visualizer/lights/accents';
 import { Engine, Moment, RATE } from '../src/visualizer/lights/engine';
 import { changed } from '../src/visualizer/lights/guard';
@@ -32,10 +34,28 @@ export function told(track: Part[], b: number, ear = false): Story {
   if (track[i][0] === 'drop') drops++;
   let next: number | null = null, at = from + track[i][1];
   for (let j = i + 1; j < track.length && next === null; j++) { if (track[j][0] === 'drop') next = at - b; at += track[j][1]; }
-  return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, drops, source: ear ? 'microphone' : 'decks' });
+  return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, toBreak: !ear && track[i][0] === 'build' && track[i + 1][0] === 'breakdown' ? from + track[i][1] - b : null, drops, source: ear ? 'microphone' : 'decks' });
 }
 export function colours(i: number): Moment['colors'] { const p = PALETTES[i % PALETTES.length]; return { a: new THREE.Color(p.a), b: new THREE.Color(p.b), c: new THREE.Color(p.c) }; }
-export function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette) }; }
+const LAID = new Map<Part[], { lines: number[]; map: TrackMap }>();
+/** Where beat `b` of such a track is between its lines, as the page works them out (story/lines.ts). */
+function lined(track: Part[], b: number): Between | null {
+  let at = 0, laid = LAID.get(track);
+  if (!laid) {
+    const chapters = track.map(function (p) { const fromBeat = at; at += p[1]; return { chapter: p[0], fromBeat, toBeat: at, confidence: 1 }; }), map: TrackMap = { id: 'x|y|1', source: 'computed', chapters };
+    LAID.set(track, laid = { map, lines: linesOf({ beats: Array.from({ length: at }, function (_, i) { return { ms: 500 * i, bar: i % 4 + 1 }; }) } as TrackAnalysis, map) });
+  }
+  return between(laid.lines, laid.map, b);
+}
+/** And of a story that is no track's: by ear every 32 beats of the music's clock, else of the chapter itself (a peak's from its drop). */
+function counted(s: Story, beat: number): Between {
+  const ear = s.source === 'microphone', into = ear ? beat : s.beatsIn + (s.chapter === 'peak' ? 16 : 0), since = into % LINE_BEATS, on = { chapter: ear ? null : s.chapter, first: !ear && s.chapter !== 'peak' && into < LINE_BEATS };
+  return { nth: Math.floor(into / LINE_BEATS), since, left: LINE_BEATS - since, on, next: { chapter: ear ? null : s.chapter === 'drop' ? 'peak' : s.chapter, first: false } };
+}
+/** `track`: the one it is a moment of. */
+export function moment(story: Story, beat: number, bpm: number, palette = 2, track: Part[] | null = null): Moment {
+  return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || (story.chapter === 'build' && !falls(story)) ? 0.2 : 1, colors: colours(palette), between: track && story.source !== 'microphone' ? lined(track, beat) : counted(story, beat) };
+}
 
 export interface Sent { t: number; beat: number; story: Story; bytes: Uint8Array; light: Float32Array }
 /** What the lamps show of a frame, by the rig room's reader. */
@@ -58,7 +78,7 @@ export function play(e: Engine, o: { bpm?: number; ear?: boolean; palette?: numb
     const story = told(track, beat, o.ear);
     said.begin();
     if (o.each) { o.each(beat, said); said.take(1); }
-    const bytes = Uint8Array.from(e.step(t, i ? 1 / RATE : 0, moment(story, beat, bpm, (o.palette || 0) + story.drops), said.heard));
+    const bytes = Uint8Array.from(e.step(t, i ? 1 / RATE : 0, moment(story, beat, bpm, (o.palette || 0) + story.drops, track), said.heard));
     out.push({ t, beat, story, bytes, light: shows(e, bytes) });
   }
 }

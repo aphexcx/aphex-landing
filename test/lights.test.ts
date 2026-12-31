@@ -15,7 +15,7 @@ import { noLook, restLook } from '../src/visualizer/lights/language';
 import { aim, emit, LATENCY_MS, plotOf, rangeOf, Rgb, Turn, turned, Vec, write } from '../src/visualizer/lights/plot';
 import { Lights, openLights } from '../src/visualizer/lights/road';
 import { DARK } from '../src/visualizer/lights/shapes';
-import { Any, Bridge, colours, given, moment, play, Sent, shareOf, shows, told, TRACK } from './lights-player';
+import { Any, Bridge, colours, given, mapped, moment, Part, play, Sent, shareOf, shows, told, TRACK } from './lights-player';
 
 /** The kinds of channel of each light, by what is sent on them. */
 function channels(rig: Rig): Array<{ name: string; at: number; id: string }> {
@@ -85,6 +85,22 @@ test('before a drop that the decks announce every lamp is dark, and on its first
   }
 });
 
+test('a build that falls into a breakdown climbs to its own end as one before a drop does; there nothing goes dark, nothing hits, and the light falls within two beats', function () {
+  const rest: Part[] = [['build', 32], ['breakdown', 64], ['build', 32], ['drop', 16], ['peak', 32]], end = 96;
+  for (const before of [[['intro', 16], ['groove', 48]], [['drop', 16], ['peak', 48]]] as Part[][]) for (const ceiling of [false, true]) {
+    const e = new Engine(defaultRig(), ceiling ? mapped() : []), sent = play(e, { track: before.concat(rest), from: 40, to: 200 }), what = (ceiling ? 'the ceiling' : 'the stage') + ' after a ' + before[1][0];
+    const of = function (from: number, to: number): number[] { return sent.filter(function (s) { return s.beat >= from && s.beat < to; }).map(function (s) { return given(e, s.light, ceiling); }); };
+    const mean = function (v: number[]): number { return v.reduce(function (a, b) { return a + b; }, 0) / v.length; };
+    const first = mean(of(end - 28, end - 20)), last = mean(of(end - 4, end)), real = mean(of(end + 96 - 6, end + 96 - 2.5)), groove = mean(of(end - 48, end - 32)), begins = mean(of(end - 30, end - 24));
+    assert.ok(begins > 0.9 * groove, what + ' goes calm as the riser begins: ' + groove + ' to ' + begins);
+    assert.ok(last > 1.15 * first, what + ' does not climb: ' + first + ' to ' + last);
+    assert.ok(last > 0.8 * real, what + ' stands lower than at the top of a build before a drop: ' + last + ', ' + real);
+    assert.ok(Math.min(...of(end - 4, end)) > 0.5 * last, what + ' goes dark before the breakdown');
+    assert.ok(Math.max(...of(end, end + 8)) <= 1.02 * Math.max(...of(end - 4, end)), what + ' is hit');
+    assert.ok(mean(of(end + 2, end + 4)) < 0.6 * last, what + ' does not fall: ' + last + ' to ' + mean(of(end + 2, end + 4)));
+  }
+});
+
 test('from the microphone nobody knows when the drop comes: nothing goes dark before it, and the hit is there with the story\'s own word', function () {
   const e = new Engine(defaultRig()), sent = play(e, { ear: true }), drop = 100;
   sent.filter(function (s) { return s.beat > 86 && s.beat < drop; }).forEach(function (s) { assert.ok(given(e, s.light) > 0.05, 'dark at ' + s.beat); });
@@ -131,7 +147,7 @@ test('the build closes in: the heads\' spots come together under the ceiling', f
 test('a loop held just before a drop lights one hit, not one at every turn; and when he lets go the drop is lit', function () {
   const e = new Engine(defaultRig()), power: number[] = [];
   let t = 0;
-  const go = function (b: number): number { const s = told(TRACK, b), out = given(e, shows(e, e.step(t, 1 / RATE, moment(s, b, 140)))); t += 1 / RATE; return out; };
+  const go = function (b: number): number { const s = told(TRACK, b), out = given(e, shows(e, e.step(t, 1 / RATE, moment(s, b, 140, 2, TRACK)))); t += 1 / RATE; return out; };
   for (let b = 92; b < 98; b += 140 / 60 / RATE) go(b);
   // the last two beats before the drop, six times round: at each end the deck stands within the lead of the drop
   for (let turn = 0; turn < 6; turn++) { let most = 0; for (let b = 98; b < 99.97; b += 140 / 60 / RATE) { const p = go(b); if (b > 99) most = Math.max(most, p); } power.push(most); }
@@ -504,7 +520,7 @@ test('he saves the rig while the show runs: the room does not see it, the heads 
   was.key('hold'); was.key('hold');
   const now = new Engine(moved);
   now.follow(was);
-  const bytes = now.step(t, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1));
+  const bytes = now.step(t, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1, TRACK));
   moved.fixtures.forEach(function (f) { if (f.kind === 'head') [0, 1].forEach(function (k) { assert.ok(Math.abs(bytes[f.address - 1 + k] - last.bytes[f.address - 1 + k]) <= 3, f.id + ' jumped'); }); });
   assert.ok(given(now, shows(now, bytes)) > 0.7 * given(was, last.light), 'the room went dark');
   assert.deepEqual(now.guard.sharp.slice(0, was.guard.sharp.length), was.guard.sharp);
@@ -680,7 +696,7 @@ for (const [what, how, zero, says] of OVER) test('a strobe and an unknown channe
   const rig = defaultRig(); how(rig);
   const e = new Engine(rig), sent: Uint8Array[] = [e.rest()];
   e.key('flash');
-  for (let i = 0; i < 120; i++) sent.push(Uint8Array.from(e.step(i / RATE, 1 / RATE, moment(told(TRACK, 98 + i / 20), 98 + i / 20, 120))));
+  for (let i = 0; i < 120; i++) sent.push(Uint8Array.from(e.step(i / RATE, 1 / RATE, moment(told(TRACK, 98 + i / 20), 98 + i / 20, 120, 2, TRACK))));
   assert.ok(sent[sent.length - 1].filter(function (v) { return v === 255; }).length > 30, 'everything is on');
   sent.forEach(function (f) { zero.forEach(function (c) { assert.equal(f[c - 1], 0, 'channel ' + c); }); });
   const was = console.warn, lines: string[] = [];
