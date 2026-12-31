@@ -76,6 +76,7 @@ for (const [what, spoil, played, why] of TYPED) test('typed into the file\'s sti
   why.forEach(function (w, i) { assert.match(p.aside[i], w); });
   if (raw.sticks && raw.sticks.length !== 0) assert.deepEqual([].concat(JSON.parse(rigText(rig)).sticks).length, Array.isArray(raw.sticks) ? raw.sticks.length : 1, 'a save loses none');
   assert.equal(rigText(parseRig(rigText(rig))), rigText(rig));
+  assert.equal(plotOf(parseRig(rigText(rig)), zones).lights, p.lights, 'a save makes none play that did not');
 });
 
 test('one more stick has channels of its own while there is room before the big bar; then it shows what another one shows', function () {

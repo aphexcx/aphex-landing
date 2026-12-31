@@ -99,9 +99,9 @@ export function parseRig(text: string): Rig {
   // would cost it the whole rig. And whatever is wrong with one of them costs only that one
   if ('sticks' in rig) {
     const list = Array.isArray(rig.sticks), odd: NonNullable<Rig['odd']> = [];
-    (list ? rig.sticks as unknown[] : [rig.sticks]).forEach(function (what, i) {
+    (list ? rig.sticks as unknown[] : [[rig.sticks]]).forEach(function (what, i) {
       try {
-        if (!list) throw new Error('sticks is not a list');
+        if (!list) throw new Error('sticks is not a list'); // (and what stood there is kept as a list in the list: a save makes no stick of it)
         const f = typeof what === 'object' && what !== null && !Array.isArray(what) ? Object.assign({}, what, { kind: 'stick' }) as Loose : null, names = new Set(seen);
         check(f, 'stick ' + (i + 1) + ' of the list', names);
         if (f!.id as string in {} || f!.profile as string in {}) throw new Error(f!.id + ' has a name that no light can have'); // (what every object of the page has by itself)
