@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { ease } from '../kit';
 import { ADD, alone, c01, full, FULL_VS, Kit, mat, Now, Part, PLAIN, target, TAU } from './contract';
 import { GLASS, GlassUniforms } from './glass';
-import { DISC, RIDGE } from './sunrise';
+import { DISC, freeAt, RIDGE } from './sunrise';
 
 const BLADES = 7;
 /** One number for each blade's edge, four and three of them, as a vec4 and a vec3. */
@@ -185,7 +185,7 @@ export class Lens implements Part {
     return up * slow;
   }
   update(n: Now): void {
-    const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * Math.max(n.look.glint, c01((n.look.sun - 0.45) / 0.3));
+    const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * Math.max(n.look.glint, freeAt(n.look.rise) < 1 ? 0 : c01((n.look.sun - 0.45) / 0.3));   // (while it crests the ridge the bloom alone says how much)
     G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny + 0.9 * this.flare);
     this.sun.visible = G.x + G.y + G.z + G.w > 0.004;
   }

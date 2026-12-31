@@ -53,8 +53,15 @@ export function riseFor(s: Readonly<Story>, r: number, risen = 0, breach = breac
   const up = 1 + BY_THE_DROP + 0.06 * (1 - Math.exp(-s.beatsIn / 0.8)) + (AFTER_IT - 1.06 - BY_THE_DROP) * c01(s.beatsIn / 16);
   return Math.max(risen, s.chapter === 'drop' ? up : s.chapter === 'peak' ? AFTER_IT + (2 - AFTER_IT) * ease(lastWay(s) / 0.9) : 2);
 }
-/** Its way through the build: the first rim of it is there at once, over some two of 64 beats; then slowly on, all the way. */
-function climbs(x: number): number { return 0.13 * ease(x / 0.03) + 0.87 * x; }
+/** Its way through the build: a first thin rim of it is there at once, over some two of 64 beats; then slowly on, all the way. */
+function climbs(x: number): number { return 0.05 * ease(x / 0.04) + 0.95 * x; }
+/** How far it has come free of the ridge: 0 at the breach, 1 as its lower edge leaves the ridge, which is the second drop. */
+export function freeAt(rise: number): number { return c01((rise - 1) / BY_THE_DROP); }
+/**
+ * THE BLOOM: how much of the white hot sun is in the lens, 0 to 1. It is no flash on the breach: it begins as a spark, as the synth does, and
+ * grows with what is over the ridge, by the same share of itself with every beat, for that is what an eye sees as even; the drop has all of it.
+ */
+export function bloomAt(rise: number): number { return 0.1 * Math.pow(10, freeAt(rise)); }
 /** How many beats all of the reveal's way would take, as fast as this chapter goes along it. `from`: how far that was as the chapter began. */
 function whole(s: Readonly<Story>, from: number): number {
   const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;

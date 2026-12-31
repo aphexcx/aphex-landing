@@ -58,7 +58,7 @@ import { Rain } from './rain-window/rain';
 import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
-import { brightAt, catches, degreesAt, DISC, discOut, eyesAt, hourAt, meanAt, momentOf, NOTCH, RIDGE, riseFor, sinceBreach, sunHigh } from './rain-window/sunrise';
+import { bloomAt, brightAt, catches, degreesAt, DISC, discOut, eyesAt, freeAt, hourAt, meanAt, momentOf, NOTCH, RIDGE, riseFor, sinceBreach, sunHigh } from './rain-window/sunrise';
 import { Tree } from './rain-window/tree';
 import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, grooveOn, headingAt, heightAt, highAt, INTO, lastWay, lateFor, onceIn, PHOTO_AT, revealFor, riseAt, scudFor, sinkAt, speedFor, TEASE, UNIT, wayIn } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
@@ -145,8 +145,8 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   } else if (d === 1) {
     // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. Behind the hills the sun is on its way
     // up: the sky over the ridge glows in bands, more and more, and nothing out there has any sun yet. Then its first rim breaks over the
-    // notch: a moment before it the photograph begins to catch the light, and from it on there is more and more sun, until the drop
-    const u = c01(r / PHOTO_AT), since = sinceBreach(s, r, from), on = ease(since / 3), out = since > 0 ? discOut(o.rise) : 0, up = c01(o.rise - 1);
+    // notch: a moment before it the photograph begins to catch the light; and from it on, as slowly as the sun climbs, there is more and more of it, until the drop
+    const u = c01(r / PHOTO_AT), since = sinceBreach(s, r, from), free = since > 0 ? freeAt(o.rise) : 0, on = ease(free / 0.3), out = since > 0 ? discOut(o.rise) : 0, up = c01(o.rise - 1);
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
     o.rain = lerp(storm, 0, ease(u / 0.50)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
     o.burn = 1 - ease(u / 0.42); o.dark = lerp(1 - 0.1 * ease(u / 0.6), 0.5, Math.max(on, ease(up / 0.5)));   // the drop's strike sets the word alight, and it burns until the weather clears
@@ -155,8 +155,8 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     o.soft = calm ? 1 - ease((u - 0.04) / 0.26) : 0;
     o.dawn = ease((r - 0.03) / 0.85) * (1 - 0.6 * up); o.morn = ease((r - 0.03) / 0.24);
     o.sun = 0.14 * on + 0.58 * out + 0.15 * ease((up - 0.2) / 0.3); o.ray = lerp(0.42 * u, 0.9, on); o.shaft = lerp(0.10 * u, 0.28 + 0.5 * out, on); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.3 * on * (1 - out);
-    o.glint = since > 0 ? ease(since / 0.25) * (0.55 + 1.9 * Math.exp(-since / 2.2) + 0.45 * out) : 0;   // (the first of it is a point that dazzles)
-    o.find = (0.22 * ease(1 + since / catches(s, from)) + 0.78 * ease(since / 3)) * (1 - ease((r - 1.24) / 0.34));
+    o.glint = since > 0 ? ease(since / 1.5) * bloomAt(o.rise) : 0;
+    o.find = (0.22 * ease(1 + since / catches(s, from)) + 0.58 * ease(free / 0.28)) * (1 - ease((r - 1.28) / 0.36));   // (it comes as slowly as the sun)
     if (s.chapter === 'build') o.stop = ease((r - 1.86) / 0.11);
     if (s.chapter === 'build') o.burn = Math.max(o.burn, 0.95 * ease((r - 1.45) / 0.45));   // (against so much light the word burns by itself: more and more, up to the drop)
     if (s.chapter === 'peak' || s.chapter === 'outro') o.burn = Math.max(o.burn, 0.75 * ease((r - 1.12) / 0.26));   // (no second drop: the wide view is the end, and the word is read in it)
