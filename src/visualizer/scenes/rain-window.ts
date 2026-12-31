@@ -496,6 +496,11 @@ const BOLT_MAIN = 128, BOLT_SEGS = 720;
 export { fracture, Water } from './rain-window/glass';
 export { STROKES } from './rain-window/writing';
 export { FINALE, gathering } from './rain-window/way';
+/** Its own exit, `out` of it done: the mist closes, and then it is dark. */
+function mistAt(out: number): number { return ease(out / 0.8); }
+function darkAt(out: number): number { return ease((out - 0.6) / 0.4); }
+/** Can its picture show an accent that begins now? Not where its own exit takes it away: a beat from now (a bolt has struck by then, the dawn's swell is half way up) less than a quarter of the light may have gone. */
+export function showsAccent(f: Pick<Frame, 'own' | 'exit' | 'moveBeats'>): boolean { return !(f.own && f.exit > 0) || darkAt(f.exit + 1 / Math.max(1, f.moveBeats)) < 0.25; }
 export class RainWindow extends Base {
   name = 'Rain Window';
   kind: Kind = 'both';
@@ -503,7 +508,7 @@ export class RainWindow extends Base {
   split = 0;                 // (a photograph has no colour split but the lens's own)
   camera = persp(40);
   /** It tells its own story: its drops are its own bang, and the accents on the lines are its lightning and its sun (accent.ts). */
-  story = { drop: 'own' as const, accent: 'own' as const };
+  story = { drop: 'own' as const, accent: showsAccent };
   /** It leaves behind mist that closes over the glass, and comes in as that mist lifts. */
   moves: Moves = {
     arrive: { break: { own: 6, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } },
@@ -800,7 +805,7 @@ export class RainWindow extends Base {
     W.uLamps.value = c01(1 - day / 0.55) * (0.75 + 0.25 * L.soft);
     // its own exit: the mist closes, then it is dark; its entrance: the mist lifts (the page fades it in)
     const out = f.own && f.exit > 0 ? c01(f.exit) : 0, into = f.own && !(f.exit > 0) && story.chapter !== 'drop' ? c01(1 - f.arrive) : 0;
-    W.uVeil.value.set(Math.max(ease(out / 0.8), ease((into - 0.35) / 0.65)), ease((out - 0.6) / 0.4));
+    W.uVeil.value.set(Math.max(mistAt(out), ease((into - 0.35) / 0.65)), darkAt(out));
 
     // ---- The glass
     if (a.onKick) this.glass.water.knock(0.10 * int);
