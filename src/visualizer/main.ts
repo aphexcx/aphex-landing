@@ -184,6 +184,7 @@ interface Stage {
   // A stand-in for any the page file lacks (pageElement): the frame loop never throws on one
   const overlay = pageElement(document, 'overlay');
   const lines = ['hud-show', 'hud-sound', 'hud-page'].map(function (id) { return pageElement(document, id); });
+  const bar = pageElement(document, 'hud-bridge');
   const intro = pageElement(document, 'intro');
   const micNote = pageElement(document, 'mic-note');
   const readyLine = pageElement(document, 'ready');
@@ -369,7 +370,7 @@ interface Stage {
       overlay.style.display = 'block';
       const story = d ? storyText(d.cur.clock.story) : '', hint = stage ? stage.hints.line() : '', faults = errors + (stage ? stage.faults() : 0);
       const said = [
-        [(cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : ''), story, hint, lights.line(), linkText(link, PAGE)],
+        [(cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : ''), story, hint, lights.line()],
         [a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) + (decks.line() ? ' · ' + decks.line() : ''),
           'beat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16',
           'bass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2),
@@ -379,6 +380,9 @@ interface Stage {
           'mic ' + a.micState + (a.hasSignal ? ' (signal)' : ' (quiet)') + (note ? ': ' + note : '')],
       ];
       lines.forEach(function (el, i) { el.textContent = said[i].filter(Boolean).join('\n'); });
+      const stands = linkText(link, PAGE, location.host);
+      bar.textContent = stands ? stands.text : '';
+      bar.className = stands ? stands.state : '';
     } else if (!stats.on && overlay.style.display !== 'none') overlay.style.display = 'none';
 
     // Debug hook for testing / remote inspection

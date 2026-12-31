@@ -219,7 +219,7 @@ No player on number 5.
       as soon as it sends.
 - [ ] With the ceiling's cable in and `ceiling.json` there: `Ceiling: its cable is there`, and the ceiling follows the page. Pull
       that cable for ten seconds: the stage lights and the decks do not notice, and the ceiling goes on when it is back.
-- [ ] <https://aphex.cx/live/> connects as it opens, and its stats (Shift+H) say `the same build as this page`.
+- [ ] <https://aphex.cx/live/> connects as it opens, and the bar in its stats (Shift+H) is green: `the same version`.
 - [ ] Chrome has the microphone there and at <http://127.0.0.1:17352/live/>, and the page hears it with the decks' cable out.
 - [ ] No player shows a warning or drops off the network, at the start and after ten minutes.
 - [ ] Load a track, do not play it. Within a few seconds the terminal names it with `(beats, phrases, waveform, vocals)`.

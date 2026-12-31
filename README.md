@@ -63,17 +63,17 @@ The show is **https://aphex.cx/live/**, in Chrome on the Mac where the deck brid
 
 Chrome keeps the answers for aphex.cx, and what was allowed for `http://127.0.0.1:17352` does not count there. **From then on** open `https://aphex.cx/live/` and click: it connects by itself. Nobody else who opens the page is asked: the question comes only when the stats are opened and Chrome has no answer yet. `Shift`+`H` on the plain address asks too, but every key goes into full screen, and what Chrome makes of its question there was not tried; and the click that asks for MIDI is over by then, so reload after Allow. While the question is open, the show runs by the microphone.
 
-**The stats (`Shift`+`H`) say in one line how page and bridge stand:**
+**The stats (`Shift`+`H`) have a bar for the bridge, right under the decks.** Once it is connected it also names the address of the page that is open, which nothing else shows in full screen:
 
-| The line begins | What it means |
+| The bar begins | What it means |
 | --- | --- |
-| `bridge 1a2b3c4d: the same build as this page` | all is up to date (`of an unknown build`: that one was built without git) |
-| `THE BRIDGE IS OLDER than this page` | something was merged since the bridge was built, be it only a text; both builds are named. The show goes on: what an old bridge does not tell yet, the page does without. Start it again from the newest `main` when there is time |
-| `THIS PAGE IS OLDER than the bridge` | reload the page. A browser may keep what it has of aphex.cx for ten minutes, so for that long a reload can bring the old one |
-| `NO BRIDGE ON THIS MAC, or one too old for this page` | it is not running, or it is from before it let aphex.cx in. The page looks for it every second |
-| `NO DECKS YET: Chrome is asking` | click Allow; if no question is to be seen, open `https://aphex.cx/live/?hud` |
-| `NO DECKS: Chrome blocks the bridge` | it was answered with Block. The icon left of the address, Site settings, "Apps on device": Allow. The open page then connects by itself |
-| `NO DECKS: only Chrome can reach the bridge` | this browser has no such permission: open the page in Chrome |
+| green: `BRIDGE CONNECTED: it and the page at aphex.cx are the same version` | all is well (`of an unknown build`, amber: that one was built without git). On the bridge's own page it is always green, also when `main` is newer |
+| amber: `BRIDGE CONNECTED, BUT OLDER` | something was merged since the bridge was built, be it only a text; both builds are named. The show goes on: what an old bridge does not tell yet, the page does without. Start it again from the newest `main` when there is time |
+| amber: `BRIDGE CONNECTED, BUT NEWER` | reload the page. A browser may keep what it has of aphex.cx for ten minutes, so for that long a reload can bring the old one |
+| red: `NO BRIDGE ON THIS MAC, or one too old for this page` | it is not running, or it is from before it let aphex.cx in. The page looks for it every second |
+| amber: `NO DECKS YET: Chrome is asking` | click Allow; if no question is to be seen, open `https://aphex.cx/live/?hud` |
+| red: `NO DECKS: Chrome blocks the bridge` | it was answered with Block. The icon left of the address, Site settings, "Apps on device": Allow. The open page then connects by itself |
+| red: `NO DECKS: only Chrome can reach the bridge` | this browser has no such permission: open the page in Chrome |
 
 A build is the commit it was made from, as git had it at the time (`npm run build`, `bridge/build.gradle.kts`); changes that were not committed do not show.
 
@@ -221,7 +221,7 @@ A scene can be made of files, textures and models, in a folder of its own: `live
 | Key (with Shift) | Does |
 | --- | --- |
 | `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
-| `Shift`+`H` | Stats overlay on and off (it stays until the key is pressed again; its beat numbers change on the beat): the decks ("The decks in the stats overlay"), and under them the page's own lines in three blocks. The show: the scene, its story (the chapter, how far through it, the drops so far, and whether the decks or the microphone time it), a hint when there is one, the room's lights (frames a second, master level, blackout, kept), and how page and bridge stand ("The show at the decks"). The sound: the tempo and the deck that leads, the beat, the levels. The page: frame rate, targets, the microphone, and what is wrong |
+| `Shift`+`H` | Stats overlay on and off (it stays until the key is pressed again; its beat numbers change on the beat): the decks ("The decks in the stats overlay"), under them a bar on the bridge ("The show at the decks"), and then the page's own lines in three blocks. The show: the scene, its story (the chapter, how far through it, the drops so far, and whether the decks or the microphone time it), a hint when there is one, the room's lights (frames a second, master level, blackout, kept). The sound: the tempo and the deck that leads, the beat, the levels. The page: frame rate, targets, the microphone, and what is wrong |
 | `Shift`+`→`, `Shift`+`←` | Next and previous scene (at once, in any chapter) |
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 300 seconds; a locked scene whose story is told begins it again) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
