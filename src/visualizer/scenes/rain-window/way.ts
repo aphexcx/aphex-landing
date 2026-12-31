@@ -146,8 +146,10 @@ export function riseFor(s: Readonly<Story>, r: number, risen = 0): number {
   if (s.drops > 2) return 2;
   if (s.drops === 1) return Math.max(risen, r < 1 ? r : s.chapter === 'peak' || s.chapter === 'outro' ? 1 + 0.8 * ease((r - 1) / 0.4) : 1);
   const up = 1 + 0.26 * (1 - Math.exp(-s.beatsIn / 0.55)) + 0.12 * c01(s.beatsIn / 16);
-  return Math.max(risen, s.chapter === 'drop' ? up : s.chapter === 'peak' ? 1.38 + 0.62 * ease((s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128)) / 0.9) : 2);
+  return Math.max(risen, s.chapter === 'drop' ? up : s.chapter === 'peak' ? 1.38 + 0.62 * ease(lastWay(s) / 0.9) : 2);
 }
+/** How far through its way the last peak is (it ends in the beautiful day): by its map, or by its beats. */
+export function lastWay(s: Readonly<Story>): number { return s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128); }
 /** The notch in the far ridge over which it comes (the plane one unit ahead), and how high the sun then is. */
 export const NOTCH = 0.078;
 export function sunHigh(rise: number): number { return rise < 1 ? lerp(-0.13, 0.027, c01(rise)) : lerp(0.027, 0.255, c01(rise - 1)); }

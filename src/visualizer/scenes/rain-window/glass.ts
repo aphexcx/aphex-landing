@@ -12,7 +12,7 @@
 // the glass and that light smeared away from the sun (the shafts).
 
 import * as THREE from 'three';
-import { ADD, alone, BAR, BLOW, c01, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, RAY, SHEET, target, TAU, WIN } from './contract';
+import { ADD, alone, BAR, BEHIND_ALL, BLOW, c01, FAR_VS, FULL_VS, full, hash, Kit, lerp, mat, mesh, Now, OVER, Part, PLAIN, POST, quads, RAY, SHEET, target, TAU, WIN } from './contract';
 import { HAND, HAND_LEDGES, handTexture } from './hand';
 import { CRACK_FS, CRACK_VS, crackGeometry, fracture, pieceGeometry, PIECE_FS, PIECE_VS, SHARD_FS, SHARD_VS } from './pieces';
 import { fineDrops, Water } from './water';
@@ -710,8 +710,8 @@ export class Glass implements Part {
     this.sourcePass = alone(full(mat(kit, FULL_VS, GLASS + SOURCE_FS, g, PLAIN)));
     this.smears = [0.62, 0.62 / 20].map((long, i) => alone(full(mat(kit, FULL_VS, SMEAR_FS, { uFrom: { value: this.rays[i].texture }, uCentre: this.uCentre, uLong: { value: long } }, PLAIN))));
 
-    const pane = full(mat(kit, FULL_VS, GLASS + PANE_FS, Object.assign({ uView, uBeads: { value: this.drops.texture }, uMisty: { value: this.misty.texture }, uSoft: { value: this.soft.texture }, uLampsSoft: { value: this.lamps.texture },
-      uHazy: { value: this.hazy.texture }, uBroken_: { value: this.broken.texture }, uThrough: this.uThrough, uLens: this.uLens }, g), PLAIN), -10);
+    const pane = full(mat(kit, FAR_VS, GLASS + PANE_FS, Object.assign({ uView, uBeads: { value: this.drops.texture }, uMisty: { value: this.misty.texture }, uSoft: { value: this.soft.texture }, uLampsSoft: { value: this.lamps.texture },
+      uHazy: { value: this.hazy.texture }, uBroken_: { value: this.broken.texture }, uThrough: this.uThrough, uLens: this.uLens }, g), BEHIND_ALL), 3);   // (the costliest thing on the picture: after the wood, the sill and the photograph, so not where they stand; before all that is laid over it)
     this.shards = mesh(pieces.flying, mat(kit, SHARD_VS, GLASS + FIELD + SHARD_FS, Object.assign({ uView, uBroke: this.uBroke }, g), Object.assign({ depthWrite: false }, OVER)), 9);
     const shafts = this.shafts = full(mat(kit, FULL_VS, SHAFT_FS, { uShafts: { value: this.rays[2].texture }, uShaft: this.uShaft, uFind: this.uFind, uBeam: this.uBeam }, ADD), 20);
     this.room = [pane, this.cracks, this.shards, shafts];

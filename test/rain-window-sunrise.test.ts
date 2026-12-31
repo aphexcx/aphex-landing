@@ -3,12 +3,14 @@
 //    the ones on the right, the other on the left; what we look at stays the window, and the notch in the hills where the sun will come;
 //  - THE SUN RISES: all through the breakdown behind the hills, to the brink, and the second drop lifts it over them. No ray of it is on
 //    the land before the photograph's moment, little before the drop, and then all of it;
+//  - AFTER THE SECOND DROP we lean on the sill: the photograph lies low in the left of the picture through the whole peak, and we look out, at the
+//    sun, which stays clear between the window's post and the word;
 //  - the camera walks as somebody does in that room: slowly, no way without a start and a settling, in a peak from place to place in a phrase or two.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Story } from '../src/visualizer/story';
-import { BAR, POST, WIN } from '../src/visualizer/scenes/rain-window/contract';
+import { BAR, POST, WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
 import { gathers, NOTCH, PHOTO_AT, sunHigh, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
 import { begins, dry, inside, length, ONE_ROUND, Part, Player, seen, show, standing, Thing, THREE_ROUNDS, v4 } from './rain-window-player';
 
@@ -18,6 +20,8 @@ const EARS = [false, true];
 const by = function (ear: boolean): string { return ear ? ', by ear' : ', by the decks'; };
 /** After the first drop, a peak, a breakdown and a build of so many beats, and the second drop. */
 function second(calm: number, build: number, peak = 48): Part[] { return ([['intro', 16], ['groove', 32], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', peak], ['breakdown', calm], ['build', build], ['drop', 16], ['peak', 48], ['outro', 32]] as Part[]).filter(function (q) { return q[1] > 0; }); }
+/** A long second peak; and a second drop that no breakdown comes before. */
+const PEAK_OF_128 = second(64, 32).map(function (q, i): Part { return i === 9 ? ['peak', 128] : q; }), NONE_BEFORE = second(0, 32);
 /** How high the ridge is in the notch (the plane one unit ahead). */
 const RIDGE = 0.035;
 
@@ -259,10 +263,48 @@ function walk(track: Part[], ear: boolean, bpm: number, until = length(track)): 
   return { ways, tops };
 }
 
+test('Rain Window, the sill: after the second drop we come down to it, slowly, and the photograph is in the picture through the whole peak, low on the left, while we look out: at the lake and at the sun, clear between the post and the word', async function () {
+  SILL = SILL.length ? SILL : await standing(SCENE);
+  const sun = new THREE.Vector3(), wrong: string[] = [];
+  let frames = 0;
+  for (const [name, track] of [['48 beats of it', second(64, 32)], ['a long one', PEAK_OF_128], ['no breakdown before it', NONE_BEFORE]] as Array<[string, Part[]]>) for (const ear of EARS) for (const bpm of [124, 150, 174]) for (const clock of [0, 21]) {
+    const drop = begins(track, 'drop', 2), end = begins(track, 'outro');
+    let last: number[] | null = null;
+    show(track, { ear, bpm, clock, fps: 30, scene: SCENE, from: drop - 24, until: end }, function (s, b) {
+      if (b < drop) return;
+      const on = b - drop, at = inside(SCENE).at, say = name + by(ear) + ', ' + bpm + ', beat ' + on.toFixed(1) + ' after the drop: ', photo = seen(SCENE.camera, SILL[0]), S = v4(SCENE, 'uSunAt');
+      frames++;
+      sun.set(S.x, S.y, -1).multiplyScalar(1000).add(SCENE.camera.position).project(SCENE.camera);
+      const post = V.set(-POST, 1, 0).project(SCENE.camera).x, word = V.set(-WORD_W, WORD_Y, 0).project(SCENE.camera).x, over = V.set(0, WORD_Y + 0.25 * WORD_W, 0).project(SCENE.camera).y;
+      // the sun: in the picture on every frame, never behind the wood, nor behind the word
+      if (Math.abs(sun.x) > 0.9 || sun.y < 0 || sun.y > 0.95) wrong.push(say + 'the sun is out of the picture, at ' + sun.x.toFixed(2) + ', ' + sun.y.toFixed(2));
+      if (sun.x < post + 0.08) wrong.push(say + 'the sun is behind the post: ' + sun.x.toFixed(2) + ', ' + post.toFixed(2));
+      if (sun.y < over + 0.08 && sun.x > word - 0.04) wrong.push(say + 'the sun is behind the word: ' + sun.x.toFixed(2) + ', ' + word.toFixed(2));
+      // the photograph: not before we are down there, and from then on all of it but a corner; low, on the left, never in the middle
+      if (on < 16 && photo > 0) wrong.push(say + 'the photograph already: ' + photo.toFixed(2));
+      if (on >= 32) {
+        const q = placed([SILL[0]]);
+        if (photo < 0.95) wrong.push(say + 'the photograph is cut: ' + photo.toFixed(2));
+        if (q.mid[0] > -0.45 || q.mid[1] > -0.6 || q.box[2] > -0.15 || q.box[3] > -0.5) wrong.push(say + 'the photograph is not at the edge: its middle at ' + q.mid.map(function (x) { return x.toFixed(2); }).join(', '));
+        if (at.y > -1.2 || at.y < WIN[2] + 2) wrong.push(say + 'we are not over the sill: ' + at.y.toFixed(2));
+      }
+      // and what we look at is out there: the picture's middle is the window's middle pane, which is the largest thing in it, and we look neither down nor up
+      const look = -SCENE.camera.matrixWorld.elements[9], w = pane();
+      if (!w.middle || w.share < 0.36 || Math.abs(look) > 0.09) wrong.push(say + 'we do not look out: ' + w.share.toFixed(2) + ', ' + look.toFixed(3));
+      // (on the way down it never comes up again)
+      if (last && on < 28 && at.y > last[1] + 0.012) wrong.push(say + 'up again');
+      last = [at.x, at.y, at.z];
+    });
+  }
+  assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong of ' + frames);
+  assert.ok(frames > 8000);
+});
+
 test('Rain Window, the walk: in the room nobody runs: no chapter faster than it is now and a tenth, every way starts and settles, and in a peak it takes 24 beats or more from one place to the next', function () {
   // a track of three rounds, long ones: how fast it goes at most, chapter by chapter (units a second, a unit is ten centimetres; at 150 beats a minute), measured as the new story stood, and a tenth
+  // (from the second drop into its peak it is one way, down to the sill, no faster than the one to the photograph before it)
   const LONG: Part[] = [['intro', 32], ['groove', 64], ['breakdown', 164], ['build', 32], ['drop', 16], ['peak', 48], ['breakdown', 80], ['build', 64], ['drop', 16], ['peak', 48], ['breakdown', 16], ['build', 16], ['drop', 16], ['peak', 32]];
-  const MOST: { [chapter: string]: number } = { 'breakdown 0': 0.92, 'build 0': 0.44, 'drop 1': 0.21, 'peak 1': 0.36, 'breakdown 1': 1.31, 'build 1': 0.65, 'drop 2': 0.29, 'peak 2': 0.62, 'breakdown 2': 1.11, 'build 2': 1.43 };
+  const MOST: { [chapter: string]: number } = { 'breakdown 0': 0.92, 'build 0': 0.44, 'drop 1': 0.21, 'peak 1': 0.36, 'breakdown 1': 1.31, 'build 1': 0.65, 'drop 2': 1.19, 'peak 2': 1.08, 'breakdown 2': 1.11, 'build 2': 1.43 };
   const { tops } = walk(LONG, false, 150);
   Object.keys(MOST).forEach(function (k) { const t = tops.get(k); assert.ok(t && t[0] < 1.1 * MOST[k], k + ': ' + (t ? t[0].toFixed(2) + ' units a second at beat ' + t[1].toFixed(1) : 'not played') + ', and it was ' + MOST[k]); });
   const wrong: string[] = [];
@@ -279,7 +321,7 @@ test('Rain Window, the walk: in the room nobody runs: no chapter faster than it 
     }
   }
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
-  assert.ok(whole > 40 && legs >= 16, whole + ' ways from rest to rest, ' + legs + ' of them from place to place in a peak');
+  assert.ok(whole > 40 && legs >= 12, whole + ' ways from rest to rest, ' + legs + ' of them from place to place in a peak');
 });
 
 test('Rain Window, the sunrise: the glow is the second round\'s and its day\'s: there is none before the first drop\'s storm is over, none once the clouds have gathered for the third drop, and none up in the storm', function () {

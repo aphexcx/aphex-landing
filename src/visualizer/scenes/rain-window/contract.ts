@@ -48,7 +48,7 @@ export const TREE = [7.0, -16.0];
 /** What every shader outside knows: the ground, the wind, the light. Goes after GLSL_COMMON and WORLD. */
 export const LIT = /* glsl */ `
 uniform vec3 uStand;     // where the eye is, outside
-uniform vec4 uGust;      // how far the wind has blown (m), how strong it is 0..1, the beat's nod, how wet everything is
+uniform vec4 uGust;      // how far the wind has blown (m), how strong it is 0..1, how long ago the breeze's last front set out (beats: BREEZE), how wet everything is
 uniform highp sampler2DShadow uShade;  // what the sun does not reach (its own view of the meadow and the tree)
 uniform mat4 uShadeM;
 #define LAKE ${LAKE.toFixed(3)}
@@ -177,8 +177,10 @@ export interface Part {
 
 // ---- Small helpers for the parts
 export const FULL_VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+/** The same, as far off as anything can be: with BEHIND_ALL only what nothing stands before is worked out at all. */
+export const FAR_VS = FULL_VS.replace('0.0, 1.0', '1.0, 1.0');
 export function mat(kit: Kit, vs: string, fs: string, own: { [name: string]: THREE.IUniform } = {}, how: object = {}): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial(Object.assign({ uniforms: Object.assign({}, own, kit.shared, U), vertexShader: inside(vs === FULL_VS ? vs : kit.common + LIT + vs), fragmentShader: inside(kit.common + LIT + BUMP + fs) }, how));
+  return new THREE.ShaderMaterial(Object.assign({ uniforms: Object.assign({}, own, kit.shared, U), vertexShader: inside(vs === FULL_VS || vs === FAR_VS ? vs : kit.common + LIT + vs), fragmentShader: inside(kit.common + LIT + BUMP + fs) }, how));
 }
 /**
  * What the corners of a triangle hand to a pixel is taken inside the triangle. With four samples to a pixel the pixel's own
@@ -191,6 +193,8 @@ export function full(m: THREE.Material, order = 0): THREE.Mesh { return mesh(new
 export function alone(...o: THREE.Object3D[]): THREE.Scene { const s = new THREE.Scene(); s.add(...o); return s; }
 /** No depth asked and none written. */
 export const PLAIN = { depthTest: false, depthWrite: false };
+/** Behind everything that has been drawn: goes with FAR_VS, after what hides it. */
+export const BEHIND_ALL = { depthTest: true, depthWrite: false };
 /** Light on top of what is there. */
 export const ADD = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true, depthTest: false, depthWrite: false };
 /** Over what is there, its colour already times its alpha. */
