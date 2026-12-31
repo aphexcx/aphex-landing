@@ -23,6 +23,11 @@
 // So the story follows a deck into another chapter only once it has played on from there (SURE_MS). And silence is
 // never news: a network that drops out for a while changes no lead and no scene.
 //
+// But a drop strikes on its beat. What makes a deck's word doubtful is known before the beat: it has just jumped or been started, or it
+// is in a loop that ends on this very line. A deck that has played steadily up to the drop (steady()) is in it with its first beat. (The
+// one thing nobody can know: that a loop set in this very pass ends there, or that he stops the deck on that beat. Then the drop has
+// struck, plays its first bar as below, and the story is with the deck again.)
+//
 // He rolls: a loop of a beat held over a drop, CUE tapped just before it, two cues in turn. The deck comes to the drop at every
 // turn, and a flash at every turn is a strobe. So the leading deck's story does not go back out of a chapter's first bar
 // (HOLD_BEATS): it plays on there, and then is with the deck again. And no drop strikes within REST_SEC of the last one, from
@@ -131,6 +136,13 @@ export type DeckMessage =
 export const QUIET_SEC = 0.8;
 /** Another chapter counts once the deck has played this far into it, or on from where it jumped to (ms). */
 export const SURE_MS = 70;
+/**
+ * A deck that has played this long since it last jumped or was started is in a drop with its first beat, in beats: a bar and a bit. That is
+ * longer than any word of a player is old (whether it plays: a fifth of a second), and than a loop of a bar he jumps into.
+ */
+export const STEADY_BEATS = 4.5;
+/** And its own last word was no further from the drop than this (ms): it speaks every 25 ms as long as it plays, and one that was just stopped does not. */
+const NEAR_MS = 40;
 /** The first bar of a chapter, which is told to its end: a bar, less the time to be sure. */
 export const HOLD_BEATS = 3.8;
 /** The leading track's drop does not strike sooner than this after it last did (seconds). */
@@ -199,6 +211,9 @@ interface Deck {
   /** Where its story is: `pos`, once that is sure (NaN: not yet anywhere); and from where on another chapter waits to be sure. */
   told: number;
   from: number;
+  /** Its last jump: where it was, or was run on to, and where it landed. A deck that stands lands where it stands. */
+  left: number;
+  land: number;
   /** The story tells a chapter's first bar to its end: the deck itself has gone back. */
   held: boolean;
   /** It came to this drop too soon after the last one struck: this one does not, and the story waits until its first beat is over. */
@@ -213,7 +228,7 @@ interface Deck {
 /** All that is known of a deck when only its track's name is: at first, and again after every load. */
 function unheard(): Omit<Deck, 'n' | 'ref' | 'load'> {
   return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false,
-    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, held: false, missed: false, since: NaN, onAt: -Infinity,
+    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, left: NaN, land: NaN, held: false, missed: false, since: NaN, onAt: -Infinity,
     voice: { air: NaN, airAt: -Infinity, aired: false, own: null } };
 }
 
@@ -473,7 +488,7 @@ export class Decks {
   private run(d: Deck, now: number, dt: number): void {
     const v = d.playing ? 1000 * this.rate(d) : 0;
     const said = d.ms + Math.max(0, now - d.got) * v;
-    if (!v || !(Math.abs(said - d.pos) < JUMP_MS)) d.pos = said;
+    if (!v || !(Math.abs(said - d.pos) < JUMP_MS)) { d.left = d.pos; d.pos = d.land = said; }
     else {
       const next = d.pos + dt * v;
       d.pos = Math.max(d.pos, next + (said - next) * ema(dt, 0.15));
@@ -488,6 +503,7 @@ export class Decks {
    * first bar only when that is told: until then it plays on by itself (`step` ms), and at the bar's end it waits for a deck
    * that is still in the chapter. Into a drop it goes from anywhere, but not too soon after the last one; and out of another
    * drop by way of the chapter before it: the page and many a show know a drop only by its coming after something else.
+   * A drop that the deck has played steadily up to waits for nothing.
    */
   private tell(d: Deck, step: number): void {
     const t = d.track, c = t ? chapterAt(t, d.pos) : 0;
@@ -499,11 +515,20 @@ export class Decks {
     // (while the story is held the deck may have played there from the chapter before: that is measured anew)
     const on = d.pos > d.told && d.pos - d.told < 2 * SURE_MS, edge = timeOf(t.data.beats, all[c].fromBeat);
     if (!(d.ms >= d.from) || d.from < edge) d.from = on ? edge : d.ms;
-    const sure = d.ms - d.from >= SURE_MS, strikes = leads && all[c].chapter === 'drop' && beatAt(t.data.beats, d.pos) - all[c].fromBeat < 1;
+    const sure = d.ms - d.from >= SURE_MS || (all[c].chapter === 'drop' && this.steady(d, t, edge)), strikes = leads && all[c].chapter === 'drop' && beatAt(t.data.beats, d.pos) - all[c].fromBeat < 1;
     d.missed = strikes && sure && (d.missed || this.rests());
     if (strikes ? d.missed : holds && d.told < bar) { if (holds) d.told = next; }
     else if (sure && strikes && all[was].chapter === 'drop' && c - 1 !== was) d.told = edge - 1; // (for one frame: then it strikes)
     else if (sure) { d.told = d.pos; d.from = NaN; d.held = false; }
+  }
+
+  /**
+   * The deck, which has just come to the line at `edge` (ms), has played up to it for more than a bar, and its last jump was not away from
+   * this line: that is a loop that ends here, and turns again. (That close to a line nobody knows if the deck was over it.)
+   */
+  private steady(d: Deck, t: Track, edge: number): boolean {
+    const beats = t.data.beats;
+    return beatAt(beats, d.pos) - beatAt(beats, d.land) >= STEADY_BEATS && d.ms > edge - NEAR_MS && !(Math.abs(d.left - edge) < 2 * SURE_MS);
   }
 
   private leads(d: Deck): boolean { return this.lead !== null && this.lead.deck === d; }
