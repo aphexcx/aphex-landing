@@ -24,6 +24,10 @@ data class TrackAnalysis(
     val wave: Wave?,
     val phrases: Phrases?,
     val vocal: Vocal?,
+    /** As his collection writes it ("8A", "Am"). A deck tells this and the cues; the library's files do without them. */
+    val key: String? = null,
+    /** As they were when the track was loaded: a cue he sets on the player after that is told with the next load. */
+    val cues: List<Cue>? = null,
 ) {
     companion object {
         /** The name a track has in `pairing.json` and `corrections.json`: the same from the library and from a deck. */
@@ -31,8 +35,8 @@ data class TrackAnalysis(
 
         fun of(
             title: String, artist: String, durationSec: Double, bpm: Double,
-            beats: List<GridBeat>, wave: Wave?, phrases: Phrases?, vocal: Vocal?,
-        ) = TrackAnalysis(idOf(title, artist, durationSec), title, artist, durationSec, bpm, beats, wave, phrases, vocal)
+            beats: List<GridBeat>, wave: Wave?, phrases: Phrases?, vocal: Vocal?, key: String? = null, cues: List<Cue>? = null,
+        ) = TrackAnalysis(idOf(title, artist, durationSec), title, artist, durationSec, bpm, beats, wave, phrases, vocal, key, cues)
     }
 }
 
@@ -54,6 +58,10 @@ data class Phrase(val beat: Int, val kind: String, val fill: Boolean)
 /** How sure rekordbox is of a voice, 0 to 4, `perSecond` times a second. */
 @Serializable
 data class Vocal(val values: Bytes, val perSecond: Double)
+
+/** A place he marked: `hot` is 1 to 8 for the hot cues A to H, 0 for a memory point. `loopMs` is a saved loop's end. `color` as the players show it, `#rrggbb`. */
+@Serializable
+data class Cue(val ms: Long, val hot: Int, val loopMs: Long?, val color: String)
 
 /** Bytes that compare by content and are base64 in JSON. */
 @Serializable(with = BytesAsBase64::class)

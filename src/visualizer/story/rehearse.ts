@@ -95,7 +95,7 @@ function start(params: URLSearchParams, audio: AudioEngine): Decks {
     setInterval(function () {
       // Not before the scenes are ready and the browser lets it sound: nobody misses the beginning
       if (!begun && w.__viz && w.__viz.ready && ctx.state === 'running') { begun = true; player.play(); }
-      decks.receive({ t: 'pos', deck: 1, ref: 'rehearsed', ms: player.ms(), bpm: analysis.bpm, playing: player.playing(), onAir: true, master: true, at: performance.now() / 1000 });
+      decks.receive({ t: 'pos', deck: 1, ref: 'rehearsed', ms: player.ms(), bpm: analysis.bpm, playing: player.playing(), onAir: true, master: true, pitch: 0, at: performance.now() / 1000 });
     }, 25);
     window.addEventListener('keydown', function (e) {
       if (e.key !== '[' && e.key !== ']') return;

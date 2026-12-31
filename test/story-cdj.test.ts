@@ -32,7 +32,7 @@ function trace(r: Rig): string[] {
   return out;
 }
 
-test('a loop on the last beats before a drop: nothing tells of it before its first end, and that strikes; no turn after it does; let go, the drop is there within a tenth of a second', function () {
+test('a loop on the last beats before a drop never drops; let go, the drop is there within a tenth of a second', function () {
   const drop = first('drop');
   for (const packets of [false, true]) for (const len of [16, 8, 4, 2, 1]) for (const phase of [0, 0.006, 0.012, 0.018, 0.024]) {
     const { r, decks: [c] } = rig(drop - 24);
@@ -41,13 +41,13 @@ test('a loop on the last beats before a drop: nothing tells of it before its fir
     c.loop = [ms(drop - len), ms(drop)];
     const said = trace(r);
     r.run(Math.max(16, 3 * len) * BEAT / 1000);
-    assert.deepEqual([r.drops.length, said], [1, ['Horizon build', 'Horizon drop', 'Horizon build']], 'a loop of ' + len + ', beat packets ' + packets);
+    assert.deepEqual([r.drops.length, said], [0, ['Horizon build']], 'a loop of ' + len + ', beat packets ' + packets);
     c.loop = null;
     let gone = NaN;
     r.each = function () { if (gone !== gone && c.ms > ms(drop)) gone = r.t; };
     r.run((len + 2) * BEAT / 1000);
-    assert.equal(r.drops.length, 2);
-    assert.ok(r.drops[1] - gone < 0.11, 'the drop ' + (r.drops[1] - gone) + ' s late');
+    assert.equal(r.drops.length, 1);
+    assert.ok(r.drops[0] - gone < 0.11, 'the drop ' + (r.drops[0] - gone) + ' s late');
   }
 });
 
@@ -587,11 +587,10 @@ test('a jump away in a chapter\'s first beats, a backspin, a build of one bar: t
       const n = listen(q);
       e.loop = [time(drop - from), time(drop - from + len)];
       q.run(12 * beat);
-      const ends = n.drop.length; // (the first end of a loop that ends on the drop is the drop, for all anybody can tell)
-      assert.deepEqual([ends <= (from === len ? 1 : 0), q.director.cur.clock.story.chapter], [true, 'build'], 'a build of one bar, a loop of ' + len);
+      assert.deepEqual([n.drop.length, q.director.cur.clock.story.chapter], [0, 'build'], 'a build of one bar, a loop of ' + len);
       e.loop = null;
       q.run((from + 2) * beat);
-      assert.equal(n.drop.length, ends + 1);
+      assert.equal(n.drop.length, 1);
     }
   }
 });
@@ -659,8 +658,14 @@ const WAITS: { what: string; strikes: number; late?: [number, number]; run(r: Ri
   { what: 'a loop of four beats that ends on it, turning', strikes: 0, run: function (r, c, at) {
     c.loop = [ms(first('drop') - 4), ms(first('drop'))]; c.ms = ms(first('drop') - 4); const n = at(); r.run(40 * BEAT / 1000); return n;
   } },
-  { what: 'a loop of eight beats that ends on it, turning', strikes: 0, run: function (r, c, at) {
-    c.loop = [ms(first('drop') - 8), ms(first('drop'))]; r.run(17 * BEAT / 1000); const n = at(); r.run(40 * BEAT / 1000); return n;
+  { what: 'a loop of eight beats that ends on it, from before its first end', strikes: 0, run: function (r, c, at) {
+    c.loop = [ms(first('drop') - 8), ms(first('drop'))]; const n = at(); r.run(57 * BEAT / 1000); return n;
+  } },
+  { what: 'the same, set by the button in the last half second before it', strikes: 0, run: function (r, c, at) {
+    const n = at(); while (c.ms < ms(first('drop')) - 260) r.run(0.001); c.loop = [ms(first('drop') - 8), ms(first('drop'))]; r.run(40 * BEAT / 1000); return n;
+  } },
+  { what: 'the same of a player that does not tell of its loops: its first end, for all anybody knows, is the drop; no other is', strikes: 1, run: function (r, c, at) {
+    c.tells = false; c.loop = [ms(first('drop') - 8), ms(first('drop'))]; const n = at(); r.run(57 * BEAT / 1000); return n;
   } },
   { what: 'and let go', strikes: 1, late: [SURE_MS - 5, 130], run: function (r, c, at) {
     c.loop = [ms(first('drop') - 8), ms(first('drop'))]; r.run(26 * BEAT / 1000); c.loop = null; const n = at(); r.run(9 * BEAT / 1000); return n;

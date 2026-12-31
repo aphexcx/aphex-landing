@@ -9,9 +9,9 @@
 // All of it is laid out in shares of the window's height (vh): the same on every screen, and nothing to work out when it changes.
 
 import { Chapter } from './story';
-import { beatAt, DeckShown, timeOf } from './story/decks';
-import { between, linesOf } from './story/lines';
-import { TrackAnalysis } from './story/map';
+import { beatAt, DeckShown, Loop, timeOf } from './story/decks';
+import { linesOf } from './story/lines';
+import { Cue, TrackAnalysis } from './story/map';
 
 export const COLORS: { [c in Chapter]: string } = {
   intro: '#5f7488', groove: '#1f9d5b', breakdown: '#7657f0', build: '#e39a12', drop: '#f0322b', peak: '#ea4aa0', outro: '#5f7488',
@@ -27,10 +27,10 @@ export function clock(ms: number): string {
   return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2);
 }
 
-/** How far the deck's tempo is from the track's own, in percent; empty when either is not known. */
-export function pitch(bpm: number, own: number): string {
-  if (!(bpm > 0 && own > 0)) return '';
-  const p = (bpm / own - 1) * 100, t = Math.abs(p).toFixed(2);
+/** The pitch as a player writes it; empty when it is not told. */
+export function pitch(p: number | null): string {
+  if (p === null) return '';
+  const t = Math.abs(p).toFixed(2);
   return (t === '0.00' ? '±' : p < 0 ? '−' : '+') + t + '%';
 }
 
@@ -40,12 +40,18 @@ export function barOf(beats: TrackAnalysis['beats'], at: number): { bar: number;
   return { bar: Math.floor(k / 4) + 1, beat: ((k % 4) + 4) % 4 };
 }
 
+/** How long a loop is, in beats: 4, or 1/2. A shorter one has no number: its edges are known to about 33 ms each. */
+export function loopText(beats: TrackAnalysis['beats'], l: Loop): string {
+  const n = beats.length > 1 ? beatAt(beats, l.to) - beatAt(beats, l.from) : 0;
+  return 'LOOP' + (n >= 0.75 ? ' ' + Math.round(n) : n >= 0.375 ? ' 1/2' : '');
+}
+
 /** Where the show has the track: its chapter, in how many beats the next accent falls (on the next of its `lines`), and what comes after the chapter and when. */
 export function told(d: DeckShown, lines: number[]): { chapter: Chapter; accent: string; next: string } | null {
   if (!d.data || !d.map) return null;
   const at = beatAt(d.data.beats, d.ms), all = d.map.chapters, i = Math.max(0, all.filter(function (c) { return c.fromBeat <= at; }).length - 1);
-  const line = between(lines, d.map, at), to = Math.max(0, Math.ceil(all[i].toBeat - at));
-  return { chapter: all[i].chapter, accent: line ? 'accent in ' + Math.ceil(line.left) : '', next: (i + 1 < all.length ? all[i + 1].chapter : 'end') + ' in ' + to };
+  const line = lines.filter(function (b) { return b > at; })[0], to = Math.max(0, Math.ceil(all[i].toBeat - at));
+  return { chapter: all[i].chapter, accent: line === undefined ? '' : 'accent in ' + Math.ceil(line - at), next: (i + 1 < all.length ? all[i + 1].chapter : 'end') + ' in ' + to };
 }
 
 // ---- The waveform ----
@@ -87,7 +93,7 @@ export function paintWave(px: Uint32Array, w: number, h: number, wave: Wave, fro
 /** A piece of the large waveform, in its canvas's pixels: one to a sample across. */
 const PIECE = 2048, STRIP = 40, WAVE = 160, TALL = STRIP + WAVE;
 /** The large waveform's height on the screen (vh; index.html has it too), and what a pixel of a piece is there. */
-const ZOOM = 9.5, VH = ZOOM / TALL;
+const ZOOM = 9.2, VH = ZOOM / TALL;
 /** Where the playhead stands across it: what comes is worth more than what was. */
 const HEAD = 0.3;
 /** A card is no wider than this (vh; index.html has it too): so two pieces cover it, and the third is ready before it comes. */
@@ -109,6 +115,7 @@ function canvas(w: number, h: number): CanvasRenderingContext2D {
   return c.getContext('2d')!;
 }
 
+const FONT = '700 *px -apple-system, "Helvetica Neue", sans-serif';
 let sheet: { image: ImageData; px: Uint32Array } | null = null; // one for all the pieces: 1.3 MB
 function drawPiece(g: CanvasRenderingContext2D, d: DeckShown, lines: number[], nth: number): void {
   const data = d.data!, w = data.wave!, from = nth * PIECE, x = function (ms: number): number { return ms * w.perSecond / 1000 - from; };
@@ -132,7 +139,7 @@ function drawPiece(g: CanvasRenderingContext2D, d: DeckShown, lines: number[], n
     g.fillRect(at - 1, STRIP, bar ? 4 : 2, tall);
     g.fillRect(at - 1, TALL - tall, bar ? 4 : 2, tall);
   });
-  g.font = '700 29px -apple-system, "Helvetica Neue", sans-serif';
+  g.font = FONT.replace('*', '35');
   g.textBaseline = 'middle';
   const name = function (at: number, text: string): void { g.fillStyle = '#fff'; g.fillText(text.toUpperCase(), at + 12, STRIP / 2 + 1); };
   for (const s of seen) if (s.a > -400) name(s.a, s.c.chapter);
@@ -144,6 +151,24 @@ function drawPiece(g: CanvasRenderingContext2D, d: DeckShown, lines: number[], n
     g.fillRect(at - 3, 0, 6, TALL);
     const c = d.map.chapters.filter(function (y) { return y.fromBeat <= l && l < y.toBeat; })[0];
     if (c && l - c.fromBeat >= 4) name(at, c.chapter);
+  }
+  g.font = FONT.replace('*', '40');
+  drawCues(g, data.cues || [], x);
+}
+
+/** The places he marked: a hot cue is a line with its letter, a memory point a small triangle, a saved loop lies along the lower edge. */
+function drawCues(g: CanvasRenderingContext2D, cues: Cue[], x: (ms: number) => number): void {
+  for (const c of cues.slice().sort(function (a, b) { return a.hot - b.hot; })) { // (a hot cue over a memory point in the same place)
+    const at = Math.round(x(c.ms)), end = c.loopMs === null ? at : Math.round(x(c.loopMs));
+    if (end < -40 || at > PIECE + 40) continue;
+    g.fillStyle = c.color;
+    if (end > at) { g.globalAlpha = 0.6; g.fillRect(at, TALL - 14, end - at, 14); g.globalAlpha = 1; }
+    if (!c.hot) { g.beginPath(); g.moveTo(at - 17, TALL); g.lineTo(at + 17, TALL); g.lineTo(at, TALL - 29); g.fill(); continue; }
+    g.fillRect(at - 2, STRIP, 5, WAVE);
+    g.fillRect(at - 2, TALL - 48, 44, 48);
+    const [r, gr, b] = [1, 3, 5].map(function (i) { return parseInt(c.color.slice(i, i + 2), 16); });
+    g.fillStyle = 0.3 * r + 0.59 * gr + 0.11 * b > 110 ? '#000' : '#fff';
+    g.fillText(String.fromCharCode(64 + c.hot), at + 7, TALL - 22);
   }
 }
 
@@ -169,6 +194,7 @@ function drawWhole(g: CanvasRenderingContext2D, d: DeckShown, lines: number[]): 
   });
   g.fillStyle = 'rgba(255,255,255,0.85)';
   for (const l of lines) g.fillRect(Math.round(x(l)), 0, 2, WHOLE_STRIP + 7);
+  for (const c of data.cues || []) { g.fillStyle = c.color; g.fillRect(Math.round(c.ms / long * WHOLE_W) - 2, WHOLE_H - (c.hot ? 28 : 13), 5, c.hot ? 28 : 13); }
 }
 
 /** The track's length (ms): never shorter than its grid. */
@@ -185,6 +211,10 @@ function add(to: HTMLElement, name: string, tag = 'div'): HTMLElement {
 
 /** The words of a card are looked at this often (seconds), and when a beat of its track begins. */
 const WRITE_SEC = 0.25;
+/** Between two tracks a deck says for a moment that it has none, and the next one's data comes up to a second later: its card keeps its place for this long (seconds). */
+const HOLD_SEC = 5;
+/** The bridge tells nothing of a track before it has the beat grid: after this long there is none (seconds). */
+const GRID_SEC = 15;
 
 class Card {
   readonly el = document.createElement('div');
@@ -195,23 +225,31 @@ class Card {
   private whole: CanvasRenderingContext2D;
   private at: HTMLElement;
   private gone: HTMLElement;
+  /** The loop and the cue point, on the large waveform and on the small one. */
+  private marks: { loop: HTMLElement; cue: HTMLElement }[] = [];
   /** The track it is about, as it was told last (its parts come one by one); and the one that is drawn. */
   private about: unknown = null;
   private lines: number[] = [];
   private drawn: unknown = null;
   private failed: unknown = null;
-  private said: unknown;
   private since = Infinity;
+  /** How long it has been without a track's data, and whether it ever had any; and how long it has held a track without. */
+  private bare = 0;
+  private had = false;
+  private waits = 0;
   private beat = NaN;
 
   constructor(readonly n: number) {
     this.el.className = 'deck';
-    const head = add(this.el, 'head'), name = add(head, 'name'), flags = add(head, 'flags'), row = add(this.el, 'row');
+    const head = add(this.el, 'head'), name = add(head, 'name'), row = add(this.el, 'row');
     head.insertBefore(this.word(head, 'n'), name);
-    this.word(name, 'title'); this.word(name, 'artist');
-    for (const f of ['leads', 'air', 'master']) this.word(flags, f);
-    for (const f of ['play', 'time', 'left', 'bpm', 'pitch', 'bar', 'beat']) this.word(row, f);
-    const told = add(row, 'told');
+    this.word(name, 'title');
+    const under = add(name, 'under');
+    this.word(under, 'artist');
+    const flags = add(under, 'flags');
+    for (const f of ['leads', 'air', 'loops', 'master', 'sync']) this.word(flags, f);
+    for (const f of ['play', 'time', 'left', 'bpm', 'pitch', 'key', 'bar', 'beat']) this.word(row, f);
+    const told = add(this.el, 'row told');
     for (const f of ['chapter', 'accent', 'next']) this.word(told, f);
     const zoom = add(this.el, 'zoom'), whole = add(this.el, 'whole');
     this.strip = add(zoom, 'strip');
@@ -227,6 +265,7 @@ class Card {
     whole.appendChild(this.whole.canvas);
     this.gone = add(whole, 'gone');
     this.at = add(whole, 'at');
+    for (const on of [this.strip, whole]) this.marks.push({ loop: add(on, 'loop'), cue: add(on, 'cue') });
     this.write('n', String(n));
   }
 
@@ -245,10 +284,25 @@ class Card {
     this.el.setAttribute('data-' + name, value);
   }
 
-  /** The card could not be drawn: said once for a track, and from then on that track is a name here and no more. */
+  /** Puts the loop and the cue point where they are, when one of them has moved. */
+  private mark(d: DeckShown): void {
+    const t = d.data, w = t && t.wave, loop = w ? d.loop : null, cue = w ? d.cue : NaN, long = t ? lengthOf(t) : 1;
+    const now = [loop && loop.from, loop && loop.to, cue, long].join();
+    if (this.was.marks === now) return;
+    this.was.marks = now;
+    this.marks.forEach(function (m, small) {
+      const at = function (ms: number): string { return small ? ms / long * 100 + '%' : ms * w!.perSecond / 1000 * VH + 'vh'; };
+      m.loop.style.display = loop ? 'block' : 'none';
+      if (loop) { m.loop.style.left = at(loop.from); m.loop.style.width = at(loop.to - loop.from); }
+      m.cue.style.display = cue === cue ? 'block' : 'none';
+      if (cue === cue) m.cue.style.left = at(cue);
+    });
+  }
+
+  /** The card could not be drawn. From now on this track is a name here and no more, so it is said once. */
   fault(d: DeckShown, why: unknown): void {
-    if (this.said !== d.data) console.error('the stats cannot show the track on deck ' + this.n + ': ' + String(why));
-    this.said = this.failed = d.data;
+    console.error('the stats cannot show the track on deck ' + this.n + ': ' + String(why));
+    this.failed = d.data;
   }
 
   /** Nothing of the track before is to be seen any more. */
@@ -263,6 +317,8 @@ class Card {
     if (d.data && d.data === this.failed) d = Object.assign({}, d, { data: null, map: null, lack: 'cannot be shown' });
     const t = d.data, key = d.map || t, beat = t ? Math.floor(beatAt(t.beats, d.ms)) : NaN;
     this.since += dt;
+    if (t) { this.had = true; this.bare = 0; } else this.bare += dt;
+    if (t || !d.loaded) this.waits = 0; else this.waits += dt;
     if (this.since > WRITE_SEC || key !== this.about || (beat === beat && beat !== this.beat)) {
       if (key !== this.about) { // the old waveform goes with the old name, at once: the new one waits for its turn to be drawn
         this.blank();
@@ -297,29 +353,34 @@ class Card {
       }
     }
     const done = Math.max(0, Math.min(1, d.ms / lengthOf(t)));
-    this.at.style.transform = 'translate3d(' + (done * 100).toFixed(3) + '%,0,0)';
+    this.at.style.transform = 'translate3d(' + (done * 99.6).toFixed(3) + '%,0,0)'; // (at the track's end it is still seen)
     this.gone.style.transform = 'scaleX(' + done.toFixed(5) + ')';
     return drew;
   }
 
   private say(d: DeckShown): void {
     const t = d.data;
-    this.kind('holds', t ? 'track' : 'none');
+    const lack = d.loaded && !d.title && this.waits >= GRID_SEC ? 'no beat grid' : d.lack;
+    this.kind('holds', t ? 'track' : this.had && !d.title && this.bare < HOLD_SEC ? 'soon' : 'none');
     this.kind('leads', String(d.leads));
     this.kind('heard', String(d.heard));
-    this.write('title', d.title || (t ? 'no title' : d.lack));
-    this.write('artist', t ? d.artist : d.title && d.lack);
+    this.write('title', d.title || (t ? 'no title' : lack));
+    this.write('artist', t ? d.artist : d.title && lack);
     this.write('leads', d.leads ? 'LEADS' : '');
     this.write('air', !d.loaded ? '' : !d.heard ? 'NOT HEARD' : d.onAir === null ? '' : d.onAir ? 'ON AIR' : 'OFF AIR');
     this.kind('air', String(d.heard && d.onAir === true));
     this.write('master', d.master ? 'MASTER' : '');
+    this.write('sync', d.synced ? 'SYNC' : '');
+    this.write('loops', d.loop && t ? loopText(t.beats, d.loop) : '');
+    this.mark(d);
     this.kind('plays', String(d.playing));
     this.write('play', d.playing ? '▶\uFE0E' : '❚❚');
     if (!t) return;
     this.write('time', clock(d.ms));
     this.write('left', '−' + clock(Math.max(0, lengthOf(t) - d.ms)));
     this.write('bpm', d.bpm > 0 ? d.bpm.toFixed(2) : '');
-    this.write('pitch', pitch(d.bpm, t.bpm));
+    this.write('pitch', pitch(d.pitch));
+    this.write('key', t.key || '');
     const b = barOf(t.beats, beatAt(t.beats, d.ms)), s = told(d, this.lines);
     this.write('bar', b.bar + '.' + (b.beat + 1)); // as a player writes it
     this.write('beat', '○○○○'.slice(0, b.beat) + '●' + '○○○○'.slice(b.beat + 1));
