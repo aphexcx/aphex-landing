@@ -40,7 +40,7 @@ float breezeAt(vec2 p, float late) {
     int i = int(k) + j;
     if (i < 0 || i >= ${FRONTS}) continue;
     vec2 f = uFronts[i];
-    sum += f.x * (0.30 + 0.90 * smoothstep(0.18, 0.78, vnoise(vec2(side * 0.27 + f.y * 61.0, f.y * 37.0 + along_ * 0.06)))) * swings(a + float(j));   // (and here it is strong, there it has a gap)
+    sum += f.x * (0.75 + 0.45 * sin(side * 0.83 + f.y * 61.0) * sin(side * 0.37 - along_ * 0.09 + f.y * 23.0)) * swings(a + float(j));   // (and here it is strong, there it has a gap)
   }
   return sum;
 }
