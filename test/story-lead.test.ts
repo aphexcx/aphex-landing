@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { beatAt } from '../src/visualizer/story/decks';
 import { storyAt } from '../src/visualizer/story/map';
 import { at, Booth, MAP, TRACK, track } from './booth';
+import { madeUp } from './made-up-tracks';
 import { Chapter } from '../src/visualizer/story';
 
 function start(chapter: Chapter, nth = 0): number { return MAP.chapters.filter(function (c) { return c.chapter === chapter; })[nth].fromBeat; }
@@ -92,4 +93,26 @@ for (const r of ROWS) test('the lead: ' + r.name, function () {
   });
   if (r.want.length === 1) assert.equal(b.scene, 'sign');
   if (r.want.length === 2) assert.equal(b.scene, 'horizon');
+});
+
+// The new track's file begins in the middle of a bar: its four-bar lines are the music's all the same
+for (const pickup of [0, 1, 2, 3]) for (const bars of [16, 31]) test('the lead passes on a downbeat of the new track\'s intro: ' + pickup + ' beats before its first bar line, then ' + bars + ' bars', function () {
+  const t = madeUp([['drums', bars], ['full', 32], ['pads', 16], ['rise', 8], ['full', 32], ['drums', 16]], { bpm: TRACK.bpm, pickup }), groove = pickup + 4 * bars;
+  // The old fader goes down between two lines: at the next one. Right before a line: at the first bar line once that is sure
+  for (const [down, want] of [[groove - 40, groove - 32], [groove - 33, groove - 28]]) {
+    const b = new Booth({ 'A|nobody|167': 'horizon', [t.id]: 'sign' });
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(OUTRO) - 9000 });
+    b.run(9);
+    b.load(2, t, { playing: true, onAir: true, ms: t.beats[groove - 60].ms });
+    const n = b.calls.length;
+    let got = NaN;
+    b.beats(54, function () {
+      const beat = beatAt(t.beats, b.on[2].ms);
+      if (beat >= down) b.on[1].onAir = false;
+      if (got !== got && b.calls.length > n) got = beat;
+    });
+    assert.equal(b.scene, 'sign');
+    assert.ok(got - want > -0.1 && got - want < 0.6, 'down at ' + down + ': at beat ' + got + ', not ' + want);
+    assert.equal(t.beats[Math.floor(got + 0.1)].bar, 1);
+  }
 });
