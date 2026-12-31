@@ -705,7 +705,7 @@ export class RainWindow extends Base {
     this.cracking(story, a, want.crack, cut || finale, dt);
     const storm = !this.whole;                          // (up in it on the frame before)
     this.whole = !finale;
-    for (const k of LOOKS) if (k !== 'crack' && k !== 'scud' && k !== 'rise') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / GLIDE[k]));
+    for (const k of LOOKS) if (k !== 'crack' && k !== 'scud' && k !== 'rise') L[k] = cut ? want[k] : L[k] + (want[k] - L[k]) * (1 - Math.exp(-dt / (k === 'glint' && this.cue < 2 ? GLIDE.find : GLIDE[k])));   // (after a hot cue the bloom goes there as slowly as the photograph's light)
     L.rise = cut ? want.rise : L.rise + Math.max(-SUN_PACE * dt, Math.min(SUN_PACE * dt, want.rise - L.rise));   // (exactly where the story has it; after a cue it goes there, it does not jump)
     const moved = cued && !(storm && finale);           // (from one part of the storm to another we fly on: the cloud we are in stays round us and we go on out of it, the word grows and our pace rises over a second)
     if (moved && !through_) { L.aloft = want.aloft; L.whirl = want.whirl; L.wide = want.wide; }   // (up there or down here is a place too)
@@ -724,7 +724,8 @@ export class RainWindow extends Base {
     const burst = story.chapter === 'drop' ? Math.exp(-Math.max(0, this.hit) * 0.55) : 0;
     // the second drop is the sun's own: it shines into the lens, and is that much brighter out there (the beat's swell waits until the eye has got over it: one flash)
     // (the limiter hears of it only where it is seen: whoever comes in later in that round, or late in that drop, finds the day and no flash; `hit` is 99 outside a drop)
-    const sunDrop = story.drops === FINALE - 1, sunrise = cut && sunDrop, flash = this.lens.flash(sunDrop ? this.hit : 99, sunrise ? (this.hit < 4.4 ? this.flashes.drop() : 1) : 0, first || this.cue < 0.3 || came !== 'build', dt);
+    const sunDrop = story.drops === FINALE - 1, sunrise = cut && sunDrop; this.lens.shines(L, want, cut, this.cue < 3, dt);   // (by then the land has its light, too)
+    const flash = this.lens.flash(sunDrop ? this.hit : 99, sunrise ? (this.hit < 4.4 ? this.flashes.drop() : 1) : 0, first || this.cue < 0.3 || came !== 'build', dt);
 
     // ---- The accent on the line: which it is is told as it begins, and stays so
     this.lined = Math.min(99, this.lined + beats);

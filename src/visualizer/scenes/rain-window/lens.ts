@@ -14,6 +14,7 @@
 
 import * as THREE from 'three';
 import { ease } from '../kit';
+import type { Look } from '../rain-window';
 import { ADD, alone, c01, full, FULL_VS, Kit, mat, Now, Part, PLAIN, target, TAU } from './contract';
 import { GLASS, GlassUniforms } from './glass';
 import { DISC, freeAt, RIDGE } from './sunrise';
@@ -152,11 +153,16 @@ export function glareAt(b: number): [number, number] {
 const DAZZLED = Object.assign({}, ADD, { blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
 /** Seconds in which it comes up: four frames. */
 const RISE = 0.07;
+/** How fast the glare, the blinding and the rest of the sun in the lens go at the most (a second): faster than any of them ever does by itself, so that only a hot cue meets it. */
+const FALLS = 3, CLEARS = 12, MOVES = 2.5;
 
 export class Lens implements Part {
   private uGlare = { value: new THREE.Vector4() };
   private up = 1;            // how far the flash has come up, and how much of it there is
   private much = 1;
+  private slow = 0;          // the glare and the blinding as they are now, and the rest of the sun in the lens
+  private blind = 0;
+  private rest = 0;
   /** The sun's flare on the line, 0 to 1 (rain-window.ts, flareAt). */
   flare = 0;
   private sun: THREE.Mesh;
@@ -171,7 +177,18 @@ export class Lens implements Part {
     this.sun = full(mat(kit, OVER_VS, OVER_FS, Object.assign({ uView: { value: view }, uLight: { value: this.light.texture } }, glass), DAZZLED), 21);
     this.room = [this.sun];
   }
-  enter(): void { this.up = this.much = 1; this.flare = 0; this.uGlare.value.set(0, 0, 0, 0); }
+  enter(): void { this.up = this.much = 1; this.flare = this.slow = this.blind = this.rest = 0; this.uGlare.value.set(0, 0, 0, 0); }
+  /**
+   * How much of the sun is in the lens besides the flash, from the look as it is (`l`) and as the story wants it (`goes`). While it crests the
+   * ridge the bloom alone says it (sunrise.ts); by day it is there as soon as the land lies in the sun. `cued`: a hot cue has just taken us
+   * elsewhere: it goes where the story wants it in some frames, never in one. `cut`: the whole picture is cut.
+   */
+  shines(l: Readonly<Look>, goes: Readonly<Look>, cut: boolean, cued: boolean, dt: number): void {
+    const crests = freeAt(goes.rise) < 1, there = function (o: Readonly<Look>): number { return Math.max(o.glint, crests ? 0 : c01((o.sun - 0.45) / 0.3)); };
+    if (cut) { this.rest = there(goes); this.slow = this.blind = 0; return; }
+    const most = MOVES * dt;
+    this.rest += Math.max(-most, Math.min(most, there(cued ? goes : l) - this.rest));
+  }
   /**
    * The flash, `b` beats after the drop that is the sun's (a large number: none). `begins`: with this frame it does, and so much of
    * it (1: all; 0: it does not begin); `there`: and we have jumped into it, so it is there at once. Returns how much brighter the
@@ -181,11 +198,12 @@ export class Lens implements Part {
     if (begins > 0) { this.up = there ? 1 : 0; this.much = begins; }
     this.up = Math.min(1, this.up + dt / RISE);
     const [blind, slow] = glareAt(b), up = b < 16 ? ease(this.up) * this.much : 0;
-    this.uGlare.value.x = up * blind; this.uGlare.value.y = up * slow + 0.30 * this.flare * (1 - up * slow); this.uGlare.value.w = this.flare;
-    return up * slow;
+    this.blind = Math.max(up * blind, this.blind - CLEARS * dt); this.slow = Math.max(up * slow, this.slow - FALLS * dt);
+    this.uGlare.value.x = this.blind; this.uGlare.value.y = this.slow + 0.30 * this.flare * (1 - this.slow); this.uGlare.value.w = this.flare;
+    return this.slow;
   }
   update(n: Now): void {
-    const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * Math.max(n.look.glint, freeAt(n.look.rise) < 1 ? 0 : c01((n.look.sun - 0.45) / 0.3));   // (while it crests the ridge the bloom alone says how much)
+    const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * this.rest;
     G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny + 0.9 * this.flare);
     this.sun.visible = G.x + G.y + G.z + G.w > 0.004;
   }

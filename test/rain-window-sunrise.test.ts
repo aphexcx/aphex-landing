@@ -154,8 +154,45 @@ test('Rain Window, the sunrise: the bloom is as even as an eye sees it: every ei
     const go = function (from: number, beats: number): void { const b0 = p.beat; while (p.beat - b0 < beats) p.step(tell(track, from + p.beat - b0)); };
     p.beat = S0 + 8; go(S0 + 8, 12); p.beat = line + to; go(line + to, 2.5);
     const l = inside(SCENE).look, want = at(to + 2.5);
-    assert.ok(Math.abs(l.glint - want[1]) < 0.02 && Math.abs(l.rise - want[2]) < 0.004 && Math.abs(l.find - want[3]) < 0.1, 'a cue onto beat ' + to + ': the bloom ' + l.glint.toFixed(3) + ' of ' + want[1].toFixed(3) + ', the sun ' + l.rise.toFixed(3) + ' of ' + want[2].toFixed(3) + ', the photograph\'s light ' + l.find.toFixed(2) + ' of ' + want[3].toFixed(2));
+    assert.ok(Math.abs(l.glint - want[1]) < 0.05 && Math.abs(l.rise - want[2]) < 0.004 && Math.abs(l.find - want[3]) < 0.1, 'a cue onto beat ' + to + ': the bloom ' + l.glint.toFixed(3) + ' of ' + want[1].toFixed(3) + ', the sun ' + l.rise.toFixed(3) + ' of ' + want[2].toFixed(3) + ', the photograph\'s light ' + l.find.toFixed(2) + ' of ' + want[3].toFixed(2));
   }
+});
+
+test('Rain Window, the sunrise: a hot cue back from the second drop or its peak into the build, or on from the build over the drop: the sun in the lens, its bloom, the sun and the photograph\'s light go where they belong in less than a second, in no frame at once, and none of them first goes out', function () {
+  const track = second(80, 64), line = begins(track, 'build', 2), drop = begins(track, 'drop', 2), peak = begins(track, 'peak', 2), SHUT = SCENE as unknown as { lens: { uGlare: { value: THREE.Vector4 } }; glass: { uCentre: { value: THREE.Vector2 } } };
+  /** What is watched, and how much of it may change in one frame (a sixtieth of a second): the lens's rest, its glare and its blinding, the disc's glow, the photograph's light. */
+  const NAMES = ['the sun in the lens', 'the glare', 'the blinding', 'the disc', 'the photograph\'s light', 'the sun\'s height'], MOST = [0.10, 0.09, 0.25, 0.115, 0.07, 0.03];
+  /** The sun is in the picture (a cue cuts to another view: where it has been high in the peak it comes down into that one from above). */
+  const seen_ = function (): boolean { const c = SHUT.glass.uCentre.value; return Math.min(c.x, 1 - c.x, c.y, 1 - c.y) > 0.045; };
+  const now = function (): number[] { const G = SHUT.lens.uGlare.value, l = inside(SCENE).look; return [G.z, G.y, G.x, v4(SCENE, 'uMorn2').z, l.find, l.rise]; };
+  const wrong: string[] = [], worst = MOST.map(function () { return 0; });
+  let cues = 0;
+  const cue = function (from: number, to: number, bpm: number, wait: number): void {
+    const p = new Player(bpm, SCENE), go = function (at: number, beats: number, each: () => void): void { const b0 = p.beat; while (p.beat - b0 < beats) { p.step(tell(track, at + p.beat - b0)); each(); } }, long = bpm / 60;
+    p.beat = from - wait; go(from - wait, wait, function () { /* there */ });
+    let was = now(), n = 0, saw = seen_(), out = !saw; const before = was, least = was.slice(), what = (from - line).toFixed(0) + ' to ' + (to - line).toFixed(0) + ' of the build, ' + bpm + ': ';
+    p.beat = to;
+    go(to, long, function () {
+      const x = now(), sees = seen_(); n++; out = out || !sees;
+      x.forEach(function (v, k) { const by_ = k || (saw && sees) ? Math.abs(v - was[k]) : 0; worst[k] = Math.max(worst[k], by_ / MOST[k]); least[k] = Math.min(least[k], v); if (by_ > MOST[k]) wrong.push(what + NAMES[k] + ' goes from ' + was[k].toFixed(3) + ' to ' + v.toFixed(3) + ' in frame ' + n); });
+      was = x; saw = sees;
+    });
+    // (the beat's swell takes a quarter of it, from its top to its foot, and the bloom goes on growing)
+    if (!out && least[0] < 0.68 * Math.min(before[0], was[0])) wrong.push(what + 'the sun goes out of the lens on the way: ' + before[0].toFixed(2) + ', ' + least[0].toFixed(2) + ', ' + was[0].toFixed(2));
+    // (and a second later it is where it would have been without a cue)
+    const there = was, q = new Player(bpm, SCENE), on = to + long; q.beat = on - 24; while (q.beat < on) q.step(tell(track, q.beat));
+    const want = now();
+    [0, 3, 4, 5].forEach(function (k) { if (Math.abs(there[k] - want[k]) > 0.12) wrong.push(what + NAMES[k] + ' is ' + there[k].toFixed(3) + ' a second later, and played there it is ' + want[k].toFixed(3)); });
+    cues++;
+  };
+  // (the reader's own: playlist number 9's beat 528, twelve into the peak, back to 448, twelve into the build)
+  cue(peak + 12, line + 12, 150, 40);
+  for (const bpm of [124, 150, 174]) {
+    for (const from of [drop + 0.4, drop + 1.5, drop + 6, drop + 14, peak + 3, peak + 30, peak + 44]) for (const to of [2, 12, 32, 52, 61]) cue(from, line + to + from % 1, bpm, 24);   // (on the beat, as the decks do it: the sun's swell is the beat's)
+    for (const from of [2, 12, 32, 52, 61]) for (const to of [peak + 2, peak + 12, peak + 40]) cue(line + from, to, bpm, 24);
+  }
+  assert.deepEqual(wrong.slice(0, 40), [], wrong.length + ' wrong; the largest steps, as shares of what is allowed: ' + worst.map(function (x) { return x.toFixed(2); }).join(', '));
+  assert.equal(cues, 1 + 3 * (35 + 15));
 });
 
 test('Rain Window, the sunrise: the breach is ONE number, in beats of playlist number 9: sixteen beats sooner it comes in the breakdown, sixteen later in the build; on every track the sun is up by the drop', function () {
