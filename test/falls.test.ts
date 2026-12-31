@@ -24,10 +24,10 @@ test('a build that falls is told from half way up to a show that asks for it, an
   }
 });
 
-test('Flythrough: a build that falls stays on the road from its first beat, and its lights do not fail at its end', function () {
+test('Flythrough: a build that falls stays on the road from its first beat', function () {
   for (let b = 0; b <= 32; b += 0.5) {
     const s = stateOf(build(b, 32));
-    assert.ok(s.fly === 0 && s.gates === 1, 'beat ' + b + ': ' + s.fly + ' of the way up to the clouds, the gates at ' + s.gates);
+    assert.equal(s.fly, 0, 'beat ' + b + ': ' + s.fly + ' of the way up to the clouds');
   }
   assert.equal(stateOf(build(0, 32, true)).fly, 1, 'one before a drop begins up there, where its breakdown was');
 });

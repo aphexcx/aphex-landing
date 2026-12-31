@@ -28,7 +28,7 @@ import { LOGO_WIDTH, logoGeometry } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
 import { Stock } from '../stock';
 import { CyberFujiHint } from './cyber-fuji-hint';
-import { Story, STORY_AT_REST } from '../story';
+import { midway, Story, STORY_AT_REST } from '../story';
 import { Base, journey, mod, persp } from './kit';
 
 // ---------------------------------------------------------------- the place (world units)
@@ -2522,7 +2522,7 @@ export class CyberFuji extends Base {
   }
 
   update(f: Frame): void {
-    const a = f.audio, s = f.story, w = this.w, l = this.at;
+    const a = f.audio, s = midway(f.story, 0.35), w = this.w, l = this.at;   // (out of a groove: the mountain cracks at once, no quiet lake first)
     const dt = Math.min(Math.max(f.dt || 0, 0), 0.1), t = f.t || 0;
     const bpm = a.bpm > 0 ? a.bpm : 126, spb = 60 / bpm, beats = dt / spb;
     // Two clocks of the music. `count` starts anew at a drop's downbeat: what has a place in a bar or a phrase takes it.

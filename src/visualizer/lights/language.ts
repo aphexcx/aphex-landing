@@ -125,7 +125,7 @@ function breakdown(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
 }
 
 function build(n: Now, plot: Plot, put: Put, aim: Vec[]): number {
-  const { q, rate, one } = climb(n), rise = q * q, at = n.beat * rate, open = n.falls || n.toDrop === null ? 1 : smooth((n.toDrop - DARK) / (DARK_FROM - DARK)); // (the dark is a drop's: it says that one comes)
+  const { q, rate, one } = climb(n), rise = q * q, at = n.beat * rate, open = n.toDrop === null ? 1 : smooth((n.toDrop - DARK) / (DARK_FROM - DARK));
   stage(plot).forEach(function (c, i) {
     if (c.kind === 'bar') {
       const age = mod(at - 3 * (1 - c.out), 4);                                                    // from the outermost in to the booth, evenly however many there are
