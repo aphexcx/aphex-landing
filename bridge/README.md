@@ -35,8 +35,8 @@ time in a Chrome open <https://aphex.cx/live/?hud> and click Allow before full s
 decks") has the steps, and what the page's stats say when something is missing. **The way back, without the internet, is
 <http://127.0.0.1:17352/live/>**, this bridge's own page. Close rekordbox on this Mac first: it holds the same network ports.
 
-**Start the bridge again after a merge.** The page at aphex.cx is the newest `main` within minutes; the bridge stays what it was
-when it was built. The terminal says its commit as it starts, and the page's stats say whether the two are the same.
+**After a merge, pull `main` and start the bridge again** (`show.sh` builds what is checked out). The page at aphex.cx is the
+newest `main` within minutes; the bridge stays what it was when it was built. The terminal says its commit as it starts, and the page's stats say whether the two are the same.
 
 **Allow the microphone at both addresses, before the show.** To Chrome they are two sites, so it asks for each. With
 the decks connected the show looks right without it, and then has nothing to go on when the cable comes out.

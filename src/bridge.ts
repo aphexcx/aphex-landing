@@ -59,7 +59,7 @@ export interface Link { may: May; open: boolean; build: Build | null; ask(): voi
 /** The stats' line on it; '' for a page that has no bridge. */
 export function linkText(l: Link | null, page: Build | null): string {
   if (!l) return '';
-  if (l.may === 'prompt') return 'NO DECKS YET: Chrome is asking if aphex.cx may "access other apps and services on this device": click Allow. No question in sight? Esc out of full screen; if it was closed, Shift+H twice asks again';
+  if (l.may === 'prompt') return 'NO DECKS YET: Chrome is asking if aphex.cx may "access other apps and services on this device": click Allow. No question in sight? Leave full screen (Esc) and open aphex.cx/live/?hud: it asks there';
   if (l.may === 'denied') return 'NO DECKS: Chrome blocks the bridge. Esc out of full screen, click the icon left of aphex.cx in the address bar, then Site settings, "Apps on device": Allow. The decks then come by themselves';
   if (l.may === 'unknown') return 'NO DECKS: only Chrome can reach the bridge from this address';
   if (!l.open) return 'NO BRIDGE ON THIS MAC, or one too old for this page. Start it from the newest main';

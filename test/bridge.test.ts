@@ -196,7 +196,7 @@ test('the stats say whether the bridge is up to date, or why there is none and w
     [link({ build: null }), NEW, 'bridge of an unknown build, page 2222bbbb'],
     [link({}), null, 'bridge 1111aaaa, page of an unknown build'],
     [link({ open: false, build: null }), NEW, /^NO BRIDGE ON THIS MAC.*Start it/],
-    [link({ open: false, build: null, may: 'prompt' }), NEW, /^NO DECKS YET: Chrome is asking.*click Allow\..*Shift\+H twice/],
+    [link({ open: false, build: null, may: 'prompt' }), NEW, /^NO DECKS YET: Chrome is asking.*click Allow\..*aphex\.cx\/live\/\?hud/],
     [link({ open: false, build: null, may: 'denied' }), NEW, /^NO DECKS: Chrome blocks.*Site settings.*Apps on device.*Allow/],
     [link({ open: false, build: null, may: 'unknown' }), NEW, /^NO DECKS: only Chrome/],
   ];
