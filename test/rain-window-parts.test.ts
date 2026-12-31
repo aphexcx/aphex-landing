@@ -199,7 +199,7 @@ test('Rain Window, the reveal: the sun comes through the clouds in patches, and 
   const slant = Number(/#define SLANT ([\d.]+)/.exec(INDOORS)![1]);
   assert.ok(/vec2 cameBy\(vec3 p\) \{ return p\.xy \+ vec2\(uSunAt\.x, SLANT\) \* max\(p\.z, 0\.0\); \}/.test(INDOORS), 'the light still comes this way');
   // and it falls the way the word is read, not as the sun would lay it, upside down (through(): both the word and the mist round it)
-  assert.ok(/vec4 st = strokeAt\(vec2\(g\.x, 2\.0 \* WORD\.y - g\.y\)\);/.test(INDOORS), 'the word on the sill can be read from where we stand');
+  assert.ok(/vec4 st = strokeAt\(g\);/.test(INDOORS), 'the word on the sill lies as the sun throws it: the tops of its letters towards us');
   const t = strokeTexture().image as unknown as { data: Uint16Array; width: number; height: number }, half = THREE.DataUtils.fromHalfFloat, word: number[][] = [], layers = t.height / 256;
   for (let i = 0; i < t.height; i += 2) for (let j = 0; j < t.width; j += 2) if (half(t.data[(i * t.width + j) * 4]) < 0) word.push([((j + 0.5) / t.width - 0.5) * 1280 / 600 * WORD_W, WORD_Y + (((i % 256) + 0.5) / 256 - 0.5) * 320 / 600 * WORD_W]);
   assert.ok(layers >= 1 && word.length > 5000 && Math.min.apply(null, word.map(function (g) { return g[0]; })) < -0.95 * WORD_W, 'the word: ' + word.length + ' places');
