@@ -105,7 +105,7 @@ test('at every beat of a track the card has the map\'s chapter, the beats to the
     assert.equal(s.chapter, c.chapter, 'beat ' + k);
     assert.equal(s.next, (n ? n.chapter : 'end') + ' in ' + (c.toBeat - k), 'beat ' + k);
     const l = LINES.filter(function (b) { return b > k; })[0];
-    if (l !== undefined) assert.equal(s.accent, 'accent in ' + (l - k), 'beat ' + k);
+    assert.equal(s.accent, l === undefined ? '' : 'accent in ' + (l - k), 'beat ' + k); // (after the last line none falls any more)
   }
 });
 

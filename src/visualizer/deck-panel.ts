@@ -10,7 +10,7 @@
 
 import { Chapter } from './story';
 import { beatAt, DeckShown, Loop, timeOf } from './story/decks';
-import { between, linesOf } from './story/lines';
+import { linesOf } from './story/lines';
 import { Cue, TrackAnalysis } from './story/map';
 
 export const COLORS: { [c in Chapter]: string } = {
@@ -50,8 +50,8 @@ export function loopText(beats: TrackAnalysis['beats'], l: Loop): string {
 export function told(d: DeckShown, lines: number[]): { chapter: Chapter; accent: string; next: string } | null {
   if (!d.data || !d.map) return null;
   const at = beatAt(d.data.beats, d.ms), all = d.map.chapters, i = Math.max(0, all.filter(function (c) { return c.fromBeat <= at; }).length - 1);
-  const line = between(lines, d.map, at), to = Math.max(0, Math.ceil(all[i].toBeat - at));
-  return { chapter: all[i].chapter, accent: line ? 'accent in ' + Math.ceil(line.left) : '', next: (i + 1 < all.length ? all[i + 1].chapter : 'end') + ' in ' + to };
+  const line = lines.filter(function (b) { return b > at; })[0], to = Math.max(0, Math.ceil(all[i].toBeat - at));
+  return { chapter: all[i].chapter, accent: line === undefined ? '' : 'accent in ' + Math.ceil(line - at), next: (i + 1 < all.length ? all[i + 1].chapter : 'end') + ' in ' + to };
 }
 
 // ---- The waveform ----
