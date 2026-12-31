@@ -95,7 +95,7 @@ function gone(since: number): number { return 1 - Math.exp(-1.5 * since); }
 export function pageAccent(a: Accent | null): Readonly<PageAccent> {
   if (!a) return NOTHING;
   const s = a.since, m = a.much, end = 1 - smooth((s - LASTS[a.kind] + 2) / 2); // (nothing is left of it when it is over)
-  if (a.kind === 'crash') return { glow: 1 + 0.8 * m * Math.exp(-1.1 * s) * end, zoom: 1 + 0.05 * m * Math.exp(-2.6 * s) * end, split: 0.016 * m * Math.exp(-2.6 * s) * end, front: gone(s), bend: 0.02 * m * Math.exp(-1.3 * s) * end };
+  if (a.kind === 'crash') return { glow: 1 + 0.35 * m * Math.exp(-1.4 * s) * end, zoom: 1 + 0.05 * m * Math.exp(-2.6 * s) * end, split: 0.016 * m * Math.exp(-2.6 * s) * end, front: gone(s), bend: 0.02 * m * Math.exp(-1.3 * s) * end };
   if (a.kind === 'lift') return { glow: 1 + 0.4 * m * Math.exp(-0.7 * s) * end, zoom: 1 + 0.02 * m * smooth(s) * end, split: 0, front: 0, bend: 0 };
   return { glow: 1 + 0.45 * m * smooth(s / 2) * (1 - smooth((s - 2) / 8)), zoom: 1, split: 0, front: 0, bend: 0 };
 }
@@ -137,7 +137,7 @@ void main() {
       body = 0.4 + 0.8 * noise(c.y * 34.0 + 5.0 * s) * noise(c.y * 7.0 - 2.0 * s);
     }
     float front = bell(x / w), halo = bell(x / (3.5 * w)), behind = x < 0.0 ? exp(x * 3.2) : 0.0;
-    light = (uColA * front * 1.5 + uColB * halo * 0.30 + mix(uColB, uColA, 0.25) * behind * (uHit.w > 0.5 && uHit.w < 1.5 ? 0.62 : 0.20)) * body * exp(-0.95 * s);
+    light = (mix(uColA, uColB, 0.2) * front * 1.3 + uColB * halo * 0.55 + mix(uColB, uColA, 0.1) * behind * (uHit.w > 0.5 && uHit.w < 1.5 ? 0.55 : 0.20)) * body * exp(-0.95 * s);
     // a cymbal's dust: needles of light that fly outwards behind the front, each at its own pace, twinkle and go out
     for (int k = 0; k < 2; k++) {
       float n = k == 0 ? 61.0 : 103.0, a = turn * n, lane = mod(floor(a), n) + 131.0 * float(k) + seed;
@@ -146,11 +146,11 @@ void main() {
       light += mix(vec3(1.0), uColA, 0.6) * bell((d - to) / len) * bell(across / 0.0022) * (0.4 + 0.6 * h1(floor(s * 8.0 + 9.0 * r.x) + lane)) * 2.2 * exp(-(0.5 + 0.7 * r.y) * s);
     }
     light *= end;
-    gain = (1.3 * halo * exp(-0.7 * s) + 1.0 * exp(-1.8 * s)) * end;
+    gain = (0.8 * halo * exp(-0.7 * s) + 0.35 * exp(-2.2 * s)) * end;
   } else if (uHit.z < 1.5) {                                                 // a slow wide wave
     float e = ease(s / 2.5) * (1.0 - ease((s - 3.0) / 7.0)), front = bell((d - 0.16 * s + 0.05) / 0.38);
     float veil = 0.55 + 0.45 * shafts(turn + 0.006 * s, 9.0, 5.0) * (0.6 + 0.4 * shafts(turn - 0.004 * s, 31.0, 9.0));
-    light = mix(uColB, uColA, 0.35 * front) * front * veil * 0.085 * e;
+    light = mix(uColB, uColA, 0.35 * front) * front * veil * 0.065 * e;
     gain = (0.18 + 0.45 * front) * e;
   } else {                                                                  // light rises from the floor
     float top = -0.15 + 1.5 * (1.0 - exp(-0.62 * s)), end = 1.0 - ease((s - 4.0) / 3.0), y = vUv.y - top;
