@@ -97,8 +97,13 @@
     .deck .whole canvas { width: 100%; height: 100%; display: block; }
     .deck .gone { position: absolute; inset: 0; background: rgba(0,0,0,0.5); transform-origin: 0 0; transform: scaleX(0); will-change: transform; }
     .deck .at { position: absolute; inset: 0; border-left: 0.36vh solid #ff2a2a; will-change: transform; }
-    /* Four tracks side by side: the beat is the number behind the bar's */
-    @container (width < 60vh) { .deck .beat { display: none; } }
+    /* Four tracks side by side: the beat is the number behind the bar's, and the chips and the show's words are smaller, so that no word is cut */
+    @container (width < 60vh) {
+      .deck .beat { display: none; }
+      .deck .told { font-size: 1.75vh; gap: 0.8vh; }
+      .deck .flags { gap: 0.3vh; }
+      .deck .flags span { padding: 0.35vh 0.45vh; font-size: 1.35vh; letter-spacing: 0; }
+    }
   </style>
 </head>
 <body>
