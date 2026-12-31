@@ -48,7 +48,7 @@ export const TREE = [7.0, -16.0];
 /** What every shader outside knows: the ground, the wind, the light. Goes after GLSL_COMMON and WORLD. */
 export const LIT = /* glsl */ `
 uniform vec3 uStand;     // where the eye is, outside
-uniform vec4 uGust;      // how far the wind has blown (m), how strong it is 0..1, the beat's nod, how wet everything is
+uniform vec4 uGust;      // how far the wind has blown (m), how strong it is 0..1, how long ago the breeze's last front set out (beats: BREEZE), how wet everything is
 uniform highp sampler2DShadow uShade;  // what the sun does not reach (its own view of the meadow and the tree)
 uniform mat4 uShadeM;
 #define LAKE ${LAKE.toFixed(3)}

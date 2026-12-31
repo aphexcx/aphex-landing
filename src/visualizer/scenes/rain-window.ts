@@ -39,6 +39,7 @@ import { Base, ease, mod, pageRenderer, persp } from './kit';
 import { BEFORE_THE_GLASS, CameraWay, metresAt, poseFor } from './rain-window/camera';
 import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
 import { Air } from './rain-window/air';
+import { Breeze } from './rain-window/breeze';
 import { CELL_LIGHT, Cells } from './rain-window/cells';
 import { Flashes } from './rain-window/flashes';
 import { stageLights } from '../lights/accents';
@@ -538,6 +539,7 @@ export class RainWindow extends Base {
   };
   private uStand = { value: new THREE.Vector3(0, 1.75, 0) };
   private uGust = { value: new THREE.Vector4() };
+  private breeze = new Breeze();
   private uShade = { value: null as THREE.Texture | null };
   private uShadeM = { value: new THREE.Matrix4() };
 
@@ -554,7 +556,7 @@ export class RainWindow extends Base {
   private stock = new Stock();
   private kit: Kit = {
     common: GLSL_COMMON + WORLD, stock: this.stock, outside: this.outside,
-    shared: Object.assign({ uStand: this.uStand, uGust: this.uGust, uShade: this.uShade, uShadeM: this.uShadeM }, this.w),
+    shared: Object.assign({ uStand: this.uStand, uGust: this.uGust, uFronts: this.breeze.uFronts, uShade: this.uShade, uShadeM: this.uShadeM }, this.w),
   };
   private glass = new Glass(this.kit, this.view.texture, this.camera);
   private sky = new Sky(this.kit);
@@ -625,7 +627,7 @@ export class RainWindow extends Base {
     this.heard = this.without = this.pen = this.penTo = this.rollAt = this.heat = this.lit = this.reveal = this.penSeen = this.hand = this.into = this.inn = this.innBy = this.here = this.late = 0; this.come = fromTheLake(this.tease);
     this.eye = new CameraWay(); this.from = undefined;
     this.given.fill(0); this.half.fill(0); this.lights.fill(0);
-    this.wet = 0; this.blown = 0;
+    this.wet = 0; this.blown = 0; this.breeze.enter();
     for (const p of this.parts) if (p.enter) p.enter();
   }
 
@@ -734,7 +736,8 @@ export class RainWindow extends Base {
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
     if (a.onKick) this.ring = 0; else this.ring = Math.min(99, this.ring + beats);
-    this.outsideEye(dt, a.kick * int);
+    this.breeze.go(a, beats, L.wind);
+    this.outsideEye(dt);
 
     // at the finale's hit it stands there as wide as the screen, and it burns as it did on the glass until the clouds take us in
     const lands = finale && story.chapter === 'drop' ? (0.70 + 0.50 * Math.exp(-Math.max(0, this.hit) * 0.5)) * (1 - ease((this.hit - 7) / 6)) * (1 + 0.16 * int * (strokeAt(a.beatPhase) - 0.2)) : 0;
@@ -869,7 +872,7 @@ export class RainWindow extends Base {
   private blown = 0;         // how far the wind has blown (m), and how fast it blows now
   private blow = 0;
   /** The eye outside, the wind, the wet, and the sun's own look at the land. */
-  private outsideEye(dt: number, nod: number): void {
+  private outsideEye(dt: number): void {
     const L = this.look, o = this.outside, cam = this.camera, e = this.at;
     this.blow = 0.6 + 9 * L.wind; this.blown += dt * this.blow;
     this.wet += (c01(L.rain * 3) - this.wet) * (1 - Math.exp(-dt / (L.rain * 3 > this.wet ? 3 : 25)));
@@ -878,7 +881,7 @@ export class RainWindow extends Base {
     o.fov = cam.fov; o.aspect = cam.aspect;
     o.updateProjectionMatrix(); o.updateMatrixWorld();
     this.uStand.value.copy(o.position);
-    this.uGust.value.set(this.blown, c01(L.wind), nod, this.wet);
+    this.uGust.value.set(this.blown, c01(L.wind), this.breeze.since, this.wet);
     const S = this.w.uSunAt.value, s = this.sunEye, d = TV.set(S.x, Math.max(S.y, 0.1), -1).normalize();
     s.position.set(0, 0.5, -13).addScaledVector(d, 40);
     s.lookAt(0, 0.5, -13);

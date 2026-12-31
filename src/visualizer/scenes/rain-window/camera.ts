@@ -7,6 +7,8 @@
 //   peak 1       before the glass, in the storm
 //   round 2      the reveal (way.ts): one breath out, into the room: the cups and the pot low on the right, then the photograph low on the
 //                left, and always the window, where the sun is about to rise; and one breath in, to the word, for the drop
+//   peak 2       back into the room and down, as somebody leans on the sill at that window: the photograph lies low on the left, just in
+//                the picture, and we look out: at the lake, the word and the sun that rises to the left of it
 //   build 3      once more to the glass, and through it; then up, slowly at first, faster and faster
 //
 // The camera stands exactly where its chapter puts it, so that what comes into the picture comes on its beat. Where the story
@@ -15,7 +17,7 @@
 // It moves as somebody does who stands in that room: every way begins slowly and settles slowly, the eyes turn a little before the
 // body follows, and nobody walks up to a thing to look at it: what matters comes into the picture at its edge, and the window stays in the middle.
 
-import { Story } from '../../story';
+import { DROP_BEATS, Story } from '../../story';
 import { ease, mod } from '../kit';
 import { c01, lerp } from './contract';
 import { behindAt, fewBeats, FINALE, flownAt, longOf, PHOTO_AT, revealFor, TEA_AT, wayIn } from './way';
@@ -53,8 +55,8 @@ function led(way: Array<[number, Pose]>, x: number, ahead: number): Pose { const
  * comes over stands above it, and the lake and the meadow are what is behind it; and at the third.
  */
 const WHOLE_1 = see(0, -0.12, 4.95, 0, -0.16), WHOLE_2 = see(0.6, 1.4, 4.7, 0.25, 1.08), WHOLE = see(0, -0.5, 4.7, 0, 0.55);
-/** A drop goes back a little from it, to here. */
-const AFTER_1 = see(0, 0.05, 5.7, 0, 0.25), AFTER_2 = see(0.7, 1.35, 5.7, 0.3, 1.0);
+/** The first drop goes back a little from it, to here. */
+const AFTER_1 = see(0, 0.05, 5.7, 0, 0.25);
 /** From where we go when a cue takes us out of the room up into the storm. */
 export const BEFORE_THE_GLASS = WHOLE;
 /** Close behind the glass in the first groove, from its first beat to its last (the way in ends at the second); and the whole window, with nothing of what stands on the sill. */
@@ -62,9 +64,22 @@ const GROOVE = [see(-0.9, 0.35, 5.6, -0.2, 0.65), see(0.9, 0.55, 6.8, 0.2, 0.70)
 /** With the finger, by how much it has written; then, by the end of the breakdown, all of the word and the hand under it. A short breakdown stays before the word. */
 const PEN: Array<[number, Pose]> = [[0, see(-2.0, 0.35, 5.2, -1.85, 0.55)], [0.3, see(-1.5, 0.2, 4.9, -1.2, 0.45)], [0.6, see(-0.2, 0.35, 5.3, 0, 0.5)], [1, see(0.35, 0.2, 6.1, 0.15, 0.25)]];
 const WRITTEN = see(0, -0.05, 8.4, 0, 0.1), NEAR_BY = see(0.2, 0.1, 7.6, 0.1, 0.25);
-/** In a peak we wander, without ever hurrying, from one place to the next: in the storm before the glass; on the fair day by turns before the word and back in the room, always so high that the sun is over the word. */
+/** In a peak we wander, without ever hurrying, from one place to the next: in the storm before the glass; */
 const STORM = [see(-1.3, 0.35, 8.0, -0.3, 0.45), see(1.6, 0.6, 8.8, 0.4, 0.55), see(-1.9, 0.2, 6.9, -0.5, 0.5), see(0.4, 0.9, 9.6, 0, 0.7)];
-const FAIR = [see(1.0, 1.15, 8.6, 0.35, 0.75), see(-0.7, 1.1, 13.6, -0.3, -0.35), see(1.9, 1.0, 13.0, 0.4, -0.4), see(-0.7, 0.9, 9.4, 0.1, 0.7)];
+/**
+ * on the fair day low over the sill, looking out. From down there the photograph lies low in the left of the picture, never cut off, and the
+ * front of the sill is still under its edge. The sun climbs to the left (Look.climb): we go to the right as it does, so that it stays
+ * clear between the window's post and the word, which is over us now, and never behind either.
+ */
+const LOW = [see(-4.2, -1.65, 10.8, -1.40, -1.90), see(-2.3, -1.5, 11.9, -1.0, -1.85), see(-3.1, -1.6, 11.3, -1.2, -1.9)];
+/**
+ * The way down there from the word that fills the picture, `b` beats after the second drop: to the side first, so that the sun does not pass behind
+ * the word as that rises over it, and back; then down. It takes 32 beats: nobody jumps up from a window he has just looked out of.
+ */
+const LEANS = 32, DOWN: Array<[number, Pose]> = [[1, WHOLE_2], [16, see(-3.5, 0.75, 7.6, -1.75, 0.45)], [LEANS, LOW[0]]];
+/** As the clouds gather for the third drop we rise from the sill, slowly, and go to the glass. */
+const RISES = see(-1.7, -1.1, 10.2, -0.5, -1.0);
+function lowAt(b: number): Pose { return b < LEANS ? led(DOWN, b, 1.5) : wander(LOW[0], LOW.slice(1), b - LEANS); }
 /** So many beats from one to the next. */
 const LEG = 32;
 /** Where we are on that way `b` beats after we left `from`. */
@@ -120,7 +135,7 @@ export function poseFor(s: Readonly<Story>, t: number, { r = revealFor(s), few =
       return d === 0 ? wander(GROOVE[1], GROOVE, here) : d === 1 ? wander(WHOLE_1, STORM, b) : between(see(-1.4, 0.9, 16.4, -0.3, -0.35), see(1.2, 0.9, 13.6, 0.2, 0), p);
     case 'breakdown': {
       if (d === 1) break;
-      if (d > 1) return see(0.2, -0.3, 7.4, 0.1, 0.35);
+      if (d > 1) return between(RISES, see(0.2, -0.3, 7.4, 0.1, 0.35), ease(b / 14));
       const len = s.beatsLeft === null ? 0 : b + s.beatsLeft, wide = len ? Math.min(16, 0.16 * len) : 6, there = len ? Math.min(44, 0.32 * len) : 16, done = len ? (p - 0.72) / 0.28 : (b - 28) / 40;
       const finger = between(along(PEN, pen), WRITTEN, ease(done));   // (in a short one it has begun before we are there)
       return between(NEAR_BY, led([[0, GROOVE[1]], [wide, WINDOW], [there, finger]], b, 1.5), longOf(s));
@@ -129,10 +144,10 @@ export function poseFor(s: Readonly<Story>, t: number, { r = revealFor(s), few =
       if (d === 1) break;
       return d === 0 ? between(WRITTEN, WHOLE_1, ease(p / 0.94)) : along([[0, see(0.8, 0.2, 7.2, 0, 0.5)], [0.35, see(0.2, -0.3, 8.4, 0, 0.5)], [0.97, WHOLE]], p);
     case 'drop':
-      return d === 1 ? between(WHOLE_1, AFTER_1, ease((b - 2) / 14)) : between(WHOLE_2, AFTER_2, ease((b - 2) / 13));
+      return d === 1 ? between(WHOLE_1, AFTER_1, ease((b - 2) / 14)) : lowAt(b);
     case 'peak':
       if (d === 1 && r > 0) break;
-      return d === 1 ? wander(AFTER_1, STORM, b) : wander(AFTER_2, FAIR, b);
+      return d === 1 ? wander(AFTER_1, STORM, b) : lowAt(DROP_BEATS + b);
     case 'outro':
       if (d === 1 && r < 1.4) break;
       return between(see(-1.0, 1.0, 16.2, -0.1, -0.35), see(0, 0.9, 13.0, 0, -0.1), ease(p));

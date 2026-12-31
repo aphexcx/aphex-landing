@@ -8,10 +8,11 @@
 
 import * as THREE from 'three';
 import { mod } from '../kit';
+import { BREEZE } from './breeze';
 import { groundAt, groundSeen, hash, Kit, mat, mesh, Now, Part, TAU, TREE } from './contract';
 import { LEAF_AT, LEAF_LIT, leafSheet, leafUniforms } from './leaves';
 
-const SWAY = /* glsl */ `
+const SWAY = BREEZE + /* glsl */ `
 uniform vec3 uFoot;      // where it stands
 uniform vec4 uSwing;     // the swing: how far it has swung, how far the wind leans it along the bough, how far it has turned, how far the bough gives
 /** How the wind moves the place p (m from the foot). w: how far out on its limb, which limb, how far out on its twig; g: the gust there. */
@@ -21,7 +22,9 @@ vec3 swayed(vec3 p, vec3 w, float g) {
   vec3 d = W * up * up * (0.12 * gale + 0.14 * g + (0.008 + 0.09 * gale) * sin(T * 1.25));
   d += far_ * (W * (0.20 * gale + 0.30 * g + (0.02 + 0.20 * gale) * sin(T * (1.45 + 0.5 * fract(k)) + k)) + vec3(0.0, 1.0, 0.0) * ((0.018 + 0.18 * gale) * sin(T * (1.9 + 0.6 * fract(k * 1.7)) + k * 1.7) - 0.07 * gale));
   d += w.z * ((0.010 + 0.12 * g + 0.03 * gale) * vec3(sin(dot(p, vec3(2.1, 3.3, 1.7)) + T * 4.6), 0.7 * sin(dot(p, vec3(3.1, -1.9, 2.7)) + T * 5.7), cos(dot(p, vec3(1.3, 2.9, -3.1)) + T * 5.1)) + W * 0.16 * g);
-  d.y -= far_ * (0.02 * uGust.z + step(0.99, w.y) * uSwing.w);
+  float b = breezeAt(uFoot.xz + p.xz, 0.3);   // (a bough is heavy: it answers late, and little)
+  d += far_ * b * (W * 0.055 - vec3(0.0, 0.025, 0.0));
+  d.y -= far_ * step(0.99, w.y) * uSwing.w;
   return d;
 }
 `;
