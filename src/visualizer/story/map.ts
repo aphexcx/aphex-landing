@@ -25,7 +25,7 @@
 //   outro      from where the last groove loses its weight for good; else rekordbox's Outro; else the last 16 bars
 // Every boundary is a bar line of the track's own grid.
 
-import { Chapter, CHAPTERS, Story } from '../story';
+import { Chapter, CHAPTERS, Told } from '../story';
 
 export interface TrackAnalysis {
   /** `${title}|${artist}|${Math.round(durationSec)}` */
@@ -575,17 +575,23 @@ export function buildMap(a: TrackAnalysis, corrections: Correction[] = []): Trac
   return { id: a.id, chapters: chaptersOf(starts, g), source: 'computed' };
 }
 
-export function storyAt(map: TrackMap, a: TrackAnalysis, positionMs: number):
-  Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'beatsLeft' | 'toDrop' | 'drops' | 'vocal'> {
+/** The i-th chapter is a build that leads to no drop (Story.falls). */
+export function fallsAt(map: TrackMap, i: number): boolean {
+  const next = map.chapters[i + 1];
+  return map.chapters[i].chapter === 'build' && !(next && next.chapter === 'drop');
+}
+
+export function storyAt(map: TrackMap, a: TrackAnalysis, positionMs: number): Told {
   const all = map.chapters, total = all[all.length - 1].toBeat, beat = beatAt(a, positionMs, total);
-  let c = all[0], toDrop: number | null = null, drops = 0;
-  for (const x of all) {
-    if (x.fromBeat <= beat) { c = x; if (x.chapter === 'drop') drops++; }
-    else if (x.chapter === 'drop') { toDrop = x.fromBeat - beat; break; }
+  let at = 0, toDrop: number | null = null, drops = 0;
+  for (let i = 0; i < all.length; i++) {
+    if (all[i].fromBeat <= beat) { at = i; if (all[i].chapter === 'drop') drops++; }
+    else if (all[i].chapter === 'drop') { toDrop = all[i].fromBeat - beat; break; }
   }
+  const c = all[at];
   return {
     chapter: c.chapter, p: clamp01((beat - c.fromBeat) / (c.toBeat - c.fromBeat)),
-    beatsIn: beat - c.fromBeat, beatsLeft: Math.max(0, c.toBeat - beat), toDrop, drops, vocal: vocalAt(a, positionMs),
+    beatsIn: beat - c.fromBeat, beatsLeft: Math.max(0, c.toBeat - beat), toDrop, falls: fallsAt(map, at), drops, vocal: vocalAt(a, positionMs),
   };
 }
 

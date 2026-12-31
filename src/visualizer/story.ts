@@ -4,7 +4,8 @@
 //   intro      the scene comes in and its world begins
 //   groove     the kick is in
 //   breakdown  the kick and the bass are gone: gentle, floating
-//   build      the way up to the drop
+//   build      the way up to the drop; or, at the end of a groove, a way up that leads to none: the track falls into its
+//              breakdown (Story.falls; only the decks know of it)
 //   drop       the first 16 beats from the drop's first beat
 //   peak       the groove after a drop: the show at its fullest
 //   outro      the track winds down. It can be HELD for minutes: an ending state, never a black screen. Leaving is
@@ -30,6 +31,8 @@ export interface Story {
   beatsLeft: number | null;
   /** Beats until the next drop's first beat; null: not known, or no drop ahead. */
   toDrop: number | null;
+  /** This build leads to no drop: it is the end of a groove, whose kick goes on in it, and after `beatsLeft` the track falls into a breakdown. False when nobody knows. */
+  falls: boolean;
   /** Drops this scene has had (0 before the first). */
   drops: number;
   /** How much a voice is sounding, 0..1; 0 when not known. */
@@ -43,7 +46,7 @@ export interface Story {
 
 /** The story of a show that simply grooves: for a test's frame, and for a frame drawn before the show. */
 export const STORY_AT_REST: Readonly<Story> = Object.freeze({
-  chapter: 'groove', p: 0, beatsIn: 0, beatsLeft: null, toDrop: null, drops: 0, vocal: 0,
+  chapter: 'groove', p: 0, beatsIn: 0, beatsLeft: null, toDrop: null, falls: false, drops: 0, vocal: 0,
   source: 'microphone', entered: false, from: null,
 } as Story);
 
@@ -51,7 +54,7 @@ export const STORY_AT_REST: Readonly<Story> = Object.freeze({
 export function storyText(s: Readonly<Story>): string {
   return s.chapter.toUpperCase() + ' ' + Math.round(s.p * 100) + '% · beat ' + (Math.floor(s.beatsIn) + 1) +
     (s.beatsLeft === null ? '' : ' of ' + Math.round(s.beatsIn + s.beatsLeft)) +
-    (s.toDrop === null ? '' : ' · drop in ' + Math.ceil(s.toDrop)) + ' · drops ' + s.drops +
+    (s.falls ? ' · breakdown in ' + Math.ceil(s.beatsLeft || 0) : s.toDrop === null ? '' : ' · drop in ' + Math.ceil(s.toDrop)) + ' · drops ' + s.drops +
     (s.vocal > 0 ? ' · vocal ' + s.vocal.toFixed(1) : '') + ' · ' + s.source;
 }
 
@@ -88,7 +91,7 @@ const PHRASE_SLACK = 1;
 type Heard = Pick<AudioFrame, 'time' | 'bpm' | 'beatPos' | 'hasSignal' | 'breakdown' | 'onBar' | 'onPhrase' | 'onDrop' | 'onFalseReturn'> & { build?: number };
 
 /** What a deck's map says of this moment (story/map.ts, storyAt). */
-export type Told = Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'beatsLeft' | 'toDrop' | 'drops' | 'vocal'>;
+export type Told = Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'beatsLeft' | 'toDrop' | 'falls' | 'drops' | 'vocal'>;
 
 /** A chapter under way: the beat it began, and how far it says it is. */
 interface Mark { chapter: Chapter; at: number; p: number }
@@ -154,7 +157,7 @@ export class StoryClock {
     const len = m.chapter === 'intro' ? INTRO_BEATS : m.chapter === 'drop' ? DROP_BEATS : m.chapter === 'outro' ? OUTRO_BEATS : 0;
     const entered = first || m.chapter !== last.chapter;
     this.story = {
-      chapter: m.chapter, p: m.p, beatsIn: inside, beatsLeft: len ? Math.max(0, len - inside) : null, toDrop: null,
+      chapter: m.chapter, p: m.p, beatsIn: inside, beatsLeft: len ? Math.max(0, len - inside) : null, toDrop: null, falls: false,
       drops: this.drops, vocal: 0, source: 'microphone', entered, from: first ? null : entered ? last.chapter : last.from,
     };
     return this.story;
@@ -216,11 +219,11 @@ export class StoryClock {
     return this.beat < till ? till : null;
   }
 
-  /** The decks fell silent: the microphone goes on in the chapter they were in. */
+  /** The decks fell silent: the microphone goes on in the chapter they were in (a build that falls is a groove to the ear: its kick is no drop). */
   private goOn(a: Heard): void {
     const s = this.story;
     this.beat = this.alone = a.beatPos;
-    this.m = { chapter: s.chapter, at: a.beatPos - s.beatsIn, p: s.p };
+    this.m = s.falls ? { chapter: s.drops > 0 ? 'peak' : 'groove', at: a.beatPos, p: 0 } : { chapter: s.chapter, at: a.beatPos - s.beatsIn, p: s.p };
     this.before = this.calm = this.undo = this.join = null;
     this.wasCalm = false;
     if (this.apart && this.apart.how === 'past') this.apart = null;

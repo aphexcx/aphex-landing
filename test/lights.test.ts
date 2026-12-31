@@ -15,7 +15,7 @@ import { noLook, restLook } from '../src/visualizer/lights/language';
 import { aim, emit, LATENCY_MS, plotOf, rangeOf, Rgb, Turn, turned, Vec, write } from '../src/visualizer/lights/plot';
 import { Lights, openLights } from '../src/visualizer/lights/road';
 import { DARK } from '../src/visualizer/lights/shapes';
-import { Any, Bridge, colours, given, moment, play, Sent, shareOf, shows, told, TRACK } from './lights-player';
+import { Any, Bridge, colours, given, mapped, moment, Part, play, Sent, shareOf, shows, told, TRACK } from './lights-player';
 
 /** The kinds of channel of each light, by what is sent on them. */
 function channels(rig: Rig): Array<{ name: string; at: number; id: string }> {
@@ -82,6 +82,21 @@ test('before a drop that the decks announce every lamp is dark, and on its first
     const hit = sent.filter(function (s) { return s.beat >= d - lead; })[0];
     assert.ok(given(e, hit.light) > 0.95, 'the hit: ' + given(e, hit.light));
     assert.ok(hit.beat - d < -lead + 0.07, 'it is sent early enough to be seen on the beat: ' + (hit.beat - d));
+  }
+});
+
+test('a build that falls into a breakdown climbs to its own end as one before a drop does; there nothing goes dark, nothing hits, and the light falls within two beats', function () {
+  const FALLS: Part[] = [['intro', 16], ['groove', 48], ['build', 32], ['breakdown', 64], ['build', 32], ['drop', 16], ['peak', 32]], end = 96;
+  for (const ceiling of [false, true]) {
+    const e = new Engine(defaultRig(), ceiling ? mapped() : []), sent = play(e, { track: FALLS, from: 40, to: 200 }), what = ceiling ? 'the ceiling' : 'the stage';
+    const of = function (from: number, to: number): number[] { return sent.filter(function (s) { return s.beat >= from && s.beat < to; }).map(function (s) { return given(e, s.light, ceiling); }); };
+    const mean = function (v: number[]): number { return v.reduce(function (a, b) { return a + b; }, 0) / v.length; };
+    const first = mean(of(end - 28, end - 20)), last = mean(of(end - 4, end)), real = mean(of(end + 96 - 6, end + 96 - 2.5));
+    assert.ok(last > 1.25 * first, what + ' does not climb: ' + first + ' to ' + last);
+    assert.ok(last > 0.8 * real, what + ' stands lower than at the top of a build before a drop: ' + last + ', ' + real);
+    assert.ok(Math.min(...of(end - 4, end)) > 0.5 * last, what + ' goes dark before the breakdown');
+    assert.ok(Math.max(...of(end, end + 8)) <= 1.02 * Math.max(...of(end - 4, end)), what + ' is hit');
+    assert.ok(mean(of(end + 2, end + 4)) < 0.6 * last, what + ' does not fall: ' + last + ' to ' + mean(of(end + 2, end + 4)));
   }
 });
 

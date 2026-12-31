@@ -322,6 +322,19 @@ test('the story at a position: the chapter, how far, how long, and the way to th
   assert.equal(at(20, 0).vocal, 0); assert.equal(at(46, 2).vocal, 1);
 });
 
+test('a build that falls into a breakdown says so, and every other build that a drop comes', function () {
+  const a = madeUp([['drums', 16], ['full', 24], ['lift', 8], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]]), m = buildMap(a), said: string[] = [];
+  for (let k = 0; k < a.beats.length; k++) {
+    const s = storyAt(m, a, a.beats[k].ms + 1);
+    if (s.falls && !said.length) assert.ok(s.toDrop! > s.beatsLeft! + 60, 'the drop it knows of is the one after the breakdown');
+    if (s.falls) said.push(s.chapter);
+  }
+  assert.deepEqual(said, new Array(32).fill('build'), 'for its 32 beats, and in no other chapter');
+  // typed by hand, with nothing after it that is a drop; and the last chapter of all, which ends nowhere
+  const typed = buildMap(a, [{ id: a.id, starts: [{ chapter: 'groove', bar: 1 }, { chapter: 'build', bar: 41 }, { chapter: 'groove', bar: 49 }, { chapter: 'build', bar: 105 }] }]);
+  assert.deepEqual([42, 106].map(function (bar) { return storyAt(typed, a, a.beats[4 * (bar - 1)].ms).falls; }), [true, true]);
+});
+
 test('a jump, a loop, a needle search: the story is a function of the position and nothing else', function () {
   const a = madeUp(TWICE.track), m = buildMap(a), end = a.beats[a.beats.length - 1].ms;
   const inOrder: string[] = [];

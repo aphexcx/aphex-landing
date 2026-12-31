@@ -32,10 +32,10 @@ export function told(track: Part[], b: number, ear = false): Story {
   if (track[i][0] === 'drop') drops++;
   let next: number | null = null, at = from + track[i][1];
   for (let j = i + 1; j < track.length && next === null; j++) { if (track[j][0] === 'drop') next = at - b; at += track[j][1]; }
-  return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, drops, source: ear ? 'microphone' : 'decks' });
+  return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, falls: !ear && track[i][0] === 'build' && i + 1 < track.length && track[i + 1][0] !== 'drop', drops, source: ear ? 'microphone' : 'decks' });
 }
 export function colours(i: number): Moment['colors'] { const p = PALETTES[i % PALETTES.length]; return { a: new THREE.Color(p.a), b: new THREE.Color(p.b), c: new THREE.Color(p.c) }; }
-export function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette) }; }
+export function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || (story.chapter === 'build' && !story.falls) ? 0.2 : 1, colors: colours(palette) }; }
 
 export interface Sent { t: number; beat: number; story: Story; bytes: Uint8Array; light: Float32Array }
 /** What the lamps show of a frame, by the rig room's reader. */

@@ -13,6 +13,8 @@ export interface Now {
   /** Beats until the chapter ends, and until the drop; null: nobody knows. */
   ends: number | null;
   toDrop: number | null;
+  /** A build that leads to no drop: it falls into a breakdown. */
+  falls: boolean;
   drops: number;
   /** The music's beats, whole on the beat; and how far into its bar it is, 0 to 4. */
   beat: number;
@@ -43,12 +45,13 @@ export function crest(d: number, wide: number): number { return 1 - smooth(Math.
 /** The last of the light goes over this stretch before a drop (beats), and stays away until it: the lamps are dark, the heads turn to where the drop has them. */
 export const DARK_FROM = 2.25, DARK = 1.5;
 /**
- * How far up a build is, 0 to 1: by the drop's own beat where it is known (the way is as long as the chapter), else as far as the ear says; how many steps
- * it takes to a beat (they double on the bar lines before a known drop, as a snare roll does); and the one colour everything rises into.
+ * How far up a build is, 0 to 1: by the beat of its top where that is known (the drop, or where it falls into a breakdown: the way is as long as the chapter),
+ * else as far as the ear says; the beats to that top; how many steps it takes to a beat (they double on the bar lines before a known top, as a snare roll
+ * does); and the one colour everything rises into.
  */
-export function climb(n: Now): { q: number; rate: number; one: Rgb } {
-  const q = clamp01(n.toDrop === null ? n.p : n.beatsIn / Math.max(1, n.beatsIn + n.toDrop - DARK));
-  return { q, rate: n.toDrop === null ? (q < 0.4 ? 1 : q < 0.72 ? 2 : 4) : n.toDrop > 16 ? 1 : n.toDrop > 8 ? 2 : 4, one: blend(n.b, n.a, smooth(1.2 * q - 0.2)) };
+export function climb(n: Now): { q: number; top: number | null; rate: number; one: Rgb } {
+  const top = n.falls ? n.ends : n.toDrop, q = clamp01(top === null ? n.p : n.beatsIn / Math.max(1, n.beatsIn + top - DARK));
+  return { q, top, rate: top === null ? (q < 0.4 ? 1 : q < 0.72 ? 2 : 4) : top > 16 ? 1 : top > 8 ? 2 : 4, one: blend(n.b, n.a, smooth(1.2 * q - 0.2)) };
 }
 /**
  * Which stretch of `n` beats a count is in, and how far into it. By ear a chapter can begin up to two beats before the bar line its count goes from: that is
