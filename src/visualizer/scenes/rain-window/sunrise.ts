@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { Story } from '../../story';
 import { ease } from '../kit';
 import { c01, lerp } from './contract';
-import { PHOTO_AT } from './way';
+import { lastWay, PHOTO_AT } from './way';
 
 // ---------------------------------------------------------------------------
 // When, and how high
@@ -51,7 +51,7 @@ export function riseFor(s: Readonly<Story>, r: number, risen = 0, breach = breac
   if (s.drops > 2) return 2;
   if (s.drops === 1) return Math.max(risen, r < breach ? r / breach : s.chapter === 'peak' || s.chapter === 'outro' ? 1 + 0.8 * ease((r - breach) / Math.max(0.1, 1.4 - breach)) : 1 + BY_THE_DROP * climbs(c01((r - breach) / (2 - breach))));
   const up = 1 + BY_THE_DROP + 0.06 * (1 - Math.exp(-s.beatsIn / 0.8)) + (AFTER_IT - 1.06 - BY_THE_DROP) * c01(s.beatsIn / 16);
-  return Math.max(risen, s.chapter === 'drop' ? up : s.chapter === 'peak' ? AFTER_IT + (2 - AFTER_IT) * ease((s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128)) / 0.9) : 2);
+  return Math.max(risen, s.chapter === 'drop' ? up : s.chapter === 'peak' ? AFTER_IT + (2 - AFTER_IT) * ease(lastWay(s) / 0.9) : 2);
 }
 /** Its way through the build: the first rim of it is there at once, over some two of 64 beats; then slowly on, all the way. */
 function climbs(x: number): number { return 0.13 * ease(x / 0.03) + 0.87 * x; }

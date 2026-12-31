@@ -134,6 +134,8 @@ export function behindAt(u: number): number {
   return u < OVER_THE_LAKE ? LAKE_M - EASE_IN * (IN_M - LAKE_M) / (1 - OVER_THE_LAKE) * (OVER_THE_LAKE - u) : IN_M - (IN_M - LAKE_M) * Math.pow(1 - c01((u - OVER_THE_LAKE) / (1 - OVER_THE_LAKE)), EASE_IN);
 }
 
+/** How far through its way the last peak is (it ends in the beautiful day): by its map, or by its beats. */
+export function lastWay(s: Readonly<Story>): number { return s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128); }
 /** A cloud in our way: the beats until we are in it and until we are out of it again (under 0: since), and whether it is a bank or one heap. */
 export interface Ahead { in: number; out: number; bank: boolean }
 /**

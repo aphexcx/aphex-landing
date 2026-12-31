@@ -6,6 +6,7 @@
 // worked out at its few vertices, not at its pixels: there are more vertices to a blade than it is pixels wide.
 
 import * as THREE from 'three';
+import { BLOWS, BREEZE } from './breeze';
 import { c01, groundAt, Kit, LAKE, lerp, mat, mesh, Now, shoreAt, TAU, WIN } from './contract';
 
 // ---------------------------------------------------------------------------
@@ -183,9 +184,9 @@ export function meadow(): number[][] {
 // Shaders
 
 /** The curve of a stalk in the wind, and the light in the grass. Goes after LIT, in a vertex shader. */
-const STALK = ALL_LAND + /* glsl */ `
+const STALK = ALL_LAND + BREEZE + /* glsl */ `
 attribute vec3 aFoot; attribute vec4 aHow, aWho;   // (height, width, where it leans to, how it bows), (lean, its strip in the picture, how high the grass stands round it, its own number)
-float blown, sheen = 1.0;                          // how hard the gust blows here now (stalk() finds it); how much of the gray sky a wet blade shows
+float blown, bent, sheen = 1.0;                    // how hard the gust blows here now, how far the breeze has bent it (stalk() finds them); how much of the gray sky a wet blade shows
 /** shadeAt() with one look: there are so many blades that no one sees the edge of a shade on one. */
 float shadeOn(vec3 p) {
   vec4 q = uShadeM * vec4(p, 1.0);
@@ -193,14 +194,14 @@ float shadeOn(vec3 p) {
   return c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0 ? patchAt(p.xz) : patchAt(p.xz) * texture(uShade, c - vec3(0.0, 0.0, 0.0012));
 }
 float pixelAt(vec3 p) { return 2.0 * uTan.y * max(distance(p, uStand), 0.3) / uRes.y; }
-/** The three points of the curve: the foot, b1, b2. The gust leans it over, it trembles in it, on the beat it nods. */
+/** The three points of the curve: the foot, b1, b2. The gust leans it over, it trembles in it, and with every beat a front of the breeze comes by and lays it over. */
 void stalk(float h, float flex, out vec3 b1, out vec3 b2) {
   float t = uAir.z, k = aWho.w, g = gustAt(aFoot.xz), a = aHow.z * TAU;
-  blown = g;
-  vec2 w = vec2(0.912, 0.410), f = vec2(cos(a), sin(a));
+  blown = g; bent = breezeAt(aFoot.xz, 0.16 * fract(k * 13.7) + 0.12 * h);   // (a tall one answers later)
+  vec2 w = vec2(${BLOWS[0].toFixed(3)}, ${BLOWS[1].toFixed(3)}), f = vec2(cos(a), sin(a));
   float at = dot(aFoot.xz, w);
-  float push = flex * (0.16 * uGust.y + 1.05 * g + (0.035 + 0.17 * g) * sin(t * (2.6 + 1.9 * k) + k * 40.0 - at * 1.3));
-  vec2 lean = f * aWho.x * (1.0 + 0.55 * uGust.w) + w * push + vec2(-w.y, w.x) * flex * (0.02 + 0.13 * g) * sin(t * (3.7 + 2.9 * fract(k * 7.3)) + k * 91.0) + f * 0.045 * uGust.z;
+  float push = flex * (0.16 * uGust.y + 1.05 * g + (0.035 + 0.17 * g) * sin(t * (2.6 + 1.9 * k) + k * 40.0 - at * 1.3) + (0.20 + 0.09 * fract(k * 5.1)) * bent);
+  vec2 lean = f * aWho.x * (1.0 + 0.55 * uGust.w) + w * push + vec2(-w.y, w.x) * flex * (0.02 + 0.13 * g) * sin(t * (3.7 + 2.9 * fract(k * 7.3)) + k * 91.0);
   vec3 up = unit(vec3(lean.x, 1.0, lean.y));
   float bow = aHow.w * (0.75 + 0.45 * uGust.w);
   b1 = aFoot + unit(vec3(0.35 * lean.x, 1.0, 0.35 * lean.y)) * h * 0.55;
@@ -221,6 +222,7 @@ void meadowLight(vec3 p, vec3 n, float rough, float under, float thin, vec3 thro
   float ns = dot(n, s), nv = clamp(dot(n, v), 0.02, 1.0), to = clamp(dot(-v, s), 0.0, 1.0), to2 = to * to;
   much = skyLight(n) * ao + sun * max(ns, 0.0);
   much += thin * through * (sun * (0.25 + 0.60 * max(-ns, 0.0) + 0.55 * to2 * to2 * to2) + skyLight(-n) * 0.40 * ao);
+  much *= 1.0 + 0.26 * bent * open;                      // (a blade laid over shows its pale side: so one sees the wind run)
   much *= mix(1.0, 0.70, wet) * mix(1.8, 1.0, uSky.x);   // (the eye opens to the gloom of the storm)
   rough = mix(rough, 0.28, 0.75 * wet);
   vec3 h = unit(s + v);
