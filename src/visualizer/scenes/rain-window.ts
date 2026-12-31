@@ -18,6 +18,9 @@
 // storm, 1 the beautiful day; it only gets better, until the THIRD drop is on its way (FINALE). A track with one drop has its reveal
 // in that drop's peak; the microphone, which cannot know what comes, after 56 beats of it.
 //
+// THE ACCENT on the line, every 32 beats (accent.ts): the scene draws its own (answerFor). While the storm is with us, and up in it, a stroke of
+// lightning in the clouds; once the sun is out, a flare of it in the lens; and before that, in the dawn, its light swells over the hills.
+//
 // What answers the music: in a breakdown and a build each stab of the synth (Stabs hears them one by one): lightning while
 // they are slow, and always the lamps across the lake, a glow that travels in the clouds, and the FIRE. That one burns in the
 // room, just off the picture (uFireAt, uFire; fireOn() is its light on anything); in a groove it flares with the kick.
@@ -41,6 +44,7 @@ import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part,
 import { Air } from './rain-window/air';
 import { CELL_LIGHT, Cells } from './rain-window/cells';
 import { Flashes } from './rain-window/flashes';
+import type { Accent } from '../accent';
 import { stageLights } from '../lights/accents';
 import { Glass } from './rain-window/glass';
 import { RainHint } from './rain-window/hint';
@@ -53,7 +57,7 @@ import { Rain } from './rain-window/rain';
 import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
-import { brightAt, breachAt, BY_THE_DROP, degreesAt, DISC, discOut, hourAt, meanAt, momentOf, NOTCH, RIDGE, riseFor, sinceBreach, sunHigh } from './rain-window/sunrise';
+import { brightAt, catches, degreesAt, DISC, discOut, hourAt, meanAt, momentOf, NOTCH, RIDGE, riseFor, sinceBreach, sunHigh } from './rain-window/sunrise';
 import { Tree } from './rain-window/tree';
 import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, grooveOn, headingAt, heightAt, highAt, INTO, lateFor, onceIn, PHOTO_AT, revealFor, riseAt, scudFor, sinkAt, speedFor, TEASE, UNIT, wayIn } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
@@ -151,7 +155,7 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     o.dawn = ease((r - 0.03) / 0.85) * (1 - 0.6 * up); o.morn = ease((r - 0.03) / 0.24);
     o.sun = 0.14 * on + 0.58 * out + 0.15 * ease((up - 0.2) / 0.3); o.ray = lerp(0.42 * u, 0.9, on); o.shaft = lerp(0.10 * u, 0.28 + 0.5 * out, on); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.3 * on * (1 - out);
     o.glint = since > 0 ? ease(since / 0.6) * (0.55 + 0.75 * Math.exp(-since / 5) + 0.45 * out) : 0;   // (the first of it is a point that dazzles)
-    o.find = (0.35 * ease((since + 7) / 7) + 0.65 * ease(since / 5)) * (1 - ease((r - 1.35) / 0.45));
+    o.find = (0.35 * ease(1 + since / catches(s, from)) + 0.65 * ease(since / 5)) * (1 - ease((r - 1.35) / 0.45));
     if (s.chapter === 'build') o.burn = Math.max(o.burn, 0.95 * ease((r - 1.45) / 0.45));   // (against so much light the word burns by itself: more and more, up to the drop)
     if (s.chapter === 'peak' || s.chapter === 'outro') o.burn = Math.max(o.burn, 0.75 * ease((r - 1.12) / 0.26));   // (no second drop: the wide view is the end, and the word is read in it)
     if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; o.morn *= 1 - ease((p - 0.5) / 0.45); }
@@ -247,8 +251,9 @@ function strokeAt(phase: number): number { const x = mod(phase, 1); return ease(
  * A flash of lightning: how near (0 behind the hills, 1 over us), how bright, whether its bolt is seen (without one it is a light
  * in the clouds behind the hills), in how many seconds the sky is lit (left out: 0.07), and whether it is a drop's: that one tears
  * the whole sky open, with a second way down to the lake and an arm along the clouds. `sky`: how much of its light the sky takes (left out: all; Flashes).
+ * `line`: it is the accent on the line: the room's lamps have their own there (lights/language.ts), and are not told of it.
  */
-export interface Strike { near: number; gain: number; bolt: boolean; rise?: number; big?: boolean; sky?: number }
+export interface Strike { near: number; gain: number; bolt: boolean; rise?: number; big?: boolean; sky?: number; line?: boolean }
 /** The strike the first drop comes in, and the third one's, in which the window breaks: no mist and no glass keep that one from us, so it needs less. */
 const FIRST_STRIKE: Strike = { near: 1, gain: 1.3, bolt: true, big: true }, THIRD_STRIKE: Strike = { near: 1, gain: 1.05, bolt: true, big: true };
 /**
@@ -283,6 +288,26 @@ export function strikeFor(s: Readonly<Story>, beat: number): Strike | null {
   if (s.chapter === 'groove') return { near: 0.3 + 0.5 * h, gain: 0.42, bolt: h > 0.4 };
   return mod(phrase, 2) === 0 ? { near: 0.1 + 0.2 * h, gain: 0.4, bolt: false } : null;
 }
+
+/**
+ * What the accent on the line is made of, by what stands in the sky: lightning while the storm is with us, and up in it; the sun, once a
+ * rim of it is over the ridge and no cloud has taken it away again; and in between the dawn. Never nothing.
+ */
+export function answerFor(s: Readonly<Story>, l: Readonly<Pick<Look, 'day' | 'rise' | 'sun' | 'morn'>>): 'bolt' | 'sun' | 'dawn' {
+  if (s.chapter === 'intro' || s.drops < 1 || s.drops >= FINALE || l.day <= 0.34) return 'bolt';
+  return l.rise >= 1 && l.sun > 0.1 ? 'sun' : l.morn > 0.3 ? 'dawn' : 'bolt';
+}
+/** The stroke of lightning on the line: in the clouds, some way off; the harder the line is struck the nearer. A breakdown's is a light that swells in them, a bolt far off. `n`: a number of its own. */
+export function strikeOnLine(s: Readonly<Story>, a: Readonly<Pick<Accent, 'kind' | 'much'>>, n: number): Strike {
+  const h = hash(n * 2.7 + 0.4), high = s.drops >= FINALE && s.chapter !== 'intro';
+  if (high) return { near: 0.45 + 0.4 * h, gain: 0.8 + 0.35 * a.much, bolt: true, line: true };
+  if (a.kind === 'soft') return { near: 0.30 + 0.25 * h, gain: s.chapter === 'intro' ? 0.74 : 0.52, bolt: true, rise: 0.10, line: true };
+  if (a.kind === 'lift') return { near: 0.40 + 0.2 * h, gain: 0.5, bolt: true, rise: 0.12, line: true };
+  return { near: 0.62 + 0.3 * h, gain: 0.62 + 0.42 * a.much, bolt: true, line: true };
+}
+/** The sun's flare on the line, `b` beats after it, `per` of them a second: up in four frames, and down over a bar. And the dawn's: a swell over two beats that takes six to go. */
+export function flareAt(b: number, per: number): number { return ease(b / per / 0.07) * Math.exp(-b / 1.7) * (1 - ease((b - 3.5) / 2)); }
+export function swellsAt(b: number): number { return ease(b / 2) * (1 - ease((b - 2) / 6)); }
 
 /** What is left of a strike's light after `t` seconds, 1 to 0, `k` times as fast as e. It goes in steps, as the sky's does, each of its own (`own`: 0 to 1): it holds, and falls, and holds. But it never comes up again: a strike is ONE flash. */
 export function afterglow(t: number, k: number, own: number): number {
@@ -516,6 +541,7 @@ export class RainWindow extends Base {
   private struck = 99;       // seconds since the lightning, and what it was
   private strike: Strike = { near: 0, gain: 0, bolt: false };
   private flashes = new Flashes();
+  private line: { since: number; how: 'bolt' | 'sun' | 'dawn'; much: number; sky: number } | null = null;   // the accent on the line, as it was on the frame before
   private boltSeed = 1;
   private stabs = new Stabs();
   private stab = 99;         // seconds since a stab of the synth, how many there were, and beats without one in this breakdown
@@ -620,7 +646,7 @@ export class RainWindow extends Base {
     this.clock = this.drift = this.way = this.fast = this.streams = this.toldDrops = 0;
     this.place.set(0, 0, 0);
     this.hitBy({ near: 0, gain: 0, bolt: false }, 1);
-    this.struck = 99; this.flashes = new Flashes();
+    this.struck = 99; this.flashes = new Flashes(); this.line = null;
     this.crackBeat = NaN;
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
@@ -691,6 +717,21 @@ export class RainWindow extends Base {
     // (the limiter hears of it only where it is seen: whoever comes in later in that round, or late in that drop, finds the day and no flash; `hit` is 99 outside a drop)
     const sunDrop = story.drops === FINALE - 1, sunrise = cut && sunDrop, flash = this.lens.flash(sunDrop ? this.hit : 99, sunrise ? (this.hit < 4.4 ? this.flashes.drop() : 1) : 0, first || this.cue < 0.3 || came !== 'build', dt);
 
+    // ---- The accent on the line: which it is is told as it begins, and stays so
+    const said = f.accent || null, begins = said !== null && said.since < 1 && (!this.line || said.since < this.line.since);
+    let sunny_ = 0, dawns = 0;
+    if (!said) this.line = null;
+    else {
+      if (begins) this.line = { since: 0, how: answerFor(story, want), much: 0, sky: 1 };
+      if (this.line) {
+        this.line.since = said.since;
+        // (a drop close behind it must not find the sky just lit, or it would be held back: there the line is struck softly, and the limiter is not told. By ear, in a build, one may always be close)
+        if (begins) { const soon = story.chapter === 'build' && (story.toDrop === null || story.toDrop < 1.7 * a.bpm / 60); this.line.sky = this.line.how === 'dawn' ? 1 : soon ? 0.5 : this.flashes.drop(); this.line.much = said.much * (this.line.how === 'sun' ? this.line.sky : 1); }
+        sunny_ = this.line.how === 'sun' ? this.line.much * flareAt(said.since, a.bpm / 60) : 0; dawns = this.line.how === 'dawn' ? this.line.much * swellsAt(said.since) : 0;
+      }
+    }
+    this.lens.flare = sunny_;
+
     // ---- The camera
     // (a drop that comes out of its build finds the camera there already; out of anything else it is a cut, and so is a cue to anywhere)
     if (through_) this.eye.stand(BEFORE_THE_GLASS);
@@ -713,7 +754,7 @@ export class RainWindow extends Base {
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
     if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || !this.strike.big) && story.beatsIn < 1) this.hitBy(Object.assign({}, bang ? THIRD_STRIKE : FIRST_STRIKE, { sky: this.flashes.drop() }), bang ? 11 : 7);   // the first drop and the third come in a flash of lightning (whatever struck just before does not stand in its way; but a DJ who cues back to it again and again gets no strobe)
-    this.lightning(story, f.story, a, stab, dt);
+    this.lightning(story, f.story, a, stab, dt, begins && this.line && this.line.how === 'bolt' ? said : null);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
     W.uCamR.value.setFromMatrixColumn(cam.matrixWorld, 0);
@@ -730,11 +771,11 @@ export class RainWindow extends Base {
     this.glass.cracks.visible = L.crack > 0.002 && stands;
     this.glass.uLens.value = ease((-0.3 - this.at.z) / 1.5) * c01(L.rain * 1.5);
     W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.80), 0.45 * L.dark);   // (after the first drop it is at its darkest: its lightning lights it, and the word)
-    W.uDawn.value = L.dawn < 0.002 ? 0 : L.dawn;
-    W.uSunAt.value.set(NOTCH - 0.30 * L.climb, sunHigh(L.rise) + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.5 * flash + 0.22 * (1 - flash) * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
+    W.uDawn.value = L.dawn < 0.002 ? 0 : L.dawn * (1 + 0.6 * dawns);
+    W.uSunAt.value.set(NOTCH - 0.30 * L.climb, sunHigh(L.rise) + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.5 * flash + 0.35 * sunny_ + 0.22 * (1 - flash) * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
     const deg = degreesAt(L.rise);
-    W.uMorn.value.set(L.morn < 0.002 ? 0 : L.morn > 0.998 ? 1 : L.morn, momentOf(deg), brightAt(L.rise), deg);
-    W.uMorn2.value.set(1 / meanAt(L.rise), ease((L.rise - 0.72) / 0.36) * (0.75 + 0.5 * flash), Math.min(1, 0.55 * L.glint + 0.45 * discOut(L.rise)), 0.030 * (L.rise - 1));
+    W.uMorn.value.set(L.morn < 0.002 ? 0 : L.morn > 0.998 ? 1 : L.morn, momentOf(deg), brightAt(L.rise) * (1 + 0.22 * dawns), deg);
+    W.uMorn2.value.set(1 / meanAt(L.rise), ease((L.rise - 0.72) / 0.36) * (0.75 + 0.5 * flash + 0.25 * sunny_) + 0.55 * dawns, Math.min(1, 0.55 * L.glint + 0.45 * discOut(L.rise)), 0.030 * (L.rise - 1));
     this.sunIn(story, L, flash);
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
@@ -1056,10 +1097,11 @@ export class RainWindow extends Base {
    * Strikes on the synth's stabs (strikeOn) and, where there are none, on the music's beat (strikeFor), those never within a
    * second and a half of the last; and what is left of it.
    */
-  private lightning(story: Readonly<Story>, raw: Readonly<Story>, a: Frame['audio'], stab: number, dt: number): void {
+  private lightning(story: Readonly<Story>, raw: Readonly<Story>, a: Frame['audio'], stab: number, dt: number, line: Readonly<Accent> | null): void {
     this.struck = Math.min(99, this.struck + dt); this.flashes.tick(dt, dt * a.bpm / 60);
     const on = stab > 0 && this.struck > 0.6 ? strikeOn(story, this.gap, this.heard) : null;
-    if (on) this.hitBy(on, this.heard % 997 + 1000);
+    if (line) { const n = 2000 + mod(Math.round(a.beatPos), 997); this.hitBy(Object.assign(strikeOnLine(story, line, n), { sky: this.line!.sky }), n); }
+    else if (on) this.hitBy(on, this.heard % 997 + 1000);
     else if (a.onBeat && this.struck > 1.5 && this.flashes.room(story.toDrop, a.bpm / 60) && (story.chapter !== 'breakdown' || story.drops >= FINALE || this.without > 32)) {
       const s = strikeFor(story, a.beatIndex), k = falls(raw) ? c01(raw.p) : 0;   // (in a build that falls each comes nearer)
       if (s && k > 0) { s.near = lerp(s.near, 0.85, k); s.gain = lerp(s.gain, 0.62, k); s.bolt = s.bolt || k > 0.4; }
@@ -1068,11 +1110,11 @@ export class RainWindow extends Base {
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
     const left = Math.max(0, ease(T / soft) * s.gain * (s.sky ?? 1) * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high) - 0.006);   // (its last hundredth no eye sees, and it costs as much as the first)
     B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
-    stageLights.flash(1.25 * Math.sqrt(left * lerp(0.5, 1, s.near)), BOLT, s.big ? 'all' : 'bars', s.big ? null : this.boltX / 0.6);   // and a strike in the room, from the side it comes from,
-    if (!s.big) stageLights.flash(Math.sqrt(left * lerp(0.25, 0.8, s.near)), BOLT, 'ceiling', this.boltX / 0.6);                                         // and in the clouds over the crowd
+    if (!s.line) stageLights.flash(1.25 * Math.sqrt(left * lerp(0.5, 1, s.near)), BOLT, s.big ? 'all' : 'bars', s.big ? null : this.boltX / 0.6);   // and a strike in the room, from the side it comes from,
+    if (!s.big && !s.line) stageLights.flash(Math.sqrt(left * lerp(0.25, 0.8, s.near)), BOLT, 'ceiling', this.boltX / 0.6);                                         // and in the clouds over the crowd
     // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire
-    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : 0.24;
-    const light = s.bolt ? ease(T / lerp(0.07, 0.20, high)) * Math.exp(-T * 7) * (1 - ease((T - hold) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) : 0;
+    const how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute, hold = s.big ? 0.34 : s.line ? 0.32 : 0.24;
+    const light = s.bolt ? ease(T / lerp(0.07, 0.20, high)) * Math.exp(-T * 7) * (1 - ease((T - hold) / 0.20)) * (s.rise === undefined ? s.gain : 0.6) * (s.line ? 1.25 : 1) : 0;
     for (let i = 0; i < this.boltCount; i++) how.setY(i, light * this.boltLit[i] * c01(1 + (T / 0.034 - this.boltWhen[i]) * 4));
     how.needsUpdate = true;
     this.boltGeo.instanceCount = light > 0.004 ? this.boltCount : 1;
@@ -1086,7 +1128,7 @@ export class RainWindow extends Base {
   private writeBolt(): void {
     const s = this.strike, r = this.boltSeed, seg = this.boltGeo.getAttribute('aSeg') as THREE.InstancedBufferAttribute, how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute;
     const arcs = this.w.uArc.value, x0 = s.big ? -0.20 : s.rise === undefined ? (hash(r * 1.3) - 0.5) * 0.60 - 0.06 : (hash(r * 1.3) - 0.5) * 0.9,   // (a bolt not behind the tree)
-      top = s.big ? 0.62 : lerp(0.24, 0.5, s.near), thick = s.big ? 0.0026 : lerp(0.0010, 0.0020, s.near);
+      top = s.big ? 0.62 : lerp(0.24, 0.5, s.near), thick = s.big ? 0.0026 : lerp(0.0010, 0.0020, s.near) * (s.line ? 1.15 : 1);
     this.boltCount = 1; this.boltLit[0] = 0; this.boltX = x0;
     this.w.uArcLit.value.forEach(function (_, i, all) { all[i] = s.big && i > 2 ? [0.30, 0.55, 0.16][i - 3] : 1; });
     if (!s.bolt) {                                      // a light in the clouds behind the hills, as wide as they are

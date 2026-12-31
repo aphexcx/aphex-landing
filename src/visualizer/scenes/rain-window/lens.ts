@@ -154,6 +154,8 @@ export class Lens implements Part {
   private uGlare = { value: new THREE.Vector3() };
   private up = 1;            // how far the flash has come up, and how much of it there is
   private much = 1;
+  /** The sun's flare on the line, 0 to 1 (rain-window.ts, flareAt). */
+  flare = 0;
   private sun: THREE.Mesh;
   private light = target(16, 16);
   private lensPass: THREE.Scene;
@@ -166,7 +168,7 @@ export class Lens implements Part {
     this.sun = full(mat(kit, OVER_VS, OVER_FS, Object.assign({ uView: { value: view }, uLight: { value: this.light.texture } }, glass), DAZZLED), 21);
     this.room = [this.sun];
   }
-  enter(): void { this.up = this.much = 1; this.uGlare.value.set(0, 0, 0); }
+  enter(): void { this.up = this.much = 1; this.flare = 0; this.uGlare.value.set(0, 0, 0); }
   /**
    * The flash, `b` beats after the drop that is the sun's (a large number: none). `begins`: with this frame it does, and so much of
    * it (1: all; 0: it does not begin); `there`: and we have jumped into it, so it is there at once. Returns how much brighter the
@@ -176,12 +178,12 @@ export class Lens implements Part {
     if (begins > 0) { this.up = there ? 1 : 0; this.much = begins; }
     this.up = Math.min(1, this.up + dt / RISE);
     const [blind, slow] = glareAt(b), up = b < 16 ? ease(this.up) * this.much : 0;
-    this.uGlare.value.x = up * blind; this.uGlare.value.y = up * slow;
+    this.uGlare.value.x = up * blind; this.uGlare.value.y = up * slow + 0.34 * this.flare * (1 - up * slow);
     return up * slow;
   }
   update(n: Now): void {
     const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * Math.max(n.look.glint, c01((n.look.sun - 0.45) / 0.3));
-    G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny);
+    G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny + 1.8 * this.flare);
     this.sun.visible = G.x + G.y + G.z > 0.004;
   }
   resize(w: number, h: number): void { const k = Math.min(0.5, 720 / h); this.light.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }

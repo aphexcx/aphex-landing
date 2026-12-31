@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { Story } from '../../story';
 import { ease } from '../kit';
 import { c01, lerp } from './contract';
+import { PHOTO_AT } from './way';
 
 // ---------------------------------------------------------------------------
 // When, and how high
@@ -52,13 +53,15 @@ export function riseFor(s: Readonly<Story>, r: number, risen = 0, breach = breac
 }
 /** Its way through the build: the first rim of it is there at once, over some three of 64 beats; then slowly on, all the way. */
 function climbs(x: number): number { return 0.17 * ease(x / 0.05) + 0.83 * x; }
-/** Beats since the breach (under 0: until it), by how fast this chapter goes along the reveal's way. `from`: how far that was as the chapter began. */
-export function sinceBreach(s: Readonly<Story>, r: number, from = 1, breach = breachAt()): number {
+/** How many beats all of the reveal's way would take, as fast as this chapter goes along it. `from`: how far that was as the chapter began. */
+function whole(s: Readonly<Story>, from: number): number {
   const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
-  if (s.drops > 1) return 99;
-  const long = s.chapter === 'breakdown' ? len || 40 : s.chapter === 'build' ? (len || 32) / Math.max(0.2, 2 - from) : s.chapter === 'peak' ? (len ? 0.75 * len : 72) / 1.4 : 32;
-  return (r - breach) * long;
+  return s.chapter === 'breakdown' ? len || 40 : s.chapter === 'build' ? (len || 32) / Math.max(0.2, 2 - from) : s.chapter === 'peak' ? (len ? 0.75 * len : 72) / 1.4 : 32;
 }
+/** Beats since the breach (under 0: until it). */
+export function sinceBreach(s: Readonly<Story>, r: number, from = 1, breach = breachAt()): number { return s.drops > 1 ? 99 : (r - breach) * whole(s, from); }
+/** So many beats before it the photograph begins to catch the light: as the sun is about to peek. Never before it lies in the picture (PHOTO_AT; by ear that comes a little late). */
+export function catches(s: Readonly<Story>, from = 1, breach = breachAt()): number { return Math.max(0.5, Math.min(7, 0.55 * (breach - PHOTO_AT) * whole(s, from) - (s.source === 'decks' ? 0 : 3))); }
 
 /** Between the places of a list, straight on. */
 function read(list: number[][], x: number): number {
@@ -67,8 +70,8 @@ function read(list: number[][], x: number): number {
   return lerp(list[i][1], list[i + 1][1], c01((x - list[i][0]) / (list[i + 1][0] - list[i][0])));
 }
 /** Where the sun really would be for such a sky (degrees over the horizon): it breaches the ridge under a sky that still has all its red; and how bright all of it is to an eye that has got used to the dark. */
-export function degreesAt(rise: number): number { return read([[0, -9.5], [0.5, -6.8], [0.75, -5.3], [1, -3.5], [1.07, -1.7], [1 + BY_THE_DROP, 0.3], [1.38, 4.5], [2, 14]], rise); }
-export function brightAt(rise: number): number { return read([[0, 0.034], [0.3, 0.052], [0.6, 0.082], [0.85, 0.115], [1, 0.145], [1.07, 0.185], [1 + BY_THE_DROP, 0.235], [1.38, 0.32], [2, 0.34]], rise); }
+export function degreesAt(rise: number): number { return read([[0, -9.5], [0.5, -6.8], [0.75, -5.3], [1, -3.5], [1.07, -1.7], [1 + BY_THE_DROP, 0.0], [1.23, 0.7], [1.38, 1.7], [1.7, 5], [2, 14]], rise); }
+export function brightAt(rise: number): number { return read([[0, 0.034], [0.3, 0.052], [0.6, 0.082], [0.85, 0.115], [1, 0.145], [1.07, 0.185], [1 + BY_THE_DROP, 0.235], [1.38, 0.30], [2, 0.34]], rise); }
 
 // ---------------------------------------------------------------------------
 // The air
@@ -242,8 +245,8 @@ export function eyed(o: number[], bright: number): number[] {
 /** What the hour gives everything it shines on: the high sky, the light low over the hills, the sun itself (as bright as 1), the land. */
 export function hourAt(rise: number): { zenith: number[]; haze: number[]; sun: number[]; land: number[] } {
   const deg = degreesAt(rise), bright = brightAt(rise), zenith = eyed(skyAt(100, 32, deg, [0, 0, 0]), bright * 0.42), haze = [0, 0, 0], o = [0, 0, 0];
-  // (the light on things is the whole sky's, and most of that is blue: the shadows are cool, before a horizon that burns)
-  for (const [round, up, much] of [[15, 5, 0.16], [60, 9, 0.30], [110, 14, 0.54]]) { eyed(skyAt(round, up, deg, o), bright * 0.95); for (let k = 0; k < 3; k++) haze[k] += o[k] * much; }
+  // (the light on things is the whole sky's, and most of that is blue: the shadows are cool, before a horizon that burns; and an eye that is used to the dark sees into them)
+  for (const [round, up, much] of [[15, 5, 0.16], [60, 9, 0.30], [110, 14, 0.54]]) { eyed(skyAt(round, up, deg, o), bright * lerp(1.7, 0.95, c01((rise - 0.35) / 0.8))); for (let k = 0; k < 3; k++) haze[k] += o[k] * much; }
   const sun = sunC(Math.max(1.7, Math.min(14, deg + 4.2)), 0.4, 5, [0, 0, 0]), l = lum(sun);
   for (let k = 0; k < 3; k++) sun[k] = lerp(1, sun[k] / l, 0.68);
   const land = [0.30, 0.52, 0.20].map(function (g, k) { return g * (haze[k] + 0.6 * zenith[k]); }), dim = bright * 0.42 / Math.max(1e-4, lum(land));

@@ -1,15 +1,17 @@
-// Rain Window, THE SECOND ROUND as it is seen (camera.ts: revealWay, wander; way.ts: riseFor, sunHigh), on made-up tracks:
+// Rain Window, THE SECOND ROUND as it is seen (camera.ts: revealWay, wander; sunrise.ts), on made-up tracks:
 //  - the cups and the pot, as the voice begins, and the photograph, as its picture line does, come into the picture at its lower edge,
 //    the ones on the right, the other on the left; what we look at stays the window, and the notch in the hills where the sun will come;
-//  - THE SUN RISES: all through the breakdown behind the hills, to the brink, and the second drop lifts it over them. No ray of it is on
-//    the land before the photograph's moment, little before the drop, and then all of it;
+//  - THE SUN RISES: all through the breakdown behind the hills, while the sky over them lightens; as the build begins its first rim breaches
+//    the ridge, and dazzles; it climbs through all of the build, and the second drop has the whole of it. No ray of it is on the land before
+//    the breach, and the photograph begins to catch the light a few beats sooner;
 //  - the camera walks as somebody does in that room: slowly, no way without a start and a settling, in a peak from place to place in a phrase or two.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Story } from '../src/visualizer/story';
 import { BAR, POST, WIN } from '../src/visualizer/scenes/rain-window/contract';
-import { gathers, NOTCH, PHOTO_AT, sunHigh, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
+import { BREACH, breachAt, brightAt, DISC, hourAt, morning, NOTCH, RIDGE, riseFor, skyAt, sunHigh } from '../src/visualizer/scenes/rain-window/sunrise';
+import { gathers, PHOTO_AT, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
 import { begins, dry, inside, length, ONE_ROUND, Part, Player, seen, show, standing, Thing, THREE_ROUNDS, v4 } from './rain-window-player';
 
 const SCENE = dry();
@@ -18,8 +20,9 @@ const EARS = [false, true];
 const by = function (ear: boolean): string { return ear ? ', by ear' : ', by the decks'; };
 /** After the first drop, a peak, a breakdown and a build of so many beats, and the second drop. */
 function second(calm: number, build: number, peak = 48): Part[] { return ([['intro', 16], ['groove', 32], ['breakdown', 32], ['build', 16], ['drop', 16], ['peak', peak], ['breakdown', calm], ['build', build], ['drop', 16], ['peak', 48], ['outro', 32]] as Part[]).filter(function (q) { return q[1] > 0; }); }
-/** How high the ridge is in the notch (the plane one unit ahead). */
-const RIDGE = 0.035;
+/** How far its upper edge stands over the ridge (under 0: below it), and its lower one. */
+function top(y: number): number { return y + DISC - RIDGE; }
+function foot(y: number): number { return y - DISC - RIDGE; }
 
 let SILL: Thing[] = [];
 const V = new THREE.Vector3();
@@ -70,7 +73,7 @@ test('Rain Window, the sunrise: as the voice begins the cups and the pot are jus
           const { box, mid } = placed(SILL.slice(0, 1));
           say(seen(SCENE.camera, SILL[0]) > 0.98, 'at the picture line all of the photograph: ' + seen(SCENE.camera, SILL[0]).toFixed(2));
           say(mid[0] < -0.4 && box[2] < 0 && mid[1] < -0.5 && box[3] < -0.5, 'it lies low on the left: ' + xy(mid) + ', up to ' + box[2].toFixed(2) + ', ' + box[3].toFixed(2));
-          if (!ear) say(inside(SCENE).look.find < 0.01 && inside(SCENE).look.sun < 0.01, 'in the shade: the ray ' + inside(SCENE).look.find.toFixed(2) + ', the sun ' + inside(SCENE).look.sun.toFixed(2));
+          if (!ear) say(inside(SCENE).look.find < (calm > 32 ? 0.01 : 0.2) && inside(SCENE).look.sun < 0.01, 'in the shade: the ray ' + inside(SCENE).look.find.toFixed(2) + ', the sun ' + inside(SCENE).look.sun.toFixed(2));
         }
         // nobody bends down to it: from there to the drop the eyes only come up again (the drift of the head is a two hundredth of a turn's way)
         lower = Math.max(lower, deep - aim.y);
@@ -90,47 +93,71 @@ test('Rain Window, the sunrise: as the voice begins the cups and the pot are jus
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
 });
 
-test('Rain Window, the sunrise: from the breakdown\'s first beat to the second drop the sun only rises, behind the hills, to the brink; the drop lifts it over them; no ray of it on the land before the photograph\'s moment, little before the drop, all of it then', function () {
-  assert.ok(sunHigh(1) < RIDGE && RIDGE - sunHigh(1) < 0.01, 'the brink is under the ridge, and hardly: ' + sunHigh(1).toFixed(3));
+test('Rain Window, the sunrise: the sun is under the hills through the breakdown while the sky lightens; it breaches the ridge as the build begins, and dazzles; it climbs all through the build; the drop has the whole of it; the photograph begins to catch the light a little before the breach', function () {
+  assert.equal(BREACH, 0);
+  assert.ok(top(sunHigh(1)) < 0 && top(sunHigh(1)) > -0.001, 'with 1 its upper edge is about to show: ' + top(sunHigh(1)).toFixed(4));
   const wrong: string[] = [];
   for (const [calm, build, peak] of [[16, 16, 32], [32, 16, 48], [64, 32, 64], [80, 64, 48], [128, 32, 80], [0, 32, 48]]) for (const ear of EARS) for (const bpm of [124, 150, 174]) {
     const what = 'a breakdown of ' + calm + ' and a build of ' + build + by(ear) + ', ' + bpm + ': ', say = function (ok: boolean, text: string): void { if (!ok) wrong.push(what + text); };
-    const track = second(calm, build, peak), drop = begins(track, 'drop', 2), line = calm ? begins(track, 'build', 2) : 0;
-    let last = -9, back = 0, brink = -9, highest = -9, before = 0, early = 0, over = -1, clear = 0, on = 9, glow = 0, fades = 0;
+    const track = second(calm, build, peak), drop = begins(track, 'drop', 2), line = begins(track, 'build', 2);
+    let last = -9, back = 0, told = -1, shows = -1, early = 0, dim = 0, wasSun = 0, bright = 0, darker = 0, light = -1, found = 0, dazzle = 0, soon = 0, out = -9, clear = -9, on = 9, slowest = 9, beatsUp = 0, yAt = 0;
     show(track, { ear, bpm, scene: SCENE, from: begins(track, 'peak'), until: length(track) }, function (_s, b) {
-      const y = v4(SCENE, 'uSunAt').y, l = inside(SCENE).look;
+      const y = v4(SCENE, 'uSunAt').y, l = inside(SCENE).look, z = v4(SCENE, 'uMorn').z;
       if (last > -9) back = Math.max(back, last - y);
-      if (b < line) brink = y;
+      if (told < 0 && PRIVATE.reveal >= 1) told = b;
+      if (shows < 0 && top(y) > 0.0008) shows = b;
+      if (told < 0) { early = Math.max(early, l.sun); soon = Math.max(soon, l.glint); }
+      if (light < 0 && l.find > 0.02) light = b;
       if (b < drop) {
-        highest = y;
-        if (PRIVATE.reveal < PHOTO_AT) early = Math.max(early, l.sun); else before = Math.max(before, l.sun);
-        if (l.dawn < glow - 1e-6 && !fades) fades = drop - b;
-        glow = Math.max(glow, l.dawn);
-      } else {
-        if (over < 0 && y > RIDGE) over = b - drop;
-        if (b < drop + 1.5) clear = y;
-        if (b < drop + 16) on = Math.min(on, l.sun);
-      }
+        dim = Math.max(dim, wasSun - l.sun); wasSun = l.sun; darker = Math.max(darker, bright - z); bright = z; out = y;
+        if (told >= 0 && b < told + 4) { found = Math.max(found, l.find); dazzle = Math.max(dazzle, l.glint); }
+        if (told >= 0 && b > told + 0.1 * build && b - beatsUp >= build / 8) { if (beatsUp > told) slowest = Math.min(slowest, (y - yAt) / (b - beatsUp) * build); beatsUp = b; yAt = y; }
+      } else { if (b < drop + 1.5) clear = y; if (b < drop + 16) on = Math.min(on, l.sun); }
       last = y;
     });
     say(back < 1e-9, 'in one frame it sinks by ' + back.toFixed(5));
-    say(highest < RIDGE, 'over the ridge before the drop: ' + highest.toFixed(4));
-    // (what we see is half a second behind what is told: in a breakdown of 16 or 32 beats that is some of the way still)
-    if (calm >= 64 && !ear) say(RIDGE - brink < 0.014, 'at the breakdown\'s end it is ' + (RIDGE - brink).toFixed(4) + ' under the ridge');
-    else if (calm && !ear) say(RIDGE - brink < 0.024, 'at the breakdown\'s end it is ' + (RIDGE - brink).toFixed(4) + ' under the ridge');
-    say(RIDGE - highest < 0.01, 'as the drop comes it is ' + (RIDGE - highest).toFixed(4) + ' under it');
-    // (0.54 to 0.66 beats, a quarter of a second)
-    say(over >= 0 && over < 0.75, 'it is over the ridge ' + over.toFixed(2) + ' beats after the hit');
-    say(clear > RIDGE + 0.013, 'and clear of it by a beat and a half: at ' + clear.toFixed(4));
-    say(early === 0, 'sun on the land before the photograph\'s moment: ' + early.toFixed(3));
-    say(before > 0.2 && before < 0.35, 'before the drop: ' + before.toFixed(3));
-    say(on > 0.7, 'and from it on: ' + on.toFixed(3));
-    // the glow over the hills grows until it holds its breath for the drop: over the last sixth of the build (of 64 beats: eleven)
-    say(glow > (calm + build > 32 ? 0.97 : 0.9), 'how much it glows: ' + glow.toFixed(2));
-    say(fades > 1 && fades < 0.175 * build, 'the glow falls ' + fades.toFixed(1) + ' beats before the drop');
+    if (!ear && calm) say(Math.abs(told - line) < 0.1, 'the story is at the breach at beat ' + (told - line).toFixed(2) + ' of the build');
+    say(shows >= told && shows < told + Math.max(1.6, 0.05 * build), 'its rim shows ' + (shows - told).toFixed(2) + ' beats after that');
+    say(early === 0 && soon === 0, 'sun on the land or in the lens before it: ' + early.toFixed(3) + ', ' + soon.toFixed(3));
+    say(dazzle > 0.8, 'the first rim dazzles: ' + dazzle.toFixed(2));
+    say(dim < 1e-6 && darker < 1e-6, 'it only gets lighter: the sun falls by ' + dim.toFixed(4) + ', the sky by ' + darker.toFixed(4));
+    if (calm >= 32 && !ear) say(light < told - 1 && light > told - 9, 'the photograph begins to catch the light ' + (told - light).toFixed(1) + ' beats before the breach');
+    if (calm) say(found > (ear ? 0.45 : 0.55), 'and lies in it four beats after: ' + found.toFixed(2));
+    say(slowest > 0.012, 'it climbs on in every eighth of the build: ' + slowest.toFixed(4));
+    say(foot(out) < 0 && foot(out) > -0.006, 'as the drop comes its lower edge is still at the ridge: ' + foot(out).toFixed(4));
+    say(foot(clear) > 0.006, 'a beat and a half later it stands clear of it: ' + foot(clear).toFixed(4));
+    say(on > 0.68, 'and the land lies in the sun: ' + on.toFixed(3));
     say(last > 0.25, 'by the track\'s end it is high: ' + last.toFixed(2));
   }
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
+});
+
+test('Rain Window, the sunrise: the breach is ONE number, in beats of playlist number 9: sixteen beats sooner it comes in the breakdown, sixteen later in the build; on every track the sun is up by the drop', function () {
+  const story = function (chapter: 'breakdown' | 'build', b: number, len: number): Story { return Object.assign({}, show([['peak', 1]], { until: 0.01, scene: SCENE }, function () { /* one frame, for a story */ }) && PRIVATE.told, { chapter, drops: 1, beatsIn: b, beatsLeft: len - b, p: b / len, source: 'decks' as const, toDrop: 1 }); };
+  for (const [beats, calm, build] of [[-16, 80, 64], [16, 80, 64], [0, 80, 64], [-16, 32, 16], [16, 32, 16], [-60, 16, 16], [60, 16, 16]]) {
+    let at = NaN, was = 0, back = 0;
+    for (let b = 0; b < calm + build; b += 0.25) {
+      const r = b < calm ? b / calm : 1 + (b - calm) / build, x = riseFor(b < calm ? story('breakdown', b, calm) : story('build', b - calm, build), r, 0, breachAt(beats));
+      if (Number.isNaN(at) && x >= 1) at = b - calm;
+      back = Math.max(back, was - x); was = x;
+    }
+    const want = beats < 0 ? Math.max(-0.5, beats / 80) * calm : Math.min(0.8, beats / 64) * build;
+    assert.ok(Math.abs(at - want) <= 0.3, beats + ' on ' + calm + ' and ' + build + ': it breaches at beat ' + at + ' of the build, wanted ' + want);
+    assert.ok(back < 1e-9 && was > 1.12, beats + ': up to ' + was.toFixed(3));
+  }
+});
+
+test('Rain Window, the morning\'s light: every number of the air\'s table is one, the blue hour is blue above and red below, and the light on the land only gets brighter and warmer until the sun is up', function () {
+  const m = morning();
+  assert.ok(m.sky.every(function (x) { return Number.isFinite(x) && x >= 0; }) && m.mean.every(function (x) { return x > 0 && Number.isFinite(x); }));
+  for (const deg of [-8, -6, -5]) { const low = skyAt(5, 0.6, deg, [0, 0, 0]), high = skyAt(40, 20, deg, [0, 0, 0]); assert.ok(low[0] > 3 * low[2] && high[2] > 1.2 * high[0], deg + ' degrees: ' + low + ' under ' + high); }
+  let was = 0;
+  for (let r = 0; r <= 2; r += 0.02) {
+    const b = brightAt(r), h = hourAt(r);
+    assert.ok(b >= was - 1e-9, 'rise ' + r.toFixed(2) + ': darker'); was = b;
+    for (const c of [h.zenith, h.haze, h.sun, h.land]) assert.ok(c.length === 3 && c.every(function (x) { return x >= 0 && x < 4; }), 'rise ' + r.toFixed(2) + ': ' + c);
+    assert.ok(h.sun[0] > h.sun[1] && h.sun[1] > h.sun[2], 'rise ' + r.toFixed(2) + ': the sun is ' + h.sun);
+  }
 });
 
 test('Rain Window, the sunrise: on a track with one drop it rises in that drop\'s peak, by itself, once the photograph has been found; by the decks and by ear', function () {
@@ -142,7 +169,7 @@ test('Rain Window, the sunrise: on a track with one drop it rises in that drop\'
       last = y;
       if (photo < 0 && PRIVATE.reveal >= PHOTO_AT) photo = b;
       if (photo < 0) assert.equal(inside(SCENE).look.sun, 0, what + 'sun on the land before the photograph\'s moment, at beat ' + b.toFixed(1));
-      if (over < 0 && y > RIDGE) over = b;
+      if (over < 0 && top(y) > 0) over = b;
       lit = inside(SCENE).look.sun;
     });
     assert.ok(back < 1e-9, what + 'in one frame it sinks by ' + back.toFixed(5));
@@ -158,11 +185,11 @@ test('Rain Window, the sunrise: a hot cue onto the second drop finds the sun com
     for (const [chapter, into] of [['peak', 20], ['breakdown', 20], ['build', 4]] as Array<[Part[0], number]>) {
       const p = show([['peak', 1]], { bpm, scene: SCENE, until: 0.01 }, function () { /* the first frame */ });
       p.play(chapter, 8, 1, { into, len: 64, dropAhead: 60 });
-      assert.ok(v4(SCENE, 'uSunAt').y < RIDGE);
+      assert.ok(foot(v4(SCENE, 'uSunAt').y) < 0);
       p.play('drop', 0.01, 2, { len: 16, dropAhead: null });
       const first = v4(SCENE, 'uSunAt').y;
       p.play('drop', 1.49, 2, { into: 0.01, len: 16, dropAhead: null });
-      assert.ok(first > 0.025 && first < 0.05 && v4(SCENE, 'uSunAt').y > RIDGE + 0.013 && inside(SCENE).look.sun > 0.7, what + 'from the ' + chapter + ': on the hit it comes over the ridge: ' + first.toFixed(3) + ', a beat and a half later ' + v4(SCENE, 'uSunAt').y.toFixed(3));
+      assert.ok(foot(first) < 0.004 && top(first) > 0.02 && foot(v4(SCENE, 'uSunAt').y) > 0.006 && inside(SCENE).look.sun > 0.7, what + 'from the ' + chapter + ': on the hit it leaves the ridge: ' + first.toFixed(3) + ', a beat and a half later ' + v4(SCENE, 'uSunAt').y.toFixed(3));
     }
     // back from the fair day
     const p = show([['peak', 1]], { bpm, scene: SCENE, until: 0.01 }, function () { /* the first frame */ });
@@ -192,7 +219,7 @@ test('Rain Window, the sunrise: once the sun has risen it never goes down again,
   ];
   const wrong: string[] = [];
   const watch = function (what: string): { see: () => void; end: () => void } {
-    let y = -9, rise = 0, most = 0, down = 0, top = 0, lost = 0, hidden = false;
+    let y = -9, rise = 0, most = 0, down = 0, high = 0, lost = 0, hidden = false;
     return {
       see: function () {
         const l = inside(SCENE).look, now = v4(SCENE, 'uSunAt').y;
@@ -200,10 +227,10 @@ test('Rain Window, the sunrise: once the sun has risen it never goes down again,
         hidden = hidden || gathers(PRIVATE.told);
         if (y > -9 && !hidden) { most = Math.max(most, y - now); down += Math.max(0, y - now); }
         lost = Math.max(lost, rise - l.rise);
-        y = now; rise = l.rise; top = Math.max(top, now);
+        y = now; rise = l.rise; high = Math.max(high, now);
       },
       end: function () {
-        if (!(top > RIDGE)) wrong.push(what + ': it never rose: ' + top.toFixed(3));
+        if (!(high > RIDGE)) wrong.push(what + ': it never rose: ' + high.toFixed(3));
         if (down > 1e-6 || lost > 1e-9) wrong.push(what + ': it sinks by ' + down.toFixed(3) + ' in all, in one frame by ' + most.toFixed(4) + ' (of riseFor\'s measure ' + lost.toFixed(3) + ')');
       },
     };

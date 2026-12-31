@@ -354,7 +354,10 @@ vec3 morningAt(vec2 q) {
   vec2 t = vec2(0.532 + az * 0.53 + uMorn2.w, 1.0 - el * 2.05), to = q - uSunAt.xy; float ds = length(to);
   t += 0.0016 * (vec2(vnoise(t * vec2(34.0, 14.0) + uAir.z * 0.05), vnoise(t * vec2(34.0, 14.0) + 40.0 - uAir.z * 0.04)) - 0.5); t.y = clamp(t.y, 0.005, 0.995);
   float lit_ = texture2D(uBanks, vec2(t.x, t.y / 3.0)).r, body = texture2D(uBanks, vec2(t.x, (1.0 + t.y) / 3.0)).r, cover = texture2D(uBanks, vec2(t.x, (2.0 + t.y) / 3.0)).r;
-  cover *= smoothstep(0.010, 0.045, cover) * mix(0.45, 0.94, smoothstep(0.02, 0.15, ds));
+  cover *= smoothstep(0.0, 0.12, cover) * smoothstep(0.915, 0.835, t.y) * mix(0.45, 0.94, smoothstep(0.02, 0.15, ds));
+  // (and low over the hills thin strata, long and flat, one behind the other)
+  float strata = smoothstep(0.50, 0.78, 0.62 * vnoise(vec2(az * 4.3 + 7.0 + 9.0 * uMorn2.w, el * 74.0)) + 0.38 * vnoise(vec2(az * 13.0 + 3.0, el * 190.0))) * smoothstep(0.030, 0.065, el) * smoothstep(0.21, 0.09, el) * smoothstep(0.015, 0.09, ds);
+  lit_ = mix(lit_, 0.42, strata * (1.0 - cover)); body = mix(body, 0.22, strata * (1.0 - cover)); cover = max(cover, 0.62 * strata);
   // (what of them shows least of the sun is the reddest; and no cloud is more than so many times as bright as the sky)
   vec3 fire = fireAt(uMorn.w + 2.6 * exp(-7.0 * el) * cos(az)); fire *= pow(fire / max(max(fire.r, max(fire.g, fire.b)), 1e-5), vec3(0.9 * (1.0 - lit_)));
   fire *= pow(lit_, 1.45) * (0.5 + 0.5 * exp(-1.43 * ds) + 0.55 * exp(-5.2 * ds)) * 0.16; fire /= 1.0 + lum(fire) / 5.0;
