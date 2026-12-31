@@ -26,6 +26,7 @@ interface Row {
 const off = function (n: number) { return function (b: Booth): void { b.set(n, { onAir: false }); }; };
 const stop = function (n: number) { return function (b: Booth): void { b.set(n, { playing: false }); }; };
 /** The mixer's LOW knob of a deck's channel: all the way down, and in the middle, where the bass is as recorded. */
+const turn = function (n: number, low: number) { return function (b: Booth): void { b.decks.turned(n, low); }; };
 const cut = function (n: number) { return function (b: Booth): void { b.decks.turned(n, 0); }; };
 const up = function (n: number) { return function (b: Booth): void { b.decks.turned(n, 64); }; };
 const both = function (...all: ((b: Booth) => void)[]) { return function (b: Booth): void { all.forEach(function (x) { x(b); }); }; };
@@ -80,6 +81,16 @@ const ROWS: Row[] = [
   { name: 'no mixer on the network, and the bass swap right before the new track\'s drop: on the drop', mixer: false, old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP - 0.3, both(up(2), cut(1))]], watch: 40, want: [[DROP, /peak/, 'drop']] },
   { name: 'the bass swap in the last bar before the new track\'s drop: on the drop, and not before it', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP - 2.5, both(up(2), cut(1))]], watch: 40, want: [[DROP, /peak/, 'drop']] },
   { name: 'the bass swap in the drop\'s first beats: the drop has the lead already, and it stays', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP + 1.5, both(up(2), cut(1))]], watch: 60, want: [[DROP, /peak/, 'drop']] },
+  { name: 'the bass swap in the last four bars before the new track\'s drop: it waits for the drop', old: DROP + 28, new: DROP - 32, then: [[DROP - 32, both(up(1), cut(2))], [DROP - 9, both(up(2), cut(1))]], watch: 60, want: [[DROP, /peak|breakdown/, 'drop']] },
+  { name: 'the bass swap five bars before it: at the bar line, and the new show is there for its drop', old: DROP + 28, new: DROP - 32, then: [[DROP - 32, both(up(1), cut(2))], [DROP - 21, both(up(2), cut(1))]], watch: 60, want: [[DROP - 20, /peak/, 'line']] },
+  { name: 'the bass swap before the new track\'s drop, and back before it: the drop has the lead all the same, as ever', old: DROP + 28, new: DROP - 32, then: [[DROP - 32, both(up(1), cut(2))], [DROP - 9, both(up(2), cut(1))], [DROP - 5, both(up(1), cut(2))]], watch: 40, want: [[DROP, /peak|breakdown/, 'drop']] },
+  { name: 'the new one\'s LOW was up all along, and the old one\'s is killed for a bar: no swap was meant, the old show is back with its bass', old: DROP + 34, new: 0, then: [[0, both(up(1), up(2))], [22, cut(1)], [26.5, up(1)]], watch: 60, want: [[24, /peak/, 'line'], [26.5, /peak|breakdown/, 'line']] },
+  { name: 'LOW up on both on the new track\'s drop, and he cuts the new one\'s: the drop is not cut, the bass has its say four bars on', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), up(2))], [DROP + 1.5, cut(2)]], watch: 60, want: [[DROP, /peak/, 'drop'], [DROP + 16, /breakdown|build|peak/, 'line']] },
+  { name: 'LOW up on the new one, cut on the old one, and the new one\'s fader is flicked for a beat on the bar line: none', old: DROP + 34, new: 0, then: [[0, both(off(2), up(1), up(2))], [21, cut(1)], [23.6, function (b) { b.set(2, { onAir: true }); }], [24.9, off(2)]], watch: 40, want: [] },
+  { name: 'LOW a little under eleven o\'clock on the new one: not up yet, none', old: DROP + 34, new: 0, then: [MIXING, [21, both(turn(2, 47), cut(1))]], watch: 40, want: [] },
+  { name: 'LOW at eleven o\'clock on the new one: the bass swap', old: DROP + 34, new: 0, then: [MIXING, [21, both(turn(2, 48), cut(1))]], watch: 40, want: [[24, /peak/, 'line']] },
+  { name: 'LOW a little over half past nine on the old one: not cut yet, none', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), turn(1, 33))]], watch: 40, want: [] },
+  { name: 'LOW at half past nine on the old one: the bass swap', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), turn(1, 32))]], watch: 40, want: [[24, /peak/, 'line']] },
   // No line to come to
   { name: 'a track held in a loop without a line of its own: after four bars', old: OUTRO + 1, new: 4, then: [[4.5, off(1)] as [number, (b: Booth) => void]].concat([8, 12, 16, 20].map(function (t): [number, (b: Booth) => void] { return [t, function (b) { b.cue(2, 4); }]; })), watch: 30, want: [[NaN, /outro/, 'line']] },
 ];
@@ -130,6 +141,22 @@ test('the lead: the bass swap in the intro of a track that begins in the middle 
     b.beats(5, function () { if (b.calls.length === n) return; const on = beatAt(TRACK.beats, b.on[2].ms); if (b.scene === 'sign' && b.t === b.calls[n].t) assert.ok(on % 4 < 0.1, late + ' missing: at beat ' + (on % 4 + 1) + ' of the bar'); });
     assert.equal(b.scene, 'sign');
   }
+});
+
+test('the lead: the bass swap goes to the deck that has the bass, not to the newest; and to a track without a beat grid', function () {
+  const b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign', 'C|nobody|167': 'blackhole' });
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(DROP + 34) - 9000 }); b.run(9);
+  b.load(2, track('B'), { playing: true, onAir: true, ms: at(0) }); b.beats(6);
+  b.load(3, track('C'), { playing: true, onAir: true, ms: at(0) });
+  both(up(1), cut(2), cut(3))(b); b.beats(8);
+  both(up(2), cut(1))(b); b.beats(5);
+  assert.equal(b.scene, 'sign');
+  const c = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
+  c.load(1, track('A'), { playing: true, onAir: true, ms: at(DROP + 34) - 9000 }); c.run(9);
+  c.load(2, Object.assign(track('B'), { beats: [] }), { playing: true, onAir: true });
+  both(up(1), cut(2))(c); c.beats(12); assert.equal(c.scene, 'horizon');
+  both(up(2), cut(1))(c); c.beats(1);
+  assert.equal(c.scene, 'sign');
 });
 
 test('the lead: with every knob known and no LOW cut the table is the one without knobs, to the row', function () {

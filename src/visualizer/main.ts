@@ -285,7 +285,7 @@ interface Stage {
   function input(inp: Input, ev: Event): void {
     const e = decide(mode, inp);
     if (e.cancel && ev.cancelable) ev.preventDefault();
-    if (knobs && e.mode === 'show' && mode === 'setup') knobs.ask(); // here and nowhere else: no question over the show
+    if (knobs && e.mode === 'show' && mode === 'setup') knobs.ask(); // the click that starts the show, and never after it
     if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(!((ev as UIEvent).detail > 1)); }
     if (e.poke) {
       audio.poke();
