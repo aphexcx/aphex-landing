@@ -172,7 +172,7 @@ function drawWhole(g: CanvasRenderingContext2D, d: DeckShown, lines: number[]): 
 }
 
 /** The track's length (ms): never shorter than its grid. */
-function lengthOf(a: TrackAnalysis): number { return Math.max(1, a.durationSec * 1000, a.beats.length ? a.beats[a.beats.length - 1].ms : 0); }
+function lengthOf(a: TrackAnalysis): number { return Math.max(1, a.durationSec * 1000 || 0, a.beats[a.beats.length - 1].ms || 0); }
 
 // ---- The cards ----
 
@@ -199,6 +199,8 @@ class Card {
   private about: unknown = null;
   private lines: number[] = [];
   private drawn: unknown = null;
+  private failed: unknown = null;
+  private said: unknown;
   private since = Infinity;
   private beat = NaN;
 
@@ -243,12 +245,29 @@ class Card {
     this.el.setAttribute('data-' + name, value);
   }
 
+  /** The card could not be drawn: said once for a track, and from then on that track is a name here and no more. */
+  fault(d: DeckShown, why: unknown): void {
+    if (this.said !== d.data) console.error('the stats cannot show the track on deck ' + this.n + ': ' + String(why));
+    this.said = this.failed = d.data;
+  }
+
+  /** Nothing of the track before is to be seen any more. */
+  private blank(): void {
+    this.large.forEach(function (p) { p.nth = NaN; p.g.canvas.style.display = 'none'; });
+    this.whole.canvas.style.display = 'none';
+    this.drawn = null;
+  }
+
   /** One frame. `free`: nothing has been drawn in this frame yet; the answer: something was. */
   step(d: DeckShown, dt: number, free: boolean): boolean {
-    const t = d.data, key = d.map || t, beat = t && t.beats.length > 1 ? Math.floor(beatAt(t.beats, d.ms)) : NaN;
+    if (d.data && d.data === this.failed) d = Object.assign({}, d, { data: null, map: null, lack: 'cannot be shown' });
+    const t = d.data, key = d.map || t, beat = t ? Math.floor(beatAt(t.beats, d.ms)) : NaN;
     this.since += dt;
     if (this.since > WRITE_SEC || key !== this.about || (beat === beat && beat !== this.beat)) {
-      if (key !== this.about) this.lines = t && d.map ? linesOf(t, d.map) : [];
+      if (key !== this.about) { // the old waveform goes with the old name, at once: the new one waits for its turn to be drawn
+        this.blank();
+        this.lines = t && d.map ? linesOf(t, d.map) : [];
+      }
       this.since = 0; this.about = key; this.beat = beat;
       this.say(d);
     }
@@ -257,7 +276,7 @@ class Card {
     if (key !== this.drawn) {
       if (!free) return false; // (in the next frame, or the one after)
       this.drawn = key;
-      this.large.forEach(function (p) { p.nth = NaN; p.g.canvas.style.display = 'none'; });
+      this.whole.canvas.style.display = 'block';
       drawWhole(this.whole, d, this.lines);
       drew = true;
     }
@@ -288,10 +307,10 @@ class Card {
     this.kind('holds', t ? 'track' : 'none');
     this.kind('leads', String(d.leads));
     this.kind('heard', String(d.heard));
-    this.write('title', t ? t.title || 'no title' : d.loaded ? 'no data yet' : 'no track');
-    this.write('artist', t ? t.artist : '');
+    this.write('title', d.title || (t ? 'no title' : d.lack));
+    this.write('artist', t ? d.artist : d.title && d.lack);
     this.write('leads', d.leads ? 'LEADS' : '');
-    this.write('air', !t ? '' : !d.heard ? 'NOT HEARD' : d.onAir === null ? '' : d.onAir ? 'ON AIR' : 'OFF AIR');
+    this.write('air', !d.loaded ? '' : !d.heard ? 'NOT HEARD' : d.onAir === null ? '' : d.onAir ? 'ON AIR' : 'OFF AIR');
     this.kind('air', String(d.heard && d.onAir === true));
     this.write('master', d.master ? 'MASTER' : '');
     this.kind('plays', String(d.playing));
@@ -301,9 +320,9 @@ class Card {
     this.write('left', '−' + clock(Math.max(0, lengthOf(t) - d.ms)));
     this.write('bpm', d.bpm > 0 ? d.bpm.toFixed(2) : '');
     this.write('pitch', pitch(d.bpm, t.bpm));
-    const b = t.beats.length > 1 ? barOf(t.beats, beatAt(t.beats, d.ms)) : null, s = told(d, this.lines);
-    this.write('bar', b ? b.bar + '.' + (b.beat + 1) : ''); // as a player writes it
-    this.write('beat', b ? '○○○○'.slice(0, b.beat) + '●' + '○○○○'.slice(b.beat + 1) : '');
+    const b = barOf(t.beats, beatAt(t.beats, d.ms)), s = told(d, this.lines);
+    this.write('bar', b.bar + '.' + (b.beat + 1)); // as a player writes it
+    this.write('beat', '○○○○'.slice(0, b.beat) + '●' + '○○○○'.slice(b.beat + 1));
     if (this.write('chapter', s ? s.chapter.toUpperCase() : '') && s) this.words.chapter.style.background = COLORS[s.chapter];
     this.write('accent', s ? s.accent : '');
     this.write('next', s ? s.next : '');
@@ -323,6 +342,8 @@ export class DeckPanel {
       this.cards.forEach((c) => { this.el.appendChild(c.el); });
     }
     let free = true;
-    decks.forEach((d, i) => { if (this.cards[i].step(d, dt, free)) free = false; });
+    decks.forEach((d, i) => { // each card for itself: whatever one meets, the others go on
+      try { if (this.cards[i].step(d, dt, free)) free = false; } catch (e) { this.cards[i].fault(d, e); }
+    });
   }
 }

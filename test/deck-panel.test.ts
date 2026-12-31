@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { barOf, clock, COLORS, DeckPanel, INK, paintWave, pieces, pitch, told } from '../src/visualizer/deck-panel';
 import { CHAPTERS } from '../src/visualizer/story';
-import { beatAt, Decks, DeckShown, timeOf } from '../src/visualizer/story/decks';
+import { DeckShown, timeOf } from '../src/visualizer/story/decks';
 import { linesOf } from '../src/visualizer/story/lines';
 import { at, Booth, MAP, TRACK, track } from './booth';
 
@@ -51,9 +51,13 @@ test('to be looked at changes nothing: the page tells the same story with the st
 
 // ---- What a card says
 
-const DECK: DeckShown = { n: 1, heard: true, loaded: true, leads: true, playing: true, onAir: true, master: true, bpm: TRACK.bpm, ms: 0, data: TRACK, map: MAP };
+const DECK: DeckShown = { n: 1, heard: true, loaded: true, leads: true, playing: true, onAir: true, master: true, bpm: TRACK.bpm, ms: 0, data: TRACK, map: MAP, title: TRACK.title, artist: TRACK.artist, lack: '' };
 const LINES = linesOf(TRACK, MAP);
-function deck(more: Partial<DeckShown>): DeckShown { return Object.assign({}, DECK, more); }
+/** A deck as Decks.shown() has it: its name is its track's. */
+function deck(more: Partial<DeckShown>): DeckShown {
+  const d = Object.assign({}, DECK, more), t = d.data;
+  return Object.assign(d, { title: t ? t.title : '', artist: t ? t.artist : '', lack: t ? '' : d.loaded ? 'no data yet' : 'no track' }, more);
+}
 
 test('times are minutes and seconds', function () {
   assert.deepEqual([-20, 0, 999, 61000, 599999, 3661000].map(clock), ['0:00', '0:00', '0:00', '1:01', '9:59', '61:01']);
@@ -237,6 +241,89 @@ test('another track on the deck is named in that very frame', function () {
   assert.equal(p.el.children[0].find('title').text, 'no track');
 });
 
+// ---- Nothing that a deck sends stops the panel
+
+/** A deck that sent this, and a healthy one beside it, played for a second: the page's cards, and what was said in the console. */
+function beside(sent: unknown, sec = 1): { bad: El; good: El; said: string[] } {
+  const p = page(), b = new Booth(), said: string[] = [], real = console.error;
+  console.error = function (...a: unknown[]) { said.push(a.map(String).join(' ')); };
+  try {
+    b.load(1, sent as typeof TRACK, { playing: true, onAir: true, ms: at(40) });
+    b.load(2, track('healthy'), { playing: true, onAir: true, ms: at(40) });
+    b.run(sec, function () { p.panel.step(b.decks.shown(), FRAME); });
+  } finally { console.error = real; }
+  const [bad, good] = p.el.children, t = b.on[2].ms;
+  assert.equal(p.el.children.length, 2);
+  assert.equal(good.find('title').text, 'healthy');
+  assert.equal(good.find('time').text, clock(t), 'the healthy deck goes on');
+  assert.ok(Math.abs(parseFloat(/translate3d\((-?[\d.]+)vh/.exec(good.find('strip').style.transform)![1]) + t * 0.15 * parseFloat(good.find('strip').children[0].style.width) / 2048) < 0.1, 'and its waveform moves');
+  return { bad, good, said };
+}
+const NAMED = { id: 'x|y|167', title: 'A Title', artist: 'An Artist' };
+
+for (const [what, beats] of [['no beats', []], ['no word of beats', undefined], ['beats that are no list', 'none'], ['beats that are a number', 7], ['one beat', [{ ms: 0, bar: 1 }]], ['beats that are nothing', [null, null, null]], ['beats without a time', TRACK.beats.map(function () { return { bar: 1 }; })]] as [string, unknown][]) {
+  test('a track with ' + what + ' is a card with its name, and the deck beside it goes on', function () {
+    const { bad, said } = beside(Object.assign({}, TRACK, NAMED, { beats }));
+    assert.deepEqual([bad.find('title').text, bad.find('artist').text, bad.attrs['data-holds']], ['A Title', 'no beat grid', 'none']);
+    assert.equal(said.length, 1, said.join('\n'));
+  });
+}
+
+const short = function (n: number): object { const w = TRACK.wave!; return { low: w.low.slice(0, n), mid: w.mid.slice(0, n), high: w.high.slice(0, n), perSecond: 150 }; };
+for (const [what, more] of [
+  ['no waveform', { wave: null }], ['no word of a waveform', { wave: undefined }], ['a waveform shorter than the track', { wave: short(900) }], ['a waveform with nothing in it', { wave: short(0) }],
+  ['a waveform without its highs', { wave: { low: TRACK.wave!.low, mid: TRACK.wave!.mid, perSecond: 150 } }], ['bands of different lengths', { wave: Object.assign({}, TRACK.wave, { mid: TRACK.wave!.mid.slice(0, 10) }) }],
+  ['a waveform with no word of its pace', { wave: Object.assign({}, TRACK.wave, { perSecond: undefined }) }], ['a waveform that is no waveform', { wave: 'x' }],
+  ['phrases past the end', { phrases: { mood: 'high', endBeat: 99999, items: [{ beat: 0, kind: 'Intro', fill: false }, { beat: 50000, kind: 'Chorus', fill: false }] } }], ['phrases that are no list', { phrases: { mood: 'high', endBeat: 1, items: 7 } }],
+  ['a length of 0', { durationSec: 0 }], ['no length', { durationSec: undefined }], ['no name', { title: undefined, artist: undefined }], ['a name that is no text', { title: 7, artist: {} }], ['no tempo', { bpm: undefined }],
+  ['beats that all come at once', { beats: TRACK.beats.map(function () { return { ms: 0, bar: 1 }; }) }],
+] as [string, object][]) {
+  test('a track with ' + what + ' stops nothing: no fault is said more than once, and no word is NaN or undefined', function () {
+    const { bad, said } = beside(Object.assign({}, TRACK, NAMED, more), 2);
+    assert.ok(said.length <= 1, said.length + ' times: ' + said[0]);
+    const words = bad.all().map(function (e) { return e.text; }).join(' ');
+    assert.ok(!/NaN|undefined|null|object/.test(words), words);
+  });
+}
+
+test('a card whose drawing fails is the only one that stops: it keeps its name, the fault is said once, and its next track is drawn', function () {
+  const p = page(), said: string[] = [], real = console.error, trap = Object.assign({}, TRACK, { title: 'A Title' });
+  Object.defineProperty(trap, 'wave', { get: function () { throw new Error('a fault nobody thought of'); } });
+  console.error = function (...a: unknown[]) { said.push(a.map(String).join(' ')); };
+  try {
+    for (let i = 0; i < 120; i++) p.panel.step([deck({ data: trap, title: 'A Title', ms: at(40) + i * 16 }), deck({ n: 2, ms: at(40) + i * 16 })], FRAME);
+    const [one, two] = p.el.children;
+    assert.equal(said.length, 1, said.join('\n'));
+    assert.match(said[0], /deck 1.*a fault nobody thought of/);
+    assert.deepEqual([one.find('title').text, one.attrs['data-holds']], ['A Title', 'none']);
+    assert.equal(two.find('time').text, clock(at(40) + 119 * 16));
+    for (let i = 0; i < 10; i++) p.panel.step([deck({}), deck({ n: 2 })], FRAME);
+    assert.equal(one.attrs['data-holds'], 'track');
+    assert.equal(one.find('whole').children[0].style.display, 'block');
+  } finally { console.error = real; }
+});
+
+test('a new title never stands over the old track\'s waveform, however many decks load in one frame', function () {
+  const p = page(), four = [1, 2, 3, 4];
+  for (let i = 0; i < 20; i++) p.panel.step(four.map(function (n) { return deck({ n, ms: at(100) }); }), FRAME);
+  /** Whose waveforms are to be seen on a card. */
+  const seen = function (c: El): number { return c.find('strip').children.concat(c.find('whole').children[0]).filter(function (e) { return e.tag === 'canvas' && e.style.display === 'block'; }).length; };
+  for (const c of p.el.children) assert.ok(seen(c) >= 3, 'the old ones are drawn');
+  const drawn = four.map(function () { return 0; }), next = four.map(function (n) { return deck({ n, data: track('B'), title: 'B', map: Object.assign({}, MAP), ms: at(4) }); });
+  for (let i = 0; i < 20; i++) {
+    p.log.length = 0;
+    p.panel.step(next, FRAME);
+    const draws = p.log.filter(function (x) { return x === 'draw'; }).length;
+    assert.ok(draws <= 1, draws + ' drawings in frame ' + i);
+    p.el.children.forEach(function (c, k) {
+      assert.equal(c.find('title').text, 'B', 'frame ' + i);
+      assert.ok(seen(c) <= drawn[k] + draws, 'frame ' + i + ', deck ' + (k + 1) + ': an old waveform under the new title');
+      drawn[k] = seen(c);
+    });
+  }
+  assert.ok(drawn.every(function (n) { return n >= 3; }), 'and all the new ones come: ' + drawn);
+});
+
 test('a deck that comes or goes leaves the other cards as they are', function () {
   const p = page();
   p.panel.step([deck({ n: 2 })], FRAME);
@@ -247,13 +334,8 @@ test('a deck that comes or goes leaves the other cards as they are', function ()
   assert.deepEqual(p.el.children, [two]);
 });
 
-test('a track without a waveform, and one that cannot be followed, are shown for what is known of them', function () {
-  for (const more of [{ data: Object.assign({}, TRACK, { wave: null }) }, { map: null }, { data: Object.assign({}, TRACK, { beats: [], wave: null }), map: null }]) {
-    const p = page();
-    for (let i = 0; i < 30; i++) p.panel.step([deck(Object.assign({ ms: 20000 + i * 16 }, more))], FRAME);
-    assert.equal(p.el.children[0].find('title').text, TRACK.title);
-    assert.equal(p.el.children[0].find('time').text, '0:20');
-  }
-  assert.ok(beatAt(TRACK.beats, timeOf(TRACK.beats, 5)) === 5);
-  assert.ok(new Decks().shown().length === 0);
+test('a track without a waveform is shown for what is known of it', function () {
+  const p = page();
+  for (let i = 0; i < 30; i++) p.panel.step([deck({ ms: 20000 + i * 16, data: Object.assign({}, TRACK, { wave: null }) })], FRAME);
+  assert.deepEqual([p.el.children[0].find('title').text, p.el.children[0].find('time').text], [TRACK.title, '0:20']);
 });
