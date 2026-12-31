@@ -89,7 +89,7 @@ float shadeAt(vec3 p) {
 vec3 skyLight(vec3 n) {
   float up = n.y * 0.5 + 0.5, out_ = max(-n.z, 0.0);
   vec3 top = mix(uZenith * 2.2, uHaze, 0.45) * mix(0.72, 1.0, uSky.x);
-  return mix(uLand * 0.35, top, up) + uHaze * 0.28 * out_ + uBolt.z * vec3(0.55, 0.62, 0.75) * (0.4 + 0.6 * up);
+  return (mix(uLand * 0.35, top, up) + uHaze * 0.28 * out_) * uEyes + uBolt.z * vec3(0.55, 0.62, 0.75) * (0.4 + 0.6 * up);
 }
 float ggx(float nh, float a) { float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (3.14159 * d * d); }
 /**

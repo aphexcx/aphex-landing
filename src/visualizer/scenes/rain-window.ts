@@ -57,7 +57,7 @@ import { Rain } from './rain-window/rain';
 import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
-import { brightAt, catches, degreesAt, DISC, discOut, hourAt, meanAt, momentOf, NOTCH, RIDGE, riseFor, sinceBreach, sunHigh } from './rain-window/sunrise';
+import { brightAt, catches, degreesAt, DISC, discOut, eyesAt, hourAt, meanAt, momentOf, NOTCH, RIDGE, riseFor, sinceBreach, sunHigh } from './rain-window/sunrise';
 import { Tree } from './rain-window/tree';
 import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, grooveOn, headingAt, heightAt, highAt, INTO, lateFor, onceIn, PHOTO_AT, revealFor, riseAt, scudFor, sinkAt, speedFor, TEASE, UNIT, wayIn } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
@@ -300,10 +300,10 @@ export function answerFor(s: Readonly<Story>, l: Readonly<Pick<Look, 'day' | 'ri
 /** The stroke of lightning on the line: in the clouds, some way off; the harder the line is struck the nearer. A breakdown's is a light that swells in them, a bolt far off. `n`: a number of its own. */
 export function strikeOnLine(s: Readonly<Story>, a: Readonly<Pick<Accent, 'kind' | 'much'>>, n: number): Strike {
   const h = hash(n * 2.7 + 0.4), high = s.drops >= FINALE && s.chapter !== 'intro';
-  if (high) return { near: 0.45 + 0.4 * h, gain: 0.8 + 0.35 * a.much, bolt: true, line: true };
+  if (high) return { near: 0.55 + 0.3 * h, gain: 0.8 + 0.35 * a.much, bolt: true, line: true };
   if (a.kind === 'soft') return { near: 0.30 + 0.25 * h, gain: s.chapter === 'intro' ? 0.74 : 0.52, bolt: true, rise: 0.10, line: true };
   if (a.kind === 'lift') return { near: 0.40 + 0.2 * h, gain: 0.5, bolt: true, rise: 0.12, line: true };
-  return { near: 0.62 + 0.3 * h, gain: 0.62 + 0.42 * a.much, bolt: true, line: true };
+  return { near: 0.74 + 0.18 * h, gain: 0.66 + 0.42 * a.much, bolt: true, line: true };
 }
 /** The sun's flare on the line, `b` beats after it, `per` of them a second: up in four frames, and down over a bar. And the dawn's: a swell over two beats that takes six to go. */
 export function flareAt(b: number, per: number): number { return ease(b / per / 0.07) * Math.exp(-b / 1.7) * (1 - ease((b - 3.5) / 2)); }
@@ -391,6 +391,7 @@ uniform vec4 uSky;    // the day, how much of the sky the clouds cover, how much
 uniform float uDawn;  // how much the sky over the hills glows with the sun that is still behind them
 uniform vec4 uMorn;   // THE SUNRISE (sunrise.ts): how much of the sky is its own, 0..1; its moment, on the table's side; how bright it is; how high the sun would stand for such a sky (degrees)
 uniform vec4 uMorn2;  // over the sky's mean light at that moment: 1 of the sun's; how much the air glows round the place where it comes; how much the sun itself dazzles; how far its clouds have drifted
+uniform float uEyes;  // before sunrise the eye is used to the dark: so much more it sees of the light on what stands before the sky (1: by day, and in the storm)
 uniform vec4 uSunAt;  // where it stands (in the plane one unit ahead), how much of it reaches us, how wide the break is
 uniform vec4 uAir;    // rain, wind, the weather's clock in seconds, how the clouds have drifted
 uniform vec4 uBolt;   // a strike: where, how bright it lights everything, how bright the clouds round it
@@ -561,7 +562,7 @@ export class RainWindow extends Base {
     uEye: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) }, uCamF: { value: new THREE.Vector3(0, 0, -1) },
     uStab: { value: new THREE.Vector4() }, uRollAt: { value: 0 }, uFireAt: { value: new THREE.Vector3() }, uFire: { value: new THREE.Vector3() }, uLamps: { value: 1 }, uVeil: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(0.65, 0.364) }, uSky: { value: new THREE.Vector4(0, 1, 1, 1) }, uSunAt: { value: new THREE.Vector4(0.05, 0.24, 0, 0) },
     uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uArc: { value: [0, 1, 2, 3, 4, 5].map(function () { return new THREE.Vector4(); }) }, uArcLit: { value: [1, 1, 1, 1, 1, 1] }, uArcs: { value: new THREE.Vector2(0.002, 0) }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) }, uFly: { value: new THREE.Vector4() }, uPace: { value: new THREE.Vector4() }, uGoes: { value: new THREE.Vector3() },
-    uDawn: { value: 0 }, uMorn: { value: new THREE.Vector4() }, uMorn2: { value: new THREE.Vector4() }, uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
+    uDawn: { value: 0 }, uMorn: { value: new THREE.Vector4() }, uMorn2: { value: new THREE.Vector4() }, uEyes: { value: 1 }, uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
     ...this.cells.uniforms,
   };
   private uStand = { value: new THREE.Vector3(0, 1.75, 0) };
@@ -776,6 +777,7 @@ export class RainWindow extends Base {
     const deg = degreesAt(L.rise);
     W.uMorn.value.set(L.morn < 0.002 ? 0 : L.morn > 0.998 ? 1 : L.morn, momentOf(deg), brightAt(L.rise) * (1 + 0.22 * dawns), deg);
     W.uMorn2.value.set(1 / meanAt(L.rise), ease((L.rise - 0.72) / 0.36) * (0.75 + 0.5 * flash + 0.25 * sunny_) + 0.55 * dawns, Math.min(1, 0.55 * L.glint + 0.45 * discOut(L.rise)), 0.030 * (L.rise - 1));
+    W.uEyes.value = lerp(1, eyesAt(L.rise), W.uMorn.value.x);
     this.sunIn(story, L, flash);
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);

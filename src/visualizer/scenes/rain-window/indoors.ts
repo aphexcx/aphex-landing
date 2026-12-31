@@ -36,7 +36,7 @@ float windowOn(vec3 p, vec3 n) {
   return clamp((l * l + dot(s, n)) / (l + 1.0), 0.0, 1.0);
 }
 /** The light that stands in the window, taken together: what is outside, dimmed by the mist, and the lightning. */
-vec3 daylight() { return textureLod(uView, vec2(0.5, 0.56), 9.0).rgb * 0.9 + uHaze * 0.12; }
+vec3 daylight() { return (textureLod(uView, vec2(0.5, 0.56), 9.0).rgb * 0.9 + uHaze * 0.12) * mix(1.0, uEyes, 0.6); }
 /** How much of the sun gets to the window: behind the clouds a little, that comes and goes as they pass, and more the thinner they are. */
 float sunHere() { float free = sunFree(); return free >= 1.0 ? 1.0 : mix(mix(0.08, 0.32, smoothstep(0.40, 0.85, uSky.x)) + 0.28 * smoothstep(0.35, 0.75, vnoise(vec2(0.055 * uGust.x, 4.0))), 1.0, free); }
 /** Its strength on a face it strikes squarely: the sun in the room. */

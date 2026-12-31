@@ -71,7 +71,9 @@ function read(list: number[][], x: number): number {
 }
 /** Where the sun really would be for such a sky (degrees over the horizon): it breaches the ridge under a sky that still has all its red; and how bright all of it is to an eye that has got used to the dark. */
 export function degreesAt(rise: number): number { return read([[0, -9.5], [0.5, -6.8], [0.75, -5.3], [1, -3.5], [1.07, -1.7], [1 + BY_THE_DROP, 0.0], [1.23, 0.7], [1.38, 1.7], [1.7, 5], [2, 14]], rise); }
-export function brightAt(rise: number): number { return read([[0, 0.034], [0.3, 0.052], [0.6, 0.082], [0.85, 0.115], [1, 0.145], [1.07, 0.185], [1 + BY_THE_DROP, 0.235], [1.38, 0.30], [2, 0.34]], rise); }
+export function brightAt(rise: number): number { return read([[0, 0.040], [0.3, 0.062], [0.6, 0.094], [0.85, 0.122], [1, 0.148], [1.07, 0.185], [1 + BY_THE_DROP, 0.235], [1.38, 0.30], [2, 0.34]], rise); }
+/** How much more an eye that is used to the dark sees of what lies in it: on a projector the meadow and the room would drown before the sun is there. */
+export function eyesAt(rise: number): number { return read([[0, 3.4], [0.6, 3.4], [0.85, 2.6], [1, 1.9], [1.05, 1.35], [1 + BY_THE_DROP, 1]], rise); }
 
 // ---------------------------------------------------------------------------
 // The air
@@ -244,9 +246,9 @@ export function eyed(o: number[], bright: number): number[] {
 }
 /** What the hour gives everything it shines on: the high sky, the light low over the hills, the sun itself (as bright as 1), the land. */
 export function hourAt(rise: number): { zenith: number[]; haze: number[]; sun: number[]; land: number[] } {
-  const deg = degreesAt(rise), bright = brightAt(rise), zenith = eyed(skyAt(100, 32, deg, [0, 0, 0]), bright * 0.42), haze = [0, 0, 0], o = [0, 0, 0];
+  const deg = degreesAt(rise), bright = brightAt(rise), zenith = eyed(skyAt(100, 32, deg, [0, 0, 0]), bright * lerp(0.75, 0.42, c01((rise - 0.35) / 0.85))), haze = [0, 0, 0], o = [0, 0, 0];
   // (the light on things is the whole sky's, and most of that is blue: the shadows are cool, before a horizon that burns; and an eye that is used to the dark sees into them)
-  for (const [round, up, much] of [[15, 5, 0.16], [60, 9, 0.30], [110, 14, 0.54]]) { eyed(skyAt(round, up, deg, o), bright * lerp(1.7, 0.95, c01((rise - 0.35) / 0.8))); for (let k = 0; k < 3; k++) haze[k] += o[k] * much; }
+  for (const [round, up, much] of [[15, 5, 0.16], [60, 9, 0.30], [110, 14, 0.54]]) { eyed(skyAt(round, up, deg, o), bright * lerp(2.0, 0.95, c01((rise - 0.35) / 0.8))); for (let k = 0; k < 3; k++) haze[k] += o[k] * much; }
   const sun = sunC(Math.max(1.7, Math.min(14, deg + 4.2)), 0.4, 5, [0, 0, 0]), l = lum(sun);
   for (let k = 0; k < 3; k++) sun[k] = lerp(1, sun[k] / l, 0.68);
   const land = [0.30, 0.52, 0.20].map(function (g, k) { return g * (haze[k] + 0.6 * zenith[k]); }), dim = bright * 0.42 / Math.max(1e-4, lum(land));
