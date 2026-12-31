@@ -536,14 +536,15 @@ test('the decks take over in a build, and fall silent in it: no row of tubes com
   }
 });
 
-test('the drop on the decks, first heard of a tenth of a second late, has its whole flash; one cued into past its hit has none, and no cut', function () {
-  for (let q = 0; q < 8; q++) {
+test('the drop on the decks has its whole flash, told on its beat, and told a tenth of a second late after a cue just before it; one cued into past its hit has none, and no cut', function () {
+  for (const cue of [0, 3]) for (let q = 0; q < 8; q++) { // (beats before the drop that he cues to; 0: he does not)
     const { r, d, deck, each } = booth();
     let first = -1, late = -1;
     each(function (f) { if (first < 0 && f.story.chapter === 'drop') { first = d.uniforms.uNxFlash.value; late = f.story.beatsIn; } });
-    deck(begins('drop') - 8 + q * 0.09, q * 0.004);
+    const c = deck(begins('drop') - 8 + q * 0.09, q * 0.004);
+    if (cue) { r.run(4 * NIGHT); c.ms = ms(begins('drop') - cue); }
     r.run(10 * NIGHT);
-    assert.ok(late > 0.1 && late < 0.4, 'the clock says it ' + late + ' beats late: look at SURE_MS');
+    assert.ok(cue ? late > 0.1 && late < 0.4 : late >= 0 && late < 0.06, 'the clock says it ' + late + ' beats late' + (cue ? ' after a cue: look at SURE_MS' : ': look at playsInto()')); // (a frame is 0.04 beats)
     assert.ok(first > 0.99, 'the flash begins at ' + first.toFixed(2));
   }
   for (const into of [0.6, 0.75, 0.95]) {
