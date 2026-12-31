@@ -56,16 +56,18 @@ export const PAGE: Build | null = buildOf(typeof PAGE_BUILD === 'string' ? PAGE_
 /** How the page stands with its bridge now: may it reach it, is it connected, and what build the bridge says it is. `unheard`: its words when it finds decks and hears nothing of what they play ('': all is well). `ask`: the stats are opened: Chrome may put its question, if it has no answer yet. */
 export interface Link { may: May; open: boolean; build: Build | null; unheard: string; ask(): void }
 
-/** The stats' line on it; '' for a page that has no bridge. */
-export function linkText(l: Link | null, page: Build | null): string {
-  if (!l) return '';
-  if (l.may === 'prompt') return 'NO DECKS YET: Chrome is asking if aphex.cx may "access other apps and services on this device": click Allow. No question in sight? Leave full screen (Esc) and open aphex.cx/live/?hud: it asks there';
-  if (l.may === 'denied') return 'NO DECKS: Chrome blocks the bridge. Esc out of full screen, click the icon left of aphex.cx in the address bar, then Site settings, "Apps on device": Allow. The decks then come by themselves';
-  if (l.may === 'unknown') return 'NO DECKS: only Chrome can reach the bridge from this address';
-  if (!l.open) return 'NO BRIDGE ON THIS MAC, or one too old for this page. Start it from the newest main';
-  const name = function (b: Build | null): string { return b ? b.commit.slice(0, 8) : 'of an unknown build'; }, b = l.build;
-  if (!b || !page) return 'bridge ' + name(b) + ', page ' + name(page);
-  if (b.commit === page.commit) return 'bridge ' + name(b) + ': the same build as this page';
-  return b.at <= page.at ? 'THE BRIDGE IS OLDER than this page: bridge ' + name(b) + ', page ' + name(page) + '. The show goes on; start it again from the newest main when there is time'
-    : 'THIS PAGE IS OLDER than the bridge: page ' + name(page) + ', bridge ' + name(b) + '. Reload the page (for ten minutes a reload can still bring the old one)';
+/** The stats' bar on it: what it says, and whether that is good, can wait, or leaves the show without its decks. `host`: this page's address, which nothing shows in full screen. Null for a page that has no bridge. */
+export function linkText(l: Link | null, page: Build | null, host: string): { state: 'good' | 'wait' | 'bad'; text: string } | null {
+  if (!l) return null;
+  const wait = function (text: string): { state: 'wait'; text: string } { return { state: 'wait', text }; }, bad = function (text: string): { state: 'bad'; text: string } { return { state: 'bad', text }; };
+  if (l.may === 'prompt') return wait('NO DECKS YET: Chrome is asking if aphex.cx may "access other apps and services on this device": click Allow. No question in sight? Leave full screen (Esc) and open aphex.cx/live/?hud: it asks there');
+  if (l.may === 'denied') return bad('NO DECKS: Chrome blocks the bridge. Esc out of full screen, click the icon left of aphex.cx in the address bar, then Site settings, "Apps on device": Allow. The decks then come by themselves');
+  if (l.may === 'unknown') return bad('NO DECKS: only Chrome can reach the bridge from this address');
+  if (!l.open) return bad('NO BRIDGE ON THIS MAC, or one too old for this page. Start it from the newest main');
+  if (l.unheard) return bad(l.unheard);
+  const name = function (b: Build | null): string { return b ? b.commit.slice(0, 8) : 'of an unknown build'; }, b = l.build, at = 'the page at ' + host;
+  if (!b || !page) return wait('BRIDGE CONNECTED: it is ' + name(b) + ', ' + at + ' ' + name(page));
+  if (b.commit === page.commit) return { state: 'good', text: 'BRIDGE CONNECTED: it and ' + at + ' are the same version, ' + name(b) };
+  return wait(b.at <= page.at ? 'BRIDGE CONNECTED, BUT OLDER than ' + at + ': bridge ' + name(b) + ', page ' + name(page) + '. The show goes on; start it again from the newest main when there is time'
+    : 'BRIDGE CONNECTED, BUT NEWER than ' + at + ': bridge ' + name(b) + ', page ' + name(page) + '. Reload the page (for ten minutes a reload can still bring the old one)');
 }

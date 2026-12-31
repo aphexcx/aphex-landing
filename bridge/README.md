@@ -68,8 +68,9 @@ more that has it (a phone by USB, the house's by cable) whenever it is opened or
 macOS can leave a Wi-Fi without internet for another it knows: switch off Auto-Join for every other network in reach.
 
 **`Found` is not heard.** A player calls out to everybody on its network, and `Found` means no more than that. What it plays it
-tells only the devices that it sees itself. When decks are found and none has said a word for 5 seconds, the terminal and the
-page's stats (Shift+H) say so, with what to try, and the terminal says `The decks are heard again` when it is over:
+tells only the devices that it sees itself. When decks are found and none has said a word for 5 seconds, the terminal says
+so, with what to try, and the bridge's bar in the page's stats (Shift+H) turns red and says the same. When it is over, the
+terminal says `The decks are heard again`.
 
 `DECKS FOUND BUT NOT HEARD: decks 1, 2, 3 and 4 are on en10 (USB 10/100/1000 LAN), and none says what it plays. ...`
 
@@ -244,7 +245,7 @@ No player on number 5.
       as soon as it sends.
 - [ ] With the ceiling's cable in and `ceiling.json` there: `Ceiling: its cable is there`, and the ceiling follows the page. Pull
       that cable for ten seconds: the stage lights and the decks do not notice, and the ceiling goes on when it is back.
-- [ ] <https://aphex.cx/live/> connects as it opens, and its stats (Shift+H) say `the same build as this page`.
+- [ ] <https://aphex.cx/live/> connects as it opens, and the bar in its stats (Shift+H) is green: `the same version`.
 - [ ] Chrome has the microphone there and at <http://127.0.0.1:17352/live/>, and the page hears it with the decks' cable out.
 - [ ] No player shows a warning or drops off the network, at the start and after ten minutes.
 - [ ] Load a track, do not play it. Within a few seconds the terminal names it with `(beats, phrases, waveform, vocals)`.
