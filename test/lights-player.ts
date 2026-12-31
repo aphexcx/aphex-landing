@@ -41,7 +41,7 @@ export function lined(s: Story, beat: number): Between {
   if (s.source === 'microphone') { const x = beat % LINE_BEATS, on = { chapter: null, first: false }; return { nth: Math.floor(beat / LINE_BEATS), since: x, left: LINE_BEATS - x, on, next: on }; }
   const into = s.beatsIn + (s.chapter === 'peak' ? 16 : 0), since = into % LINE_BEATS, ends = s.beatsLeft !== null && s.beatsLeft <= LINE_BEATS - since && s.chapter !== 'drop';
   return { nth: Math.floor(into / LINE_BEATS), since, left: ends ? s.beatsLeft! : LINE_BEATS - since, on: { chapter: s.chapter, first: s.chapter !== 'peak' && into < LINE_BEATS },
-    next: ends ? { chapter: s.toDrop !== null && s.toDrop <= s.beatsLeft! ? 'drop' : null, first: true } : { chapter: s.chapter === 'drop' ? 'peak' : s.chapter, first: false } };
+    next: ends ? (s.toDrop !== null && s.toDrop <= s.beatsLeft! ? { chapter: 'drop', first: true } : s.chapter === 'build' ? { chapter: 'breakdown', first: true, built: true } : { chapter: null, first: true }) : { chapter: s.chapter === 'drop' ? 'peak' : s.chapter, first: false } };
 }
 export function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette), between: lined(story, beat) }; }
 

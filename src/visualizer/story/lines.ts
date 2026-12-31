@@ -12,8 +12,8 @@ import { TrackAnalysis, TrackMap } from './map';
 /** Beats from one line to the next. */
 export const LINE_BEATS = 32;
 
-/** A line: the chapter it stands in (null: nobody knows, that is the story's to say), and whether that begins on it. */
-export interface Stand { chapter: Chapter | null; first: boolean }
+/** A line: the chapter it stands in (null: nobody knows, that is the story's to say), whether that begins on it, and whether it comes out of a build. */
+export interface Stand { chapter: Chapter | null; first: boolean; built?: boolean }
 /** Where the music is between two of its lines: beats since the last one and until the next, and which it was (they count up). */
 export interface Between { nth: number; since: number; left: number; on: Stand; next: Stand }
 
@@ -81,6 +81,9 @@ export function between(lines: number[], map: TrackMap, at: number): Between | n
   if (i < 0) i = Math.floor((at - lines[0]) / LINE_BEATS); else if (i === n - 1) i += Math.floor((at - lines[i]) / LINE_BEATS);
   const beat = function (k: number): number { return k < 0 ? lines[0] + k * LINE_BEATS : k < n ? lines[k] : lines[n - 1] + (k - n + 1) * LINE_BEATS; };
   // (the map's edge and the line on it are the same bar line, but for a pickup before the track's first one)
-  const stand = function (k: number): Stand { const b = beat(k), c = map.chapters.filter(function (x) { return x.fromBeat <= b; }).pop() || map.chapters[0]; return { chapter: c.chapter, first: b - c.fromBeat < 4 }; };
+  const stand = function (k: number): Stand {
+    const b = beat(k), c = map.chapters, i = Math.max(0, c.filter(function (x) { return x.fromBeat <= b; }).length - 1), first = b - c[i].fromBeat < 4;
+    return first && i > 0 && c[i - 1].chapter === 'build' ? { chapter: c[i].chapter, first, built: true } : { chapter: c[i].chapter, first };
+  };
   return { nth: i, since: at - beat(i), left: beat(i + 1) - at, on: stand(i), next: stand(i + 1) };
 }

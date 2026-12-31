@@ -6,7 +6,8 @@
 //          curtains; each with a cymbal's dust of sparks behind it. The picture gives a jolt with it
 //   soft   the other lines of a breakdown, and an intro without a kick: a slow wide wave of the picture's own light, eight beats long, no jolt
 //   lift   a build: light rises through the picture from the floor to the top
-//   none   a drop, which strikes by itself: the line is its first beat, and what was still in the air ends there
+//   none   a drop, which strikes by itself: the line is its first beat, and what was still in the air ends there. And the first beat of a
+//          breakdown that a build falls into: one waits for the drop, and that nothing hits is what happens
 //
 // It is one change of the light, up at once and down slowly, and never two within a bar whatever the deck does. Which beats the lines are:
 // story/lines.ts, Decks.between.
@@ -44,7 +45,7 @@ export function strikeOf(at: Stand, s: Pick<Story, 'chapter' | 'p' | 'drops'>, e
   switch (chapter) {
     case 'intro': return energy > 0.5 ? { kind: 'crash', much: 0.4 + 0.25 * p } : { kind: 'soft', much: 0.8 };
     case 'groove': return { kind: 'crash', much: 0.75 + 0.1 * p };
-    case 'breakdown': return at.first ? { kind: 'crash', much: 0.8 } : { kind: 'soft', much: 1 };
+    case 'breakdown': return at.built ? null : at.first ? { kind: 'crash', much: 0.8 } : { kind: 'soft', much: 1 };
     case 'build': return { kind: 'lift', much: 0.7 + 0.3 * p };
     case 'drop': return null;
     case 'peak': return { kind: 'crash', much: Math.min(1, 0.85 + 0.075 * s.drops) };

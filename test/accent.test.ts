@@ -71,6 +71,8 @@ test('where the music is between two lines, also before the first and after the 
   assert.deepEqual([at(190).left, at(190).next, at(200).next], [1, { chapter: 'groove', first: false }, { chapter: 'outro', first: true }]);
   assert.deepEqual([at(10).nth, at(10).since, at(10).left], [-1, 11, 21]);
   assert.deepEqual([at(330).nth, at(330).since, at(330).left], [9, 11, 21]);
+  const fall = between([64], track(300, 0, [], [['groove', 0], ['build', 32], ['breakdown', 64], ['build', 128], ['drop', 160]]).map, 64.2)!;
+  assert.deepEqual([fall.on, fall.next.built], [{ chapter: 'breakdown', first: true, built: true }, undefined]);
   assert.equal(between([], map, 5), null);
 });
 
@@ -203,6 +205,7 @@ test('what each chapter is struck with, on its first beat and later, by the deck
     assert.equal(strikeOf({ chapter, first }, Object.assign({ chapter: 'groove' as Chapter }, s), energy)!.kind, kind, chapter + ' by the decks: the story turns a moment later');
     assert.equal(strikeOf({ chapter: null, first: false }, Object.assign({ chapter }, s), energy)!.kind, chapter === 'breakdown' ? 'soft' : kind, chapter + ' by ear');
   }
+  assert.equal(strikeOf({ chapter: 'breakdown', first: true, built: true }, { chapter: 'build', p: 1, drops: 0 }, 1), null, 'a build that falls into a breakdown: nothing hits');
   assert.ok(much('peak') > much('groove') && much('groove') > much('outro'), 'the peak is the strongest');
 });
 
