@@ -248,7 +248,7 @@ export function struck(n: Now, plot: Plot, light: Float32Array): void {
       const way = !zone ? 1 : h.figure === 0 ? crest(c.rim - out, 0.45) : h.figure === 1 ? wave(3 * c.turn + s / 4) : crest(Math.abs(c.u) - out, 0.45);
       level = down * (zone ? 0.65 + 0.28 * Math.max(way, 1 - smooth(s / 0.5)) : c.kind === 'head' ? 1.05 : 1.15);
       colour = blend(n.b, n.a, smooth(1.6 * down));
-    } else if (h.kind === 'soft') level = slow * (zone ? 0.62 * crest(c.far - 0.16 * s + 0.1, 0.55) : c.kind === 'head' ? 0.5 : 0.36 * crest(c.out - 0.16 * s + 0.2, 0.6));
+    } else if (h.kind === 'soft') level = slow * (zone ? 0.85 * crest(c.far - 0.21 * s + 0.2, 0.5) : c.kind === 'head' ? 0.66 : 0.45 * crest(c.out - 0.21 * s + 0.3, 0.6));
     else level = rises * (zone ? 0.7 * crest(1 - c.rim - 0.5 * s, 0.5) : c.kind === 'bar' ? 0.95 * crest(1 - c.out - 0.5 * s, 0.5) : 0.45 * smooth(s));
     level *= h.much;
     const v = level * level, k = Math.min(1, v);
