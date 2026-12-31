@@ -54,6 +54,26 @@ export interface Tease {
   own: OwnTrack;
 }
 
+/** A deck as its own player's display has it, for the stats overlay (deck-panel.ts). */
+export interface DeckShown {
+  n: number;
+  /** It says something now; it holds a track (whose data may still be on its way); its track is the one the show follows. */
+  heard: boolean;
+  loaded: boolean;
+  leads: boolean;
+  playing: boolean;
+  /** null: no mixer says. */
+  onAir: boolean | null;
+  master: boolean;
+  /** Its tempo now, the pitch in it; 0: not known. */
+  bpm: number;
+  /** Where it is in its track. */
+  ms: number;
+  data: TrackAnalysis | null;
+  /** null: the track cannot be followed. */
+  map: TrackMap | null;
+}
+
 /** What the decks need of the director. */
 export interface Show {
   readonly cur: { scene: { name: string } };
@@ -214,7 +234,7 @@ export function beatAt(beats: TrackAnalysis['beats'], ms: number): number {
 }
 
 /** When beat k is (ms), also outside the grid. */
-function timeOf(beats: TrackAnalysis['beats'], k: number): number {
+export function timeOf(beats: TrackAnalysis['beats'], k: number): number {
   const i = Math.max(0, Math.min(beats.length - 2, Math.floor(k)));
   return beats[i].ms + (k - i) * (beats[i + 1].ms - beats[i].ms);
 }
@@ -298,6 +318,8 @@ function newest(x: Deck, y: Deck): number { return y.since - x.since || Number(y
 
 export class Decks {
   private decks: Deck[] = [];
+  /** The decks that are on the network, by the bridge's word. */
+  private linked: number[] = [];
   private pairing: { [id: string]: string } = {};
   private corrections: Correction[] = [];
   private wrong: string[] = [];
@@ -372,8 +394,9 @@ export class Decks {
 
   receive(m: DeckMessage): void {
     const now = this.clock();
-    // ('devices' needs no rule: a deck that left the network is not heard any more, and every pos says if a mixer reports)
-    if (m.t === 'track') {
+    // ('devices' is for the stats alone: a deck that left the network is not heard any more, and every pos says if a mixer reports)
+    if (m.t === 'devices') this.linked = m.decks.map(function (d) { return d.n; });
+    else if (m.t === 'track') {
       const d = this.deck(m.deck);
       if (m.ref !== d.ref) this.loaded(d, m.ref);
       if (m.analysis && !d.failed) this.read(d, m.analysis); // without data it says nothing: what is here stays
@@ -712,6 +735,14 @@ export class Decks {
   chapters(n: number): TrackMap['chapters'] {
     const d = this.decks.filter(function (x) { return x.n === n; })[0];
     return d && d.track ? d.track.map.chapters : [];
+  }
+
+  /** For the stats: every deck that is on the network or heard, in their order. */
+  shown(): DeckShown[] {
+    return this.linked.filter((n) => !this.decks.some(function (d) { return d.n === n; })).map(function (n): Deck { return Object.assign({ n, ref: null, load: 0 }, unheard()); })
+      .concat(this.decks.filter((d) => d.quiet < QUIET_SEC || this.linked.indexOf(d.n) >= 0)).sort(function (x, y) { return x.n - y.n; })
+      .map((d) => ({ n: d.n, heard: d.quiet < QUIET_SEC, loaded: typeof d.ref === 'string', leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, bpm: d.bpm,
+        ms: d.pos === d.pos ? d.pos : 0, data: d.data, map: d.track && d.track.map }));
   }
 
   /** For the stats: which deck leads and at what tempo; empty when none does. */
