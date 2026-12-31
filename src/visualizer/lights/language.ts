@@ -151,7 +151,7 @@ function build(n: Now, plot: Plot, put: Put, aim: Vec[]): number {
 const FANS = [[1, 0.55], [0.3, 0.45], [0.75, 0.9], [0.5, 0.4]], SWING = 2.5;
 /** And in every other eight bars of a peak, across: each to a spot on the other side of the ceiling (the share of the room's radius it lies out). */
 const CROSS = [-0.55, -0.2, -0.4, -0.05];
-/** The bars of it that a drop has before its peak. (They change four bars into the peak and every eight from there: on its lines, where those are 32 beats apart.) */
+/** The bars of it that a drop has before its peak. (They change four bars into the peak and every eight from there: on its lines, which are counted from the drop.) */
 const BEFORE = 3;
 function swing(plot: Plot, c: Cell, bars: number): Vec {
   const across = function (bar: number): boolean { return bar >= BEFORE && Math.floor((bar - BEFORE + 4) / 8) % 2 === 1; };

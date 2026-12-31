@@ -9,13 +9,14 @@ import { AudioFrame } from '../src/visualizer/audio';
 import { Accent, FIGURES, LASTS, pageAccent, strikeOf, Strikes } from '../src/visualizer/accent';
 import { Engine, RATE } from '../src/visualizer/lights/engine';
 import { countSharp, MOST } from '../src/visualizer/lights/guard';
+import { aim, Vec } from '../src/visualizer/lights/plot';
 import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Decks } from '../src/visualizer/story/decks';
 import { between, LINE_BEATS, linesOf } from '../src/visualizer/story/lines';
 import { TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { heard } from './booth';
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
-import { colours, given, mapped, partsOf, play, Sent, shows, TRACK } from './lights-player';
+import { colours, given, mapped, Part, partsOf, play, Sent, shows, TRACK } from './lights-player';
 
 // ---- Which beats are lines ----
 
@@ -30,58 +31,34 @@ function track(beats: number, first: number, turns: number[], chapters: Array<[C
   };
 }
 
-test('a line every 32 beats, on every edge of the map but a peak\'s: its lines are counted from the drop, not from sixteen beats after it', function () {
-  const lines = linesOf(BASE, MAP), first = BASE.beats.findIndex(function (b) { return b.bar === 1; });
-  assert.deepEqual(lines, Array.from({ length: lines.length }, function (_, i) { return first + 32 * i; }));
-  assert.ok(lines[lines.length - 1] > BASE.beats.length - 36, 'to the end of the track');
-  MAP.chapters.forEach(function (c) { assert.equal(lines.indexOf(c.fromBeat) >= 0, c.chapter !== 'peak', c.chapter + ' at ' + c.fromBeat); });
+/** The rule itself, beat by beat: a line is every 32nd beat from the last drop, or from where a groove began; before the first of those, back from it. */
+function ruled(starts: number[], beats: number): number[] {
+  return Array.from({ length: beats }, function (_, b) { return b; }).filter(function (b) { const from = starts.filter(function (x) { return x <= b; }).pop(); return (((b - (from === undefined ? starts[0] : from)) % 32) + 32) % 32 === 0; });
+}
+const HALF = Array.from({ length: 40 }, function (_, i) { return 16 + 32 * i; });
+
+for (const [what, chapters, beats, starts, want] of [
+  // (the read of #251: the lines came at 48, 80, 112)
+  ['from a drop at 32 on it is 64, 96, 128, and on through the outro', [['intro', 0], ['drop', 32], ['peak', 48], ['outro', 224]], 300, [32], [0, 32, 64, 96, 128, 160, 192, 224, 256, 288]],
+  ['a peak has none of its own, a breakdown and a build go on in the count of the groove, and the next drop begins it anew', [['intro', 0], ['groove', 32], ['breakdown', 80], ['build', 128], ['drop', 160], ['peak', 176], ['outro', 240]], 280, [32, 160], [0, 32, 64, 96, 128, 160, 192, 224, 256]],
+  ['a breakdown with eight beats more than one thinks: the drop puts the count right', [['intro', 0], ['groove', 32], ['breakdown', 96], ['build', 168], ['drop', 200], ['peak', 216]], 280, [32, 200], [0, 32, 64, 96, 128, 160, 192, 200, 232, 264]],
+  ['the second drop begins it anew too', [['intro', 0], ['groove', 32], ['build', 64], ['drop', 96], ['peak', 112], ['breakdown', 160], ['build', 176], ['drop', 212], ['peak', 228]], 280, [32, 96, 212], [0, 32, 64, 96, 128, 160, 192, 212, 244, 276]],
+  ['an intro is counted back from the groove, whatever its own length and with a pickup', [['intro', 0], ['groove', 127], ['outro', 223]], 300, [127], [31, 63, 95, 127, 159, 191, 223, 255, 287]],
+  ['without a groove before it a first breakdown is counted back from the drop', [['intro', 0], ['breakdown', 20], ['build', 60], ['drop', 84], ['peak', 100]], 160, [84], [20, 52, 84, 116, 148]],
+  ['a groove after a groove begins it anew', [['intro', 0], ['groove', 16], ['breakdown', 80], ['groove', 124]], 200, [16, 124], [16, 48, 80, 112, 124, 156, 188]],
+  ['a track that begins with its groove: from its first bar line, not from the pickup', [['groove', 0], ['outro', 99]], 140, [3], [3, 35, 67, 99, 131]],
+  ['no groove and no drop at all: from its first bar line', [['intro', 0], ['breakdown', 40]], 100, [3], [3, 35, 67, 99]],
+] as Array<[string, Array<[Chapter, number]>, number, number[], number[]]>) test('every 32 beats from the last drop, or from where a groove begins: ' + what, function () {
+  const first = starts[0] % 4, { a, map } = track(beats, first, HALF, chapters, HALF), lines = linesOf(a, map);
+  assert.deepEqual(lines, want);
+  assert.deepEqual(lines, ruled(starts, beats), 'by the rule, beat by beat');
+  assert.deepEqual(linesOf(Object.assign({}, a, { wave: null, phrases: null }), map), lines, 'neither the sound nor rekordbox\'s phrases move one');
 });
 
-test('where two edges are no whole number of 32 beats apart, one step is another one, and it stands where the sound turns', function () {
-  // A breakdown of 212 beats before its drop: 6 times 32 and 20. The sound turns every 32 beats, and once after 52
-  for (const [turns, odd] of [[[64, 96, 148, 180, 212, 244], 148], [[64, 96, 128, 160, 212, 244], 212]] as Array<[number[], number]>) {
-    const { a, map } = track(400, 0, [...turns, 276, 308, 340, 372], [['groove', 0], ['breakdown', 64], ['build', 228], ['drop', 276], ['peak', 292]]), lines = linesOf(a, map);
-    assert.ok(lines.indexOf(64) >= 0 && lines.indexOf(276) >= 0, 'both edges are lines: ' + lines);
-    assert.equal(lines.indexOf(228), -1, 'a build has no edge of its own');
-    assert.ok(lines.indexOf(odd) >= 0, 'where the sound turns: ' + lines);
-    lines.forEach(function (b, i) { if (i) assert.ok(b - lines[i - 1] === 32 || b === odd || lines[i - 1] === odd, 'only that step is another one: ' + lines); });
-    assert.equal(lines.filter(function (b, i) { return i > 0 && b - lines[i - 1] !== 32; }).length, 1, String(lines));
-  }
-});
-
-test('between two edges a whole number of 32 beats apart every line is 32 from the one before, whatever the sound and the phrases say in between', function () {
-  // The sound turns, and rekordbox has a phrase begin, halfway between the lines all the way through: a drop at 32, an outro at 224
-  const half = [48, 80, 112, 144, 176, 208], { a, map } = track(300, 0, half, [['intro', 0], ['drop', 32], ['peak', 48], ['outro', 224]], half);
-  assert.deepEqual(linesOf(a, map), [0, 32, 64, 96, 128, 160, 192, 224, 256, 288]);
-});
-
-test('from edge to edge, however far they are apart: 32 all the way where that fits, else one odd step and no more; back from the first edge and on from the last there is none', function () {
-  for (const chapter of ['breakdown', 'drop'] as const) for (let bars = 4; bars <= 40; bars++) for (const off of [2, 4, 6]) {
-    // (the sound and the phrases call for lines `off` bars beside the right ones, from the track's first beat to its last)
-    const from = 52, to = from + 4 * bars, beats = to + 100, wrong = Array.from({ length: Math.ceil(beats / 32) }, function (_, i) { return from % 32 + 4 * off + 32 * i; }).filter(function (b) { return b < beats; });
-    const { a, map } = track(beats, 0, wrong, [['intro', 0], [chapter, from], ['outro', to]], wrong), lines = linesOf(a, map), said = chapter + ' of ' + bars + ' bars: ' + lines;
-    assert.deepEqual(lines.filter(function (b) { return b <= from; }), [20, 52], said);
-    assert.deepEqual(lines.filter(function (b) { return b >= to; }), [to, to + 32, to + 64, to + 96], said);
-    const odd = lines.slice(1).map(function (b, i) { return b - lines[i]; }).filter(function (d) { return d !== LINE_BEATS; });
-    assert.equal(odd.length, bars % 8 ? 1 : 0, said);
-    odd.forEach(function (d) { assert.ok(d >= 16 && d <= 48, said); });
-  }
-});
-
-test('an intro is counted back from its end: with a pickup, or a first bar that is none, its lines are the groove\'s all the same', function () {
-  const { a, map } = track(300, 3, [], [['intro', 0], ['groove', 127], ['outro', 223]]), lines = linesOf(a, map);
-  assert.deepEqual(lines, [31, 63, 95, 127, 159, 191, 223, 255, 287]);
-});
-
-test('rekordbox\'s phrases say where the odd step stands when the sound does not', function () {
-  const { a, map } = track(300, 0, [], [['intro', 0], ['groove', 32], ['breakdown', 176]], [32, 64, 112, 144, 176]);
-  assert.deepEqual(linesOf(a, map).filter(function (b) { return b <= 176; }), [0, 32, 64, 112, 144, 176]);
-});
-
-test('no waveform, no bar line, or chapters closer than two lines: it still answers', function () {
-  const { a, map } = track(200, 0, [], [['groove', 0], ['breakdown', 8], ['groove', 40]]);
-  assert.deepEqual(linesOf(Object.assign({}, a, { wave: null }), map), [8, 40, 72, 104, 136, 168]);
-  assert.deepEqual(linesOf(Object.assign({}, a, { beats: a.beats.map(function (b) { return { ms: b.ms, bar: 2 as const }; }) }), map), []);
+test('the made-up track of the players\' model: its lines are its drops\' and its first groove\'s', function () {
+  const starts = MAP.chapters.filter(function (c) { return c.chapter === 'groove' || c.chapter === 'drop'; }).map(function (c) { return c.fromBeat; });
+  assert.ok(starts.length >= 2);
+  assert.deepEqual(linesOf(BASE, MAP), ruled(starts, BASE.beats.length));
 });
 
 test('where the music is between two lines, also before the first and after the last', function () {
@@ -276,28 +253,39 @@ for (const [what, zones] of [['the stage alone', []], ['with a ceiling', mapped(
 });
 
 test('a crash does not light a head that is still on its way: it stays as much dimmer than one that has arrived as it is without the crash', function () {
-  // Two rooms on the same line. A scene sends the heads to the DJ: in the one long before, in the other a moment before the line
-  const way = function (f: Fixture, rig: RigFile, v: Values): { pan: number; tilt: number } { const l = lightOf(f, rig.profiles[f.profile], v); return { pan: l.pan!, tilt: l.tilt! }; };
-  for (const [what, line] of [['a groove', 16 + 32], ['a breakdown\'s first beat', 16 + 36], ['a peak', 116 + 16]] as Array<[string, number]>) {
-    const room = function (from: number): { e: Engine; sent: Sent[] } { const e = new Engine(defaultRig()); return { e, sent: play(e, { from: line - 12, to: line + 2, each: function (beat, said) { if (beat >= from) said.look(0, 0.2, 0); } }) }; };
-    const there = room(0), late = room(line - 0.3), rig = there.e.plot.rig;
+  // Two rooms on the same line. A scene sends the heads to the DJ's feet: in the one long before, in the other a moment before the line
+  for (const [what, line] of [['a groove', 48], ['a peak', 132]] as Array<[string, number]>) {
+    const room = function (from: number): { e: Engine; sent: Sent[] } { const e = new Engine(defaultRig()); return { e, sent: play(e, { from: line - 12, to: line + 2, each: function (beat, said) { if (beat >= from) said.look(0, 0, 0); } }) }; };
+    const there = room(0), late = room(line - 0.3), rig = there.e.plot.rig, point: Vec = [rig.booth.x, 0, rig.booth.z];
     let seen = 0, brightest = 0;
     there.sent.forEach(function (a, k) {
-      const b = late.sent[k], va: Values = {}, vb: Values = {};
+      const b = late.sent[k], v: Values = {};
       if (a.beat < line) return;
-      a.bytes.forEach(function (x, i) { va[i + 1] = x; vb[i + 1] = b.bytes[i]; });
+      b.bytes.forEach(function (x, i) { v[i + 1] = x; });
       there.e.plot.cells.forEach(function (c, i) {
         if (c.kind !== 'head') return;
-        const f = rig.fixtures[c.fixture], to = way(f, rig, va), now = way(f, rig, vb), off = Math.max(Math.abs(to.pan - now.pan) * Math.abs(Math.sin(now.tilt * Math.PI / 180)), Math.abs(to.tilt - now.tilt));
-        const of = function (s: Sent): number { return Math.max(s.light[3 * i], s.light[3 * i + 1], s.light[3 * i + 2]); };
+        const f = rig.fixtures[c.fixture], l = lightOf(f, rig.profiles[f.profile], v), now = { pan: l.pan!, tilt: l.tilt! }, to = aim(rig, c, point, now);
+        const off = Math.max(Math.abs(to.pan - now.pan) * Math.abs(Math.sin(now.tilt * Math.PI / 180)), Math.abs(to.tilt - now.tilt)), of = function (s: Sent): number { return Math.max(s.light[3 * i], s.light[3 * i + 1], s.light[3 * i + 2]); };
         brightest = Math.max(brightest, of(a));
-        if (off < 40) return; // (from 37 degrees on it is dimmed to 0.4; a lamp cannot show more than all it has)
+        if (off < 40) return; // (from 37 degrees on it is dimmed to 0.4)
         seen++;
-        assert.ok(of(b) <= 0.5 * of(a), what + ', ' + (a.beat - line).toFixed(2) + ' beats after the line, ' + f.id + ' ' + off.toFixed(0) + ' degrees off: ' + of(b).toFixed(2) + ' against ' + of(a).toFixed(2));
+        assert.ok(of(b) <= 0.45 * of(a), what + ', ' + (a.beat - line).toFixed(2) + ' beats after the line, ' + f.id + ' ' + off.toFixed(0) + ' degrees off: ' + of(b).toFixed(2) + ' against ' + of(a).toFixed(2));
       });
     });
     assert.ok(seen > 10 && brightest > 0.6, what + ': ' + seen + ' moments of a head on its way, ' + brightest.toFixed(2));
   }
+});
+
+test('a line a bar before the drop (the breakdown was four beats longer than a count of 32): it is a lift, the dark before the drop holds, and nothing is a fourth sharp change', function () {
+  const parts: Part[] = [['intro', 16], ['groove', 32], ['breakdown', 32], ['build', 36], ['drop', 16], ['peak', 24]], drop = 116;
+  for (const bpm of [120, 140, 170]) {
+    const e = new Engine(defaultRig(), mapped()), sent = play(e, { track: parts, bpm, from: 60 }), light = function (from: number, to: number): number[] { return sent.filter(function (s) { return s.beat >= from && s.beat < to; }).map(function (s) { return given(e, s.light); }); };
+    assert.ok(Math.max(...light(drop - 1, drop - 0.3)) < 0.02, 'dark before the drop: ' + Math.max(...light(drop - 1, drop - 0.3)));
+    assert.ok(Math.max(...light(drop, drop + 0.4)) > 0.9, 'and then the hit');
+    for (const share of e.plot.shares) assert.ok(countSharp(sent, [share]).most <= MOST, bpm + ' beats a minute');
+  }
+  const s = new Strikes(), at = function (beat: number, chapter: Chapter): Accent | null { return s.step(beat, { nth: 3, since: beat < drop ? beat - 112 : beat - drop, left: beat < drop ? drop - beat : 32, on: { chapter: beat < drop ? 'build' : 'drop', first: beat >= drop }, next: { chapter: 'drop', first: true } }, Object.assign({}, STORY_AT_REST, { chapter, beatsIn: chapter === 'drop' ? beat - drop : 32 }), 0.2); };
+  assert.deepEqual([at(112.1, 'build')!.kind, at(115.9, 'build')!.kind, at(116, 'build'), at(116.1, 'drop')], ['lift', 'lift', null, null], 'and on the screen the drop ends it');
 });
 
 test('the hold key on a line keeps the look, not the accent: the room does not stand at its brightest', function () {

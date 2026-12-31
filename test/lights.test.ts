@@ -131,7 +131,7 @@ test('the build closes in: the heads\' spots come together under the ceiling', f
 test('a loop held just before a drop lights one hit, not one at every turn; and when he lets go the drop is lit', function () {
   const e = new Engine(defaultRig()), power: number[] = [];
   let t = 0;
-  const go = function (b: number): number { const s = told(TRACK, b), out = given(e, shows(e, e.step(t, 1 / RATE, moment(s, b, 140)))); t += 1 / RATE; return out; };
+  const go = function (b: number): number { const s = told(TRACK, b), out = given(e, shows(e, e.step(t, 1 / RATE, moment(s, b, 140, 2, TRACK)))); t += 1 / RATE; return out; };
   for (let b = 92; b < 98; b += 140 / 60 / RATE) go(b);
   // the last two beats before the drop, six times round: at each end the deck stands within the lead of the drop
   for (let turn = 0; turn < 6; turn++) { let most = 0; for (let b = 98; b < 99.97; b += 140 / 60 / RATE) { const p = go(b); if (b > 99) most = Math.max(most, p); } power.push(most); }
@@ -504,7 +504,7 @@ test('he saves the rig while the show runs: the room does not see it, the heads 
   was.key('hold'); was.key('hold');
   const now = new Engine(moved);
   now.follow(was);
-  const bytes = now.step(t, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1));
+  const bytes = now.step(t, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1, TRACK));
   moved.fixtures.forEach(function (f) { if (f.kind === 'head') [0, 1].forEach(function (k) { assert.ok(Math.abs(bytes[f.address - 1 + k] - last.bytes[f.address - 1 + k]) <= 3, f.id + ' jumped'); }); });
   assert.ok(given(now, shows(now, bytes)) > 0.7 * given(was, last.light), 'the room went dark');
   assert.deepEqual(now.guard.sharp.slice(0, was.guard.sharp.length), was.guard.sharp);
@@ -680,7 +680,7 @@ for (const [what, how, zero, says] of OVER) test('a strobe and an unknown channe
   const rig = defaultRig(); how(rig);
   const e = new Engine(rig), sent: Uint8Array[] = [e.rest()];
   e.key('flash');
-  for (let i = 0; i < 120; i++) sent.push(Uint8Array.from(e.step(i / RATE, 1 / RATE, moment(told(TRACK, 98 + i / 20), 98 + i / 20, 120))));
+  for (let i = 0; i < 120; i++) sent.push(Uint8Array.from(e.step(i / RATE, 1 / RATE, moment(told(TRACK, 98 + i / 20), 98 + i / 20, 120, 2, TRACK))));
   assert.ok(sent[sent.length - 1].filter(function (v) { return v === 255; }).length > 30, 'everything is on');
   sent.forEach(function (f) { zero.forEach(function (c) { assert.equal(f[c - 1], 0, 'channel ' + c); }); });
   const was = console.warn, lines: string[] = [];

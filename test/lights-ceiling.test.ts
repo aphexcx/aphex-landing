@@ -37,7 +37,7 @@ test('every zone is on its own three channels, wherever the file puts them; the 
   const said = new Accents();
   said.wash(1, [1, 0.5, 0], 'ceiling', 1); said.take(1);
   let f = e.frame;
-  for (let i = 0; i < 2 * RATE; i++) f = e.step(100 + i / RATE, 1 / RATE, moment(told(TRACK, 60), 60, 140), said.heard); // (by itself the ceiling comes to it in its time)
+  for (let i = 0; i < 2 * RATE; i++) f = e.step(100 + i / RATE, 1 / RATE, moment(told(TRACK, 60), 60, 140, 2, TRACK), said.heard); // (by itself the ceiling comes to it in its time)
   zones.forEach(function (z) { assert.ok(f[z.address - 1] > 200 && Math.abs(f[z.address] - f[z.address - 1] / 2) < 3 && f[z.address + 1] === 0, z.id + ': red, green and blue in this order'); });
 });
 
@@ -264,12 +264,12 @@ test('the map gets better while the page runs: the new zones are taken in with a
 test('a zone that keeps its name keeps its light when the map changes under it', function () {
   const was = new Engine(defaultRig(), runs()), last = play(was, { from: 104, to: 118 }).pop()!, now = new Engine(defaultRig(), mapped());
   now.follow(was);
-  const bytes = now.step(last.t + 1 / RATE, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1)), light = shows(now, bytes);
+  const bytes = now.step(last.t + 1 / RATE, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1, TRACK)), light = shows(now, bytes);
   assert.ok(given(now, light, true) > 0.1);
   // While the look is kept nothing works it out anew: then what is shown is what each zone had, by its name and not by its place in the file
   const kept = new Engine(defaultRig(), mapped().reverse());
   was.key('hold'); kept.follow(was);
-  const held = shows(kept, kept.step(last.t + 1 / RATE, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1)));
+  const held = shows(kept, kept.step(last.t + 1 / RATE, 1 / RATE, moment(told(TRACK, 118), 118, 140, 1, TRACK)));
   runs().forEach(function (z, k) { const i = kept.plot.cells.findIndex(function (c) { return c.id === z.id; }); for (let j = 0; j < 3; j++) assert.ok(Math.abs(held[3 * i + j] - last.light[3 * (was.plot.stage + k) + j]) < 0.02, z.id); });
   assert.ok(changed(last.light.slice(0, 3 * was.plot.stage), light.slice(0, 3 * now.plot.stage), [now.plot.shares[0].slice(0, now.plot.stage)]) < 0.3, 'the stage did not notice');
 });

@@ -26,7 +26,7 @@ function drive(zones: Zone[], o: Run, rig: Rig = defaultRig()): { frames: Frame[
     if (o.swap && engines.length < 2 && beat >= o.swap[0]) { const next = new Engine(rig, zones.length ? o.swap[1]() : [], level); next.follow(engines[0]); engines.push(next); }
     const e = engines[engines.length - 1];
     while (keys.length && beat >= keys[0][0]) e.key(keys.shift()![1]);
-    frames.push({ t, beat, bytes: Uint8Array.from(e.step(t, i ? 1 / RATE : 0, moment(story, beat, bpm, (o.palette || 0) + story.drops))) });
+    frames.push({ t, beat, bytes: Uint8Array.from(e.step(t, i ? 1 / RATE : 0, moment(story, beat, bpm, (o.palette || 0) + story.drops, TRACK))) });
   }
 }
 /** `key` held for `sec` seconds, every `every` seconds from beat `from` to beat `to`. */

@@ -1,13 +1,13 @@
 // The accent on the line: every 32 beats the music changes, and the picture answers it, whichever show is on the screen. The page draws it
 // over the finished picture of every scene, before the bloom; no scene has to know of it. The room's lights strike with it (lights/language.ts).
 //
-//   crash  a groove, a peak, a track's outro, an intro that has its kick, and the first beat of a breakdown: light bursts out of the
+//   crash  a groove, a peak, a track's outro, an intro that has its kick, and a line on a breakdown's first beat: light bursts out of the
 //          middle over the picture, which it lights up, and dies away over four beats. Three figures in turn: a ring, shafts, two
 //          curtains; each with a cymbal's dust of sparks behind it. The picture gives a jolt with it
 //   soft   the other lines of a breakdown, and an intro without a kick: a slow wide wave of the picture's own light, eight beats long, no jolt
 //   lift   a build: light rises through the picture from the floor to the top
-//   none   a drop, which strikes by itself: the line is its first beat, and what was still in the air ends there. And the first beat of a
-//          breakdown that a build falls into: one waits for the drop, and that nothing hits is what happens
+//   none   a drop, which strikes by itself: the line is its first beat, and what was still in the air ends there. And a line on the first beat of
+//          a breakdown that a build falls into: one waits for the drop, and that nothing hits is what happens
 //
 // It is one change of the light, up at once and down slowly, and never two within a bar whatever the deck does. Which beats the lines are:
 // story/lines.ts, Decks.between.
