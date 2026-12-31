@@ -98,10 +98,14 @@ The rig file:
     { "id": "head1", "kind": "head", "address": 101, "profile": "head-wash", "x": -3.5, "y": 1, "z": -3.5, "yaw": 0, "pitch": 0, "roll": 0 },
     { "id": "bigbar1", "kind": "bigbar", "address": 301, "profile": "bigbar", "x": 0, "y": 2.5, "z": -4, "yaw": 0, "pitch": 0, "roll": 0, "length": 1 }
   ],
+  "sticks": [
+    { "id": "stick1", "kind": "stick", "address": 171, "profile": "stick-48", "x": -1.5, "y": 0, "z": -3, "yaw": 0, "pitch": 0, "roll": 0 }
+  ],
   "profiles": {
     "bar-rgbw": { "channels": ["red", "green", "blue", "white"] },
     "head-wash": { "channels": ["pan", "tilt", "dimmer", "red", "green", "blue", "white", "unknown", "unknown"] },
-    "bigbar": { "channels": ["red", "green", "blue", "amber", "red", "green", "blue", "amber", "red", "green", "blue", "amber", "strobe", "unknown", "unknown", "dimmer"] }
+    "bigbar": { "channels": ["red", "green", "blue", "amber", "red", "green", "blue", "amber", "red", "green", "blue", "amber", "strobe", "unknown", "unknown", "dimmer"] },
+    "stick-48": { "channels": ["red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue", "red", "green", "blue"] }
   }
 }
 ```
@@ -109,9 +113,12 @@ The rig file:
 - Metres and degrees; `y` is up; the room's centre is 0, 0. A light's `x`, `y`, `z` is the spot it stands on (`y` 0 is the floor).
 - What is turned by nothing faces `+z`, and a positive `yaw` turns it towards `+x`. `pitch` tips it up: a bar at 90 shines at the ceiling; a head at 0 stands upright on its base. `roll` turns it about its own way out. They apply in the order roll, pitch, yaw.
 - `audience` is where the crowd looks from, towards the booth: left and right are as seen from there.
-- `kind` is `bar`, `head` or `bigbar`; only a big bar has a `length`. `id` is unique and does not change when a light is moved.
+- `kind` is `bar`, `head`, `bigbar` or `stick`; only a big bar has a `length`. `id` is unique and does not change when a light is moved.
+- A stick is a lamp 1.55 m tall that stands upright on its foot and shines all round, in sections one over the other. The sticks have a list of their own in the file, `sticks`, which a rig without any does not have: a page from before there were sticks reads past it and plays every other light, where it would refuse the whole file for a kind it does not know. The page itself treats them as lights like the others.
+- Sticks may share an address (and then have the same profile): they show the same, as one lamp that stands in several places. `Stick` puts the first two on channels of their own from 171 on, and the ones after them, when no 48 channels are left before 301, on the address that the fewest have; the panel says which show the same.
+- A stick that lies on the channels of another light, of the ceiling, or of a stick before it that shows something else, is not played: an address typed wrong at a stick costs no other light anything. The panel says what it lies on.
 - `address` is the light's first DMX channel, 1 to 512. Its profile's `channels` says what that channel and the ones after it do, in order: `red`, `green`, `blue`, `white`, `amber`, `uv`, `dimmer`, `strobe`, `pan`, `pan-fine`, `tilt`, `tilt-fine`; any other name (`speed`, `unknown`) holds its place and is not drawn. An empty list means nobody knows yet (for the three profiles a new rig starts with, the page then fills in its own).
-- A light with sections names its colours again for each of them: a colour that comes a second time begins the next section, from left to right as one sees who looks into the light. One `dimmer` is over all of them.
+- A light with sections names its colours again for each of them: a colour that comes a second time begins the next section, from left to right as one sees who looks into the light. One `dimmer` is over all of them. A stick's sections go from its foot up; when the real one counts from its top down, its profile says `"first": "top"`. The profile a new stick gets is `stick-48`: red, green and blue, sixteen times.
 - A head's front, which its `yaw` turns, is the side of its base with the display (red in the picture). In the middle of its pan and tilt it points straight away from its base; a lower tilt leans it to its front, and a higher pan turns it the way a higher yaw does. A profile can say how many degrees they go from 0 to 255: `panRange` (540 when it is not given) and `tiltRange` (180), less than 0 for a head that turns the other way.
 - A field this page does not know stays in the file when it saves.
 
@@ -145,6 +152,20 @@ The ceiling does not beat with the bars. It is the one light that can carry a sh
 | peak | a wave in every bar, the way the chase goes, and at times in rings from the middle or round the room like a lighthouse; dark in the dark beat, and all of it with the hit after that |
 | outro | it goes out from the back to the booth |
 
+Sticks, where the rig has some, are the lights that can show something rise (`sticks.ts`). They play in turn, every other address counted from the booth:
+
+| Chapter | The sticks |
+| --- | --- |
+| intro | a glow at the foot that swells and sinks, and comes up higher as it goes on |
+| groove | on the beat a column jumps up from the foot and falls back, the sticks in turn; four bars later all of them, the outer ones half a beat behind; in turn again; and one light going up in every bar |
+| breakdown | two soft lights drift slowly up and down through each other |
+| build | the column fills up from the foot to the top, with light running up through it, twice as fast over the last sixteen beats |
+| drop | all of it with the hit; then every beat drives a new colour up from the foot |
+| peak | a light goes up on every beat; up and down, one stick against the other; out from the middle; columns with the kick: four bars each. Dark in the dark beat |
+| outro | the column sinks into the next intro's glow |
+
+What a show says to the `bars` it says to the sticks too.
+
 A look goes by where the zones hang. Where they are strips side by side, a cable each, the waves go across the strips, to the sides or out from the middle, and the lighthouse is one side and then the other: a way in which the zones' middles lie close together, beside the other way, does not count. Zones that all have the same place in the file (nobody has mapped them yet) are laid out over the ceiling in their order.
 
 On the lines, every 32 beats, the accent goes over all of it ("The accent on the line").
@@ -157,7 +178,7 @@ A show can add to this in the same frame in which it draws the thing on the scre
 
 What holds whatever a show or a key asks for:
 
-- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the light within a tenth of a second (`guard.ts`). What goes past that comes as a slower change. It holds for the stage; for the ceiling, which is sharp only together with the stage, and no further than the stage goes; and for the part of the ceiling that one person has over them, any quarter of its zones: then only that part is slower. The stage plays the same with a ceiling and without one.
+- At most three sharp changes in any second, a sharp one being a change of more than a quarter of the light within a tenth of a second (`guard.ts`). What goes past that comes as a slower change. It holds for the stage; for the ceiling, which is sharp only together with the stage, and no further than the stage goes; and for the part of the ceiling that one person has over them, any quarter of its zones: then only that part is slower. The sticks go by the ceiling's rule: sharp only together with the stage, and no further. The stage plays the same with a ceiling and without one, and with sticks and without: every other channel carries the same values.
 - A channel of a stage light is never the ceiling's: a zone that lies on one is not played, and the browser's console names it and the light.
 - A `strobe` channel, and every channel whose name the page does not know, stays 0, also where another light of the rig file lies on the same channel (the browser's console names lights that do). The page flashes by its own values.
 - A head is never sent faster than 90 degrees a second.

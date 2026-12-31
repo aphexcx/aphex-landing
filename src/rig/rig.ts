@@ -5,9 +5,11 @@
 // Metres and degrees; y is up and the room's centre is 0, 0. What is turned by nothing looks along +z, and a positive yaw
 // turns it towards +x. A light's x, y, z is the spot it stands on: y is 0 on the floor and more on a speaker or a truss.
 
-/** A small bar and a moving head stand somewhere; a big bar hangs, and is as long as it is. */
-export type Kind = 'bar' | 'head' | 'bigbar';
-export const KINDS: Kind[] = ['bar', 'head', 'bigbar'];
+/** A small bar and a moving head stand somewhere; a big bar hangs, and is as long as it is; a stick stands upright on its foot and shines all round. */
+export type Kind = 'bar' | 'head' | 'bigbar' | 'stick';
+export const KINDS: Kind[] = ['bar', 'head', 'bigbar', 'stick'];
+/** Metres: how tall a stick is, and how much of that, at its lower end, is its foot and gives no light. */
+export const STICK = { tall: 1.55, foot: 0.08 };
 export interface Fixture {
   id: string; kind: Kind;
   /** The DMX channel, from 1, of the first thing its profile names. */
@@ -20,8 +22,8 @@ export interface Fixture {
   /** Metres from end to end, of a big bar only. */
   length?: number;
 }
-/** What each channel of a kind of light does, in order, by name; empty while nobody knows. `panRange` and `tiltRange`: degrees a head turns from 0 to 255, less than 0 when it turns the other way. A light with sections names its colours again for each of them, from left to right as one sees who looks into it. */
-export interface Profile { channels: string[]; panRange?: number; tiltRange?: number }
+/** What each channel of a kind of light does, in order, by name; empty while nobody knows. `panRange` and `tiltRange`: degrees a head turns from 0 to 255, less than 0 when it turns the other way. A light with sections names its colours again for each of them, from left to right as one sees who looks into it; a stick from its foot up, or, with `first` "top", from its top down. */
+export interface Profile { channels: string[]; panRange?: number; tiltRange?: number; first?: 'top' }
 export interface Booth { x: number; z: number; width: number; depth: number; height: number; yaw: number }
 export interface Rig {
   v: 1;
@@ -49,6 +51,22 @@ export function numbers(of: Loose, where: string, keys: string[], above = -Infin
   });
 }
 
+/** How far up a stick its section `k` of `n` is, 0 at the foot to 1 at the top; `first`: its profile's. */
+export function upStick(first: Profile['first'], k: number, n: number): number { const at = (k + 0.5) / n; return first === 'top' ? 1 - at : at; }
+
+/** Whether two sticks are one lamp that stands in two places: they hear the same channels and understand the same by them. */
+export function alike(a: Fixture, b: Fixture): boolean { return a.kind === 'stick' && b.kind === 'stick' && a.address === b.address && a.profile === b.profile; }
+/**
+ * Whose channels this stick lies on, by name: another light's, the ceiling's (`zones`: three channels each), or those of a stick before it in the rig that
+ * is played and shows something else. The channels are theirs, and it is not played: an address typed wrong at a stick must not cost any other light its values.
+ */
+export function beneath(rig: Rig, f: Fixture, zones: Array<{ address: number }> = []): string[] {
+  const last = function (g: Fixture): number { const p = rig.profiles[g.profile]; return g.address + Math.max(1, p ? p.channels.length : 1) - 1; }, me = rig.fixtures.indexOf(f);
+  if (f.kind !== 'stick') return [];
+  return rig.fixtures.filter(function (g, i) { return g !== f && g.address <= last(f) && last(g) >= f.address && (g.kind !== 'stick' || (i < me && !alike(f, g) && !beneath(rig, g, zones).length)); }).map(function (g) { return g.id; })
+    .concat(zones.some(function (z) { return z.address <= last(f) && z.address + 2 >= f.address; }) ? 'the ceiling' : []);
+}
+
 /** The rig in this text, or an error that says in plain words what is wrong with it. What it does not know it leaves in place, so that a field another program added lives through a save. */
 export function parseRig(text: string): Rig {
   let raw: unknown;
@@ -63,7 +81,7 @@ export function parseRig(text: string): Rig {
   numbers(booth, 'booth', ['x', 'z', 'yaw']);
   numbers(booth, 'booth', ['width', 'depth', 'height'], 0);
   numbers(part(rig, 'audience', ''), 'audience', ['x', 'z']);
-  const named = part(rig, 'profiles', ''), known = profiles();
+  const named = part(rig, 'profiles', ''), known = everyProfile();
   Object.keys(named).forEach(function (name) {
     const p = part(named, name, 'profiles.'), c = p.channels;
     if (!Array.isArray(c) || c.some(function (x) { return typeof x !== 'string'; })) throw new Error('profiles.' + name + '.channels is not a list of names');
@@ -71,8 +89,14 @@ export function parseRig(text: string): Rig {
     if (!c.length && known[name]) p.channels = known[name].channels; // written down before anybody knew
   });
   if (!Array.isArray(rig.fixtures)) throw new Error('fixtures is not a list');
+  // The sticks have a list of their own in the file: a page from before there were any leaves it alone and plays all the others, where a kind it does not know would cost it the whole rig
+  if ('sticks' in rig) {
+    if (!Array.isArray(rig.sticks)) throw new Error('sticks is not a list');
+    rig.fixtures = rig.fixtures.concat(rig.sticks.map(function (f: unknown) { return typeof f === 'object' && f !== null ? Object.assign({}, f, { kind: 'stick' }) : f; }));
+    delete rig.sticks;
+  }
   const seen = new Set<unknown>();
-  rig.fixtures.forEach(function (f: Loose, i: number) {
+  (rig.fixtures as Loose[]).forEach(function (f, i) {
     if (typeof f !== 'object' || f === null) throw new Error('light ' + (i + 1) + ' is not a light');
     if (typeof f.id !== 'string' || !f.id) throw new Error('light ' + (i + 1) + ' has no id');
     if (seen.has(f.id)) throw new Error('two lights are called ' + f.id);
@@ -89,19 +113,29 @@ export function parseRig(text: string): Rig {
 
 export function isAddress(v: unknown): boolean { return typeof v === 'number' && Math.floor(v) === v && v >= 1 && v <= LAST; }
 
-export function rigText(rig: Rig): string { return JSON.stringify(rig, null, 2) + '\n'; }
+export function rigText(rig: Rig): string {
+  const is = function (f: Fixture): boolean { return f.kind === 'stick'; }, sticks = rig.fixtures.filter(is);
+  return JSON.stringify(sticks.length ? Object.assign({}, rig, { fixtures: rig.fixtures.filter(function (f) { return !is(f); }), sticks }) : rig, null, 2) + '\n';
+}
 
 /** What a light of each kind starts with: its profile, and the address of the first one. */
 const START: { [kind in Kind]: { profile: string; address: number } } = {
   bar: { profile: 'bar-rgbw', address: 1 }, head: { profile: 'head-wash', address: 101 }, bigbar: { profile: 'bigbar', address: 301 },
+  stick: { profile: 'stick-48', address: 171 },
 };
-/** The profiles of those three. What the unknown channels do is not known: nothing sends them anything. */
+/** The profiles of the first three. What the unknown channels do is not known: nothing sends them anything. */
 function profiles(): Rig['profiles'] {
   return {
     'bar-rgbw': { channels: ['red', 'green', 'blue', 'white'] },
     'head-wash': { channels: ['pan', 'tilt', 'dimmer', 'red', 'green', 'blue', 'white', 'unknown', 'unknown'] },
     bigbar: { channels: ['red', 'green', 'blue', 'amber', 'red', 'green', 'blue', 'amber', 'red', 'green', 'blue', 'amber', 'strobe', 'unknown', 'unknown', 'dimmer'] },
   };
+}
+/** And a stick's, which a rig has only when it has one: sixteen sections of red, green and blue. It has no strobe, no dimmer and no programme that a wrong value could start. */
+function everyProfile(): Rig['profiles'] {
+  const channels: string[] = [];
+  for (let k = 0; k < 16; k++) channels.push('red', 'green', 'blue');
+  return Object.assign(profiles(), { 'stick-48': { channels } });
 }
 const BIG = 1; // metres: a big bar's length until somebody measures it
 
@@ -187,13 +221,24 @@ function free(rig: Rig, from: number, wide: number): number {
   throw new Error('no ' + wide + ' free DMX channels are left');
 }
 
-/** Puts one more light of this kind into the rig, in the middle of the room (a big bar: over the booth), under the first free name and on channels no other light has. */
+/**
+ * The address of one more stick. They are many channels wide, and what lies from the big bar's on is the big bar's and a ceiling's: when there is no room for
+ * one more before that, it goes on the address that the fewest of them have. Those of one address show the same, as one lamp that stands in several places.
+ */
+function shared(rig: Rig, wide: number): number {
+  const at = free(rig, START.stick.address, wide), theirs = rig.fixtures.filter(function (f) { return f.kind === 'stick'; }).map(function (f) { return f.address; });
+  if (!theirs.length || (at >= START.stick.address && at + wide <= START.bigbar.address)) return at;
+  const many = function (a: number): number { return theirs.filter(function (b) { return b === a; }).length; };
+  return theirs.reduce(function (a, b) { return many(b) < many(a) || (many(b) === many(a) && b < a) ? b : a; });
+}
+
+/** Puts one more light of this kind into the rig, in the middle of the room (a big bar: over the booth), under the first free name and on channels no other light has (a stick: shared()). */
 export function another(rig: Rig, kind: Kind): Fixture {
   let n = 1;
   while (rig.fixtures.some(function (f) { return f.id === kind + n; })) n++;
   const alike = rig.fixtures.filter(function (f) { return f.kind === kind; }), profile = alike.length ? alike[alike.length - 1].profile : START[kind].profile;
-  if (!(profile in rig.profiles)) rig.profiles[profile] = profiles()[profile] || { channels: [] };
-  const address = free(rig, START[kind].address, Math.max(1, rig.profiles[profile].channels.length));
+  if (!(profile in rig.profiles)) rig.profiles[profile] = everyProfile()[profile] || { channels: [] };
+  const wide = Math.max(1, rig.profiles[profile].channels.length), address = kind === 'stick' ? shared(rig, wide) : free(rig, START[kind].address, wide);
   const f = kind === 'bigbar' ? over(rig.booth, rig.room, kind + n, address) : around(kind, kind + n, address, 0, 0);
   f.profile = profile;
   rig.fixtures.push(f);

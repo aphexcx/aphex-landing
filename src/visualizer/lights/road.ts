@@ -135,7 +135,7 @@ export class Lights {
   /** The lights in a line, for the stats; empty where there are none. */
   line(): string {
     const e = this.engine;
-    return !e ? '' : 'lights ' + e.plot.rig.fixtures.length + (e.plot.zones.length ? ' and ' + e.plot.zones.length + ' ceiling zones' : '') + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
+    return !e ? '' : 'lights ' + e.plot.lights + (e.plot.zones.length ? ' and ' + e.plot.zones.length + ' ceiling zones' : '') + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
       (e.blackout ? ' · BLACKOUT' : '') + (e.hold ? ' · HELD' : '');
   }
 

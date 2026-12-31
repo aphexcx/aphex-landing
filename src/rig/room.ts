@@ -7,7 +7,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { Pose } from './book';
 import { Ceiling } from './ceiling';
 import { Colour, DARK, lampColour, Light, lightOf, mean, screenColour } from './dmx';
-import { Booth, Fixture, Kind, reach, Rig } from './rig';
+import { Booth, Fixture, Kind, Profile, reach, Rig, STICK, upStick } from './rig';
 
 export type View = 'above' | 'top' | 'crowd';
 /** What the page hears: another thing was picked (null: none), one is being moved, and it was let go. */
@@ -108,6 +108,13 @@ function paint(color: number, side: THREE.Side = THREE.FrontSide): THREE.ShaderM
             light += max(0.0, dot(n, l.direction)) * l.color;
           }
         #endif
+        #if NUM_POINT_LIGHTS > 0
+          for (int i = 0; i < NUM_POINT_LIGHTS; i++) {
+            IncidentLight l;
+            getPointLightInfo(pointLights[i], e.xyz, l);
+            light += max(0.0, dot(n, l.direction)) * l.color;
+          }
+        #endif
         gl_Position = projectionMatrix * e;
       }`,
     fragmentShader: `
@@ -158,6 +165,49 @@ function beam(wide: number, half: number, long: number, room: { value: THREE.Vec
   return mesh;
 }
 
+/** The most sections a stick is drawn with. */
+const MANY = 16;
+/** What shines out of a stick: its sections one over the other and the glow round them, the same from every side: one face that turns about the stick to whoever looks. `c`: their colours from the foot up, `n` of them. */
+function tube(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const g = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0), colours: THREE.Vector3[] = [];
+  for (let k = 0; k < MANY; k++) colours.push(new THREE.Vector3());
+  const m = new THREE.ShaderMaterial({
+    uniforms: { c: { value: colours }, n: { value: 1 }, ends: { value: new THREE.Vector2(STICK.foot, STICK.tall) } },
+    vertexShader: `
+      uniform vec2 ends;
+      varying vec2 at;
+      void main() {
+        at = vec2(position.x * 0.3, mix(ends.x - 0.3, ends.y + 0.3, position.y));
+        vec4 e = modelViewMatrix * vec4(0.0, at.y, 0.0, 1.0);
+        vec3 side = cross((modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, normalize(e.xyz));
+        e.xyz += side / max(0.05, length(side)) * at.x - normalize(e.xyz) * 0.04; // (before its body, which else hides it)
+        gl_Position = projectionMatrix * e;
+      }`,
+    fragmentShader: `
+      uniform vec3 c[${MANY}]; uniform float n; uniform vec2 ends;
+      varying vec2 at;
+      void main() {
+        float along = clamp((at.y - ends.x) / (ends.y - ends.x), 0.0, 0.9999) * n, past = max(0.0, max(ends.x - at.y, at.y - ends.y));
+        vec3 own = vec3(0.0), round = vec3(0.0);
+        for (int k = 0; k < ${MANY}; k++) {
+          if (float(k) >= n) break;
+          float d = (along - float(k) - 0.5) / n * (ends.y - ends.x);
+          own += c[k] * step(abs(along - float(k) - 0.5), 0.5);
+          round += c[k] * exp(-d * d / 0.012);
+        }
+        float r = length(vec2(at.x, past)), lamp = (1.0 - smoothstep(0.02, 0.026, abs(at.x))) * step(past, 0.0);
+        float edge = smoothstep(0.3, 0.12, r);
+        gl_FragColor = vec4(own * lamp * 1.8 + round * (0.4 * exp(-r / 0.03) + 0.1 * exp(-r / 0.1)) * edge, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(g, m);
+  mesh.frustumCulled = false;
+  mesh.raycast = function () { /* light cannot be picked */ };
+  return mesh;
+}
+
 /** One light: its body, true to size, standing at its group's origin; what shines out of it; its address over it. */
 class Lamp {
   readonly group = new THREE.Group();
@@ -167,13 +217,26 @@ class Lamp {
   private tilt = new THREE.Group();
   /** Where the light comes out, one for each of its sections. */
   private outlets: Array<{ part: THREE.Group; glass: THREE.MeshBasicMaterial; spot: THREE.SpotLight; air: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> }> = [];
+  /** Of a stick, in place of those: its sections, and what it throws on the room. */
+  private stick: { tube: ReturnType<typeof tube>; glow: THREE.PointLight } | null = null;
+  /** Which end of a stick its first section is at (its profile's). */
+  first: Profile['first'];
   private box: THREE.Box3;
 
   constructor(readonly kind: Kind, readonly length: number | undefined, private room: { value: THREE.Vector2 }) {
     const add = function (to: THREE.Object3D, g: THREE.BufferGeometry, x: number, y: number, z: number): void {
       const m = new THREE.Mesh(g, SHELL); m.position.set(x, y, z); to.add(m);
     };
-    if (kind !== 'head') {
+    if (kind === 'stick') {
+      add(this.body, new THREE.BoxGeometry(0.16, 0.015, 0.16), 0, 0.0075, 0);
+      add(this.body, new THREE.CylinderGeometry(0.02, 0.02, STICK.tall, 16), 0, STICK.tall / 2, 0);
+      const near = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, STICK.tall, 8), new THREE.MeshBasicMaterial({ visible: false }));
+      near.position.y = STICK.tall / 2;
+      this.stick = { tube: tube(), glow: new THREE.PointLight(0xffffff, 0, 0, 2) };
+      this.stick.glow.position.y = 0.6 * STICK.tall;
+      this.body.add(near, this.stick.tube, this.stick.glow);
+      this.box = new THREE.Box3(new THREE.Vector3(-0.08, 0, -0.08), new THREE.Vector3(0.08, STICK.tall, 0.08));
+    } else if (kind !== 'head') {
       const w = this.wide(), h = kind === 'bigbar' ? 0.1 : 0.075;
       add(this.body, new THREE.BoxGeometry(w, h, 0.09), 0, 0, 0.045);
       this.box = new THREE.Box3(new THREE.Vector3(-w / 2, -h / 2, 0), new THREE.Vector3(w / 2, h / 2, 0.09));
@@ -229,7 +292,7 @@ class Lamp {
     }
     const back = q.clone().invert();
     this.body.position.set(0, -low, 0).applyQuaternion(back);
-    this.name.sprite.position.set(0, this.kind === 'head' ? 0.29 : 0.1, 0).applyQuaternion(back);
+    this.name.sprite.position.set(0, this.kind === 'head' ? 0.29 : this.kind === 'stick' ? STICK.tall + 0.02 : 0.1, 0).applyQuaternion(back);
     this.name.sprite.center.set(0.5, -0.4); // over it on the screen from everywhere, so that it never covers it
     this.group.add(this.name.sprite);
   }
@@ -239,6 +302,7 @@ class Lamp {
 
   shine(l: Light): void {
     this.name.edge(screenColour(mean(l)));
+    if (this.stick) { this.rise(this.stick, l); return; }
     const parts = this.kind === 'head' ? [mean(l)] : l.sections, n = parts.length, full = this.kind === 'head' ? 110 : this.kind === 'bar' ? 26 : 45;
     if (this.outlets.length !== n) this.open(n);
     parts.forEach((p, i) => {
@@ -254,8 +318,18 @@ class Lamp {
     this.tilt.rotation.x = -(l.tilt === null ? HEAD_REST : 90 + l.tilt) * DEG;
   }
 
+  private rise(to: NonNullable<Lamp['stick']>, l: Light): void {
+    const n = Math.min(MANY, l.sections.length), c = to.tube.material.uniforms.c.value as THREE.Vector3[], all = mean(l);
+    to.tube.material.uniforms.n.value = n;
+    for (let k = 0; k < n; k++) { const s = l.sections[k]; c[Math.floor(upStick(this.first, k, n) * n)].set(s.r, s.g, s.b); }
+    to.glow.color.setRGB(all.r, all.g, all.b);
+    to.glow.intensity = Math.max(all.r, all.g, all.b) > 0 ? 2.4 : 0; // (it stays, at nothing, as the spots do)
+    to.tube.visible = to.glow.intensity > 0;
+  }
+
   gone(): void {
     empty(this.group);
+    if (this.stick) { this.stick.tube.material.dispose(); this.stick.glow.dispose(); }
     this.name.gone();
     this.outlets.forEach(function (o) { o.spot.dispose(); });
   }
@@ -433,6 +507,7 @@ export class Room {
     rig.fixtures.forEach((f) => {
       let lamp = this.lamps.get(f.id);
       if (!lamp) { lamp = new Lamp(f.kind, f.length, this.size); lamp.group.name = f.id; this.lamps.set(f.id, lamp); this.scene.add(lamp.group); lamp.shine(lightOf(f, rig.profiles[f.profile], {})); }
+      lamp.first = (rig.profiles[f.profile] || {}).first;
       lamp.place(f);
       lamp.call(String(f.address), f.id === this.chosen);
     });

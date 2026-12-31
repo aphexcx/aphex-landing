@@ -59,7 +59,7 @@ function tint(c: { r: number; g: number; b: number }): Rgb {
   return w < 0.69 ? full([r - w, g - w, b - w]) : [r, g, b];
 }
 
-const WHERE: { [kind in Cell['kind']]: Where } = { bar: 'bars', head: 'heads', big: 'big', zone: 'ceiling' };
+const WHERE: { [kind in Cell['kind']]: Where } = { bar: 'bars', stick: 'bars', head: 'heads', big: 'big', zone: 'ceiling' };
 function is(c: Cell, where: Where): boolean { return where === 'all' || where === WHERE[c.kind]; }
 function smooth(x: number): number { x = x > 0 ? (x < 1 ? x : 1) : 0; return x * x * (3 - 2 * x); }
 
@@ -99,8 +99,8 @@ export class Engine {
     this.from = new Float32Array(3 * n);
     this.shown = new Float32Array(3 * n);
     this.made = new Float32Array(3 * n);
-    this.turns = rig.fixtures.map(function (f) { return f.kind === 'head' ? { pan: 0, tilt: 0 } : null; });
-    this.speed = rig.fixtures.map(function () { return { pan: 0, tilt: 0 }; });
+    this.turns = plot.rig.fixtures.map(function (f) { return f.kind === 'head' ? { pan: 0, tilt: 0 } : null; });
+    this.speed = plot.rig.fixtures.map(function () { return { pan: 0, tilt: 0 }; });
   }
 
   key(k: Key): void {
@@ -123,8 +123,7 @@ export class Engine {
       if (k >= 0 && this.turns[n] && was.turns[k]) { this.turns[n] = was.turns[k]; this.speed[n] = was.speed[k]; }
     });
     if (was.start) { this.start = { light: new Float32Array(3 * from.length), t: was.start.t }; take(this.start.light, was.start.light); }
-    const hangs = function (p: Plot): string { return JSON.stringify([p.zones, p.cells.slice(p.stage).map(function (c) { return [c.id, c.at]; })]); };
-    this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; }, hangs(mine) === hangs(its));
+    this.guard.follow(was.guard, function (light) { const l = new Float32Array(3 * from.length); take(l, light); return l; }, mine.areas.map(function (a) { return its.areas.indexOf(a); }));
   }
 
   /**

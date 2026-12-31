@@ -21,12 +21,13 @@
 //   crash      every lamp at once in the brightest colour, and down over three beats; over the crowd the picture's figure rolls on: a ring,
 //              shafts that turn, two curtains
 //   soft       a slow wave from the booth over the crowd, eight beats long, and the heads swell with it; nothing of it is sharp
-//   lift       a run from the outermost bars in to the booth, and from the walls to the middle of the ceiling
+//   lift       a run from the outermost bars in to the booth, up the sticks, and from the walls to the middle of the ceiling
 //
 // Levels here are what the eye sees, 0 to 1; the light is their square. Every fall is a slow one, by the measure of the flash limit
 // (guard.ts): so the sharp changes it allows are all left for the hits.
 
 import { ceilingOf, REST } from './ceiling';
+import { sticksOf } from './sticks';
 import { add, Cell, Plot, Rgb, Vec } from './plot';
 import { bang, blend, clamp01, climb, crest, DARK, DARK_FROM, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';
 
@@ -66,8 +67,8 @@ const MOVE = 4, DIP = 0.4;
 
 // ---- The chapters ----
 
-/** The bars, the heads and the big bar (the ceiling's zones come after them: ceiling.ts). */
-function stage(plot: Plot): Cell[] { return plot.stage === plot.cells.length ? plot.cells : plot.cells.slice(0, plot.stage); }
+/** The bars, the heads and the big bar (after them come the sticks, sticks.ts, and the ceiling's zones, ceiling.ts). */
+function stage(plot: Plot): Cell[] { return plot.lamps === plot.cells.length ? plot.cells : plot.cells.slice(0, plot.lamps); }
 
 /** The breath: what the intro begins with and the outro ends in. (Small bars have no dimmer and only 256 steps: lower than this a swell would come in stairs.) */
 function breath(n: Now, plot: Plot, lift: number, put: Put, aim: Vec[]): void {
@@ -231,6 +232,7 @@ export function lookOf(n: Now, plot: Plot, to: Look): Look {
     case 'peak': peak(n, plot, put, aim); break;
     case 'outro': outro(n, plot, put, aim); break;
   }
+  sticksOf(n, plot, put);
   ceilingOf(n, plot, put);
   stage(plot).forEach(function (c, i) { if (c.hung) aim[i] = [aim[i][0], plot.height - aim[i][1], aim[i][2]]; });
   return to;
@@ -242,27 +244,28 @@ export function struck(n: Now, plot: Plot, light: Float32Array, left = 1): void 
   if (!h) return;
   const s = h.since, down = bang(s), slow = smooth(s / 2.5) * (1 - smooth((s - 3) / 7)), rises = 1 - smooth((s - 1) / 5), out = 1.5 * (1 - Math.exp(-0.9 * s)) - 0.1;
   plot.cells.forEach(function (c, i) {
-    const zone = c.kind === 'zone';
+    const zone = c.kind === 'zone', stick = c.kind === 'stick';
     let level: number, colour = n.a;
     if (h.kind === 'crash') {
       const way = !zone ? 1 : h.figure === 0 ? crest(c.rim - out, 0.45) : h.figure === 1 ? wave(3 * c.turn + s / 4) : crest(Math.abs(c.u) - out, 0.45);
       level = down * (zone ? 0.65 + 0.28 * Math.max(way, 1 - smooth(s / 0.5)) : c.kind === 'head' ? 1.05 : 1.15);
       colour = blend(n.b, n.a, smooth(1.6 * down));
-    } else if (h.kind === 'soft') level = slow * (zone ? 0.85 * crest(c.far - 0.21 * s + 0.2, 0.5) : c.kind === 'head' ? 0.66 : 0.45 * crest(c.out - 0.21 * s + 0.3, 0.6));
-    else level = rises * (zone ? 0.7 * crest(1 - c.rim - 0.5 * s, 0.5) : c.kind === 'bar' ? 0.95 * crest(1 - c.out - 0.5 * s, 0.5) : 0.45 * smooth(s));
+    } else if (h.kind === 'soft') level = slow * (zone ? 0.85 * crest(c.far - 0.21 * s + 0.2, 0.5) : c.kind === 'head' ? 0.66 : stick ? 0.6 * crest(c.high - 0.21 * s + 0.3, 0.5) : 0.45 * crest(c.out - 0.21 * s + 0.3, 0.6));
+    else level = rises * (zone ? 0.7 * crest(1 - c.rim - 0.5 * s, 0.5) : stick ? 0.95 * crest(c.high - 0.5 * s, 0.4) : c.kind === 'bar' ? 0.95 * crest(1 - c.out - 0.5 * s, 0.5) : 0.45 * smooth(s));
     level *= h.much;
     const v = level * level * left, k = Math.min(1, v);
     for (let j = 0; j < 3; j++) light[3 * i + j] = light[3 * i + j] * (1 - k) + colour[j] * v;
   });
 }
 
-/** Nobody plays, or the page is gone: a warm low light at the bars, the heads on the floor before them, amber over the DJ, a last glow on the ceiling. */
+/** Nobody plays, or the page is gone: a warm low light at the bars, the heads on the floor before them, amber over the DJ, the sticks lit at their feet, a last glow on the ceiling. */
 export function restLook(plot: Plot, to: Look): Look {
   stage(plot).forEach(function (c, i) {
     const l = c.kind === 'bar' ? 0.13 : c.kind === 'head' ? 0.06 : 0.12, w: Rgb = c.kind === 'big' ? [1, 0.55, 0] : [1, 0.34, 0.05];
     for (let j = 0; j < 3; j++) to.light[3 * i + j] = w[j] * l;
     to.aim[i] = along([c.at[0], 0, c.at[2]], plot.front, 1);
   });
+  for (let i = plot.lamps; i < plot.stage; i++) { const l = 0.13 * (1 - smooth(plot.cells[i].high / 0.35)); to.light.set([l, 0.34 * l, 0.05 * l], 3 * i); }
   for (let i = plot.stage; i < plot.cells.length; i++) to.light.set(REST, 3 * i);
   to.open = 1;
   return to;

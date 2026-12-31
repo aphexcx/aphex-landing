@@ -41,6 +41,8 @@ export function wave(x: number): number { return 0.5 - 0.5 * Math.cos(2 * Math.P
 /** What is left of a hit, `x` beats after it. */
 export function left(x: number, k: number): number { return x < 0 ? 0 : Math.exp(-k * x); }
 export function blend(a: Rgb, b: Rgb, k: number): Rgb { return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)]; }
+/** A colour with most of its white taken out, and its hue kept: for the ceiling and the sticks, which have no white of their own and whose small bright dots look paler than a lit wall. */
+export function deep(c: Rgb): Rgb { const w = 0.7 * Math.min(c[0], c[1], c[2]), top = Math.max(c[0], c[1], c[2]) - w; return top > 1e-3 ? [(c[0] - w) / top, (c[1] - w) / top, (c[2] - w) / top] : c; }
 /** All of the hit for a third of a beat, then down over three. */
 export function bang(b: number): number { return b < 0 ? 0 : 1 - smooth((b - 0.35) / 3.4); }
 /** 1 on the top of a wave that is `d` away, 0 from `wide` on. */
