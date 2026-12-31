@@ -7,7 +7,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { Pose } from './book';
 import { Ceiling } from './ceiling';
 import { Colour, DARK, lampColour, Light, lightOf, mean, screenColour } from './dmx';
-import { Fixture, Kind, reach, Rig } from './rig';
+import { Booth, Fixture, Kind, reach, Rig } from './rig';
 
 export type View = 'above' | 'top' | 'crowd';
 /** What the page hears: another thing was picked (null: none), one is being moved, and it was let go. */
@@ -357,6 +357,7 @@ export class Room {
   private stale = true;
   private light: ReturnType<typeof setTimeout> | undefined;
   private built = '';
+  private stood = '';
 
   constructor(private canvas: HTMLCanvasElement, private heard: Heard, private gl = new THREE.WebGLRenderer({ canvas, antialias: true })) {
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -421,8 +422,9 @@ export class Room {
     this.rig = rig;
     this.size.value.set(rig.room.radius, rig.room.height);
     this.hand.maxY = rig.room.height;
-    const shape = JSON.stringify([rig.room, rig.booth]);
-    if (shape !== this.built) { this.built = shape; this.build(rig); }
+    const shape = JSON.stringify(rig.room), booth = JSON.stringify(rig.booth);
+    if (shape !== this.built) { this.built = shape; this.build(rig.room); }
+    if (booth !== this.stood) { this.stood = booth; this.stand(rig.booth); } // apart from the room, whose fine meshes are too much for every move of a drag
     this.crowd.position.set(rig.audience.x, 0, rig.audience.z);
     this.lamps.forEach((lamp, id) => {
       if (rig.fixtures.some(function (f) { return f.id === id && f.kind === lamp.kind && f.length === lamp.length; })) return;
@@ -443,20 +445,24 @@ export class Room {
     this.again();
   }
 
-  private build(rig: Rig): void {
-    const { radius: r, height: h } = rig.room, b = rig.booth;
-    [this.shell, this.booth].forEach(function (g) { empty(g); g.clear(); });
+  private build({ radius: r, height: h }: Rig['room']): void {
+    empty(this.shell); this.shell.clear();
     // One-sided, each seen from inside only: from outside and from above one looks into the room.
     this.shell.add(
       new THREE.Mesh(new THREE.RingGeometry(0, r, 192, 96).rotateX(-Math.PI / 2), paint(0x4b4f58)),
       new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 384, 80, true).translate(0, h / 2, 0), paint(0x8b8f9a, THREE.BackSide)),
       new THREE.Mesh(new THREE.RingGeometry(0, r, 192, 96).rotateX(Math.PI / 2).translate(0, h, 0), paint(0x9a9ea8)),
     );
+    this.shell.children.forEach(function (o) { o.raycast = function () { /* nobody presses the room, and its meshes are fine */ }; });
     const grid = new THREE.PolarGridHelper(r, 12, Math.max(1, Math.round(r)), 96, 0x767c88, 0x666c78);
     grid.position.y = 0.006;
     const rim = new THREE.PolarGridHelper(r, 1, 1, 96, 0x767c88, 0x767c88).rotateY(0);
     rim.position.y = h;
     this.shell.add(grid, rim);
+  }
+
+  private stand(b: Booth): void {
+    empty(this.booth); this.booth.clear();
     const table = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.depth).translate(0, b.height / 2, 0), new THREE.MeshStandardMaterial({ color: 0x3a4660, roughness: 0.7 }));
     const front = new THREE.Mesh(new THREE.PlaneGeometry(b.width * 0.94, b.height * 0.86).translate(0, b.height / 2, b.depth / 2 + 0.004), new THREE.MeshStandardMaterial({ color: 0x5b7bb8, roughness: 0.7 }));
     this.boothName.sprite.position.y = b.height + 0.25;
