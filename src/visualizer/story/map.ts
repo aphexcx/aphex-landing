@@ -40,7 +40,13 @@ export interface TrackAnalysis {
   phrases: { mood: 'high' | 'mid' | 'low'; endBeat: number; items: { beat: number; kind: string; fill: boolean }[] } | null;
   /** 0..4 per step. */
   vocal: { values: Uint8Array; perSecond: number } | null;
+  /** Its key as his collection writes it, and the places he marked, as they were when a deck loaded it. (Only a deck tells these: the library's files are without.) */
+  key?: string | null;
+  cues?: Cue[] | null;
 }
+
+/** `hot`: 1 to 8 for the hot cues A to H, 0 for a memory point. `loopMs`: a saved loop's end. `color`: #rrggbb. */
+export interface Cue { ms: number; hot: number; loopMs: number | null; color: string }
 
 export interface MapChapter {
   chapter: Chapter;

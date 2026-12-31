@@ -40,14 +40,20 @@ data class TrackFrame(val deck: Int, val ref: String?, val analysis: TrackAnalys
 
 /**
  * Where a deck is in the track that `ref` names (as in `TrackFrame`). `ms` was true at `at`, the helper's own clock in seconds: between two messages the page runs on from
- * there. `bpm` is what is heard, pitch included. `onAir` is null while no mixer reports its channels.
+ * there. `bpm` is what is heard, pitch included. `onAir` is null while no mixer reports its channels. `cued`: it stands at its cue point.
+ * `loop` is the one it plays, null when there is none, or from a player that does not tell (older than a CDJ-3000).
  */
 @Serializable
 @SerialName("pos")
 data class Pos(
     val deck: Int, val ref: String?, val ms: Double, val bpm: Double, val playing: Boolean,
     val onAir: Boolean?, val master: Boolean, val at: Double,
+    val synced: Boolean = false, val cued: Boolean = false, val loop: Loop? = null,
 ) : Frame
+
+/** Where a loop begins and ends in its track (ms). */
+@Serializable
+data class Loop(val from: Long, val to: Long)
 
 /** The lights' page came or left. For the recording only: the decks' page is not told. */
 @Serializable

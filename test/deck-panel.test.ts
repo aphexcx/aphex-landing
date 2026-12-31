@@ -2,7 +2,7 @@
 // card writes, what is drawn into the waveform, and how seldom.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barOf, clock, COLORS, DeckPanel, INK, paintWave, pieces, pitch, told } from '../src/visualizer/deck-panel';
+import { barOf, clock, COLORS, DeckPanel, INK, loopText, paintWave, pieces, pitch, told } from '../src/visualizer/deck-panel';
 import { CHAPTERS } from '../src/visualizer/story';
 import { beatAt, Decks, DeckShown, timeOf } from '../src/visualizer/story/decks';
 import { linesOf } from '../src/visualizer/story/lines';
@@ -38,6 +38,28 @@ test('a deck that falls silent is marked while the bridge has it on the network,
   assert.deepEqual(b.decks.shown(), []);
 });
 
+/** What the bridge says of deck 1, at `ms`; the page's next frame, and what the stats have of it then. */
+function told1(b: Booth, more: object): DeckShown {
+  b.decks.receive(Object.assign({ t: 'pos' as const, deck: 1, ref: b.on[1].ref, ms: 0, bpm: TRACK.bpm, playing: false, onAir: false, master: false, at: b.t + b.helper }, more));
+  return b.decks.shown()[0];
+}
+
+test('sync, the loop and the cue point are the deck\'s, and go with its track', function () {
+  const b = new Booth();
+  b.load(1, track('A'));
+  const plain = told1(b, { ms: 500 });
+  assert.deepEqual([plain.synced, plain.loop, plain.cue], [false, null, NaN]);
+  const loop = told1(b, { ms: 900, playing: true, synced: true, cued: false, loop: { from: 800, to: 1600 } });
+  assert.deepEqual([loop.synced, loop.loop], [true, { from: 800, to: 1600 }]);
+  assert.deepEqual(told1(b, { ms: 1700, playing: true, loop: null }).loop, null, 'he has left it');
+  told1(b, { ms: 4000, cued: true });
+  assert.equal(told1(b, { ms: 4000, cued: true }).cue, 4000, 'it stands there');
+  told1(b, { ms: 4120, cued: true });
+  assert.equal(told1(b, { ms: 9000, playing: true }).cue, 4000, 'it has begun to play, and was still called cued');
+  b.load(1, track('B'), { ms: 0 });
+  assert.deepEqual([b.decks.shown()[0].cue, b.decks.shown()[0].loop], [NaN, null]);
+});
+
 test('to be looked at changes nothing: the page tells the same story with the stats up', function () {
   const run = function (look: boolean): string {
     const b = new Booth();
@@ -51,7 +73,7 @@ test('to be looked at changes nothing: the page tells the same story with the st
 
 // ---- What a card says
 
-const DECK: DeckShown = { n: 1, heard: true, loaded: true, leads: true, playing: true, onAir: true, master: true, bpm: TRACK.bpm, ms: 0, data: TRACK, map: MAP };
+const DECK: DeckShown = { n: 1, heard: true, loaded: true, leads: true, playing: true, onAir: true, master: true, synced: false, loop: null, cue: NaN, bpm: TRACK.bpm, ms: 0, data: TRACK, map: MAP };
 const LINES = linesOf(TRACK, MAP);
 function deck(more: Partial<DeckShown>): DeckShown { return Object.assign({}, DECK, more); }
 
@@ -62,6 +84,13 @@ test('times are minutes and seconds', function () {
 test('the pitch is how far the tempo is from the track\'s own', function () {
   assert.deepEqual([[140, 140], [142.8, 140], [137.2, 140], [140.001, 140], [139.999, 140], [0, 140], [140, 0]].map(function (x) { return pitch(x[0], x[1]); }),
     ['±0.00%', '+2.00%', '−2.00%', '±0.00%', '±0.00%', '', '']);
+});
+
+test('a loop is as many beats as a player says', function () {
+  for (const [n, want] of [[4, 'LOOP 4'], [16, 'LOOP 16'], [1, 'LOOP 1'], [0.5, 'LOOP 1/2'], [0.25, 'LOOP 1/4'], [1 / 32, 'LOOP 1/32']] as [number, string][]) {
+    for (const slip of [-3, 0, 3]) assert.equal(loopText(TRACK.beats, { from: at(40), to: timeOf(TRACK.beats, 40 + n) + (n < 0.2 ? 0 : slip) }), want, n + ' beats, ' + slip + ' ms off');
+  }
+  assert.equal(loopText([], { from: 0, to: 1000 }), 'LOOP');
 });
 
 test('bars are counted from the first downbeat, as corrections.json counts them, with a pickup before it', function () {
@@ -130,6 +159,8 @@ test('the pieces in view and the one that comes next are asked for, the one unde
 // ---- The page: a stand-in that counts what is done to it
 
 class El {
+  /** Called with everything that is drawn, and its colour, while a test looks. */
+  static drawn: ((what: string, args: unknown[], color: string) => void) | null = null;
   children: El[] = []; style: { [k: string]: string } = {}; className = ''; attrs: { [k: string]: string } = {}; text = ''; writes = 0; width = 0; height = 0;
   constructor(public tag: string, private log: string[]) {}
   appendChild(e: El): void { this.children = this.children.filter(function (x) { return x !== e; }); this.children.push(e); }
@@ -143,7 +174,7 @@ class El {
       get: function (o, k: string) {
         if (k in o) return o[k];
         if (k === 'createImageData') return function (w: number, h: number) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; };
-        return function () { if (k === 'clearRect') log.push('draw'); };
+        return function (...args: unknown[]) { if (k === 'clearRect') log.push('draw'); if (El.drawn) El.drawn(k, args, o.fillStyle as string); };
       },
       set: function (o, k: string, v) { o[k] = v; return true; },
     });
@@ -166,6 +197,42 @@ test('a card says what its player\'s display says', function () {
   assert.deepEqual(['n', 'title', 'artist', 'leads', 'air', 'master', 'time', 'bpm', 'pitch', 'bar', 'beat', 'chapter'].map(function (x) { return said(one, x); }),
     ['1', 'A Title', 'An Artist', 'LEADS', 'ON AIR', 'MASTER', clock(at(k + 5)), (TRACK.bpm * 1.02).toFixed(2), '+2.00%', (k / 4 + 2) + '.2', '○●○○', MAP.chapters[1].chapter.toUpperCase()]);
   assert.deepEqual([said(three, 'n'), said(three, 'title'), said(three, 'leads'), said(three, 'air'), said(three, 'master'), three.attrs['data-holds']], ['3', 'no track', '', '', '', 'none']);
+});
+
+test('the key, sync and the loop are on the card when there are any, and gone when there are none', function () {
+  const p = page(), has = Object.assign({}, TRACK, { key: '8A' });
+  const said = function (): string[] { return ['key', 'sync', 'loops'].map(function (x) { return p.el.children[0].find(x).text; }); };
+  p.panel.step([deck({ data: has, synced: true, loop: { from: at(16), to: at(20) } })], 1);
+  assert.deepEqual(said(), ['8A', 'SYNC', 'LOOP 4']);
+  p.panel.step([deck({})], 1);
+  assert.deepEqual(said(), ['', '', '']);
+});
+
+test('the loop and the cue point lie on both waveforms at their time, and are moved only when they are others', function () {
+  const p = page(), long = TRACK.durationSec * 1000, d = deck({ loop: { from: 10000, to: 12000 }, cue: 4000 });
+  p.panel.step([d], 1);
+  const [large, small] = [p.el.children[0].find('strip'), p.el.children[0].find('whole')], unit = parseFloat(large.children[0].style.width) / 2048 * 0.15; // vh for a millisecond
+  const near = function (a: string, b: number): void { assert.ok(Math.abs(parseFloat(a) - b) < 1e-6, a + ' for ' + b); };
+  near(large.find('loop').style.left, 10000 * unit); near(large.find('loop').style.width, 2000 * unit); near(large.find('cue').style.left, 4000 * unit);
+  near(small.find('loop').style.left, 1000000 / long); near(small.find('loop').style.width, 200000 / long); near(small.find('cue').style.left, 400000 / long);
+  large.find('loop').style.left = 'mine';
+  p.panel.step([Object.assign({}, d, { ms: 500 })], 1);
+  assert.equal(large.find('loop').style.left, 'mine', 'written again, and it had not moved');
+  p.panel.step([deck({})], 1);
+  for (const on of [large, small]) assert.deepEqual([on.find('loop').style.display, on.find('cue').style.display], ['none', 'none']);
+});
+
+test('the places he marked are drawn in their colours, each at its time: letters for the hot cues, none for a memory point', function () {
+  const cues = [{ ms: at(8), hot: 1, loopMs: null, color: '#ff1a00' }, { ms: at(16), hot: 8, loopMs: at(20), color: '#00e0ff' }, { ms: at(24), hot: 0, loopMs: null, color: '#ffc800' }];
+  const p = page(), ink: { [k: string]: number[] } = {}, letters: string[] = [];
+  El.drawn = function (k, args, color) { if (k === 'fillRect') (ink[color] = ink[color] || []).push(args[0] as number); if (k === 'moveTo') (ink[color] = ink[color] || []).push(args[0] as number + 17); if (k === 'fillText') letters.push(args[0] as string); };
+  for (let i = 0; i < 6; i++) p.panel.step([deck({ data: Object.assign({}, TRACK, { cues }) })], FRAME);
+  El.drawn = null;
+  for (const c of cues) {
+    const x = ink[c.color], large = c.ms * 0.15, small = c.ms / (TRACK.durationSec * 1000) * 1200;
+    for (const want of [large, small]) assert.ok(x.some(function (v) { return Math.abs(v - want) <= 3; }), c.color + ' at ' + want + ' in ' + x);
+  }
+  assert.deepEqual(letters.filter(function (l) { return l.length === 1; }).sort(), ['A', 'H']);
 });
 
 test('off the air, no mixer, and not heard any more are three things', function () {

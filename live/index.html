@@ -70,6 +70,8 @@
     .deck .flags .leads { color: #000; background: #fff; border-color: #fff; }
     .deck[data-air=true] .flags .air { color: #fff; background: #d81f26; border-color: #d81f26; }
     .deck .flags .master { color: #000; background: #ff9a1f; border-color: #ff9a1f; }
+    .deck .flags .sync { color: #000; background: #7fd0ff; border-color: #7fd0ff; }
+    .deck .flags .loops { color: #000; background: #ffd23f; border-color: #ffd23f; }
     .deck .row { padding-top: 0.6vh; padding-bottom: 0.6vh; }
     .deck[data-holds=none] .row, .deck[data-holds=none] .zoom, .deck[data-holds=none] .whole { display: none; }
     .deck .row > span { flex: none; }
@@ -79,6 +81,7 @@
     .deck .play { width: 2.4vh; color: #ff9a1f; }
     .deck[data-plays=true] .play { color: #35e07a; }
     .deck .time, .deck .bpm { font-size: 2.6vh; font-weight: 700; color: #fff; }
+    .deck .key { padding: 0 0.6vh; border: 0.2vh solid rgba(255,255,255,0.35); border-radius: 0.4vh; color: #fff; }
     .deck .beat { font-size: 2.2vh; letter-spacing: 0.06em; color: #fff; }
     .deck .chapter { padding: 0.3vh 0.9vh; border-radius: 0.4vh; font-weight: 800; color: #fff; }
     .deck .accent { color: #fff; }
@@ -86,6 +89,9 @@
     .deck .strip { position: absolute; top: 0; width: 0; height: 100%; will-change: transform; }
     .deck .strip canvas { position: absolute; top: 0; height: 100%; display: none; }
     .deck .now { position: absolute; top: 0; bottom: 0; width: 0.36vh; margin-left: -0.18vh; background: #ff2a2a; will-change: transform; }
+    .deck .loop { position: absolute; top: 0; bottom: 0; display: none; background: rgba(255,210,63,0.3); border: solid #ffd23f; border-width: 0 0.25vh; }
+    .deck .cue { position: absolute; bottom: 0; display: none; width: 0; margin-left: -0.9vh; border: solid transparent; border-width: 0 0.9vh 1.5vh; border-bottom-color: #ff9a1f; }
+    .deck .whole .cue { margin-left: -0.6vh; border-width: 0 0.6vh 1vh; }
     .deck .whole { position: relative; height: 4.4vh; margin: 0.7vh 1vh 0; overflow: hidden; }
     .deck .whole canvas { width: 100%; height: 100%; display: block; }
     .deck .gone { position: absolute; inset: 0; background: rgba(0,0,0,0.5); transform-origin: 0 0; transform: scaleX(0); will-change: transform; }

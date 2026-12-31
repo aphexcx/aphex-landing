@@ -70,7 +70,7 @@ class ServerTest {
     @AfterTest fun stop() = servers.forEach { it.stop() }
 
     private val analysis = TrackAnalysis.of("Made Up", "Nobody", 300.0, 140.0, MadeUp.steadyBeats(8, 140.0), null, null, null)
-    private val pos = Pos(1, "a", 183042.5, 138.02, true, null, false, 5123.456)
+    private val pos = Pos(1, "a", 183042.5, 138.02, true, null, false, 5123.456, synced = true, loop = Loop(180_000, 184_000))
 
     private fun get(port: Int, path: String, vararg headers: String): HttpResponse<String> =
         HttpClient.newHttpClient().send(
@@ -83,7 +83,15 @@ class ServerTest {
         assertEquals("""{"t":"hello","v":1,"player":5}""", Hello(1, 5).text())
         assertEquals("""{"t":"devices","decks":[{"n":1,"name":"CDJ-3000"}],"mixer":true}""", Devices(listOf(Deck(1, "CDJ-3000")), true).text())
         assertEquals("""{"t":"track","deck":1,"ref":null,"analysis":null}""", TrackFrame(1, null, null).text())
-        assertEquals("""{"t":"pos","deck":1,"ref":"a","ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false,"at":5123.456}""", pos.text())
+        assertEquals("""{"t":"pos","deck":1,"ref":"a","ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false,"at":5123.456,"synced":true,"cued":false,"loop":{"from":180000,"to":184000}}""", pos.text())
+    }
+
+    @Test
+    fun `a recording from before the decks told their sync, cue and loop still plays`() {
+        val old = """{"at":7.5,"t":"pos","deck":1,"ref":"a","ms":1000.0,"bpm":140.0,"playing":true,"onAir":true,"master":true}"""
+        assertEquals(Pos(1, "a", 1000.0, 140.0, true, true, true, 7.5), RecordedFrame.of(old).frame)
+        val track = """{"at":1.0,"t":"track","deck":1,"ref":"a","analysis":{"id":"T|A|12","title":"T","artist":"A","durationSec":12.4,"bpm":140.0,"beats":[],"wave":null,"phrases":null,"vocal":null}}"""
+        assertEquals(TrackFrame(1, "a", TrackAnalysis.of("T", "A", 12.4, 140.0, emptyList(), null, null, null)), RecordedFrame.of(track).frame)
     }
 
     @Test
@@ -194,7 +202,7 @@ class ServerTest {
         listOf(Hello(1, 5), TrackFrame(1, "a", analysis), pos).forEach(first::write)
         val lines = generateSequence { Thread.sleep(50); file.readLines() }.take(100).first { it.size == 3 }
         assertTrue(lines[0].matches(Regex("""\{"at":[\d.E-]+,"t":"hello","v":1,"player":5}""")), lines[0])
-        assertEquals("""{"at":5123.456,"t":"pos","deck":1,"ref":"a","ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false}""", lines[2])
+        assertEquals("""{"at":5123.456,"t":"pos","deck":1,"ref":"a","ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false,"synced":true,"cued":false,"loop":{"from":180000,"to":184000}}""", lines[2])
         assertEquals(listOf(Hello(1, 5), TrackFrame(1, "a", analysis), pos), lines.map { RecordedFrame.of(it).frame })
         assertEquals("set-2.jsonl", Recorder(file).file.fileName.toString())
         assertEquals(3, file.readLines().size)

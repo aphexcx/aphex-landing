@@ -9,9 +9,9 @@
 // All of it is laid out in shares of the window's height (vh): the same on every screen, and nothing to work out when it changes.
 
 import { Chapter } from './story';
-import { beatAt, DeckShown, timeOf } from './story/decks';
+import { beatAt, DeckShown, Loop, timeOf } from './story/decks';
 import { between, linesOf } from './story/lines';
-import { TrackAnalysis } from './story/map';
+import { Cue, TrackAnalysis } from './story/map';
 
 export const COLORS: { [c in Chapter]: string } = {
   intro: '#5f7488', groove: '#1f9d5b', breakdown: '#7657f0', build: '#e39a12', drop: '#f0322b', peak: '#ea4aa0', outro: '#5f7488',
@@ -38,6 +38,12 @@ export function pitch(bpm: number, own: number): string {
 export function barOf(beats: TrackAnalysis['beats'], at: number): { bar: number; beat: number } {
   const first = beats.findIndex(function (b) { return b.bar === 1; }), k = Math.floor(at) - Math.max(0, first);
   return { bar: Math.floor(k / 4) + 1, beat: ((k % 4) + 4) % 4 };
+}
+
+/** How long a loop is, in beats, as a player says it: 4, or 1/2. */
+export function loopText(beats: TrackAnalysis['beats'], l: Loop): string {
+  const n = beats.length > 1 ? beatAt(beats, l.to) - beatAt(beats, l.from) : 0;
+  return 'LOOP' + (n > 0.75 ? ' ' + Math.round(n) : n > 0 ? ' 1/' + Math.pow(2, Math.round(-Math.log2(n))) : '');
 }
 
 /** Where the show has the track: its chapter, in how many beats the next accent falls (on the next of its `lines`), and what comes after the chapter and when. */
@@ -109,6 +115,7 @@ function canvas(w: number, h: number): CanvasRenderingContext2D {
   return c.getContext('2d')!;
 }
 
+const FONT = '700 *px -apple-system, "Helvetica Neue", sans-serif';
 let sheet: { image: ImageData; px: Uint32Array } | null = null; // one for all the pieces: 1.3 MB
 function drawPiece(g: CanvasRenderingContext2D, d: DeckShown, lines: number[], nth: number): void {
   const data = d.data!, w = data.wave!, from = nth * PIECE, x = function (ms: number): number { return ms * w.perSecond / 1000 - from; };
@@ -132,7 +139,7 @@ function drawPiece(g: CanvasRenderingContext2D, d: DeckShown, lines: number[], n
     g.fillRect(at - 1, STRIP, bar ? 4 : 2, tall);
     g.fillRect(at - 1, TALL - tall, bar ? 4 : 2, tall);
   });
-  g.font = '700 29px -apple-system, "Helvetica Neue", sans-serif';
+  g.font = FONT.replace('*', '29');
   g.textBaseline = 'middle';
   const name = function (at: number, text: string): void { g.fillStyle = '#fff'; g.fillText(text.toUpperCase(), at + 12, STRIP / 2 + 1); };
   for (const s of seen) if (s.a > -400) name(s.a, s.c.chapter);
@@ -144,6 +151,24 @@ function drawPiece(g: CanvasRenderingContext2D, d: DeckShown, lines: number[], n
     g.fillRect(at - 3, 0, 6, TALL);
     const c = d.map.chapters.filter(function (y) { return y.fromBeat <= l && l < y.toBeat; })[0];
     if (c && l - c.fromBeat >= 4) name(at, c.chapter);
+  }
+  g.font = FONT.replace('*', '40');
+  drawCues(g, data.cues || [], x);
+}
+
+/** The places he marked: a hot cue is a line with its letter, a memory point a small triangle, a saved loop lies along the lower edge. */
+function drawCues(g: CanvasRenderingContext2D, cues: Cue[], x: (ms: number) => number): void {
+  for (const c of cues.slice().sort(function (a, b) { return a.hot - b.hot; })) { // (a hot cue over a memory point in the same place)
+    const at = Math.round(x(c.ms)), end = c.loopMs === null ? at : Math.round(x(c.loopMs));
+    if (end < -40 || at > PIECE + 40) continue;
+    g.fillStyle = c.color;
+    if (end > at) { g.globalAlpha = 0.6; g.fillRect(at, TALL - 14, end - at, 14); g.globalAlpha = 1; }
+    if (!c.hot) { g.beginPath(); g.moveTo(at - 17, TALL); g.lineTo(at + 17, TALL); g.lineTo(at, TALL - 29); g.fill(); continue; }
+    g.fillRect(at - 2, STRIP, 5, WAVE);
+    g.fillRect(at - 2, TALL - 48, 44, 48);
+    const [r, gr, b] = [1, 3, 5].map(function (i) { return parseInt(c.color.slice(i, i + 2), 16); });
+    g.fillStyle = 0.3 * r + 0.59 * gr + 0.11 * b > 110 ? '#000' : '#fff';
+    g.fillText(String.fromCharCode(64 + c.hot), at + 7, TALL - 22);
   }
 }
 
@@ -169,6 +194,7 @@ function drawWhole(g: CanvasRenderingContext2D, d: DeckShown, lines: number[]): 
   });
   g.fillStyle = 'rgba(255,255,255,0.85)';
   for (const l of lines) g.fillRect(Math.round(x(l)), 0, 2, WHOLE_STRIP + 7);
+  for (const c of data.cues || []) { g.fillStyle = c.color; g.fillRect(Math.round(c.ms / long * WHOLE_W) - 2, WHOLE_H - (c.hot ? 28 : 13), 5, c.hot ? 28 : 13); }
 }
 
 /** The track's length (ms): never shorter than its grid. */
@@ -195,6 +221,8 @@ class Card {
   private whole: CanvasRenderingContext2D;
   private at: HTMLElement;
   private gone: HTMLElement;
+  /** The loop and the cue point, on the large waveform and on the small one. */
+  private marks: { loop: HTMLElement; cue: HTMLElement }[] = [];
   /** The track it is about, as it was told last (its parts come one by one); and the one that is drawn. */
   private about: unknown = null;
   private lines: number[] = [];
@@ -207,8 +235,8 @@ class Card {
     const head = add(this.el, 'head'), name = add(head, 'name'), flags = add(head, 'flags'), row = add(this.el, 'row');
     head.insertBefore(this.word(head, 'n'), name);
     this.word(name, 'title'); this.word(name, 'artist');
-    for (const f of ['leads', 'air', 'master']) this.word(flags, f);
-    for (const f of ['play', 'time', 'left', 'bpm', 'pitch', 'bar', 'beat']) this.word(row, f);
+    for (const f of ['leads', 'air', 'master', 'sync', 'loops']) this.word(flags, f);
+    for (const f of ['play', 'time', 'left', 'bpm', 'pitch', 'key', 'bar', 'beat']) this.word(row, f);
     const told = add(row, 'told');
     for (const f of ['chapter', 'accent', 'next']) this.word(told, f);
     const zoom = add(this.el, 'zoom'), whole = add(this.el, 'whole');
@@ -225,6 +253,7 @@ class Card {
     whole.appendChild(this.whole.canvas);
     this.gone = add(whole, 'gone');
     this.at = add(whole, 'at');
+    for (const on of [this.strip, whole]) this.marks.push({ loop: add(on, 'loop'), cue: add(on, 'cue') });
     this.write('n', String(n));
   }
 
@@ -241,6 +270,21 @@ class Card {
     if (this.was['.' + name] === value) return;
     this.was['.' + name] = value;
     this.el.setAttribute('data-' + name, value);
+  }
+
+  /** Puts the loop and the cue point where they are, when one of them has moved. */
+  private mark(d: DeckShown): void {
+    const t = d.data, w = t && t.wave, loop = w ? d.loop : null, cue = w ? d.cue : NaN, long = t ? lengthOf(t) : 1;
+    const now = [loop && loop.from, loop && loop.to, cue, long].join();
+    if (this.was.marks === now) return;
+    this.was.marks = now;
+    this.marks.forEach(function (m, small) {
+      const at = function (ms: number): string { return small ? ms / long * 100 + '%' : ms * w!.perSecond / 1000 * VH + 'vh'; };
+      m.loop.style.display = loop ? 'block' : 'none';
+      if (loop) { m.loop.style.left = at(loop.from); m.loop.style.width = at(loop.to - loop.from); }
+      m.cue.style.display = cue === cue ? 'block' : 'none';
+      if (cue === cue) m.cue.style.left = at(cue);
+    });
   }
 
   /** One frame. `free`: nothing has been drawn in this frame yet; the answer: something was. */
@@ -278,7 +322,7 @@ class Card {
       }
     }
     const done = Math.max(0, Math.min(1, d.ms / lengthOf(t)));
-    this.at.style.transform = 'translate3d(' + (done * 100).toFixed(3) + '%,0,0)';
+    this.at.style.transform = 'translate3d(' + (done * 99.6).toFixed(3) + '%,0,0)'; // (at the track's end it is still seen)
     this.gone.style.transform = 'scaleX(' + done.toFixed(5) + ')';
     return drew;
   }
@@ -294,6 +338,9 @@ class Card {
     this.write('air', !t ? '' : !d.heard ? 'NOT HEARD' : d.onAir === null ? '' : d.onAir ? 'ON AIR' : 'OFF AIR');
     this.kind('air', String(d.heard && d.onAir === true));
     this.write('master', d.master ? 'MASTER' : '');
+    this.write('sync', d.synced ? 'SYNC' : '');
+    this.write('loops', d.loop && t ? loopText(t.beats, d.loop) : '');
+    this.mark(d);
     this.kind('plays', String(d.playing));
     this.write('play', d.playing ? '▶\uFE0E' : '❚❚');
     if (!t) return;
@@ -301,6 +348,7 @@ class Card {
     this.write('left', '−' + clock(Math.max(0, lengthOf(t) - d.ms)));
     this.write('bpm', d.bpm > 0 ? d.bpm.toFixed(2) : '');
     this.write('pitch', pitch(d.bpm, t.bpm));
+    this.write('key', t.key || '');
     const b = t.beats.length > 1 ? barOf(t.beats, beatAt(t.beats, d.ms)) : null, s = told(d, this.lines);
     this.write('bar', b ? b.bar + '.' + (b.beat + 1) : ''); // as a player writes it
     this.write('beat', b ? '○○○○'.slice(0, b.beat) + '●' + '○○○○'.slice(b.beat + 1) : '');
