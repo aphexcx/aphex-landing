@@ -188,10 +188,22 @@ const CASES: Case[] = [
   { name: 'a riser inside a groove that goes on is no build',
     track: [['drums', 16], ['full', 12], ['lift', 4], ['full', 24], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]],
     want: 'intro 1, groove 17, breakdown 57, build 81, drop 89, peak 93, outro 121' },
+  { name: 'the kick stops one bar before the riser ends, under a crash',
+    track: [['drums', 16], ['full', 25], ['shine', 2], ['surge', 1], ['splash', 4], ['pads', 20], ['rise', 8], ['full', 32], ['drums', 16]],
+    want: 'intro 1, groove 17, build 41, breakdown 45, build 69, drop 77, peak 81, outro 109' },
   { name: 'the sound half a beat behind the grid', track: PLAIN, o: { soundLate: 0.5 }, want: PLAIN_MAP },
   { name: 'three beats before the first downbeat', track: PLAIN, o: { pickup: 3, firstMs: 900 }, want: PLAIN_MAP },
   { name: 'silence after the end', track: PLAIN, o: { tail: 6 }, want: PLAIN_MAP },
 ];
+
+// the kick stops and a soft riser goes on alone for 3 to 8 bars, to the same bar line; then silence, pads, or a crash.
+// What comes after its last bar takes nothing from it, whether its bars are odd or even
+const AFTER: [string, Section[]][] = [['silence', [['hush', 24]]], ['pads', [['pads', 24]]], ['a crash', [['splash', 4], ['pads', 20]]]];
+for (const n of [3, 4, 5, 6, 7, 8]) for (const [what, after] of AFTER) CASES.push({
+  name: `the kick stops, a riser goes on for ${n} bars, then ${what}`,
+  track: [['drums', 16], ['full', 32 - n], ['swell', n], ...after, ['rise', 8], ['full', 32], ['drums', 16]],
+  want: `intro 1, groove 17, build ${n > 5 ? 41 : 45}, breakdown 49, build 73, drop 81, peak 85, outro 113`,
+});
 
 type Phrases = [string, number][];
 /** The same labels, every one of them a phrase (8 bars) late. */
@@ -421,6 +433,10 @@ test('the shapes a track can have are taken as a correction, a drop or a build l
     ['a second build as soon as the drop is over', 'build 25, drop 33, build 37, drop 45', 'intro 1, build 25, drop 33, build 37, drop 45, peak 49'],
     ['a build that falls into a breakdown', 'intro 1, groove 9, build 41, breakdown 49, build 57, drop 65', 'intro 1, groove 9, build 41, breakdown 49, build 57, drop 65, peak 69'],
     ['the same after a drop, the peak written and not', 'build 25, drop 33, build 57, breakdown 65, build 81, drop 89, peak 93, build 113, breakdown 121', 'intro 1, build 25, drop 33, peak 37, build 57, breakdown 65, build 81, drop 89, peak 93, build 113, breakdown 121'],
+    ['a groove and a breakdown in one bar after a build: the later word', 'build 33, groove 37, breakdown 37, build 57, drop 65', 'intro 1, build 33, breakdown 37, build 57, drop 65, peak 69'],
+    ['the same after a drop', 'build 25, drop 33, build 57, groove 65, breakdown 65, build 81, drop 89', 'intro 1, build 25, drop 33, peak 37, build 57, breakdown 65, build 81, drop 89, peak 93'],
+    ['a groove and a drop in one bar after a second build', 'build 25, drop 33, build 57, groove 65, drop 65', 'intro 1, build 25, drop 33, peak 37, build 57, drop 65, peak 69'],
+    ['a build and a groove in one bar: there is no build', 'groove 9, build 33, groove 33, breakdown 57, build 65, drop 73', 'intro 1, groove 9, breakdown 57, build 65, drop 73, peak 77'],
     ['a second drop with no build', 'build 25, drop 33, drop 73', 'intro 1, build 25, drop 33, peak 37, drop 73, peak 77'],
   ];
   const wrong: [string, string, RegExp][] = [
@@ -431,6 +447,10 @@ test('the shapes a track can have are taken as a correction, a drop or a build l
     ['a build left behind at the end', 'build 25, drop 33, build 65', /build at bar 65.*after the drop at bar 33/],
     ['a build that goes back into its groove, a breakdown later', 'groove 9, build 33, groove 37, breakdown 49, build 57, drop 65', /build at bar 33 leads to no drop and falls into no breakdown/],
     ['a build with nothing after it, and no drop before', 'groove 9, build 33', /build at bar 33 leads to no drop/],
+    ['a breakdown and a groove in one bar after a build: the later word', 'groove 9, build 33, breakdown 37, groove 37, breakdown 57, build 65, drop 73', /build at bar 33 leads to no drop/],
+    ['a drop and a groove in one bar: the drop is lost', 'groove 9, build 25, drop 33, groove 33, breakdown 57, build 65, drop 73', /drop at bar 33 is lost: the groove/],
+    ['a drop, a groove and a breakdown in one bar', 'groove 9, build 25, drop 33, groove 33, breakdown 33, build 57, drop 65', /drop at bar 33 is lost/],
+    ['a drop cut by the next one', 'build 25, drop 33, drop 35', /drop at bar 33 is cut/],
     ['a build of 16 bars before a breakdown', 'groove 9, build 33, breakdown 49, build 57, drop 65', /build at bar 33 leads to no drop/],
   ];
   const bad: string[] = [];

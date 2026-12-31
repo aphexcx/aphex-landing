@@ -365,9 +365,10 @@ function fallAt(s: Bars, since: number, gap: number, to: number, labels: Labels)
   // A riser that ends at b: its last 2 bars stand far over the groove, each of them, up to the last
   const riser = function (b: number): boolean { return over(b - 2, b, b) >= RISER && over(b - 2, b - 1, b) >= STANDS && s.hiss[b - 1] >= 0.75 * top(b); };
   // The kick has gone at `gap`, and the riser may go on from there without a break: up to the line of 4 bars, or of a phrase,
-  // where most of it falls away. (A calm bar or two, and what comes is a sound of the breakdown's own; what sinks from there on is a crash)
+  // where most of it falls away. (A calm bar or two, and what comes is a sound of the breakdown's own; what sinks from there on is a crash.)
+  // No pair of bars looks past b: what comes after the riser is no part of it
   const falls = function (b: number): number { return top(b) - mean(s.hiss, b, b + 2); };
-  const goesOn = function (b: number): boolean { for (let i = gap; i < b; i += 2) if (over(i, i + 2, b) < STANDS) return false; return top(b) >= mean(s.hiss, gap, gap + 2); };
+  const goesOn = function (b: number): boolean { for (let i = gap; i < b; i += 2) if (over(i, Math.min(i + 2, b), b) < STANDS) return false; return b < gap + 2 || top(b) >= mean(s.hiss, gap, gap + 2); };
   let end = gap;
   for (let b = gap + 1; b <= gap + BREAK_BARS; b++) if (((b - since) % 4 === 0 || labels.at[b]) && falls(b) > Math.max(HISS, falls(end)) && riser(b) && goesOn(b)) end = b;
   // (a shorter break goes straight up to its drop, a shorter groove says nothing of what is usual)
@@ -550,15 +551,18 @@ export function readCorrection(typed: unknown, bars = Infinity): Correction & { 
     else if (chapter !== 'peak' || !starts.length || starts[starts.length - 1].chapter !== 'drop') starts.push({ chapter, bar: Math.round(s.bar) });
   });
   starts.sort(function (x, y) { return x.bar - y.bar; });
-  starts.forEach(function (s, i) {
-    const next = starts[i + 1];
+  // Checked as the chapters it makes: of two starts in one bar the later word counts (chaptersOf). Only a drop stays, whatever comes
+  // after it in its bar: that it is lost is a slip
+  const made = starts.filter(function (s, i) { return s.chapter === 'drop' || i + 1 === starts.length || starts[i + 1].bar !== s.bar; });
+  made.forEach(function (s, i) {
+    const next = made[i + 1];
     // every build leads to a drop or falls into a breakdown. One right after a drop that does neither: that drop was moved, or its own taken away (said there)
-    if (s.chapter === 'build' && !leads(s.bar, starts.slice(i).filter(function (q) { return q.chapter !== 'build'; })[0]) && !(i > 0 && starts[i - 1].chapter === 'drop')) slips.push(`the build at bar ${s.bar} leads to no drop and falls into no breakdown`);
+    if (s.chapter === 'build' && !leads(s.bar, made.slice(i).filter(function (q) { return q.chapter !== 'build'; })[0]) && !(i > 0 && made[i - 1].chapter === 'drop')) slips.push(`the build at bar ${s.bar} leads to no drop and falls into no breakdown`);
     if (s.chapter !== 'drop' || !next) return;
     if (next.bar === s.bar) slips.push(`the drop at bar ${s.bar} is lost: the ${next.chapter} begins in the same bar`);
     else if (next.bar < s.bar + DROP_BEATS / 4) slips.push(`the drop at bar ${s.bar} is cut: the ${next.chapter} begins at bar ${next.bar}`);
     // a second build may follow the peak, if it leads to a drop of its own or falls into a breakdown; else its drop was moved or taken away
-    else if (next.chapter === 'build' && !leads(next.bar, starts[i + 2])) slips.push(`the build at bar ${next.bar} comes after the drop at bar ${s.bar} and leads to no drop`);
+    else if (next.chapter === 'build' && !leads(next.bar, made[i + 2])) slips.push(`the build at bar ${next.bar} comes after the drop at bar ${s.bar} and leads to no drop`);
   });
   return { id, starts, slips };
 }
