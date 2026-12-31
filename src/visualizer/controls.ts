@@ -7,7 +7,9 @@
 // In SHOW the browser's own actions on the page (its shortcuts, the context menu, pinch zoom, the middle
 // button) are cancelled too, so that nothing appears over the picture.
 
+import { AudioFrame } from './audio';
 import { Key } from './lights/engine';
+import { Story } from './story';
 
 export type Mode = 'setup' | 'show';
 
@@ -75,5 +77,27 @@ export function decide(mode: Mode, inp: Input): Effect {
   return e;
 }
 
-/** How long an operator's stats overlay stays up by itself (seconds). */
-export const HUD_SEC = 60;
+/** The stats overlay's text is written this often (seconds), and at once when what it counts of the music has moved on. */
+const WRITE_SEC = 0.25;
+
+/** The stats overlay: up from its key's press to the next one, with no clock of its own. */
+export class Stats {
+  private since = Infinity;
+  private shown = '';
+  constructor(public on: boolean) {}
+  key(): void { this.on = !this.on; this.since = Infinity; }
+  /**
+   * Is the text written in this frame? Yes in the one in which a beat begins, or the chapter or the leading deck is another:
+   * the numbers are read against the music. Not in every frame, which belongs to the picture. `deck` is the decks' line, whose
+   * tempo, behind the ' at ', runs with the pitch fader and waits its turn.
+   */
+  due(dt: number, a: Pick<AudioFrame, 'beatInBar' | 'beatIndex'>, s: Readonly<Story>, deck: string): boolean {
+    if (!this.on) return false;
+    const now = a.beatInBar + ' ' + a.beatIndex + ' ' + Math.floor(s.beatsIn) + ' ' + s.chapter + ' ' + deck.split(' at ')[0];
+    this.since += dt;
+    if (this.since <= WRITE_SEC && now === this.shown) return false;
+    this.since = 0;
+    this.shown = now;
+    return true;
+  }
+}

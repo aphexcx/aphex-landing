@@ -1,7 +1,8 @@
 // Performance mode: (state, input) -> effect.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Act, decide, Effect, FLASH_KEY, Input, keyCode, Mode } from '../src/visualizer/controls';
+import { Act, decide, Effect, FLASH_KEY, Input, keyCode, Mode, Stats } from '../src/visualizer/controls';
+import { STORY_AT_REST } from '../src/visualizer/story';
 
 function key(code: string, more?: Partial<Input>): Input { return Object.assign({ type: 'key', code } as Input, more || {}); }
 function shift(code: string): Input { return key(code, { shift: true }); }
@@ -113,4 +114,63 @@ const LAYOUTS: Array<[string, string, string, string]> = [
 ];
 for (const [name, k, c, want] of LAYOUTS) {
   test('keys: ' + name, function () { assert.equal(keyCode(k, c), want); });
+}
+
+// ---- The stats overlay (Stats)
+const FRAME = 1 / 60;
+/** Frames of a deck at `bpm` from beat `from` on: in which of them the overlay is written, and what it then knows of the beat. */
+function written(bpm: number, seconds: number, from = 0): Array<{ frame: number; at: number; beat: number }> {
+  const s = new Stats(true), out: Array<{ frame: number; at: number; beat: number }> = [];
+  for (let i = 0; i < Math.round(seconds / FRAME); i++) {
+    const at = from + i * FRAME * bpm / 60, beat = Math.floor(at);
+    if (s.due(FRAME, { beatInBar: beat % 4, beatIndex: beat }, Object.assign({}, STORY_AT_REST, { beatsIn: at }), 'deck 3')) out.push({ frame: i, at, beat });
+  }
+  return out;
+}
+
+test('the stats stay until their key is pressed again, however long that is', function () {
+  const s = new Stats(false), a = { beatInBar: 0, beatIndex: 0 };
+  assert.equal(s.due(1, a, STORY_AT_REST, ''), false, 'off: nothing is written');
+  s.key();
+  assert.ok(s.due(FRAME, a, STORY_AT_REST, ''), 'on, and written in the next frame');
+  for (let i = 0; i < 3 * 3600 * 4; i++) { s.due(0.26, a, STORY_AT_REST, ''); assert.ok(s.on, 'gone after ' + i * 0.26 + ' s'); }
+  s.key();
+  assert.equal(s.on, false);
+  assert.equal(s.due(1, a, STORY_AT_REST, ''), false);
+});
+
+test('the stats are written in the very frame in which a beat begins, at every tempo', function () {
+  for (const bpm of [90, 124, 138.02, 142, 174]) {
+    const w = written(bpm, 60, 0.3);
+    for (let beat = 1; beat < Math.floor(0.3 + 59 * bpm / 60); beat++) {
+      const first = w.filter(function (x) { return x.beat === beat; })[0];
+      assert.ok(first && first.at - beat < FRAME * bpm / 60 + 1e-9, bpm + ' BPM: beat ' + beat + ' shown at ' + (first && first.at));
+    }
+  }
+});
+
+test('the stats are not written in every frame: at most four times a second and once a beat', function () {
+  for (const bpm of [90, 142, 174]) {
+    const n = written(bpm, 60).length;
+    assert.ok(n <= 60 * 4 + bpm + 1 && n >= 60 * 3, bpm + ' BPM: ' + n + ' writes in 60 s');
+  }
+});
+
+test('a pitch fader on the move does not have the stats written in every frame', function () {
+  const s = new Stats(true), a = { beatInBar: 1, beatIndex: 5 };
+  let n = 0;
+  for (let i = 0; i < 600; i++) if (s.due(FRAME, a, STORY_AT_REST, 'deck 3 at ' + (138 + i / 100).toFixed(2))) n++;
+  assert.ok(n <= 40, n + ' writes in 10 s');
+});
+
+for (const [name, beat, story, deck] of [
+  ['the beat in the bar', { beatInBar: 2 }, {}, 'deck 3'], ['the phrase count', { beatIndex: 9 }, {}, 'deck 3'],
+  ['the story line\'s beat', {}, { beatsIn: 8 }, 'deck 3'], ['the chapter', {}, { chapter: 'drop' }, 'deck 3'], ['the leading deck', {}, {}, 'deck 2'],
+] as Array<[string, object, object, string]>) {
+  test('the stats are written at once when it changes: ' + name, function () {
+    const s = new Stats(true), a = { beatInBar: 1, beatIndex: 5 }, at = Object.assign({}, STORY_AT_REST, { beatsIn: 7.2 });
+    assert.ok(s.due(FRAME, a, at, 'deck 3'));
+    assert.equal(s.due(FRAME, a, Object.assign({}, at, { beatsIn: 7.9, p: 0.4 }), 'deck 3'), false, 'nothing it counts has changed');
+    assert.ok(s.due(FRAME, Object.assign({}, a, beat), Object.assign({}, at, story), deck));
+  });
 }
