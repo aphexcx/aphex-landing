@@ -69,8 +69,9 @@ export interface DeckShown {
   /** The loop it plays; and its cue point, once it has stood there (ms; NaN: it has not). */
   loop: Loop | null;
   cue: number;
-  /** Its tempo now, the pitch in it; 0: not known. */
+  /** Its tempo now, the pitch in it; 0: not known. And the pitch, in percent; null: not told. */
   bpm: number;
+  pitch: number | null;
   /** Where it is in its track. */
   ms: number;
   data: TrackAnalysis | null;
@@ -121,7 +122,7 @@ export type DeckMessage =
   | { t: 'hello'; v: number; player: number }
   | { t: 'devices'; decks: { n: number; name: string }[]; mixer: boolean }
   | { t: 'track'; deck: number; ref: string | null; analysis: TrackAnalysis | null }
-  | { t: 'pos'; deck: number; ref: string | null; ms: number; bpm: number; playing: boolean; onAir: boolean | null; master: boolean; at: number; synced?: boolean; cued?: boolean; loop?: Loop | null };
+  | { t: 'pos'; deck: number; ref: string | null; ms: number; bpm: number; playing: boolean; onAir: boolean | null; master: boolean; at: number; synced?: boolean; cued?: boolean; loop?: Loop | null; pitch?: number | null };
 
 /** Where the loop that a deck plays begins and ends in its track (ms). */
 export interface Loop { from: number; to: number }
@@ -197,6 +198,7 @@ interface Deck {
   synced: boolean;
   loop: Loop | null;
   cue: number;
+  pitch: number | null;
   got: number;
   /** How long nothing came from it (seconds of frames). */
   quiet: number;
@@ -218,7 +220,7 @@ interface Deck {
 
 /** All that is known of a deck when only its track's name is: at first, and again after every load. */
 function unheard(): Omit<Deck, 'n' | 'ref' | 'load'> {
-  return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false, synced: false, loop: null, cue: NaN,
+  return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false, synced: false, loop: null, cue: NaN, pitch: null,
     got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, held: false, missed: false, since: NaN, onAt: -Infinity,
     voice: { air: NaN, airAt: -Infinity, aired: false, own: null } };
 }
@@ -420,7 +422,7 @@ export class Decks {
         else this.offset = diff; // the first, or the helper's clock is another one
       }
       if (m.cued && m.ms === d.ms) d.cue = m.ms; // (said twice: in the first moment of its start a deck is still called cued, and moves)
-      d.ms = m.ms; d.bpm = m.bpm; d.playing = m.playing; d.onAir = m.onAir; d.master = m.master; d.synced = !!m.synced; d.loop = m.loop || null;
+      d.ms = m.ms; d.bpm = m.bpm; d.playing = m.playing; d.onAir = m.onAir; d.master = m.master; d.synced = !!m.synced; d.loop = m.loop || null; d.pitch = typeof m.pitch === 'number' ? m.pitch : null;
       d.got = m.at + this.offset;
       d.quiet = 0;
     }
@@ -753,7 +755,7 @@ export class Decks {
   shown(): DeckShown[] {
     return this.linked.filter((n) => !this.decks.some(function (d) { return d.n === n; })).map(function (n): Deck { return Object.assign({ n, ref: null, load: 0 }, unheard()); })
       .concat(this.decks.filter((d) => d.quiet < QUIET_SEC || this.linked.indexOf(d.n) >= 0)).sort(function (x, y) { return x.n - y.n; })
-      .map((d) => ({ n: d.n, heard: d.quiet < QUIET_SEC, loaded: typeof d.ref === 'string', leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, synced: d.synced, loop: d.loop, cue: d.cue, bpm: d.bpm,
+      .map((d) => ({ n: d.n, heard: d.quiet < QUIET_SEC, loaded: typeof d.ref === 'string', leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, synced: d.synced, loop: d.loop, cue: d.cue, bpm: d.bpm, pitch: d.pitch,
         ms: d.pos === d.pos ? d.pos : 0, data: d.data, map: d.track && d.track.map }));
   }
 

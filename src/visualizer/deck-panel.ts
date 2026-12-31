@@ -27,10 +27,10 @@ export function clock(ms: number): string {
   return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2);
 }
 
-/** How far the deck's tempo is from the track's own, in percent; empty when either is not known. */
-export function pitch(bpm: number, own: number): string {
-  if (!(bpm > 0 && own > 0)) return '';
-  const p = (bpm / own - 1) * 100, t = Math.abs(p).toFixed(2);
+/** The pitch as a player writes it; empty when it is not told. */
+export function pitch(p: number | null): string {
+  if (p === null) return '';
+  const t = Math.abs(p).toFixed(2);
   return (t === '0.00' ? '±' : p < 0 ? '−' : '+') + t + '%';
 }
 
@@ -40,10 +40,10 @@ export function barOf(beats: TrackAnalysis['beats'], at: number): { bar: number;
   return { bar: Math.floor(k / 4) + 1, beat: ((k % 4) + 4) % 4 };
 }
 
-/** How long a loop is, in beats, as a player says it: 4, or 1/2. */
+/** How long a loop is, in beats: 4, or 1/2. A shorter one has no number: its edges are known to about 33 ms each. */
 export function loopText(beats: TrackAnalysis['beats'], l: Loop): string {
   const n = beats.length > 1 ? beatAt(beats, l.to) - beatAt(beats, l.from) : 0;
-  return 'LOOP' + (n > 0.75 ? ' ' + Math.round(n) : n > 0 ? ' 1/' + Math.pow(2, Math.round(-Math.log2(n))) : '');
+  return 'LOOP' + (n >= 0.75 ? ' ' + Math.round(n) : n >= 0.375 ? ' 1/2' : '');
 }
 
 /** Where the show has the track: its chapter, in how many beats the next accent falls (on the next of its `lines`), and what comes after the chapter and when. */
@@ -139,7 +139,7 @@ function drawPiece(g: CanvasRenderingContext2D, d: DeckShown, lines: number[], n
     g.fillRect(at - 1, STRIP, bar ? 4 : 2, tall);
     g.fillRect(at - 1, TALL - tall, bar ? 4 : 2, tall);
   });
-  g.font = FONT.replace('*', '29');
+  g.font = FONT.replace('*', '35');
   g.textBaseline = 'middle';
   const name = function (at: number, text: string): void { g.fillStyle = '#fff'; g.fillText(text.toUpperCase(), at + 12, STRIP / 2 + 1); };
   for (const s of seen) if (s.a > -400) name(s.a, s.c.chapter);
@@ -211,6 +211,10 @@ function add(to: HTMLElement, name: string, tag = 'div'): HTMLElement {
 
 /** The words of a card are looked at this often (seconds), and when a beat of its track begins. */
 const WRITE_SEC = 0.25;
+/** Between two tracks a deck says for a moment that it has none, and the next one's data comes up to a second later: its card keeps its place for this long (seconds). */
+const HOLD_SEC = 5;
+/** The bridge tells nothing of a track before it has the beat grid: after this long there is none (seconds). */
+const GRID_SEC = 15;
 
 class Card {
   readonly el = document.createElement('div');
@@ -228,14 +232,20 @@ class Card {
   private lines: number[] = [];
   private drawn: unknown = null;
   private since = Infinity;
+  /** How long it has been without a track's data, and whether it ever had any. */
+  private bare = 0;
+  private had = false;
   private beat = NaN;
 
   constructor(readonly n: number) {
     this.el.className = 'deck';
-    const head = add(this.el, 'head'), name = add(head, 'name'), flags = add(head, 'flags'), row = add(this.el, 'row');
+    const head = add(this.el, 'head'), name = add(head, 'name'), row = add(this.el, 'row');
     head.insertBefore(this.word(head, 'n'), name);
-    this.word(name, 'title'); this.word(name, 'artist');
-    for (const f of ['leads', 'air', 'master', 'sync', 'loops']) this.word(flags, f);
+    this.word(name, 'title');
+    const under = add(name, 'under');
+    this.word(under, 'artist');
+    const flags = add(under, 'flags');
+    for (const f of ['leads', 'air', 'loops', 'master', 'sync']) this.word(flags, f);
     for (const f of ['play', 'time', 'left', 'bpm', 'pitch', 'key', 'bar', 'beat']) this.word(row, f);
     const told = add(row, 'told');
     for (const f of ['chapter', 'accent', 'next']) this.word(told, f);
@@ -291,6 +301,7 @@ class Card {
   step(d: DeckShown, dt: number, free: boolean): boolean {
     const t = d.data, key = d.map || t, beat = t && t.beats.length > 1 ? Math.floor(beatAt(t.beats, d.ms)) : NaN;
     this.since += dt;
+    if (t) { this.had = true; this.bare = 0; } else this.bare += dt;
     if (this.since > WRITE_SEC || key !== this.about || (beat === beat && beat !== this.beat)) {
       if (key !== this.about) this.lines = t && d.map ? linesOf(t, d.map) : [];
       this.since = 0; this.about = key; this.beat = beat;
@@ -329,10 +340,10 @@ class Card {
 
   private say(d: DeckShown): void {
     const t = d.data;
-    this.kind('holds', t ? 'track' : 'none');
+    this.kind('holds', t ? 'track' : this.had && this.bare < HOLD_SEC ? 'soon' : 'none');
     this.kind('leads', String(d.leads));
     this.kind('heard', String(d.heard));
-    this.write('title', t ? t.title || 'no title' : d.loaded ? 'no data yet' : 'no track');
+    this.write('title', t ? t.title || 'no title' : !d.loaded ? 'no track' : this.bare < GRID_SEC ? 'no data yet' : 'no beat grid');
     this.write('artist', t ? t.artist : '');
     this.write('leads', d.leads ? 'LEADS' : '');
     this.write('air', !t ? '' : !d.heard ? 'NOT HEARD' : d.onAir === null ? '' : d.onAir ? 'ON AIR' : 'OFF AIR');
@@ -347,7 +358,7 @@ class Card {
     this.write('time', clock(d.ms));
     this.write('left', '−' + clock(Math.max(0, lengthOf(t) - d.ms)));
     this.write('bpm', d.bpm > 0 ? d.bpm.toFixed(2) : '');
-    this.write('pitch', pitch(d.bpm, t.bpm));
+    this.write('pitch', pitch(d.pitch));
     this.write('key', t.key || '');
     const b = t.beats.length > 1 ? barOf(t.beats, beatAt(t.beats, d.ms)) : null, s = told(d, this.lines);
     this.write('bar', b ? b.bar + '.' + (b.beat + 1) : ''); // as a player writes it

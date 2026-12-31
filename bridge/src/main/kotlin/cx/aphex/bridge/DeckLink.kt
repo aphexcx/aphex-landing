@@ -193,7 +193,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         val track = trackOn(status)
         val named = loader.since(deck, track) ?: return null // its status is here, but not at the loader yet
         fun at(position: TrackPositionUpdate, heard: Long) = pos(deck, track, named, position, heard, tempo(status), onAir, master, now)
-            ?.copy(synced = status.isSynced, cued = status.isCued, loop = loopOf(status))
+            ?.copy(synced = status.isSynced, cued = status.isCued, loop = loopOf(status), pitch = Math.round(Util.pitchToPercentage(status.pitch.toLong()) * 100) / 100.0)
         if (!position.precise) return at(position, last)
         val packet = packets[deck] ?: return null
         return at(positionIn(packet, status), packet.timestamp)
@@ -247,7 +247,10 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         private const val NO_BPM = 0xffff
 
         /** The loop a player says it plays; its end is 0 when there is none, or when the player is too old to tell. */
-        private fun loopOf(status: CdjStatus) = if (status.loopEnd > status.loopStart) Loop(status.loopStart, status.loopEnd) else null
+        private fun loopOf(status: CdjStatus) =
+            if (status.loopEnd > status.loopStart) Loop(status.loopStart + HALF_STEP_MS, status.loopEnd + HALF_STEP_MS) else null
+
+        private const val HALF_STEP_MS = 32
 
         fun cueOf(cue: CueList.Entry) =
             Cue(cue.cueTime, cue.hotCueNumber, if (cue.isLoop) cue.loopTime else null, "#%06x".format(cue.color.rgb and 0xffffff))

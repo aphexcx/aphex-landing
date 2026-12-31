@@ -157,7 +157,7 @@ class DeckLinkTest {
     }
 
     @Test
-    fun `a position says whether the deck is in sync, stands at its cue point, and the loop it plays`() {
+    fun `a position says whether the deck is in sync, stands at its cue point, the loop it plays, and the fader's own pitch`() {
         val link = DeckLink(5, Hub()) {}
         fun sent(status: CdjStatus): Pos {
             link.heard(status)
@@ -167,8 +167,9 @@ class DeckLinkTest {
         assertEquals(listOf(false, false, null), listOf(plain.synced, plain.cued, plain.loop))
         assertEquals(listOf(true, false), sent(status(synced = true)).let { listOf(it.synced, it.cued) })
         assertEquals(listOf(false, true), sent(status(playing = false, cued = true)).let { listOf(it.playing, it.cued) })
-        assertEquals(Loop(65_536, 67_174), sent(status(loop = 1000..1025)).loop)
-        assertEquals(Loop(0, 1_638), sent(status(loop = 0..25)).loop, "a loop from the track's first moment")
+        assertEquals(Loop(65_568, 67_206), sent(status(loop = 1000..1025)).loop)
+        assertEquals(listOf(0.0, 1.55, -3.2), listOf(1.0, 1.0155, 0.968).map { sent(status(pitch = it, bpm = 14493)).pitch }, "whatever the track's tempo is there")
+        assertEquals(Loop(32, 1_670), sent(status(loop = 0..25)).loop, "a loop from the track's first moment")
     }
 
     @Test

@@ -173,7 +173,7 @@ interface Stage {
 (function main(): void {
   // A stand-in for any the page file lacks (pageElement): the frame loop never throws on one
   const overlay = pageElement(document, 'overlay');
-  const hud = pageElement(document, 'hud');
+  const lines = ['hud-show', 'hud-sound', 'hud-page'].map(function (id) { return pageElement(document, id); });
   const intro = pageElement(document, 'intro');
   const micNote = pageElement(document, 'mic-note');
   const readyLine = pageElement(document, 'ready');
@@ -350,18 +350,18 @@ interface Stage {
     const cur = d && d.cur.scene ? d.cur.scene : null;
     if (stats.due(dt, a, d ? d.cur.clock.story : STORY_AT_REST, decks.line())) {
       overlay.style.display = 'block';
-      hud.textContent =
-        (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
-        (d ? '\n' + storyText(d.cur.clock.story) + (stage && stage.hints.line() ? '\n' + stage.hints.line() : '') : '') +
-        (lights.line() ? '\n' + lights.line() : '') +
-        '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) + (decks.line() ? ' · ' + decks.line() : '') +
-        '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
-        '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
-        '\nintensity ' + a.intensity.toFixed(2) + (a.breakdown ? '  BREAKDOWN' : '') +
-        '\nmic ' + a.micState + (a.hasSignal ? ' (signal)' : ' (quiet)') + (note ? ': ' + note : '') +
-        '\n' + (1000 / frameMs).toFixed(0) + ' fps · ' + (stage ? stage.lines() : 'NO PICTURE: it could not be set up') +
-        '\npicture ' + shown + (still.hidden ? '' : ' · logo') + ' · wake lock ' + wake.state + ' · ' + mode +
-        (errors + (stage ? stage.faults() : 0) ? ' · ' + (errors + (stage ? stage.faults() : 0)) + ' errors' : '');
+      const story = d ? storyText(d.cur.clock.story) : '', hint = stage ? stage.hints.line() : '', faults = errors + (stage ? stage.faults() : 0);
+      const said = [
+        [(cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : ''), story, hint, lights.line()],
+        [a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) + (decks.line() ? ' · ' + decks.line() : ''),
+          'beat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16',
+          'bass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2),
+          'intensity ' + a.intensity.toFixed(2) + (a.breakdown ? '  BREAKDOWN' : '')],
+        [(1000 / frameMs).toFixed(0) + ' fps · ' + (stage ? stage.lines() : 'NO PICTURE: it could not be set up'),
+          'picture ' + shown + (still.hidden ? '' : ' · logo') + ' · wake lock ' + wake.state + ' · ' + mode + (faults ? ' · ' + faults + ' errors' : ''),
+          'mic ' + a.micState + (a.hasSignal ? ' (signal)' : ' (quiet)') + (note ? ': ' + note : '')],
+      ];
+      lines.forEach(function (el, i) { el.textContent = said[i].filter(Boolean).join('\n'); });
     } else if (!stats.on && overlay.style.display !== 'none') overlay.style.display = 'none';
 
     // Debug hook for testing / remote inspection
