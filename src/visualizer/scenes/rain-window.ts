@@ -53,8 +53,9 @@ import { Rain } from './rain-window/rain';
 import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
+import { brightAt, breachAt, BY_THE_DROP, degreesAt, DISC, discOut, hourAt, meanAt, momentOf, NOTCH, RIDGE, riseFor, sinceBreach, sunHigh } from './rain-window/sunrise';
 import { Tree } from './rain-window/tree';
-import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, grooveOn, headingAt, heightAt, highAt, INTO, lateFor, NOTCH, onceIn, PHOTO_AT, revealFor, riseAt, riseFor, scudFor, sinkAt, speedFor, sunHigh, TEASE, UNIT, wayIn } from './rain-window/way';
+import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, grooveOn, headingAt, heightAt, highAt, INTO, lateFor, onceIn, PHOTO_AT, revealFor, riseAt, scudFor, sinkAt, speedFor, TEASE, UNIT, wayIn } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
 
 
@@ -82,6 +83,8 @@ export interface Look {
   crack: number; aloft: number; whirl: number;
   /** The sunrise: how high the sun is (riseFor: 1 on the brink, 2 as by day), and how much the sky over the hills glows with it. How far it has climbed on the beautiful day. */
   rise: number; dawn: number; climb: number;
+  /** How much of the sky is the sunrise's own (sunrise.ts); how much of the sun shines into the lens, from its first rim on. */
+  morn: number; glint: number;
   /** In the first groove: how much there is of the low cloud that drifts over the word (scudFor). */
   scud: number;
   /** How wide the word in the clouds is (half of it, in the plane one unit ahead). */
@@ -125,9 +128,9 @@ export function dayFor(s: Readonly<Story>, r = revealFor(s)): number {
 /** The sun has not risen yet. */
 const NOT_YET = { rise: 0, climb: 0 };
 /** `sun`: how high it was a moment ago: once it is up it stays up (riseFor). */
-export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s), inn = wayIn(s), sun: Readonly<Pick<Look, 'rise' | 'climb'>> = NOT_YET): Look {
+export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s), inn = wayIn(s), sun: Readonly<Pick<Look, 'rise' | 'climb'>> = NOT_YET, from = 1): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s), { rise: risen, climb: climbed } = sun;
-  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = o.dawn = 0; o.rise = riseFor(s, r, risen); o.scud = scudFor(s)[1]; o.wide = d ? 0.18 : lerp(0.24, 0.18, ease((inn - 0.45) / 0.5));
+  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = o.dawn = o.morn = o.glint = 0; o.rise = riseFor(s, r, risen); o.scud = scudFor(s)[1]; o.wide = d ? 0.18 : lerp(0.24, 0.18, ease((inn - 0.45) / 0.5));
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = c01((day - 0.5) / 0.35);
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
@@ -135,26 +138,23 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     // down out of the storm's clouds; the word is seen once we are under them
     o.rain = 1; o.wind = 1; o.blaze = 0.2; o.mist = 0.34; o.aloft = sinkAt(inn); o.whirl = 0.55; o.cloud = ease((inn - 0.70) / 0.08); o.dark = 0.75 * ease((inn - 0.36) / 0.4);
   } else if (d === 1) {
-    // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. The clouds tear, and behind the hills
-    // the sun is on its way up: the sky over the ridge glows, more and more, and nothing out there has any sun yet. Its first ray
-    // comes over the notch and finds the photograph. More than that there is not before the drop (where one comes)
-    const beats = 4 * (r - PHOTO_AT) / few, u = c01(r / PHOTO_AT), falls = ease((beats - (s.source === 'decks' ? 1.6 : 3.2)) / 3), on = c01((r - PHOTO_AT) / (2 - PHOTO_AT)), up = c01(o.rise - 1), rises = Math.max(ease((r - 1.1) / 0.5) * 0.35, ease(up / 0.4));
+    // the first drop is the storm's: it goes on until the reveal, and then the weather clears up. Behind the hills the sun is on its way
+    // up: the sky over the ridge glows in bands, more and more, and nothing out there has any sun yet. Then its first rim breaks over the
+    // notch: a moment before it the photograph begins to catch the light, and from it on there is more and more sun, until the drop
+    const u = c01(r / PHOTO_AT), since = sinceBreach(s, r, from), on = ease(since / 3), out = since > 0 ? discOut(o.rise) : 0, up = c01(o.rise - 1);
     const calm = s.chapter === 'breakdown' || s.chapter === 'build', storm = s.chapter === 'drop' ? 1 : 0.85;
-    o.rain = lerp(storm, 0, ease(u / 0.68)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
-    o.burn = 1 - ease(u / 0.5); o.dark = lerp(1 - 0.1 * ease(u / 0.6), 0.2, ease(up / 0.5));   // the drop's strike sets the word alight, and it burns until the weather clears and the sun takes it over
-    o.mist = r > PHOTO_AT ? lerp(0.42, 0.38, on) : lerp(0.42, calm ? 0.95 : 0.52, Math.pow(1 - u, 1.7));
+    o.rain = lerp(storm, 0, ease(u / 0.50)); o.wind = lerp(0.9, 0.2, u); o.heavy = calm ? lerp(1, 0.4, u) : 0.3;
+    o.burn = 1 - ease(u / 0.42); o.dark = lerp(1 - 0.1 * ease(u / 0.6), 0.5, Math.max(on, ease(up / 0.5)));   // the drop's strike sets the word alight, and it burns until the weather clears
+    o.mist = lerp(0.40, calm ? 0.95 : 0.52, Math.pow(1 - c01(1.45 * u), 1.7));
     // (the eye goes from the water on the glass to the land)
-    o.soft = calm ? 1 - ease((u - 0.08) / 0.30) : 0;
-    o.dawn = ease((r - 0.03) / 0.85) * (1 - 0.6 * up);
-    o.sun = falls * lerp(0.24 + 0.05 * on, 0.9, ease(up / 0.4)); o.ray = lerp(0.42 * u, 0.9, falls); o.shaft = lerp(0.10 * u, 0.75, falls); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.4 * falls * (1 - rises);
-    o.find = ease((beats - (s.source === 'decks' ? 1.4 : 3)) / 9) * (1 - ease((r - 1.35) / 0.45));   // (it grows for some nine beats)
-    if (s.chapter === 'build') {
-      // over its last beats the glow holds its breath, and the word begins to burn: so the drop is the sun that breaks out over the ridge
-      const over = ease((r - 1.83) / 0.09);
-      o.sun *= 1 - 0.75 * over; o.dawn *= 1 - 0.45 * over; o.shaft *= 1 - over; o.dark = lerp(o.dark, 0.95, over); o.burn = lerp(o.burn, 0.95, over);
-    }
+    o.soft = calm ? 1 - ease((u - 0.04) / 0.26) : 0;
+    o.dawn = ease((r - 0.03) / 0.85) * (1 - 0.6 * up); o.morn = ease((r - 0.03) / 0.24);
+    o.sun = 0.14 * on + 0.58 * out + 0.15 * ease((up - 0.2) / 0.3); o.ray = lerp(0.42 * u, 0.9, on); o.shaft = lerp(0.10 * u, 0.28 + 0.5 * out, on); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.3 * on * (1 - out);
+    o.glint = since > 0 ? ease(since / 0.6) * (0.55 + 0.75 * Math.exp(-since / 5) + 0.45 * out) : 0;   // (the first of it is a point that dazzles)
+    o.find = (0.35 * ease((since + 7) / 7) + 0.65 * ease(since / 5)) * (1 - ease((r - 1.35) / 0.45));
+    if (s.chapter === 'build') o.burn = Math.max(o.burn, 0.95 * ease((r - 1.45) / 0.45));   // (against so much light the word burns by itself: more and more, up to the drop)
     if (s.chapter === 'peak' || s.chapter === 'outro') o.burn = Math.max(o.burn, 0.75 * ease((r - 1.12) / 0.26));   // (no second drop: the wide view is the end, and the word is read in it)
-    if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; }
+    if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; o.morn *= 1 - ease((p - 0.5) / 0.45); }
   } else if (s.chapter === 'groove') {
     o.mist = d ? Math.min(o.mist, 0.66) : 0.34;   // (until it is written the word is out there: one can see out)
     if (d === 0) { o.dark = 0.75 * ease((inn - 0.36) / 0.4); o.aloft = sinkAt(inn); o.cloud = ease((inn - 0.70) / 0.08); }   // (and it shines in there: the land under it is dark)
@@ -168,9 +168,9 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     o.mist = d ? 0.6 * (1 - 0.35 * p) : lerp(1, 0.75, p); o.sun = d ? 0.34 + 0.42 * p * p : 0; o.ray = d ? 0.16 + 0.34 * p * p : 0; o.blaze = 0.36 + 0.5 * p; o.shaft = d ? 0.1 + 0.25 * p : 0;
     if (!d) o.dark = 0.9 * ease((p - 0.88) / 0.08);        // (and in its last beats it goes dark)
   } else if (s.chapter === 'drop') {
-    o.rain = 0; o.sun = 0.8; o.ray = 0.9; o.mist = 0.5; o.blaze = 0.8; o.shaft = 1; o.wind = 0.3; o.burn = 0.95; o.dark = 0.5; o.dawn = 0.3;   // (the sun stands over the word, not behind it: it is a light of its own, before a deeper sky)
+    o.rain = 0; o.sun = 0.8; o.ray = 0.9; o.mist = 0.5; o.blaze = 0.8; o.shaft = 1; o.wind = 0.3; o.burn = 0.95; o.dark = 0.5; o.dawn = 0.3; o.morn = o.glint = 1;   // (the sun stands over the word, not behind it: it is a light of its own, before a deeper sky)
   } else if (s.chapter === 'peak') {
-    o.dawn = 0.3 * (1 - ease(lastWay(s) / 0.55)); o.burn = lerp(0.95, 0.75, ease(lastWay(s) / 0.7)); o.dark = 0.5 * (1 - ease(lastWay(s) / 0.7));
+    o.morn = 1 - ease((lastWay(s) - 0.1) / 0.75); o.dawn = 0.3 * (1 - ease(lastWay(s) / 0.55)); o.burn = lerp(0.95, 0.75, ease(lastWay(s) / 0.7)); o.dark = 0.5 * (1 - ease(lastWay(s) / 0.7));
     o.rain = 0; o.sun = 0.9; o.ray = 0.9; o.mist = lerp(0.62, 0.16, day); o.blaze = 1; o.shaft = 0.85; o.open = ease((lastWay(s) - 0.25) / 0.3); o.climb = 0.7 * lastWay(s);
   } else if (s.chapter === 'outro') {
     o.rain = 0; o.sun = 0.85; o.ray = 0.8; o.mist = 0.3; o.blaze = 0.8; o.shaft = 0.6; o.burn = d ? 0.75 : 0; o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 + 0.3 * p;
@@ -178,13 +178,13 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
   if (o.rise > 0 && d < FINALE && !gathers(s)) o.climb = Math.max(o.climb, climbed);   // (behind the clouds that gather it may)
   if (g > 0) {
     // the clouds gather again, and the window cracks
-    o.rain = lerp(o.rain, 0.95, g * g); o.wind = lerp(o.wind, 1, g); o.sun *= 1 - g; o.dawn *= 1 - g; o.ray *= 1 - g; o.shaft *= 1 - g; o.mist = lerp(o.mist, 0.75, g); o.soft *= 0.35; o.blaze = lerp(o.blaze, 0.9, g);
+    o.rain = lerp(o.rain, 0.95, g * g); o.wind = lerp(o.wind, 1, g); o.sun *= 1 - g; o.dawn *= 1 - g; o.morn *= 1 - g; o.ray *= 1 - g; o.shaft *= 1 - g; o.mist = lerp(o.mist, 0.75, g); o.soft *= 0.35; o.blaze = lerp(o.blaze, 0.9, g);
     o.crack = crackFor(s); o.burn = o.dark = g * g;        // (as the sun goes the word burns by itself again)
   }
   if (d >= FINALE && s.chapter !== 'intro') {
     // up in the storm. Its eye (a breakdown) is quiet, its last chapter thins out, and in all of them the word stands in the clouds
     const b = s.beatsIn, eye = s.chapter === 'breakdown' ? 1 : s.chapter === 'build' ? 1 - ease(p) : s.chapter === 'outro' ? 0.7 * ease(p) : 0;
-    o.rain = lerp(1, 0.15, eye); o.wind = lerp(1, 0.25, eye); o.sun = o.ray = o.shaft = o.mist = o.soft = o.open = o.dawn = 0; o.crack = 1;
+    o.rain = lerp(1, 0.15, eye); o.wind = lerp(1, 0.25, eye); o.sun = o.ray = o.shaft = o.mist = o.soft = o.open = o.dawn = o.morn = o.glint = 0; o.crack = 1;
     o.aloft = s.chapter === 'drop' && d === FINALE ? climbAt(b) : 1; o.cloud = 1;
     o.whirl = s.chapter === 'peak' ? lerp(0.45, 1, ease(p)) : s.chapter === 'outro' ? lerp(0.9, 0.08, ease(p)) : lerp(1, 0.2, eye);
     o.burn = 0; o.dark = 1 - o.aloft;                        // (the glass is gone: out there the storm is at its darkest, and the word burns in it, RainWindow.update)
@@ -227,7 +227,7 @@ export function risen(o: Look, s: Readonly<Story>): Look {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  rise: 0, dawn: 1.2, day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, scud: 0,   // (the last one: RainWindow.covering; rise: SUN_PACE)
+  rise: 0, dawn: 1.2, morn: 0.8, glint: 0.15, day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, scud: 0,   // (the last one: RainWindow.covering; rise: SUN_PACE)
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -364,6 +364,8 @@ uniform vec3 uEye, uCamR, uCamU, uCamF;
 uniform vec2 uTan;
 uniform vec4 uSky;    // the day, how much of the sky the clouds cover, how much of all colour is gray, how much darker than its day the storm is
 uniform float uDawn;  // how much the sky over the hills glows with the sun that is still behind them
+uniform vec4 uMorn;   // THE SUNRISE (sunrise.ts): how much of the sky is its own, 0..1; its moment, on the table's side; how bright it is; how high the sun would stand for such a sky (degrees)
+uniform vec4 uMorn2;  // over the sky's mean light at that moment: 1 of the sun's; how much the air glows round the place where it comes; how much the sun itself dazzles; how far its clouds have drifted
 uniform vec4 uSunAt;  // where it stands (in the plane one unit ahead), how much of it reaches us, how wide the break is
 uniform vec4 uAir;    // rain, wind, the weather's clock in seconds, how the clouds have drifted
 uniform vec4 uBolt;   // a strike: where, how bright it lights everything, how bright the clouds round it
@@ -533,7 +535,7 @@ export class RainWindow extends Base {
     uEye: { value: new THREE.Vector3() }, uCamR: { value: new THREE.Vector3(1, 0, 0) }, uCamU: { value: new THREE.Vector3(0, 1, 0) }, uCamF: { value: new THREE.Vector3(0, 0, -1) },
     uStab: { value: new THREE.Vector4() }, uRollAt: { value: 0 }, uFireAt: { value: new THREE.Vector3() }, uFire: { value: new THREE.Vector3() }, uLamps: { value: 1 }, uVeil: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(0.65, 0.364) }, uSky: { value: new THREE.Vector4(0, 1, 1, 1) }, uSunAt: { value: new THREE.Vector4(0.05, 0.24, 0, 0) },
     uAir: { value: new THREE.Vector4() }, uBolt: { value: new THREE.Vector4() }, uArc: { value: [0, 1, 2, 3, 4, 5].map(function () { return new THREE.Vector4(); }) }, uArcLit: { value: [1, 1, 1, 1, 1, 1] }, uArcs: { value: new THREE.Vector2(0.002, 0) }, uAloft: { value: new THREE.Vector4(0, 0, 0, 1) }, uFly: { value: new THREE.Vector4() }, uPace: { value: new THREE.Vector4() }, uGoes: { value: new THREE.Vector3() },
-    uDawn: { value: 0 }, uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
+    uDawn: { value: 0 }, uMorn: { value: new THREE.Vector4() }, uMorn2: { value: new THREE.Vector4() }, uZenith: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Vector3() }, uLand: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() },
     ...this.cells.uniforms,
   };
   private uStand = { value: new THREE.Vector3(0, 1.75, 0) };
@@ -652,7 +654,7 @@ export class RainWindow extends Base {
     const back = story.drops < this.toldDrops || (cued && by < 0) || (decks && this.byDecks && ((story.chapter === 'breakdown' && this.was === 'build') || (story.chapter === this.was && story.beatsIn < this.into - LOOP)));
     if (first || cued || story.drops !== this.toldDrops) this.from = undefined; else if (story.chapter !== this.was) this.from = this.reveal;
     const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story, this.from) : Math.max(this.reveal, revealFor(story, this.from)), few = fewBeats(story, this.from), inn = this.wayThere(story, first || cued, back, beats);
-    const L = this.look, rose = L.aloft, want = risen(lookFor(story, this.want, r, few, inn, first || (back && decks) ? NOT_YET : this.want), f.story), finale = story.drops >= FINALE && story.chapter !== 'intro';
+    const L = this.look, rose = L.aloft, want = risen(lookFor(story, this.want, r, few, inn, first || (back && decks) ? NOT_YET : this.want, this.from), f.story), finale = story.drops >= FINALE && story.chapter !== 'intro';
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || back) this.best = 0;
     this.into = story.beatsIn; this.byDecks = decks; this.ahead = story.toDrop; this.left = story.beatsLeft;
     this.toldDrops = story.drops;
@@ -730,6 +732,9 @@ export class RainWindow extends Base {
     W.uSky.value.set(day, lerp(lerp(0.74, 0.40, ease(day)), 0.70, L.aloft), 1 - ease((day - 0.05) / 0.80), 0.45 * L.dark);   // (after the first drop it is at its darkest: its lightning lights it, and the word)
     W.uDawn.value = L.dawn < 0.002 ? 0 : L.dawn;
     W.uSunAt.value.set(NOTCH - 0.30 * L.climb, sunHigh(L.rise) + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.5 * flash + 0.22 * (1 - flash) * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
+    const deg = degreesAt(L.rise);
+    W.uMorn.value.set(L.morn < 0.002 ? 0 : L.morn > 0.998 ? 1 : L.morn, momentOf(deg), brightAt(L.rise), deg);
+    W.uMorn2.value.set(1 / meanAt(L.rise), ease((L.rise - 0.72) / 0.36) * (0.75 + 0.5 * flash), Math.min(1, 0.55 * L.glint + 0.45 * discOut(L.rise)), 0.030 * (L.rise - 1));
     this.sunIn(story, L, flash);
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
@@ -761,7 +766,7 @@ export class RainWindow extends Base {
     this.burn(day, through);
     this.inside.uCup.value.set(ease((day - 0.78) / 0.2), this.ring, 0.10 * int, this.clock);
     this.glass.uShaft.value = L.shaft * through * W.uSunAt.value.z * lerp(0.36, 0.20, day);
-    const c = this.glass.uCentre.value, d = TV.set(W.uSunAt.value.x, W.uSunAt.value.y, -1), depth = Math.max(0.05, d.dot(W.uCamF.value));
+    const c = this.glass.uCentre.value, d = TV.set(W.uSunAt.value.x, limb(W.uSunAt.value.y), -1), depth = Math.max(0.05, d.dot(W.uCamF.value));
     c.set(d.dot(W.uCamR.value) / depth / W.uTan.value.x * 0.5 + 0.5, d.dot(W.uCamU.value) / depth / W.uTan.value.y * 0.5 + 0.5);
     this.glass.uFind.value = L.find < 0.002 ? 0 : L.find;
     this.glass.uBeam.value.set(PICTURE[0], PICTURE[1], PICTURE[2], 1.15);
@@ -1018,6 +1023,12 @@ export class RainWindow extends Base {
     W.uLand.value.copy(uFairLand.value).multiplyScalar(dark * lerp(0.73, 1.1, day)); wash(W.uLand.value, gray * 0.92);
     mix3(W.uSunC.value, a, b, 0.12, 0.35, 1, 0); own(W.uSunC.value, SUN_GOLD, 0.62);
     mix3(W.uGlow.value, a, b, 0.25, 0.05, 0.9, 0);
+    // (the sunrise has its own colours, whatever the palette: the air makes them, and all that stands under it has them from there)
+    const M = W.uMorn.value.x;
+    if (M > 0) {
+      const h = hourAt(this.look.rise), to = function (o: THREE.Vector3, c: number[]): void { o.set(lerp(o.x, c[0], M), lerp(o.y, c[1], M), lerp(o.z, c[2], M)); };
+      to(W.uZenith.value, h.zenith); to(W.uHaze.value, h.haze); to(W.uSunC.value, h.sun); to(W.uLand.value, h.land);
+    }
   }
 
   /**
@@ -1153,6 +1164,8 @@ export class RainWindow extends Base {
 }
 
 const TV = new THREE.Vector3();
+/** Where the sun shines from into the lens: its middle, and while the ridge hides a part of it, the middle of what is out. The same as in lens.ts. */
+function limb(y: number): number { return Math.max(y, 0.5 * (y + DISC + RIDGE)); }
 /** So many beats back, or fewer, is a DJ's loop, not a cue. */
 const LOOP = 8.5;
 /** How fast the sun goes at the most (riseFor's measure, a second): as fast as the second drop lifts it. */

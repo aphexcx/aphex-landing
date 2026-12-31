@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { U } from '../../scene';
 import { ease, mod } from '../kit';
 import { alone, c01, FULL_VS, full, groundSeen, hash, Kit, lerp, mat, Now, OVER, Part, PLAIN } from './contract';
+import { DISC, fireOnClouds, MORNING, morningSky, RIDGE } from './sunrise';
 import { DECK, riseAt } from './way';
 
 
@@ -287,7 +288,7 @@ void main() {
 }`;
 
 /** skyAt(q), vista(q): what is seen in the direction q (the plane one unit ahead), without the land on our side. */
-const SKY = /* glsl */ `
+const SKY = MORNING + /* glsl */ `
 uniform sampler2D uSdf, uStorm, uBroken, uFair, uFar, uFarN;
 uniform vec4 uCloudWord; // the word in the storm: where, how wide, its light
 uniform vec4 uScud;      // a low cloud that drifts over the word (scudFor): its middle, half its width, how much of it there is
@@ -340,7 +341,36 @@ float sunSeen() {
 float glareOf(float ds) { return 10.0 * pow(1.0 + sq(ds / 0.0080), -1.30) + 1.05 * exp(-ds * 26.0) + 0.12 * exp(-ds * 9.0); }
 /** The colour the sun has through all that air: gold beside it, and the further from it the more of it is ember and rose. */
 vec3 dawnC(float far) { float l = lum(uSunC); return mix(mix(vec3(1.38, 0.86, 0.36), uSunC / max(l, 0.05), 0.15), mix(vec3(1.75, 0.62, 0.36), uGlow, 0.18), clamp(far, 0.0, 1.0)) * l; }
+/**
+ * THE MORNING (sunrise.ts): the clear sky as the air makes it, in bands that change as the sun comes nearer. The clouds before it are the last
+ * of the night until the sun, still under the hills for us, finds them: those low over the hills first, crimson, then further and
+ * further up the sky, and each of them from ember to gold. cover: how much cloud there is.
+ */
+uniform sampler2D uBanks;   // a real one's clouds, taken apart, one over the other: how much of the low sun each bit of them shows; how light it is in the sky's plain light; how much cloud there is
+vec3 morningAt(vec2 q) {
+  float el = max(atan(q.y, sqrt(1.0 + q.x * q.x)), 0.0), az = atan(q.x) - atan(uSunAt.x);
+  // (the air's colours lie low, and our horizon is made of mountains: they are drawn up over them. And so much of the clouds stands higher than the window shows: they are drawn down)
+  vec3 sky = clearSky(abs(az), 0.006 + 0.78 * max(el - 0.030, 0.0) + 0.12 * el);
+  vec2 t = vec2(0.532 + az * 0.53 + uMorn2.w, 1.0 - el * 2.05), to = q - uSunAt.xy; float ds = length(to);
+  t += 0.0016 * (vec2(vnoise(t * vec2(34.0, 14.0) + uAir.z * 0.05), vnoise(t * vec2(34.0, 14.0) + 40.0 - uAir.z * 0.04)) - 0.5); t.y = clamp(t.y, 0.005, 0.995);
+  float lit_ = texture2D(uBanks, vec2(t.x, t.y / 3.0)).r, body = texture2D(uBanks, vec2(t.x, (1.0 + t.y) / 3.0)).r, cover = texture2D(uBanks, vec2(t.x, (2.0 + t.y) / 3.0)).r;
+  cover *= smoothstep(0.010, 0.045, cover) * mix(0.45, 0.94, smoothstep(0.02, 0.15, ds));
+  // (what of them shows least of the sun is the reddest; and no cloud is more than so many times as bright as the sky)
+  vec3 fire = fireAt(uMorn.w + 2.6 * exp(-7.0 * el) * cos(az)); fire *= pow(fire / max(max(fire.r, max(fire.g, fire.b)), 1e-5), vec3(0.9 * (1.0 - lit_)));
+  fire *= pow(lit_, 1.45) * (0.5 + 0.5 * exp(-1.43 * ds) + 0.55 * exp(-5.2 * ds)) * 0.16; fire /= 1.0 + lum(fire) / 5.0;
+  vec3 cloud = clearSky(1.9, 0.55) * (0.22 + 0.80 * body) + 0.30 * sky + fire;
+  vec3 col = eyed(mix(sky, cloud, cover));
+  // the sun: before it is there the air over the notch glows; then a rim of it, and more and more, its lower edge redder than its upper; the air right over the hills is never still
+  to.y *= 1.05; to.x += 0.0007 * sin(q.y * 620.0 + uAir.z * 2.3) * smoothstep(0.075, 0.03, q.y);
+  float r = length(to) / ${DISC.toFixed(4)}, disc = smoothstep(1.05, 0.93, r);
+  vec3 face = uSunC * mix(vec3(1.10, 0.72, 0.42), vec3(1.0, 1.02, 1.05), smoothstep(-1.0, 1.0, to.y / ${DISC.toFixed(4)}));
+  float near = length(q - vec2(uSunAt.x, max(uSunAt.y, ${(RIDGE - 0.004).toFixed(4)})));
+  col += face * disc * mix(4.0, 11.0, uMorn2.z) + uSunC * uMorn2.y * (1.1 * exp(-near * 30.0) + 0.24 * exp(-near * 9.0) + 2.6 * uMorn2.z * pow(1.0 + sq(near / 0.011), -1.4));
+  return col;
+}
 vec3 skyAt(vec2 q) {
+  vec3 morn = vec3(0.0);
+  if (uMorn.x > 0.0) { morn = morningAt(q); if (uMorn.x >= 1.0) return morn; }
   float day = uSky.x, h = clamp(q.y, 0.0, 1.0), ds = length(q - uSunAt.xy), sun = uSunAt.z + 0.12 * uDawn;   // (the sky has the sun long before the land has)
   vec3 air = mix(uHaze, uZenith, pow(min(h * 1.6, 1.0), 0.55));
   air += uSunC * sun * (0.10 * exp(-ds * 4.0) + 0.35 * exp(-ds * 14.0));
@@ -373,7 +403,7 @@ vec3 skyAt(vec2 q) {
     float seen = mix(sunSeen() * sunFree(), 1.0, smoothstep(0.45, 0.95, uDawn)), over = mix(b2.y, f2.y, k2), thin = mix(b2.x, f2.x, k2);
     col += mix(uSunC, dawnC(ds * 5.0), min(uDawn, 1.0)) * sun * k1 * (seen * glareOf(ds) + (1.0 - seen) * over * exp(-ds * 13.0) * (0.10 + 1.1 * thin * thin) + 1.3 * over * (1.0 - over) * exp(-ds * 7.5));
   }
-  if (uDawn > 0.0) {
+  if (false) {
     // before the sun is there: a band of light along the hills, widest over the notch where it will come; and what cloud there is catches fire from below
     float low = exp(-h * 9.0), wide = exp(-sq((q.x - uSunAt.x) * 1.25)), cover = mix(b2.y, f2.y, k2), heads = mix(b2.x, f2.x, k2), way = length((q - uSunAt.xy) * vec2(0.8, 1.6));
     col += uDawn * (dawnC(0.35 + 1.6 * way) * low * (0.14 + 0.52 * wide) + dawnC(0.2 + 2.0 * way) * 0.34 * exp(-ds * 8.0));
@@ -388,7 +418,8 @@ vec3 skyAt(vec2 q) {
     float rim = low * (1.0 - low) * 4.0;
     col = mix(col, (mix(vec3(0.022, 0.027, 0.035), vec3(0.24, 0.27, 0.31), smoothstep(0.32, 0.70, body)) + vec3(0.15, 0.17, 0.20) * rim * smoothstep(0.35, 0.65, body) + uHaze * 0.06) * (1.0 - uSky.w) + struck * (0.25 + 0.9 * body), 0.96 * low);
   }
-  return col + cloudWord(q) * WORD_BEHIND * (1.0 - low);
+  col += cloudWord(q) * WORD_BEHIND * (1.0 - low);
+  return uMorn.x > 0.0 ? mix(col, morn, smoothstep(0.0, 1.0, clamp(uMorn.x * 2.0 - 1.0 + mix(b2.x, f2.x, k2), 0.0, 1.0) * smoothstep(0.0, 0.1, uMorn.x))) : col;   // (one goes into the other where it is thin first)
 }
 /** How much air of the kind that lies deep metres thick over the lake is on the way to a place far metres off and high metres up (as metres of it at its thickest). */
 float airTo(float far, float high, float deep) { float x = max(high, 0.0) / deep; return x < 0.001 ? far : far * (1.0 - exp(-x)) / x; }
@@ -556,7 +587,7 @@ export class Sky implements Part {
   passes: THREE.Object3D[];
   constructor(kit: Kit) {
     const photo = (file: string): { value: THREE.Texture } => { const t = kit.stock.picture(file); t.wrapS = THREE.MirroredRepeatWrapping; return { value: t }; };
-    const own = { uScud: this.uScud, uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
+    const own = { uScud: this.uScud, uAirAt: { value: morningSky() }, uEmbers: { value: fireOnClouds() }, uBanks: photo('sky-dawn.webp'), uSdf: U.uSdf, uCloudWord: this.uCloudWord, uStorm: photo('sky-storm.webp'), uBroken: photo('sky-broken.webp'), uFair: photo('sky-fair.webp'), uFar: { value: kit.stock.picture('far.webp', { colour: true }) }, uFarN: { value: kit.stock.picture('far-n.webp') } };
     const noise = { uPuffs: { value: cloudNoise() } };
     this.march = alone(full(mat(kit, FULL_VS, STORM + CLOUD_FS, Object.assign({ uSdf: U.uSdf, uCloudWord: this.uCloudWord, uHeads: this.uHeads, uRush: this.uRush, uBody: this.uBody, uHollow: this.uHollow, uMoved: this.uMoved, uDeck: this.uDeck, uDots: this.uDots, uTowers: { value: towers } }, noise), PLAIN)));
     this.mirrorPass = alone(full(mat(kit, FULL_VS, '#define WORD_BEHIND 1.0\n' + SKY + MIRROR_FS, own, PLAIN)));

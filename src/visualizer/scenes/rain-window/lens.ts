@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { ease } from '../kit';
 import { ADD, alone, c01, full, FULL_VS, Kit, mat, Now, Part, PLAIN, target, TAU } from './contract';
 import { GLASS, GlassUniforms } from './glass';
+import { DISC, RIDGE } from './sunrise';
 
 const BLADES = 7;
 /** One number for each blade's edge, four and three of them, as a vec4 and a vec3. */
@@ -35,8 +36,8 @@ void main() {
   float lod = log2(max(uRes.y / 135.0, 1.0));
   for (int i = 0; i < 9; i++) {
     float a = float(i) * 2.4, r = sqrt(float(i) / 9.0);
-    vec2 q = uSunAt.xy + 0.012 * r * vec2(cos(a), sin(a));
-    float s = smoothstep(0.35, 2.2, lum(textureLod(uView, clamp(toScreen(q), 0.004, 0.996), lod).rgb));
+    vec2 q = vec2(uSunAt.x, max(uSunAt.y, 0.5 * (uSunAt.y + ${(DISC + RIDGE).toFixed(4)}))) + 0.012 * r * vec2(cos(a), sin(a));   // (while the ridge hides a part of it: the middle of what is out)
+    float s = max(smoothstep(0.35, 2.2, lum(textureLod(uView, clamp(toScreen(q), 0.004, 0.996), lod).rgb)), uMorn.x);   // (its first rim is a point: too small to be measured there, and nothing stands before it in the notch)
     if (uEye.z > 0.1) { vec2 g = uEye.xy + (q + 0.010 * r * vec2(cos(a), sin(a))) * uEye.z; s *= paneAt(g) * (1.0 - 0.30 * wordMask(g)); }
     vSeen += s / 9.0;
   }
@@ -179,7 +180,7 @@ export class Lens implements Part {
     return up * slow;
   }
   update(n: Now): void {
-    const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * c01((n.look.sun - 0.45) / 0.3);
+    const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * Math.max(n.look.glint, c01((n.look.sun - 0.45) / 0.3));
     G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny);
     this.sun.visible = G.x + G.y + G.z > 0.004;
   }
