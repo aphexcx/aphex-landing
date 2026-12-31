@@ -232,7 +232,6 @@ class Card {
   private lines: number[] = [];
   private drawn: unknown = null;
   private failed: unknown = null;
-  private said: unknown;
   private since = Infinity;
   /** How long it has been without a track's data, and whether it ever had any; and how long it has held a track without. */
   private bare = 0;
@@ -300,10 +299,10 @@ class Card {
     });
   }
 
-  /** The card could not be drawn: said once for a track, and from then on that track is a name here and no more. */
+  /** The card could not be drawn. From now on this track is a name here and no more, so it is said once. */
   fault(d: DeckShown, why: unknown): void {
-    if (this.said !== d.data) console.error('the stats cannot show the track on deck ' + this.n + ': ' + String(why));
-    this.said = this.failed = d.data;
+    console.error('the stats cannot show the track on deck ' + this.n + ': ' + String(why));
+    this.failed = d.data;
   }
 
   /** Nothing of the track before is to be seen any more. */

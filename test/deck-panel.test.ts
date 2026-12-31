@@ -380,9 +380,9 @@ for (const [what, more] of [
   });
 }
 
-test('a card whose drawing fails is the only one that stops: it keeps its name, the fault is said once, and its next track is drawn', function () {
+for (const part of ['wave', 'cues']) test('a card whose drawing fails (its ' + part + ') is the only one that stops: it keeps its name, the fault is said once, and its next track is drawn', function () {
   const p = page(), said: string[] = [], real = console.error, trap = Object.assign({}, TRACK, { title: 'A Title' });
-  Object.defineProperty(trap, 'wave', { get: function () { throw new Error('a fault nobody thought of'); } });
+  Object.defineProperty(trap, part, { get: function () { throw new Error('a fault nobody thought of'); } });
   console.error = function (...a: unknown[]) { said.push(a.map(String).join(' ')); };
   try {
     for (let i = 0; i < 120; i++) p.panel.step([deck({ data: trap, title: 'A Title', ms: at(40) + i * 16 }), deck({ n: 2, ms: at(40) + i * 16 })], FRAME);
