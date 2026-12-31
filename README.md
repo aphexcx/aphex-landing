@@ -150,7 +150,7 @@ A scene can be made of files, textures and models, in a folder of its own: `live
 | Key (with Shift) | Does |
 | --- | --- |
 | `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
-| `Shift`+`H` | Stats overlay on and off (it hides itself after 60 seconds); its second line is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it, and which deck leads; a hint has a line of its own, and so have the room's lights (frames a second, master level, blackout, kept) |
+| `Shift`+`H` | Stats overlay on and off (it stays until the key is pressed again; its beat numbers change on the beat); its second line is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it, and which deck leads; a hint has a line of its own, and so have the room's lights (frames a second, master level, blackout, kept) |
 | `Shift`+`→`, `Shift`+`←` | Next and previous scene (at once, in any chapter) |
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 300 seconds; a locked scene whose story is told begins it again) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
