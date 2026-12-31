@@ -362,7 +362,7 @@ vec3 morningAt(vec2 q) {
   float strata = smoothstep(0.50, 0.78, 0.62 * vnoise(vec2(az * 4.3 + 7.0 + 9.0 * uMorn2.w, el * 74.0)) + 0.38 * vnoise(vec2(az * 13.0 + 3.0, el * 190.0))) * smoothstep(0.030, 0.065, el) * smoothstep(0.21, 0.09, el) * smoothstep(0.015, 0.09, ds);
   lit_ = mix(lit_, 0.42, strata * (1.0 - cover)); body = mix(body, 0.22, strata * (1.0 - cover)); cover = max(cover, 0.62 * strata);
   // (what of them shows least of the sun is the reddest; and no cloud is more than so many times as bright as the sky)
-  vec3 fire = fireAt(uMorn.w + 2.6 * exp(-7.0 * el) * cos(az)); fire *= pow(fire / max(max(fire.r, max(fire.g, fire.b)), 1e-5), vec3(0.9 * (1.0 - lit_)));
+  float high = uMorn.w + 2.6 * exp(-7.0 * el) * cos(az); vec3 fire = (fireAt(high - 1.1) + fireAt(high) + fireAt(high + 1.1)) / 3.0; fire *= pow(fire / max(max(fire.r, max(fire.g, fire.b)), 1e-5), vec3(0.9 * (1.0 - lit_)));
   fire *= pow(lit_, 1.45) * (0.5 + 0.5 * exp(-1.43 * ds) + 0.55 * exp(-5.2 * ds)) * 0.16; fire /= 1.0 + lum(fire) / 5.0;
   vec3 cloud = clearSky(1.9, 0.55) * (0.22 + 0.80 * body) + 0.30 * sky + fire;
   vec3 col = eyed(mix(sky, cloud, cover));
@@ -452,7 +452,7 @@ vec3 vista(vec2 q) {
   if (uLit > 0) air += cellC(0.2) * 0.17 * cellsTo(unit(vec3(q, -1.0)));
   float far = km * 1000.0, haze = (far + 1.6 * airTo(far, high, 130.0)) * 0.0005 * (mix(0.115, 0.030, day) + 0.55 * uAir.x * uAir.x);
   float bank = 0.25 + 1.5 * vnoise(vec2(q.x * 7.0 + uAir.w * 5.0, 3.0)) * vnoise(vec2(q.x * 21.0 + uAir.w * 9.0, high * 0.012));
-  float mist = 0.0012 * max(smoothstep(0.18, 0.40, day) * (1.0 - smoothstep(0.60, 0.95, day)), 0.85 * uMorn.x * smoothstep(9.0, 1.0, uMorn.w)) * bank * airTo(far, high, 34.0);   // (of a morning it lies on the lake until the sun is well up)
+  float mist = 0.0012 * max(smoothstep(0.18, 0.40, day) * (1.0 - smoothstep(0.60, 0.95, day)), 0.85 * uMorn.x * smoothstep(2.6, -0.4, uMorn.w)) * bank * airTo(far, high, 34.0);   // (of a morning it lies on the lake until the sun is well up)
   return mix(col, mix(land, air, 1.0 - exp(-haze - mist)), c.a);
 }
 `;
@@ -545,7 +545,7 @@ void main() {
     for (int i = 0; i < 14; i++) {
       float f = (float(i) + j) / 14.0;
       vec2 x = q + to * f;
-      float hill = uDawn > 0.0 && x.y < 0.195 ? 1.0 - 0.9 * uDawn * textureLod(uFar, vec2(x.x / 2.72 + 0.5, (0.196 - max(x.y, -0.0032)) / 0.2), 2.0).a : 1.0;   // (it is behind the hills yet: what of it comes over them comes through the notch)
+      float hill = uDawn > 0.0 && x.y < 0.195 ? 1.0 - 0.9 * min(uDawn, 1.0) * textureLod(uFar, vec2(x.x / 2.72 + 0.5, (0.196 - max(x.y, -0.0032)) / 0.2), 2.0).a : 1.0;   // (it is behind the hills yet: what of it comes over them comes through the notch)
       s += (x.y > 0.0 ? 1.0 - 0.9 * coverAt(x) : 0.0) * hill * (0.25 + f) * exp(-sq(length(uSunAt.xy - x) * 3.6));
     }
     float a = atan(to.x, to.y), rays = 0.35 + 1.3 * vnoise(vec2(a * 5.0, uAir.z * 0.05)) * (0.5 + vnoise(vec2(a * 13.0 + 4.0, uAir.z * 0.07)));

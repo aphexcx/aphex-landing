@@ -89,6 +89,8 @@ export interface Look {
   rise: number; dawn: number; climb: number;
   /** How much of the sky is the sunrise's own (sunrise.ts); how much of the sun shines into the lens, from its first rim on. */
   morn: number; glint: number;
+  /** How far the lens has stopped down against the sun, over the last beats before it breaks free. */
+  stop: number;
   /** In the first groove: how much there is of the low cloud that drifts over the word (scudFor). */
   scud: number;
   /** How wide the word in the clouds is (half of it, in the plane one unit ahead). */
@@ -134,7 +136,7 @@ const NOT_YET = { rise: 0, climb: 0 };
 /** `sun`: how high it was a moment ago: once it is up it stays up (riseFor). */
 export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = fewBeats(s), inn = wayIn(s), sun: Readonly<Pick<Look, 'rise' | 'climb'>> = NOT_YET, from = 1): Look {
   const p = c01(s.p), d = Math.max(0, s.drops), day = dayFor(s, r), g = gathering(s), { rise: risen, climb: climbed } = sun;
-  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = o.dawn = o.morn = o.glint = 0; o.rise = riseFor(s, r, risen); o.scud = scudFor(s)[1]; o.wide = d ? 0.18 : lerp(0.24, 0.18, ease((inn - 0.45) / 0.5));
+  o.find = o.crack = o.aloft = o.whirl = o.climb = o.burn = o.dark = o.dawn = o.morn = o.glint = o.stop = 0; o.rise = riseFor(s, r, risen); o.scud = scudFor(s)[1]; o.wide = d ? 0.18 : lerp(0.24, 0.18, ease((inn - 0.45) / 0.5));
   // The groove: the state the others are told against
   o.day = day; o.rain = 0.8 * Math.pow(1 - c01(day / 0.8), 1.6); o.wind = lerp(0.6, 0.12, day); o.sun = 0.55 * c01((day - 0.3) / 0.6); o.ray = c01((day - 0.5) / 0.35);
   o.mist = lerp(0.95, 0.3, day); o.soft = 0; o.heavy = 0.3; o.write = penLeast(s) / STROKES; o.ink = 1; o.blaze = 0.25 + 0.4 * day; o.cloud = d ? 0 : 1; o.shaft = 0.5 * o.sun; o.open = 0;
@@ -154,8 +156,9 @@ export function lookFor(s: Readonly<Story>, o: Look, r = revealFor(s), few = few
     o.soft = calm ? 1 - ease((u - 0.04) / 0.26) : 0;
     o.dawn = ease((r - 0.03) / 0.85) * (1 - 0.6 * up); o.morn = ease((r - 0.03) / 0.24);
     o.sun = 0.14 * on + 0.58 * out + 0.15 * ease((up - 0.2) / 0.3); o.ray = lerp(0.42 * u, 0.9, on); o.shaft = lerp(0.10 * u, 0.28 + 0.5 * out, on); o.blaze = lerp(s.chapter === 'drop' ? 1 : 0.8, 0.8, u) + 0.3 * on * (1 - out);
-    o.glint = since > 0 ? ease(since / 0.6) * (0.55 + 0.75 * Math.exp(-since / 5) + 0.45 * out) : 0;   // (the first of it is a point that dazzles)
-    o.find = (0.35 * ease(1 + since / catches(s, from)) + 0.65 * ease(since / 5)) * (1 - ease((r - 1.35) / 0.45));
+    o.glint = since > 0 ? ease(since / 0.25) * (0.55 + 1.9 * Math.exp(-since / 2.2) + 0.45 * out) : 0;   // (the first of it is a point that dazzles)
+    o.find = (0.22 * ease(1 + since / catches(s, from)) + 0.78 * ease(since / 3)) * (1 - ease((r - 1.24) / 0.34));
+    if (s.chapter === 'build') o.stop = ease((r - 1.86) / 0.11);
     if (s.chapter === 'build') o.burn = Math.max(o.burn, 0.95 * ease((r - 1.45) / 0.45));   // (against so much light the word burns by itself: more and more, up to the drop)
     if (s.chapter === 'peak' || s.chapter === 'outro') o.burn = Math.max(o.burn, 0.75 * ease((r - 1.12) / 0.26));   // (no second drop: the wide view is the end, and the word is read in it)
     if (s.chapter === 'outro') { o.open = Math.max(0.0001, ease((p - 0.1) / 0.35)); o.climb = 0.7 * p; o.morn *= 1 - ease((p - 0.5) / 0.45); }
@@ -231,7 +234,7 @@ export function risen(o: Look, s: Readonly<Story>): Look {
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
 const GLIDE: Look = {
-  rise: 0, dawn: 1.2, morn: 0.8, glint: 0.15, day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, scud: 0,   // (the last one: RainWindow.covering; rise: SUN_PACE)
+  rise: 0, dawn: 1.2, morn: 0.8, stop: 0.12, glint: 0.05, day: 2.4, rain: 1.2, wind: 2, sun: 1.1, ray: 0.3, mist: 1.8, soft: 1.6, heavy: 2, write: 0.25, ink: 1.4, blaze: 1, burn: 0.8, dark: 0.8, cloud: 0.7, shaft: 1, open: 1, find: 0.3, crack: 2.4, aloft: 0.5, whirl: 1, wide: 0.8, climb: 3, scud: 0,   // (the last one: RainWindow.covering; rise: SUN_PACE)
 };
 const LOOKS = Object.keys(GLIDE) as Array<keyof Look>;
 
@@ -301,7 +304,7 @@ export function answerFor(s: Readonly<Story>, l: Readonly<Pick<Look, 'day' | 'ri
 export function strikeOnLine(s: Readonly<Story>, a: Readonly<Pick<Accent, 'kind' | 'much'>>, n: number): Strike {
   const h = hash(n * 2.7 + 0.4), high = s.drops >= FINALE && s.chapter !== 'intro';
   if (high) return { near: 0.55 + 0.3 * h, gain: 0.8 + 0.35 * a.much, bolt: true, line: true };
-  if (a.kind === 'soft') return { near: 0.30 + 0.25 * h, gain: s.chapter === 'intro' ? 0.74 : 0.52, bolt: true, rise: 0.10, line: true };
+  if (a.kind === 'soft') return { near: 0.40 + 0.2 * h, gain: s.chapter === 'intro' ? 0.74 : 0.52, bolt: true, rise: 0.10, line: true };
   if (a.kind === 'lift') return { near: 0.40 + 0.2 * h, gain: 0.5, bolt: true, rise: 0.12, line: true };
   return { near: 0.74 + 0.18 * h, gain: 0.66 + 0.42 * a.much, bolt: true, line: true };
 }
@@ -647,7 +650,7 @@ export class RainWindow extends Base {
     this.clock = this.drift = this.way = this.fast = this.streams = this.toldDrops = 0;
     this.place.set(0, 0, 0);
     this.hitBy({ near: 0, gain: 0, bolt: false }, 1);
-    this.struck = 99; this.flashes = new Flashes(); this.line = null;
+    this.struck = 99; this.flashes = new Flashes(); this.line = null; this.lined = 99;
     this.crackBeat = NaN;
     this.stabs = new Stabs();
     this.stab = 99; this.penInk = 1; this.byDecks = false;
@@ -719,10 +722,12 @@ export class RainWindow extends Base {
     const sunDrop = story.drops === FINALE - 1, sunrise = cut && sunDrop, flash = this.lens.flash(sunDrop ? this.hit : 99, sunrise ? (this.hit < 4.4 ? this.flashes.drop() : 1) : 0, first || this.cue < 0.3 || came !== 'build', dt);
 
     // ---- The accent on the line: which it is is told as it begins, and stays so
+    this.lined = Math.min(99, this.lined + beats);
     const said = f.accent || null, begins = said !== null && said.since < 1 && (!this.line || said.since < this.line.since);
     let sunny_ = 0, dawns = 0;
     if (!said) this.line = null;
     else {
+      if (begins) this.lined = 0;
       if (begins) this.line = { since: 0, how: answerFor(story, want), much: 0, sky: 1 };
       if (this.line) {
         this.line.since = said.since;
@@ -775,9 +780,9 @@ export class RainWindow extends Base {
     W.uDawn.value = L.dawn < 0.002 ? 0 : L.dawn * (1 + 0.6 * dawns);
     W.uSunAt.value.set(NOTCH - 0.30 * L.climb, sunHigh(L.rise) + 0.05 * L.climb, L.sun * (1 + 0.12 * burst + 0.5 * flash + 0.35 * sunny_ + 0.22 * (1 - flash) * (swell - 0.5) * int * sunny + 0.20 * this.lit), c01(L.ray));
     const deg = degreesAt(L.rise);
-    W.uMorn.value.set(L.morn < 0.002 ? 0 : L.morn > 0.998 ? 1 : L.morn, momentOf(deg), brightAt(L.rise) * (1 + 0.22 * dawns), deg);
-    W.uMorn2.value.set(1 / meanAt(L.rise), ease((L.rise - 0.72) / 0.36) * (0.75 + 0.5 * flash + 0.25 * sunny_) + 0.55 * dawns, Math.min(1, 0.55 * L.glint + 0.45 * discOut(L.rise)), 0.030 * (L.rise - 1));
-    W.uEyes.value = lerp(1, eyesAt(L.rise), W.uMorn.value.x);
+    W.uMorn.value.set(L.morn < 0.002 ? 0 : L.morn > 0.998 ? 1 : L.morn, momentOf(deg), brightAt(L.rise) * (1 + 0.40 * dawns), deg);
+    W.uMorn2.value.set(1 / meanAt(L.rise), ease((L.rise - 0.72) / 0.36) * (0.75 + 0.5 * flash + 0.25 * sunny_), Math.min(1, 0.55 * L.glint + 0.45 * discOut(L.rise)), 0.030 * (L.rise - 1));
+    W.uEyes.value = lerp(1, eyesAt(L.rise), W.uMorn.value.x) * (1 - 0.62 * L.stop); W.uMorn.value.z *= 1 - 0.38 * L.stop; W.uSunAt.value.z *= 1 - 0.58 * L.stop;
     this.sunIn(story, L, flash);
     W.uAir.value.set(L.rain, L.wind, this.clock, this.drift);
     this.colours(f, W.uSky.value.z);
@@ -913,6 +918,7 @@ export class RainWindow extends Base {
     this.streams += (down ? -0.35 : 1) * (6 + 30 * (1 - Math.exp(-run / 60)) + run / 80) * go;
     this.air.uWhirl.value.set(this.look.whirl * high, this.streams, steep);
   }
+  private lined = 99;        // beats heard since the last accent on a line
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it
   private blown = 0;         // how far the wind has blown (m), and how fast it blows now
   private blow = 0;
@@ -1104,14 +1110,16 @@ export class RainWindow extends Base {
     const on = stab > 0 && this.struck > 0.6 ? strikeOn(story, this.gap, this.heard) : null;
     if (line) { const n = 2000 + mod(Math.round(a.beatPos), 997); this.hitBy(Object.assign(strikeOnLine(story, line, n), { sky: this.line!.sky }), n); }
     else if (on) this.hitBy(on, this.heard % 997 + 1000);
+    // (round a line the storm's own keep back: the clouds light up, no bolt comes down, so that the line's is the one)
     else if (a.onBeat && this.struck > 1.5 && this.flashes.room(story.toDrop, a.bpm / 60) && (story.chapter !== 'breakdown' || story.drops >= FINALE || this.without > 32)) {
       const s = strikeFor(story, a.beatIndex), k = falls(raw) ? c01(raw.p) : 0;   // (in a build that falls each comes nearer)
       if (s && k > 0) { s.near = lerp(s.near, 0.85, k); s.gain = lerp(s.gain, 0.62, k); s.bolt = s.bolt || k > 0.4; }
+      if (s && (this.lined < 8 || (this.lined > 24 && this.lined < 33))) { s.bolt = false; s.gain *= 0.7; }
       if (s) { this.hitBy(s, mod(a.beatIndex, 997) + 1); this.flashes.lit(); }
     }
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;
     const left = Math.max(0, ease(T / soft) * s.gain * (s.sky ?? 1) * afterglow(T, lerp(s.big ? 3.4 : 4.2, 3.2, high), hash(r * 4.7)) * lerp(1, 0.62, high) - 0.006);   // (its last hundredth no eye sees, and it costs as much as the first)
-    B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near), left * 1.5);
+    B.set(this.boltX, lerp(0.10, 0.34, s.near), left * lerp(0.20, 0.76, s.near) * (s.line ? 0.55 : 1), left * (s.line ? 2.0 : 1.5));   // (the line's is in the clouds: they light up from inside, and the land and the tree stand dark before them)
     if (!s.line) stageLights.flash(1.25 * Math.sqrt(left * lerp(0.5, 1, s.near)), BOLT, s.big ? 'all' : 'bars', s.big ? null : this.boltX / 0.6);   // and a strike in the room, from the side it comes from,
     if (!s.big && !s.line) stageLights.flash(Math.sqrt(left * lerp(0.25, 0.8, s.near)), BOLT, 'ceiling', this.boltX / 0.6);                                         // and in the clouds over the crowd
     // the bolt itself: in two frames it is down, it goes sooner than its light in the clouds, and none hangs there as a gray wire
@@ -1128,8 +1136,8 @@ export class RainWindow extends Base {
   private boltWhen = new Float32Array(BOLT_SEGS);
   /** The way of the strike down the sky: a broken line from the clouds to the hills, what branches off it, and roughly the same for the light (uArc). */
   private writeBolt(): void {
-    const s = this.strike, r = this.boltSeed, seg = this.boltGeo.getAttribute('aSeg') as THREE.InstancedBufferAttribute, how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute;
-    const arcs = this.w.uArc.value, x0 = s.big ? -0.20 : s.rise === undefined ? (hash(r * 1.3) - 0.5) * 0.60 - 0.06 : (hash(r * 1.3) - 0.5) * 0.9,   // (a bolt not behind the tree)
+    const s = this.strike, r = this.boltSeed, high = this.look.aloft, seg = this.boltGeo.getAttribute('aSeg') as THREE.InstancedBufferAttribute, how = this.boltGeo.getAttribute('aHow') as THREE.InstancedBufferAttribute;
+    const arcs = this.w.uArc.value, x0 = s.big ? -0.20 : s.rise === undefined ? s.line && high < 0.5 ? -0.35 + 0.22 * hash(r * 1.3) : (hash(r * 1.3) - 0.5) * 0.60 - 0.06 : (hash(r * 1.3) - 0.5) * 0.9,   // (a bolt not behind the tree)
       top = s.big ? 0.62 : lerp(0.24, 0.5, s.near), thick = s.big ? 0.0026 : lerp(0.0010, 0.0020, s.near) * (s.line ? 1.15 : 1);
     this.boltCount = 1; this.boltLit[0] = 0; this.boltX = x0;
     this.w.uArcLit.value.forEach(function (_, i, all) { all[i] = s.big && i > 2 ? [0.30, 0.55, 0.16][i - 3] : 1; });

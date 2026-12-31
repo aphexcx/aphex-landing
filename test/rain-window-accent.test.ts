@@ -11,7 +11,7 @@ import { answerFor, FINALE, flareAt, strikeOnLine, swellsAt } from '../src/visua
 import { at, begins, dry, heard, inside, length, ONE_ROUND, Part, Player, THREE_ROUNDS, TWO_ROUNDS, v4 } from './rain-window-player';
 
 const SCENE = dry();
-interface Mine { line: { how: string; sky: number } | null; struck: number; strike: { line?: boolean; big?: boolean; sky?: number }; lens: { flare: number; uGlare: { value: { x: number; y: number; z: number } } }; reveal: number }
+interface Mine { line: { how: string; sky: number } | null; struck: number; strike: { line?: boolean; big?: boolean; sky?: number }; lens: { flare: number; uGlare: { value: { x: number; y: number; z: number; w: number } } }; reveal: number }
 const S = SCENE as unknown as Mine;
 /** The lines of a made-up track, as the decks have them (story/lines.ts). */
 function lined(track: Part[]): { lines: number[]; at: (b: number) => Between | null } {

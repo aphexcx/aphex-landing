@@ -168,6 +168,7 @@ float farShore(float x) {
 }
 /** The same with what stands in the water, a few metres on from p in that way. */
 vec3 mirroredAt(vec3 p, vec3 r, float lod, float wide) {
+  if (uMorn.x > 0.0 && r.y > 0.0) r.y *= 1.0 + 1.5 * uMorn.x;   // (of a morning it has the sky's bands, not only the foot of the dark hills)
   vec3 c = mirrored(r, lod);
   if (uStands < 0.5) return c;
   vec4 q = uUnderM * vec4(p + r * 3.5, 1.0);
@@ -289,7 +290,7 @@ void main() {
     vec2 grain = exp2(ceil(log2(max(vec2(fx, fz / RAYS) * 0.9, vec2(0.03, 0.05)))));
     float few = 0.86 / (1.0 + 0.05 * grain.x * grain.y), vg = v * (1.0 - few) + 0.00025;
     t += sqrt(v * few) * shimmer(floor(p / grain));
-    if (uSunAt.z > 0.004) col += uSunC * uSunAt.z * patchAt(p * 0.25) * min(0.11 * (0.6 + 0.9 * uWater.w) * glint(sunWay(), d, to, t, vg, seen), 13.0);
+    if (uSunAt.z > 0.004) col += uSunC * uSunAt.z * patchAt(p * 0.25) * (min(0.11 * (0.6 + 0.9 * uWater.w) * glint(sunWay(), d, to, t, vg, seen), mix(13.0, 5.0, uMorn.x)) + (uMorn.x > 0.0 ? uMorn.x * min(0.10 * glint(sunWay(), d, to, t, vg * 7.0 + 0.004, seen), 1.6) : 0.0));   // (a low sun lays a wide road on it, broken by the waves)
     if (uLamps > 0.01) {
       int c = int(floor((q.x + 0.85) / 1.7 * float(LAMPS)));
       for (int i = max(c - 1, 0); i <= min(c + 1, LAMPS - 1); i++) { vec3 l = lampAt(i); col += lampCol(i) * l.z * mix(1.0, 0.1, min(day * 2.0, 1.0)) * min(0.0026 * glint(normalize(vec3(l.xy, -1.0)), d, to, t, vg, seen), 3.0); }

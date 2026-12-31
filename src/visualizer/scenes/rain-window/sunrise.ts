@@ -29,12 +29,12 @@ export const BREACH = 0;
 export function breachAt(beats = BREACH): number { return Math.max(0.5, Math.min(1.8, 1 + (beats < 0 ? beats / 80 : beats / 64))); }
 
 /** The notch in the far ridge over which it comes (the plane one unit ahead), how high the ridge is there, and how large the sun is: larger than it is, as one remembers it. */
-export const NOTCH = 0.078, RIDGE = 0.035, DISC = 0.0165;
+export const NOTCH = 0.078, RIDGE = 0.035, DISC = 0.024;
 /** How high its middle stands: with 1 its upper edge is about to show, with 2 it stands as by day. */
 const LOW = -0.13, SHOWS = RIDGE - DISC - 0.0004, HIGH = 0.255;
 export function sunHigh(rise: number): number { return rise < 1 ? lerp(LOW, SHOWS, c01(rise)) : lerp(SHOWS, HIGH, c01(rise - 1)); }
 /** So far has it come as the second drop hits: its lower edge leaves the ridge with that drop. */
-export const BY_THE_DROP = 0.135;
+export const BY_THE_DROP = 0.196;
 /** How much of its disc stands over the ridge, 0 to 1. */
 export function discOut(rise: number): number { const x = c01((sunHigh(rise) + DISC - RIDGE) / (2 * DISC)); return x * x * (3 - 2 * x); }
 
@@ -48,11 +48,11 @@ export function riseFor(s: Readonly<Story>, r: number, risen = 0, breach = breac
   if (s.chapter === 'intro' || s.drops < 1) return 0;
   if (s.drops > 2) return 2;
   if (s.drops === 1) return Math.max(risen, r < breach ? r / breach : s.chapter === 'peak' || s.chapter === 'outro' ? 1 + 0.8 * ease((r - breach) / Math.max(0.1, 1.4 - breach)) : 1 + BY_THE_DROP * climbs(c01((r - breach) / (2 - breach))));
-  const up = 1 + BY_THE_DROP + 0.09 * (1 - Math.exp(-s.beatsIn / 0.8)) + 0.155 * c01(s.beatsIn / 16);
+  const up = 1 + BY_THE_DROP + 0.06 * (1 - Math.exp(-s.beatsIn / 0.8)) + (0.32 - BY_THE_DROP) * c01(s.beatsIn / 16);
   return Math.max(risen, s.chapter === 'drop' ? up : s.chapter === 'peak' ? 1.38 + 0.62 * ease((s.source === 'decks' ? c01(s.p) : 0.7 * c01(s.beatsIn / 128)) / 0.9) : 2);
 }
-/** Its way through the build: the first rim of it is there at once, over some three of 64 beats; then slowly on, all the way. */
-function climbs(x: number): number { return 0.17 * ease(x / 0.05) + 0.83 * x; }
+/** Its way through the build: the first rim of it is there at once, over some two of 64 beats; then slowly on, all the way. */
+function climbs(x: number): number { return 0.13 * ease(x / 0.03) + 0.87 * x; }
 /** How many beats all of the reveal's way would take, as fast as this chapter goes along it. `from`: how far that was as the chapter began. */
 function whole(s: Readonly<Story>, from: number): number {
   const len = s.beatsLeft === null ? 0 : s.beatsIn + s.beatsLeft;
@@ -70,10 +70,10 @@ function read(list: number[][], x: number): number {
   return lerp(list[i][1], list[i + 1][1], c01((x - list[i][0]) / (list[i + 1][0] - list[i][0])));
 }
 /** Where the sun really would be for such a sky (degrees over the horizon): it breaches the ridge under a sky that still has all its red; and how bright all of it is to an eye that has got used to the dark. */
-export function degreesAt(rise: number): number { return read([[0, -9.5], [0.5, -6.8], [0.75, -5.3], [1, -3.5], [1.07, -1.7], [1 + BY_THE_DROP, 0.0], [1.23, 0.7], [1.38, 1.7], [1.7, 5], [2, 14]], rise); }
-export function brightAt(rise: number): number { return read([[0, 0.040], [0.3, 0.062], [0.6, 0.094], [0.85, 0.122], [1, 0.148], [1.07, 0.185], [1 + BY_THE_DROP, 0.235], [1.38, 0.30], [2, 0.34]], rise); }
+export function degreesAt(rise: number): number { return read([[0, -9.5], [0.5, -6.8], [0.75, -5.3], [1, -3.5], [1.10, -1.7], [1 + BY_THE_DROP, 0.0], [1.26, 0.7], [1.38, 1.7], [1.7, 5], [2, 14]], rise); }
+export function brightAt(rise: number): number { return read([[0, 0.040], [0.3, 0.062], [0.6, 0.094], [0.85, 0.122], [1, 0.148], [1.10, 0.18], [1 + BY_THE_DROP, 0.215], [1.38, 0.245], [1.7, 0.29], [2, 0.34]], rise); }
 /** How much more an eye that is used to the dark sees of what lies in it: on a projector the meadow and the room would drown before the sun is there. */
-export function eyesAt(rise: number): number { return read([[0, 3.4], [0.6, 3.4], [0.85, 2.6], [1, 1.9], [1.05, 1.35], [1 + BY_THE_DROP, 1]], rise); }
+export function eyesAt(rise: number): number { return read([[0, 2.9], [0.4, 3.0], [0.75, 3.4], [1, 3.0], [1.05, 1.9], [1 + BY_THE_DROP, 1.1], [1.38, 1]], rise); }
 
 // ---------------------------------------------------------------------------
 // The air

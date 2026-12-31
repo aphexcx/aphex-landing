@@ -53,7 +53,7 @@ void main() {
   gl_FragColor = vec4(c.rgb * vSeen * (1.0 - uVeil.x) * (1.0 - uVeil.y), 1.0 - (1.0 - c.a) * vSeen);
 }`;
 const LENS_FS = /* glsl */ `
-uniform vec3 uGlare;    // how much it blinds, the glare that goes slowly, the rest that stays
+uniform vec4 uGlare;    // how much it blinds, the glare that goes slowly, the rest that stays, the flare on the line
 uniform vec2 uCentre;
 varying vec2 vUv;
 struct Seven { vec4 a; vec3 b; };
@@ -133,6 +133,9 @@ void main() {
   g += 0.05 * ghost(p, 8.6, 0.330, 0.20, vec3(0.35, 0.8, 0.30), vec2(1.2, 0.9));
   col += g * mix(vec3(1.0), uSunC, 0.5) * (2.0 * slow * (1.0 - 0.7 * blind) + 0.34 * rest);
 
+  // ---- The flare on the line: a wide warm streak through the sun, and its light over all of the picture
+  if (uGlare.w > 0.0) col += uGlare.w * (gold * (0.95 * exp(-abs(p.y - S.y) * 120.0) + 0.30 * exp(-abs(p.y - S.y) * 26.0)) * exp(-abs(p.x - S.x) * 1.5) + deeper(1.6) * 0.16 * exp(-d * 0.8));
+
   // ---- The dust
   col += gold * (dustAt(p, 9.0, 3.0) + 0.7 * dustAt(p, 17.0, 11.0)) * exp(-d * 4.2) * (0.9 * blind + 0.6 * slow + 0.05 * rest);
 
@@ -151,7 +154,7 @@ const DAZZLED = Object.assign({}, ADD, { blendDst: THREE.SrcAlphaFactor, blendSr
 const RISE = 0.07;
 
 export class Lens implements Part {
-  private uGlare = { value: new THREE.Vector3() };
+  private uGlare = { value: new THREE.Vector4() };
   private up = 1;            // how far the flash has come up, and how much of it there is
   private much = 1;
   /** The sun's flare on the line, 0 to 1 (rain-window.ts, flareAt). */
@@ -168,7 +171,7 @@ export class Lens implements Part {
     this.sun = full(mat(kit, OVER_VS, OVER_FS, Object.assign({ uView: { value: view }, uLight: { value: this.light.texture } }, glass), DAZZLED), 21);
     this.room = [this.sun];
   }
-  enter(): void { this.up = this.much = 1; this.flare = 0; this.uGlare.value.set(0, 0, 0); }
+  enter(): void { this.up = this.much = 1; this.flare = 0; this.uGlare.value.set(0, 0, 0, 0); }
   /**
    * The flash, `b` beats after the drop that is the sun's (a large number: none). `begins`: with this frame it does, and so much of
    * it (1: all; 0: it does not begin); `there`: and we have jumped into it, so it is there at once. Returns how much brighter the
@@ -178,13 +181,13 @@ export class Lens implements Part {
     if (begins > 0) { this.up = there ? 1 : 0; this.much = begins; }
     this.up = Math.min(1, this.up + dt / RISE);
     const [blind, slow] = glareAt(b), up = b < 16 ? ease(this.up) * this.much : 0;
-    this.uGlare.value.x = up * blind; this.uGlare.value.y = up * slow + 0.34 * this.flare * (1 - up * slow);
+    this.uGlare.value.x = up * blind; this.uGlare.value.y = up * slow + 0.30 * this.flare * (1 - up * slow); this.uGlare.value.w = this.flare;
     return up * slow;
   }
   update(n: Now): void {
     const G = this.uGlare.value, c = this.uCentre.value, in_ = Math.min(c.x, 1 - c.x, c.y, 1 - c.y), clear = n.through * Math.max(n.look.glint, c01((n.look.sun - 0.45) / 0.3));
-    G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny + 1.8 * this.flare);
-    this.sun.visible = G.x + G.y + G.z > 0.004;
+    G.z = clear * ease((in_ + 0.04) / 0.08) * (1 + 0.3 * (n.swell - 0.5) * n.intensity * n.sunny + 0.9 * this.flare);
+    this.sun.visible = G.x + G.y + G.z + G.w > 0.004;
   }
   resize(w: number, h: number): void { const k = Math.min(0.5, 720 / h); this.light.setSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }
   draw(r: THREE.WebGLRenderer): void {
