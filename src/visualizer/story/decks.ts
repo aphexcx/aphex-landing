@@ -221,15 +221,16 @@ interface Deck {
   missed: boolean;
   /** When it came on (playing, and on air where a mixer says so); NaN: it is not on. */
   since: number;
-  /** When it was last seen on. */
+  /** When it was last seen on; and since when it is on without a break, be it as short as a flick of the fader. */
   onAt: number;
+  steady: number;
   voice: Voice;
 }
 
 /** All that is known of a deck when only its track's name is: at first, and again after every load. */
 function unheard(): Omit<Deck, 'n' | 'ref' | 'load'> {
   return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false,
-    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, held: false, missed: false, since: NaN, onAt: -Infinity,
+    got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, held: false, missed: false, since: NaN, onAt: -Infinity, steady: NaN,
     voice: { air: NaN, airAt: -Infinity, aired: false, own: null } };
 }
 
@@ -595,6 +596,7 @@ export class Decks {
       this.run(d, now, a.dt);
       if (plays.indexOf(d) >= 0 && (!mixer || d.onAir === true)) {
         if (d.since !== d.since) d.since = now - this.heardAt < FOUND_SEC ? this.heardAt : now;
+        if (d.onAt !== before) d.steady = now;
         // It comes on, however short it was off: where it was when it was last on is nothing to it, unless it goes on there
         // (his hand on the fader or on CUE while the leading deck is at a drop: not a drop at every touch)
         if (d.onAt !== before && !(this.leads(d) && this.rests()) && !(Math.abs(d.pos - d.told) < JUMP_MS)) d.told = d.from = NaN;
@@ -615,10 +617,10 @@ export class Decks {
     if (this.lead) {
       const led = this.lead.deck, since = this.lead.since, gone = led.since !== led.since;
       if (l) l.name = this.nameOf(led); // its data may have come
-      const others = on.filter(function (d) { return d !== led; }), mixed = others.filter(function (d) { return now - d.since >= MIXED_SEC; });
+      const others = on.filter(function (d) { return d !== led; }), mixed = others.filter(function (d) { return now - d.steady >= MIXED_SEC; });
       const bass = mixed.filter((d) => this.swapped(d)).sort(newest)[0], back = this.lead.from;
       // The swap is taken back: the old deck has its bass again
-      const undone = !free && back !== null && this.lows[back.n] >= LOW_UP ? others.filter(function (d) { return d === back; })[0] : undefined;
+      const undone = !free && back !== null && this.lows[back.n] >= LOW_UP ? mixed.filter(function (d) { return d === back; })[0] : undefined;
       const last = others.filter(function (d) { return gone || d.since >= since; }).sort(newest)[0], told = last && this.storyOf(last);
       const drops = !!told && told.chapter === 'drop' && told.beatsIn < 1; // it comes first, also while a swap to another deck waits for its line
       const next = undone || (drops ? last : bass || last), swap = next === bass;

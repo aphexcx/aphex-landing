@@ -24,6 +24,7 @@ interface Row {
   want: [number, RegExp, 'line' | 'drop'][];
 }
 const off = function (n: number) { return function (b: Booth): void { b.set(n, { onAir: false }); }; };
+const on = function (n: number) { return function (b: Booth): void { b.set(n, { onAir: true }); }; };
 const stop = function (n: number) { return function (b: Booth): void { b.set(n, { playing: false }); }; };
 /** The mixer's LOW knob of a deck's channel: all the way down, and in the middle, where the bass is as recorded. */
 const turn = function (n: number, low: number) { return function (b: Booth): void { b.decks.turned(n, low); }; };
@@ -88,6 +89,8 @@ const ROWS: Row[] = [
   { name: 'the new one\'s LOW was up all along, and the old one\'s is killed for a bar: no swap was meant, the old show is back with its bass', old: DROP + 34, new: 0, then: [[0, both(up(1), up(2))], [22, cut(1)], [26.5, up(1)]], watch: 60, want: [[24, /peak/, 'line'], [26.5, /peak|breakdown/, 'line']] },
   { name: 'LOW up on both on the new track\'s drop, and he cuts the new one\'s: the drop is not cut, the bass has its say four bars on', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), up(2))], [DROP + 1.5, cut(2)]], watch: 60, want: [[DROP, /peak/, 'drop'], [DROP + 16, /breakdown|build|peak/, 'line']] },
   { name: 'LOW up on the new one, cut on the old one, and the new one\'s fader is flicked for a beat on the bar line: none', old: DROP + 34, new: 0, then: [[0, both(off(2), up(1), up(2))], [21, cut(1)], [23.6, function (b) { b.set(2, { onAir: true }); }], [24.9, off(2)]], watch: 40, want: [] },
+  { name: 'LOW up on the new one, cut on the old one, and two flicks of the new one\'s fader a second and a half apart: none', old: DROP + 34, new: 0, then: [[0, both(off(2), up(1), up(2))], [21, cut(1)], [24.7, on(2)], [24.95, off(2)], [28.1, on(2)], [28.35, off(2)]], watch: 40, want: [] },
+  { name: 'the bass swap, the old fader down, its LOW back in the middle for the next track, and that fader is flicked: the new show stays', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))], [26, off(1)], [28, up(1)], [30.1, on(1)], [30.35, off(1)]], watch: 60, want: [[24, /peak/, 'line']] },
   { name: 'LOW a little under eleven o\'clock on the new one: not up yet, none', old: DROP + 34, new: 0, then: [MIXING, [21, both(turn(2, 47), cut(1))]], watch: 40, want: [] },
   { name: 'LOW at eleven o\'clock on the new one: the bass swap', old: DROP + 34, new: 0, then: [MIXING, [21, both(turn(2, 48), cut(1))]], watch: 40, want: [[24, /peak/, 'line']] },
   { name: 'LOW a little over half past nine on the old one: not cut yet, none', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), turn(1, 33))]], watch: 40, want: [] },
