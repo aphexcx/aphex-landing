@@ -172,7 +172,7 @@ A scene can be made of files, textures and models, in a folder of its own: `live
 | Key (with Shift) | Does |
 | --- | --- |
 | `Shift`+`F` | Fullscreen on and off (the only way out besides the browser's Esc) |
-| `Shift`+`H` | Stats overlay on and off (it stays until the key is pressed again; its beat numbers change on the beat); its second line is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it, and which deck leads; a hint has a line of its own, and so have the room's lights (frames a second, master level, blackout, kept) |
+| `Shift`+`H` | Stats overlay on and off (it stays until the key is pressed again; its beat numbers change on the beat): the decks ("The decks in the stats overlay"), and under them the page's own lines; the second of these is the story: the chapter, how far through it, the drops so far, and whether the decks or the microphone time it; the tempo's line names the deck that leads; a hint has a line of its own, and so have the room's lights (frames a second, master level, blackout, kept) |
 | `Shift`+`→`, `Shift`+`←` | Next and previous scene (at once, in any chapter) |
 | `Shift`+`1`–`9` | Lock a scene (it lets go after 300 seconds; a locked scene whose story is told begins it again) |
 | `Shift`+`0` or `Shift`+`L` | Back to automatic |
@@ -181,6 +181,8 @@ A scene can be made of files, textures and models, in a folder of its own: `live
 | `Shift`+`↑`, `Shift`+`↓` | Their master level, up and down by a tenth |
 | `Shift`+`K` | Keep their look as it is, on and off |
 | `Shift`+`Space` | All of them on, white, for as long as it is held down (not in a blackout) |
+
+**The decks in the stats overlay** (`src/visualizer/deck-panel.ts`) stand along the upper edge, side by side in their order, each as its own player's display has it: the track and its artist, whether the deck plays, the time played and left, the tempo and how far it is from the track's own, the bar and the beat, whether it is on the air and tempo master; the one that the show follows is marked LEADS. The large waveform (the lows blue, the mids amber, the highs white) runs under a red playhead, about four seconds behind it and nine ahead, with a tick on every beat and a red one on every bar; the small one is the whole track. On both lies what only the show knows: the chapters of the track's map as coloured stretches, and a white line every 32 beats, where the music changes. The words beside them say the same: the chapter, in how many beats the next line falls, and which chapter comes after this one and when. Bars are counted as in `corrections.json`: 1 is the first downbeat. A deck without a track is a small box, and one that the bridge has on the network but no longer hears is dimmed. A waveform is drawn when its track comes, and in pieces of 14 seconds shortly before they are seen, never in every frame: what moves is moved by the browser's compositor.
 
 If the GPU resets, the picture comes back in the same page, with the sound and the show running on; while nothing can be drawn, and while every scene is made ready again after it, the screen shows the logo, still. Only if the picture has not come back after a while does the page reload (at most three times an hour, each after a longer wait), and then it goes straight to the show.
 
