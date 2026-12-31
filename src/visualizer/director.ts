@@ -351,8 +351,8 @@ export class Director {
     this.begin('manual', s, a);
   }
 
-  /** The slot most on screen now: where a new change starts from. */
-  private shown(): Slot {
+  /** The slot most on screen now: where a new change starts from, and whose the line's accent is (accent.ts, Shares). */
+  shown(): Slot {
     return this.prev && this.change && this.at.p < 0.5 && !this.cutOver() ? this.prev : this.cur;
   }
 

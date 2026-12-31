@@ -255,7 +255,7 @@ test('Rain Window, the lightning: the first drop sets the word alight, it burns 
   for (const [calm, build] of [[16, 16], [32, 16], [80, 32]]) for (const ear of EARS) for (const bpm of [124, 174]) {
     const track = second(calm, build), what = 'a breakdown of ' + calm + by(ear) + ', ' + bpm;
     let half = -1, photo = -1, stormy = 0;
-    show(track, { ear, bpm, scene: SCENE, from: begins(track, 'build') + 2, until: begins(track, 'build', 2) + 0.8 * build }, function (s, b, p) {   // (in that build's last beats a cloud passes before the sun, and it burns again)
+    show(track, { ear, bpm, scene: SCENE, from: begins(track, 'build') + 2, until: begins(track, 'build', 2) + 0.4 * build }, function (s, b, p) {   // (from there on, against more and more sun, it burns again)
       const u = burn(), r = PARTS.reveal, when = what + ', ' + s.chapter + ' ' + s.drops + ' beat ' + s.beatsIn.toFixed(1) + ': ' + u.toFixed(3);
       if (s.drops === 0) { assert.equal(u, 0, when + ' before the drop'); return; }
       if (s.drops === 1 && r === 0) { stormy++; assert.ok(u >= 1, when); return; }

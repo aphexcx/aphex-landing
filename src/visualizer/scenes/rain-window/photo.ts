@@ -153,7 +153,7 @@ vec4 framed(vec3 p) {
 const SILL_LIGHT = /* glsl */ `
 uniform sampler2D uMirror;   // the sky over the lake (sky.ts)
 /** The window as a lamp: its mean light. */
-vec3 paneLight() { return mix(vec3(0.10, 0.12, 0.145), uHaze * 0.9, uSky.x) + uBolt.z * vec3(0.50, 0.56, 0.66); }
+vec3 paneLight() { return mix(vec3(0.10, 0.12, 0.145), uHaze * 0.9, uSky.x) * mix(1.0, uEyes, 0.6) + uBolt.z * vec3(0.50, 0.56, 0.66); }
 /** The sun through the panes; where the ray lies it is that. */
 vec3 sunOn(vec3 p, float found) { return sunlight() * through(cameBy(p), 1.0) * (1.0 - 0.8 * min(found, 1.0)); }
 /** The room as a thing that shines at p shows it, in the direction r: the window with the sky in it, else the dark. soft: how blurred. */
@@ -346,7 +346,7 @@ export class Photo implements Part {
     const az = Math.atan2(way.x, -way.z) + S.sun[0] * Math.PI / 180, sx = Math.tan(az), sy = Math.tan(S.sun[1] * Math.PI / 180) / Math.cos(az);
     put('uSky', 1, 0.4, 0, 0); put('uSunAt', sx, sy, 0.95, 0.9); put('uAir', 0, 0.12, 40, 0.02); put('uBolt', 0, 0.3, 0, 0); put('uAloft', 0, 0, 0, 1); put('uGust', 20, 0.12, 0, 0); put('uVeil', 0, 0); put('uFire', 0, 0, 0);
     put('uZenith', ...DAY.zenith); put('uHaze', ...DAY.haze); put('uSunC', ...DAY.sun); put('uLand', ...DAY.land); put('uGlow', ...DAY.sun);
-    U_.uLamps.value = U_.uLit.value = 0;
+    U_.uLamps.value = U_.uLit.value = U_.uDawn.value = 0; U_.uEyes.value = 1; put('uMorn', 0, 0, 0, 0); put('uMorn2', 1, 0, 0, 0);   // (whoever comes in at sunrise: the picture on the sill is of a fair day)
     // ---- what the sun sees of it: the land, the tree and the two
     const shade = new THREE.WebGLRenderTarget(4096, 2048, { depthTexture: new THREE.DepthTexture(4096, 2048, THREE.UnsignedIntType) }), sun = new THREE.OrthographicCamera(-15, 15, 8, -8, 20, 64);
     shade.depthTexture!.compareFunction = THREE.LessEqualCompare; shade.depthTexture!.minFilter = shade.depthTexture!.magFilter = THREE.LinearFilter;

@@ -590,11 +590,11 @@ void main() {
     // it stands in the room, from the glass down to the picture: how far off its middle we look past it, and how far up it (0 the picture, 1 the glass)
     vec3 v = unit(d), b = unit(RAY), o = uEye - uBeam.xyz, n = cross(v, b);
     float sn = max(length(n), 0.05), side = dot(o, n) / (sn * uBeam.w), x = (dot(b, o) - dot(v, b) * dot(v, o)) / (sn * sn) * -b.z / uBeam.z;
-    if (abs(side) < 1.7 && x > 0.0 && x < 2.6) {
+    if (abs(side) < 1.7 && x > 0.0 && x < 3.6) {
       // no hard edge anywhere, strands in it where a leaf or a drop stands before the sun, and thicker and thinner air
       float wide_ = vnoise(vec2(side * 2.1 + 5.0, uAir.z * 0.07)), fine = vnoise(vec2(side * 6.3, 3.0 + uAir.z * 0.11)), thread = vnoise(vec2(side * 17.0, 9.0 + uAir.z * 0.15));
       float strands = 0.40 + 1.2 * smoothstep(0.18, 0.80, wide_) * (0.35 + 0.65 * smoothstep(0.20, 0.72, fine)) * (0.7 + 0.6 * thread);
-      float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = min((2.6 - x) / 1.3, 1.0);
+      float air = 0.55 + 0.9 * fbm(vec2(side * 0.8 + uAir.z * 0.05, x * 3.1 - uAir.z * 0.035)), up = min((3.6 - x) / 2.4, 1.0);
       // it lets go only where it lies on the picture (the print stays clear), and is lost in the light it comes from
       beam = uFind * exp(-1.3 * pow(abs(side), 3.0)) * strands * air * smoothstep(0.0, 0.24, x) * up;
     }

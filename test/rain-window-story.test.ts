@@ -303,8 +303,8 @@ test('Rain Window, the story: the second drop finds the whole word as wide as th
     show(track, { ear, bpm, clock, scene: SCENE, from: begins(track, 'peak'), until: drop + 4 }, function (s, b, p) {
       if (s.chapter === 'drop') { check(p, name + by(ear) + ', ' + bpm + ', frame ' + on); on++; } else if (b > drop - 1) before = Math.min(before, v4(SCENE, 'uSunAt').z);
     });
-    // (a build of 8 beats or more: a cloud passes before the sun, so that the drop is the sun that breaks out of it)
-    assert.ok(before < 0.75 * v4(SCENE, 'uSunAt').z, name + by(ear) + ', ' + bpm + ': the sun a beat before the drop: ' + before.toFixed(2));
+    // (against the sun that has climbed all through the build the lens has stopped down: what lies before it is dark, and the drop has all of the light)
+    assert.ok(before > 0.15 && before < 0.75 * v4(SCENE, 'uSunAt').z, name + by(ear) + ', ' + bpm + ': the sun a beat before the drop: ' + before.toFixed(2) + ', after it ' + v4(SCENE, 'uSunAt').z.toFixed(2));
     assert.ok(on > 60);
     on = 0;
     show(track, { ear, bpm, clock, scene: SCENE, from: drop, until: drop + 4 }, function (_s, _b, p) { check(p, name + by(ear) + ', a cue onto it, frame ' + on++); });
