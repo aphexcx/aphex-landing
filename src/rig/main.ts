@@ -9,6 +9,7 @@ import { command } from './keys';
 import { Room, View } from './room';
 import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
 import { findStore, Store } from './store';
+import { bridgeOf } from '../bridge';
 
 function el<T extends HTMLElement>(id: string): T { return document.getElementById(id) as T; }
 /** One of the page's icons (its <symbol>s: Lucide's). */
@@ -415,7 +416,7 @@ window.addEventListener('beforeunload', function (e) { if (saved && rigText(rig)
 room.show(rig);
 panel();
 (async function () {
-  store = await findStore(function (text) { try { parseRig(text); return false; } catch (e) { return true; } });
+  store = await findStore(function (text) { try { parseRig(text); return false; } catch (e) { return true; } }, bridgeOf(location));
   try { await inTurn(look); } catch (e) { unread = true; say('The saved rig cannot be read: ' + why(e) + '. This is the one a new room starts with; Save keeps the old file beside it.'); }
   panel();
   watch();

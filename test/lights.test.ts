@@ -453,7 +453,7 @@ test('without a rig nothing is worked out, asked for or sent; and when one is sa
     assert.equal(h.sockets.length, 1);
   });
 });
-test('a page of any other address has no lights: it does not even ask', function () {
+test('a page without a bridge, or in a browser that lets it reach none, has no lights: it does not even ask', function () {
   const g = globalThis as Any, was = g.fetch;
   let asked = 0;
   g.fetch = function () { asked++; return Promise.reject(new Error('no')); };

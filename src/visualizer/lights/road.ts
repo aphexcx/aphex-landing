@@ -1,5 +1,5 @@
-// The way to the lamps: the rig file and the lights' socket of the deck bridge (bridge/README.md), on the page that the bridge itself
-// serves on this Mac. Anywhere else, and where no rig is saved, there are no lights: nothing is worked out, asked or sent.
+// The way to the lamps: the rig file and the lights' socket of the deck bridge (bridge/README.md), where the page has one and may reach it
+// (bridge.ts). Anywhere else, and where no rig is saved, there are no lights: nothing is worked out, asked or sent.
 //
 //   GET /local/rig.json   which lights there are and where (README, "The rig room"); read again every two seconds: he may still move one
 //   GET /local/ceiling.json   the zones of the LED ceiling, where there is one, and its level, read as often: its map gets better while the page runs
@@ -15,12 +15,12 @@
 // Every time the sending begins (the page opens, is reloaded, comes to the front, finds the bridge again, or stood still for long) it begins from what the
 // bridge is sending: GET /local/dmx.json, {"<channel>": <1 to 255>}. Before that is known nothing is sent (Engine.begin).
 
+import { Bridge, bridgeOf, mayReach } from '../../bridge';
 import { parseCeiling, Zone } from '../../rig/ceiling';
 import { parseRig, Rig } from '../../rig/rig';
 import { AudioFrame } from '../audio';
 import { Colors } from '../scene';
 import { Story } from '../story';
-import { bridgeUrl } from '../story/decks';
 import { Between } from '../story/lines';
 import { Accents, stageLights } from './accents';
 import { Engine, Key, Moment, RATE } from './engine';
@@ -66,16 +66,20 @@ export class Lights {
   private times = 0;
   private rested = false;       // the rest look has been said: on this connection, of this rig, since the page came to the front
 
-  /** `host`: the bridge's; null: this page has none. `clock`: the page's, in seconds. */
-  constructor(private host: string | null, private page: Page, private clock: () => number = function () { return performance.now() / 1000; }) {
-    if (host === null) return;
+  /** `bridge`: null: this page has none. `clock`: the page's, in seconds. */
+  constructor(private bridge: Bridge | null, private page: Page, private clock: () => number = function () { return performance.now() / 1000; }) {
+    let begun = false;
+    if (bridge) mayReach(bridge, (may) => { if (may === 'granted' && !begun) { begun = true; this.start(); } });
+  }
+
+  private start(): void {
     setInterval(() => {
       try { this.tick(); } catch (e) { // (nothing of the lights stops the picture, and one fault is said once)
         const why = 'the lights failed: ' + (e instanceof Error ? e.message : String(e));
         if (why !== this.wrong.engine) console.error(this.wrong.engine = why, e);
       }
     }, 1000 / RATE);
-    page.addEventListener('visibilitychange', () => { this.anew(); });
+    this.page.addEventListener('visibilitychange', () => { this.anew(); });
     const read = (): void => { this.read().then(function (on) { if (on) setTimeout(read, READ_SEC * 1000); }); };
     read();
   }
@@ -113,7 +117,7 @@ export class Lights {
   private ask(): void {
     if (this.asked || !this.ws || this.ws.readyState !== 1) return;
     const mine = this.asked = ++this.times;
-    fetch(LINE, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); }).then((text) => {
+    fetch(this.bridge!.http + LINE, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); }).then((text) => {
       if (this.asked !== mine || !this.engine) return;
       const values = JSON.parse(text) as { [channel: string]: number }, frame = new Uint8Array(512);
       for (const c of Object.keys(values)) frame[Number(c) - 1] = values[c];
@@ -163,7 +167,7 @@ export class Lights {
   /** One of the bridge's files: '' when there is none yet, false when it has none to give, null when it does not answer (then what was read stands). */
   private async file(url: string): Promise<string | false | null> {
     try {
-      const r = await fetch(url, { cache: 'no-store' });
+      const r = await fetch(this.bridge!.http + url, { cache: 'no-store' });
       return r.status === 404 ? false : r.status === 204 ? '' : r.ok ? await r.text() : null;
     } catch (e) { return null; }
   }
@@ -183,11 +187,11 @@ export class Lights {
   }
 
   private connect(): void {
-    const ws = this.ws = new WebSocket('ws://' + this.host + '/lights');
+    const ws = this.ws = new WebSocket(this.bridge!.ws + '/lights');
     this.anew();
     ws.onclose = () => { setTimeout(() => this.connect(), RETRY_SEC * 1000); };
   }
 }
 
-/** The page's lights: those of the bridge that serves it, or none. */
-export function openLights(at: { protocol: string; hostname: string; host: string }, page: Page, clock?: () => number): Lights { return new Lights(bridgeUrl(at) ? at.host : null, page, clock); }
+/** The page's lights: those of its bridge, or none. */
+export function openLights(at: { protocol: string; hostname: string; host: string }, page: Page, clock?: () => number): Lights { return new Lights(bridgeOf(at), page, clock); }

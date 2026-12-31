@@ -2,7 +2,7 @@
 // say, a director that only writes down what it is told, and a microphone that hears nothing in particular.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beatAt, bridgeUrl, connectDecks, decode, Decks, SURE_MS } from '../src/visualizer/story/decks';
+import { beatAt, connectDecks, decode, Decks, SURE_MS } from '../src/visualizer/story/decks';
 import { buildMap, storyAt } from '../src/visualizer/story/map';
 import { at, Booth, heard, TRACK, track } from './booth';
 import { madeUp } from './made-up-tracks';
@@ -672,6 +672,24 @@ test('a mistake in Afik\'s two files is left out and said, and costs nothing els
   }
 });
 
+// The page at aphex.cx is newer than the bridge on the Mac whenever something was merged since that was started. (Every booth here speaks as a
+// bridge did before it told sync, cue, loop and pitch.)
+test('a bridge older than the page: what it does not say yet changes nothing of the story, and the stats show the deck without it', function () {
+  const run = function (more: object): Booth {
+    const b = new Booth(), receive = b.decks.receive.bind(b.decks);
+    b.decks.receive = function (m) { receive(m.t === 'pos' ? Object.assign({}, m, more) : m); };
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('drop') - 32) });
+    b.beats(64);
+    return b;
+  };
+  const old = run({}), now = run({ synced: true, cued: false, loop: null, pitch: 0 });
+  const story = function (b: Booth): unknown[] { return b.frames.map(function (f) { return [f.lead && f.lead.positionMs, f.a.beatPos, f.a.onDrop, f.a.kick]; }); };
+  assert.ok(old.lead);
+  assert.deepEqual(story(old), story(now));
+  const shown = old.decks.shown().filter(function (d) { return d.n === 1; })[0];
+  assert.deepEqual([shown.leads, shown.title, shown.synced, shown.loop, shown.pitch], [true, 'A', false, null, null]);
+});
+
 // ---- The socket ---------------------------------------------------------------------------------------------------
 
 test('a frame of the socket is read, its bytes from base64; anything else is nothing', function () {
@@ -682,12 +700,6 @@ test('a frame of the socket is read, its bytes from base64; anything else is not
   assert.deepEqual(decode(json), { t: 'track', deck: 2, ref: 'x', analysis: TRACK });
   assert.deepEqual(decode('{"t":"track","deck":1,"ref":"x","analysis":null}'), { t: 'track', deck: 1, ref: 'x', analysis: null });
   for (const x of ['', 'nonsense', '7', 'null', '{"t":"later"}', '{}']) assert.equal(decode(x), null, x);
-});
-
-test('only a page served from this Mac asks for the decks: the public page never does', function () {
-  assert.equal(bridgeUrl({ protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:17352' }), 'ws://127.0.0.1:17352/deck');
-  assert.equal(bridgeUrl({ protocol: 'http:', hostname: 'localhost', host: 'localhost:17352' }), 'ws://localhost:17352/deck');
-  assert.equal(bridgeUrl({ protocol: 'https:', hostname: 'aphex.cx', host: 'aphex.cx' }), null);
 });
 
 test('a socket that closes is opened again, and the pairing is read before the first track', async function (t) {
@@ -705,7 +717,7 @@ test('a socket that closes is opened again, and the pairing is read before the f
   };
   const flush = async function (): Promise<void> { for (let i = 0; i < 12; i++) await Promise.resolve(); };
   try {
-    const decks = connectDecks('ws://127.0.0.1:1/deck');
+    const { decks } = connectDecks({ own: true, http: '', ws: 'ws://127.0.0.1:1' });
     const calls: (string | null)[] = [];
     const show = { cur: { scene: { name: 'x' } }, scenes: [{ name: 'Horizon' }], keyed: false, handOver: function (n: string | null) { calls.push(n); } };
     sockets[0].onopen();

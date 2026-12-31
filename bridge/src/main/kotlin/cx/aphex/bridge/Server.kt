@@ -2,6 +2,7 @@ package cx.aphex.bridge
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
@@ -14,6 +15,8 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.autohead.AutoHeadResponse
 import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.request.header
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -42,7 +45,16 @@ private const val THIS_MAC = "(127\\.0\\.0\\.1|localhost)(:\\d{1,5})?"
 private val OWN_HOST = Regex(THIS_MAC)
 private val OWN_ORIGIN = Regex("http://$THIS_MAC")
 
-/** The page, the sockets and the local files, for this Mac only. Without `lights` nothing of the lights is here. */
+/** The one site whose page is let in beside the bridge's own, and what that page asks for (src/bridge.ts): the decks, the lights and the local files. */
+private const val SITE = "https://aphex.cx"
+private val FOR_SITE = setOf(
+    "/deck", "/lights", "/local/pairing.json", "/local/corrections.json", "/local/rig.json", "/local/ceiling.json", "/local/dmx.json",
+)
+
+/**
+ * The page, the sockets and the local files, for this Mac only. Without `lights` nothing of the lights is here. `build`: what this
+ * program was built from, for the page to compare with its own; null when nobody knows.
+ */
 class Server(
     private val hub: Hub,
     private val page: Path? = null,
@@ -51,6 +63,7 @@ class Server(
     port: Int = PORT,
     private val lights: Lights? = null,
     private val ceiling: CeilingFile = CeilingFile(local.resolve("ceiling.json")) {},
+    private val build: String? = null,
     private val onConnect: () -> Unit = {},
 ) {
     private val rig = RigFile(local.resolve("rig.json"))
@@ -65,15 +78,28 @@ class Server(
         install(AutoHeadResponse)
 
         // Any site open in a browser can reach a port on this Mac. Only a page that was itself loaded from this Mac may read
-        // this one, and only under this Mac's own name. The names are matched as they are written: a URL parser finds
-        // "localhost" in things that are not it, such as the `null` a sandboxed frame of any site sends.
+        // this one, and the show's page at SITE its own few addresses, and only under this Mac's own name. The names are
+        // matched as they are written: a URL parser finds "localhost" in things that are not it, such as the `null` a
+        // sandboxed frame of any site sends.
         intercept(ApplicationCallPipeline.Plugins) {
             val origin = call.request.header(HttpHeaders.Origin)
             val host = call.request.header(HttpHeaders.Host)
-            if (host == null || !OWN_HOST.matches(host) || (origin != null && !OWN_ORIGIN.matches(origin))) {
+            val site = origin == SITE && call.request.path() in FOR_SITE
+            if (host == null || !OWN_HOST.matches(host) || (origin != null && !OWN_ORIGIN.matches(origin) && !site)) {
                 call.respondText("only for pages of this Mac", status = HttpStatusCode.Forbidden)
                 finish()
                 return@intercept
+            }
+            if (site) { // to the browser that page is another site's: it reads only what is said to be for it, and asks before it writes
+                call.response.header(HttpHeaders.AccessControlAllowOrigin, SITE)
+                call.response.header(HttpHeaders.Vary, HttpHeaders.Origin)
+                if (call.request.httpMethod == HttpMethod.Options) {
+                    call.response.header(HttpHeaders.AccessControlAllowMethods, "GET, PUT")
+                    call.response.header(HttpHeaders.AccessControlAllowHeaders, "content-type")
+                    call.respond(HttpStatusCode.NoContent)
+                    finish()
+                    return@intercept
+                }
             }
             // A page rebuilt an hour before the show must not come out of the browser's cache.
             call.response.header(HttpHeaders.CacheControl, "no-cache")
@@ -86,6 +112,7 @@ class Server(
                 try {
                     // The page says nothing; reading is how we learn that it left.
                     launch { incoming.consumeEach { }; frames.cancel() }
+                    if (build != null) send(Text(json.encodeToString(mapOf("t" to "build", "build" to build))))
                     for (text in frames) send(Text(text))
                 } finally {
                     hub.disconnect(frames)

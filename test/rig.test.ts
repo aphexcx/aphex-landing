@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { DARK, follow, Identify, lightOf, lightsOf, mean, screenColour, Values, whiteOf } from '../src/rig/dmx';
 import { anglesOf, turnOf } from '../src/rig/room';
 import { another, bringIn, defaultRig, Fixture, merge, outside, parseRig, Rig, rigText } from '../src/rig/rig';
+import { bridgeOf } from '../src/bridge';
 import { browser, findStore } from '../src/rig/store';
 
 type Any = { [key: string]: any };
@@ -151,7 +152,7 @@ const SERVERS: Array<[string, [number, string], number, string, boolean, boolean
   ['the one for setting up', [200, 'application/json'], 400, 'on this Mac', true, true],
   ['the same without a rig yet', [204, ''], 400, 'on this Mac', true, true],
   ['the deck bridge, in a show', [200, 'application/json; charset=UTF-8'], 405, 'on this Mac', true, false],
-  ['a plain one, or aphex.cx', [404, 'text/html'], 405, 'in this browser', false, false],
+  ['a plain one', [404, 'text/html'], 405, 'in this browser', false, false],
   ['one that answers every path with a page', [200, 'text/html'], 200, 'in this browser', false, false],
 ];
 for (const [what, [status, type], put, where, line, mayLight] of SERVERS) test('where the rig is kept, and whether a real light may be lit: ' + what, async function () {
@@ -162,7 +163,7 @@ for (const [what, [status, type], put, where, line, mayLight] of SERVERS) test('
     return new Response(status === 204 ? null : '{}', { status, headers: { 'content-type': type } });
   };
   try {
-    const s = await findStore(function () { return false; });
+    const s = await findStore(function () { return false; }, bridgeOf(new URL('http://127.0.0.1:17352/live/rig/')));
     assert.deepEqual([s.where, !!s.line, s.mayLight], [where, line, mayLight]);
     assert.deepEqual(sent, line ? ['PUT /local/dmx.json ""'] : [], 'asked once, with no values');
   } finally { g.fetch = was; if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete g.localStorage; }

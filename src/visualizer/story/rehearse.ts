@@ -9,9 +9,10 @@
 //
 // It says to the page what the deck bridge would say (decks.ts), so what is rehearsed is what runs in the show.
 
+import { bridgeOf, Link } from '../../bridge';
 import { AudioEngine } from '../audio';
 import { Chapter, CHAPTERS } from '../story';
-import { bridgeUrl, connectDecks, Decks, readLocal } from './decks';
+import { connectDecks, Decks, readLocal } from './decks';
 import { madeUp } from './made-up';
 import { readAnalysis, TrackAnalysis } from './map';
 import { loadSound } from './sound';
@@ -50,8 +51,8 @@ class Tape {
 
 /** A file of the page's own server; anything else is refused. */
 function own(url: string): string {
-  const u = new URL(url, location.href);
-  if (u.origin !== location.origin || !bridgeUrl(location)) throw new Error('a file is played only by a page of this Mac, from its own server: ' + url);
+  const u = new URL(url, location.href), bridge = bridgeOf(location);
+  if (u.origin !== location.origin || !bridge || !bridge.own) throw new Error('a file is played only by a page of this Mac, from its own server: ' + url);
   return u.href;
 }
 
@@ -120,7 +121,7 @@ function start(params: URLSearchParams, audio: AudioEngine): Decks {
     const [track, sound] = await Promise.all([
       fetch(own(file)).then(function (r) { if (!r.ok) throw new Error('the analysis is not there (' + r.status + '): ' + file); return r.json(); }),
       media ? loadSound(ctx, own(media)) : null,
-      readLocal(decks),
+      readLocal(decks, bridgeOf(location)!),
     ]);
     const analysis = readAnalysis(track);
     run(analysis, new Tape(ctx, out, sound, sound ? sound.duration : analysis.durationSec));
@@ -137,11 +138,12 @@ function start(params: URLSearchParams, audio: AudioEngine): Decks {
 }
 
 /**
- * The page's decks: a rehearsal (?rehearse), the deck bridge's when it serves the page, or none (they are then never
+ * The page's decks: a rehearsal (?rehearse), the deck bridge's where the page has one (bridge.ts), or none (they are then never
  * heard of, and the microphone tells the story). `sounds`: they bring their own sound, so no microphone is asked for.
+ * `link`: how the page stands with the bridge; null: it looks for none.
  */
-export function openDecks(params: URLSearchParams, audio: AudioEngine): { decks: Decks; sounds: boolean } {
-  if (params.has('rehearse')) return { decks: start(params, audio), sounds: true };
-  const url = params.has('demo') ? null : bridgeUrl(location);
-  return { decks: url ? connectDecks(url) : new Decks(), sounds: false };
+export function openDecks(params: URLSearchParams, audio: AudioEngine): { decks: Decks; sounds: boolean; link: Link | null } {
+  if (params.has('rehearse')) return { decks: start(params, audio), sounds: true, link: null };
+  const bridge = params.has('demo') ? null : bridgeOf(location);
+  return bridge ? Object.assign(connectDecks(bridge), { sounds: false }) : { decks: new Decks(), sounds: false, link: null };
 }

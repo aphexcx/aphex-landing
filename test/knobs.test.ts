@@ -64,9 +64,9 @@ test('allowed before: it listens from the start, without a click; refused, or a 
   openKnobs({}, no.decks).ask();
 });
 
-test('the page: only one that the deck bridge serves listens, and it asks with the click that starts the show, never later', function () {
+test('the page: only one that has a deck bridge listens, and it asks with the click that starts the show, never later, and only once it may reach the bridge', function () {
   const main = readFileSync('src/visualizer/main.ts', 'utf8');
-  assert.ok(main.includes('const knobs = !sounds && !demo && bridgeUrl(location) ? openKnobs(navigator, decks) : null;'));
+  assert.ok(main.includes('const knobs = !sounds && !demo && bridgeOf(location) ? openKnobs(navigator, decks) : null;'));
   assert.equal(main.split('knobs.ask()').length, 2, 'in one place');
-  assert.match(main, /if \(knobs && e\.mode === 'show' && mode === 'setup'\) knobs\.ask\(\);/);
+  assert.match(main, /if \(knobs && link && link\.may === 'granted' && e\.mode === 'show' && mode === 'setup'\) knobs\.ask\(\);/);
 });

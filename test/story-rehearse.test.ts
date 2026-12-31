@@ -52,7 +52,7 @@ test('a rehearsal starts eight beats before the chapter asked for, or at the beg
   assert.equal(before(c, a.beats, 'finale'), null);
 });
 
-test('the public page asks for no deck and no file, whatever its address says; the bridge\'s own page asks for its decks', async function () {
+test('the public page, not let near this Mac, asks for no deck and no file, whatever its address says; the bridge\'s own page asks for its decks', async function () {
   const g = globalThis as unknown as Record<string, unknown>, kept = Object.assign({}, { location: g.location, window: g.window, document: g.document, AudioContext: g.AudioContext, WebSocket: g.WebSocket, fetch: g.fetch });
   const asked: string[] = [], said: string[] = [], error = console.error;
   console.error = function (x: unknown) { said.push(String(x)); };

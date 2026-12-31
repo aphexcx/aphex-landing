@@ -40,6 +40,7 @@
 // wherever the deck comes; one that may strike does, also out of another chapter's first bar. A drop strikes as the deck comes
 // to it or not at all: a flash that waited for its time would be off the beat.
 
+import { Bridge, buildOf, Link, mayReach } from '../../bridge';
 import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
 import { OwnTrack } from '../scene';
@@ -142,6 +143,7 @@ export function passes(b: Blend): 'line' | 'drop' | null {
  * and nothing else is.
  */
 export type DeckMessage =
+  | { t: 'build'; build: string }
   | { t: 'hello'; v: number; player: number }
   | { t: 'devices'; decks: { n: number; name: string }[]; mixer: boolean }
   | { t: 'track'; deck: number; ref: string | null; analysis: TrackAnalysis | null }
@@ -275,7 +277,7 @@ export function decode(text: string): DeckMessage | null {
   try { m = JSON.parse(text); } catch (e) { return null; }
   if (!m || typeof m !== 'object') return null;
   if (m.t === 'track' && m.analysis) m.analysis = readAnalysis(m.analysis);
-  return m.t === 'hello' || m.t === 'devices' || m.t === 'track' || m.t === 'pos' ? m as DeckMessage : null;
+  return m.t === 'build' || m.t === 'hello' || m.t === 'devices' || m.t === 'track' || m.t === 'pos' ? m as DeckMessage : null;
 }
 
 // ---- The beat grid ----
@@ -1009,38 +1011,47 @@ export class Decks {
 
 // ---- The connection ----
 
-/** One of the helper's own files: what is in it, `none` when it is not there, undefined when it is no JSON. */
+/** One of the bridge's own files: what is in it, `none` when it is not there, undefined when it is no JSON. */
 function local(url: string, none: unknown): Promise<unknown> {
   return fetch(url, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : null; }).catch(function () { return null; })
     .then(function (text) { try { return text === null ? none : JSON.parse(text); } catch (e) { return undefined; } });
 }
 
-/** The pairing and the corrections, as they lie beside the helper now. */
-export function readLocal(decks: Decks): Promise<void> {
-  return Promise.all([local('/local/pairing.json', {}), local('/local/corrections.json', [])])
+/** The pairing and the corrections, as they lie beside the bridge now. */
+export function readLocal(decks: Decks, bridge: Bridge): Promise<void> {
+  return Promise.all([local(bridge.http + '/local/pairing.json', {}), local(bridge.http + '/local/corrections.json', [])])
     .then(function (r) { decks.setLocal(r[0], r[1]); });
 }
 
 /**
- * The deck bridge at `url`, for as long as the page is open: a socket that closes is opened again, and the files
- * beside the helper are read again with it. Until it answers, and whenever it does not, no deck leads.
+ * The decks of the bridge, for as long as the page is open: a socket that closes is opened again, and the files beside the
+ * bridge are read again with it. Until it answers, and whenever it does not, no deck leads. Where Chrome has not been asked
+ * yet if the page may reach it, there is no socket before the stats are opened (Link.ask): that one raises the question.
  */
-export function connectDecks(url: string): Decks {
+export function connectDecks(bridge: Bridge): { decks: Decks; link: Link } {
   const decks = new Decks();
-  (function open(): void {
-    const ws = new WebSocket(url);
+  let ws: WebSocket | null = null, wanted = false;
+  const link: Link = { may: 'unknown', open: false, build: null, ask: function () { wanted = true; if (link.may === 'prompt') open(); } };
+  const open = function (): void {
+    if (ws) return;
+    ws = new WebSocket(bridge.ws + '/deck');
     let ready: Promise<void> = Promise.resolve();
-    ws.onopen = function () { ready = readLocal(decks); };
+    ws.onopen = function () { link.open = true; ready = readLocal(decks, bridge); };
     // Nothing is taken in before the two files are: the first track's scene is in one of them
     ws.onmessage = function (e) {
-      ready.then(function () { const m = decode(String(e.data)); if (m) decks.receive(m); }).catch(function (x) { console.error(x); });
+      ready.then(function () {
+        const m = decode(String(e.data));
+        if (m && m.t === 'build') link.build = buildOf(m.build); else if (m) decks.receive(m);
+      }).catch(function (x) { console.error(x); });
     };
-    ws.onclose = function () { setTimeout(open, RETRY_SEC * 1000); };
-  })();
-  return decks;
-}
-
-/** The page is the deck bridge's own (it serves the built site on this Mac): its decks. Anywhere else there are none. */
-export function bridgeUrl(at: { protocol: string; hostname: string; host: string }): string | null {
-  return at.protocol === 'http:' && (at.hostname === '127.0.0.1' || at.hostname === 'localhost') ? 'ws://' + at.host + '/deck' : null;
+    ws.onclose = function () {
+      ws = null; link.open = false; link.build = null;
+      if (link.may === 'granted') setTimeout(open, RETRY_SEC * 1000);
+    };
+  };
+  mayReach(bridge, function (may) {
+    link.may = may;
+    if (may === 'granted' || (may === 'prompt' && wanted)) open();
+  });
+  return { decks, link };
 }

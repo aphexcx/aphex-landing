@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { Ceiling, ceilingLine, fingerprint, parseCeiling, unplaced, zoneColours } from '../src/rig/ceiling';
 import { lampColour } from '../src/rig/dmx';
 import { defaultRig, rigText } from '../src/rig/rig';
+import { bridgeOf } from '../src/bridge';
 import { browser, findStore } from '../src/rig/store';
 
 type Any = { [key: string]: any };
@@ -157,7 +158,7 @@ for (const [what, status, body, want] of ANSWERS) test('asking for the ceiling f
     return o && o.method ? new Response('', { status: 400 }) : new Response(null, { status: 204 });
   };
   try {
-    const s = await findStore(function () { return false; });
+    const s = await findStore(function () { return false; }, bridgeOf(new URL('http://127.0.0.1:17352/live/rig/')));
     if (want === 'error') await assert.rejects(s.ceiling(), /500/); else assert.equal(await s.ceiling(), want);
     assert.deepEqual(asked, ['GET no-store']);
   } finally { g.fetch = was; }
