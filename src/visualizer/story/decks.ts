@@ -632,12 +632,12 @@ export class Decks {
     return since < AT_LINE || (since < ago * d.bpm / 60 + AT_LINE && sinceLine(d.track, d.pos, 4) < AT_LINE);
   }
 
-  /** The deck stands at a bar line of its track. One that begins a drop is none until its story is sure of the drop: the lead passes on that. */
+  /** The deck stands at a bar line of its track, by its grid (many a track begins in the middle of a bar). One that begins a drop is none until its story is sure of the drop: the lead passes on that. */
   private barred(d: Deck): boolean {
     const t = d.track;
     if (!t) return true;
-    const c = chapterAt(t, d.pos);
-    return sinceLine(t, d.pos, 4) < AT_LINE && (t.map.chapters[c].chapter !== 'drop' || c === chapterAt(t, d.told));
+    const c = chapterAt(t, d.pos), at = beatAt(t.data.beats, d.pos), k = Math.floor(at);
+    return inBar(t.data.beats, k) === 0 && at - k < AT_LINE && (t.map.chapters[c].chapter !== 'drop' || c === chapterAt(t, d.told));
   }
 
   /** Where the deck's track is in its story; null: nobody knows. */

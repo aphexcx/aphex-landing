@@ -69,6 +69,7 @@ const ROWS: Row[] = [
   { name: 'the old one\'s LOW cut, and nobody knows the new one\'s: none', old: OUTRO - 42, new: 0, then: [[0, up(1)], [21, cut(1)]], watch: 90, want: [] },
   { name: 'the bass swap and back before the bar line: none', old: DROP + 34, new: 0, then: [MIXING, [20.7, both(up(2), cut(1))], [23, both(up(1), cut(2))]], watch: 40, want: [] },
   { name: 'the bass swap and a swap back within four bars: back at once', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))], [30.5, both(up(1), cut(2))]], watch: 60, want: [[24, /peak/, 'line'], [30.5, /breakdown/, 'line']] },
+  { name: 'the bass swap, back, and once more, all within four bars: the third waits until they are over', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))], [30.5, both(up(1), cut(2))], [33, both(up(2), cut(1))]], watch: 60, want: [[24, /peak/, 'line'], [30.5, /breakdown/, 'line'], [48, /breakdown|build/, 'line']] },
   { name: 'the bass swap and a swap back later: at the old track\'s next bar line', old: DROP + 36, new: 0, then: [MIXING, [21, both(up(2), cut(1))], [45, both(up(1), cut(2))]], watch: 60, want: [[24, /peak/, 'line'], [48, /peak|breakdown|build/, 'line']] },
   { name: 'the new track\'s drop with the swap not yet made: on the drop, and it stays, also once the swap is made', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP + 22, both(up(2), cut(1))]], watch: 60, want: [[DROP, /peak/, 'drop']] },
   { name: 'the same, and the old one\'s LOW is heard of only after the drop', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, cut(2)], [DROP + 3, up(1)]], watch: 60, want: [[DROP, /peak/, 'drop']] },
@@ -115,10 +116,21 @@ function play(r: Row): void {
     assert.match(got[i][1], w[1], text);
     assert.equal(got[i][2], w[2], text);
   });
-  if (r.want.length === 1) assert.equal(b.scene, 'sign');
-  if (r.want.length === 2) assert.equal(b.scene, 'horizon');
+  assert.equal(b.scene, r.want.length % 2 ? 'sign' : 'horizon');
 }
 for (const r of ROWS) test('the lead: ' + r.name, function () { play(r); });
+
+test('the lead: the bass swap in the intro of a track that begins in the middle of a bar: on its own bar line all the same', function () {
+  for (const late of [1, 2, 3]) { // beats missing before its first
+    const cutOff = Object.assign(track('B'), { beats: TRACK.beats.slice(late) }), b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
+    b.load(1, track('A'), { playing: true, onAir: true, ms: at(DROP + 34) - 9000 }); b.run(9);
+    b.load(2, cutOff, { playing: true, onAir: true, ms: at(4) });
+    both(up(1), cut(2))(b); b.beats(4.6); both(up(2), cut(1))(b);
+    const n = b.calls.length;
+    b.beats(5, function () { if (b.calls.length === n) return; const on = beatAt(TRACK.beats, b.on[2].ms); if (b.scene === 'sign' && b.t === b.calls[n].t) assert.ok(on % 4 < 0.1, late + ' missing: at beat ' + (on % 4 + 1) + ' of the bar'); });
+    assert.equal(b.scene, 'sign');
+  }
+});
 
 test('the lead: with every knob known and no LOW cut the table is the one without knobs, to the row', function () {
   const known = both(up(1), up(2)), plain = ROWS.filter(function (r) { return !/LOW|bass|swap/.test(r.name); });

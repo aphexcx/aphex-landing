@@ -68,5 +68,5 @@ test('the page: only one that the deck bridge serves listens, and it asks with t
   const main = readFileSync('src/visualizer/main.ts', 'utf8');
   assert.ok(main.includes('const knobs = !sounds && !demo && bridgeUrl(location) ? openKnobs(navigator, decks) : null;'));
   assert.equal(main.split('knobs.ask()').length, 2, 'in one place');
-  assert.match(main, /if \(e\.mode === 'show' && mode === 'setup'\) \{ asked = true; if \(knobs\) knobs\.ask\(\);/);
+  assert.match(main, /if \(knobs && e\.mode === 'show' && mode === 'setup'\) knobs\.ask\(\);/);
 });
