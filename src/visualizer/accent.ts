@@ -1,5 +1,5 @@
 // The accent on the line: every 32 beats the music changes, and the picture answers it, whichever show is on the screen. The page draws it
-// over the finished picture of every scene, before the bloom; no scene has to know of it. (One that says it draws its own gets it to draw: pageShare.) The room's lights strike with it (lights/language.ts).
+// over the finished picture of every scene, before the bloom; no scene has to know of it. (One that says it draws its own gets it to draw: Shares.) The room's lights strike with it (lights/language.ts).
 //
 //   crash  a groove, a peak, a track's outro, an intro that has its kick, and a line on a breakdown's first beat: light bursts out of the
 //          middle over the picture, which it lights up, and dies away over four beats. Three figures in turn: a ring, shafts, two
@@ -26,6 +26,8 @@ export interface Accent {
   figure: number;
   /** Beats since its line. */
   since: number;
+  /** Which strike it is: its own number, the same for as long as it is in the air. */
+  n: number;
 }
 
 export const FIGURES = 3;
@@ -57,6 +59,7 @@ export function strikeOf(at: Stand, s: Pick<Story, 'chapter' | 'p' | 'drops'>, e
 export class Strikes {
   private at = -Infinity;
   private last = NaN;
+  private n = 0;
   private what: Omit<Accent, 'since'> | null = null;
 
   /**
@@ -72,7 +75,7 @@ export class Strikes {
       if (since < FRESH && line - this.at >= REST_BEATS) {
         const w = strikeOf(early ? m.next : m.on, s, energy);
         this.at = line;
-        this.what = w && { kind: w.kind, much: w.much, figure: (((m.nth + (early ? 1 : 0)) % FIGURES) + FIGURES) % FIGURES };
+        this.what = w && { n: ++this.n, kind: w.kind, much: w.much, figure: (((m.nth + (early ? 1 : 0)) % FIGURES) + FIGURES) % FIGURES };
       }
     }
     if (s.chapter === 'drop' && s.beatsIn < 1) this.what = null; // (one the ear hears, wherever in its count: that is the strike)
@@ -84,13 +87,23 @@ export class Strikes {
 
 // ---- What the page's own passes do with it (main.ts) ------------------------------------------------------------
 
-interface Shown { scene: Pick<Scene, 'story'>; frame: Pick<Frame, 'accent'> }
-/** The page's share of the accent: all of it, or none over a show that draws its own (OwnStory.accent): that one has it in its Frame. The show that leaves is asked for none. */
-export function pageShare(a: Accent | null, cur: Shown, prev: Shown | null): Accent | null {
-  const own = !!cur.scene.story && cur.scene.story.accent === 'own';
-  cur.frame.accent = own ? a : null;
-  if (prev) prev.frame.accent = null;
-  return own ? null : a;
+interface Shown { scene: Pick<Scene, 'story'>; frame: Pick<Frame, 'accent' | 'line'> }
+/**
+ * Who draws the accent: the page, over the finished picture, or a show that says it draws its own (OwnStory.accent): that one has it in its Frame. One of them, never both
+ * and never nobody: it is the show's that is on the screen as the line falls. Where two are mixed that is the one with the larger share of the picture (Director.shown; at
+ * the half the one that comes): the lead passes beats before the picture does, so whose track it is says nothing of what is seen; and what a show draws itself is seen no
+ * brighter than its share, so the one with the larger share shows it best. Whoever begins it ends it, whatever hand-over goes on meanwhile: none is cut off, and none is
+ * struck again by the other. One that a show draws itself goes with that show's picture.
+ */
+export class Shares {
+  private n = 0;                    // the accent in the air, and the show that draws it (null: the page)
+  private by: Shown | null = null;
+  /** One frame: the page's share of the accent, all of it or none. `on`: the show that is most on the screen; `cur` and `prev`: those that may be seen. */
+  take(a: Accent | null, on: Shown, cur: Shown, prev: Shown | null): Accent | null {
+    if (a && a.n !== this.n) { this.n = a.n; this.by = on.scene.story && on.scene.story.accent === 'own' ? on : null; }
+    for (const s of [cur, prev]) if (s) { s.frame.accent = s === this.by ? a : null; s.frame.line = a ? a.since : null; }
+    return this.by ? null : a;
+  }
 }
 
 export interface PageAccent {

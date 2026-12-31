@@ -725,8 +725,10 @@ export class RainWindow extends Base {
     this.lined = Math.min(99, this.lined + beats);
     const said = f.accent || null, begins = said !== null && said.since < 1 && (!this.line || said.since < this.line.since);
     let sunny_ = 0, dawns = 0;
-    if (!said) this.line = null;
-    else {
+    if (!said) {
+      this.line = null;
+      if (f.line !== undefined && f.line !== null) this.lined = Math.min(this.lined, f.line);   // (in a hand-over the line before us is the page's: the storm keeps back round that one too)
+    } else {
       if (begins) this.lined = 0;
       if (begins) this.line = { since: 0, how: answerFor(story, want), much: 0, sky: 1 };
       if (this.line) {
@@ -919,7 +921,7 @@ export class RainWindow extends Base {
     this.streams += (down ? -0.35 : 1) * (6 + 30 * (1 - Math.exp(-run / 60)) + run / 80) * go;
     this.air.uWhirl.value.set(this.look.whirl * high, this.streams, steep);
   }
-  private lined = 99;        // beats heard since the last accent on a line
+  private lined = 99;        // beats heard since the last accent on a line, its own or the page's
   private wet = 0;           // how wet everything out there is: at once in the rain, dry again a minute after it
   private blown = 0;         // how far the wind has blown (m), and how fast it blows now
   private blow = 0;
@@ -1108,14 +1110,15 @@ export class RainWindow extends Base {
    */
   private lightning(story: Readonly<Story>, raw: Readonly<Story>, a: Frame['audio'], stab: number, dt: number, line: Readonly<Accent> | null): void {
     this.struck = Math.min(99, this.struck + dt); this.flashes.tick(dt, dt * a.bpm / 60);
-    const on = stab > 0 && this.struck > 0.6 ? strikeOn(story, this.gap, this.heard) : null;
+    const on = stab > 0 && this.struck > 0.6 ? strikeOn(story, this.gap, this.heard) : null, near = this.lined < 8 || (this.lined > 24 && this.lined < 33);
+    // (round a line the storm's own keep back, a stab's too: the clouds light up, no bolt comes down, so that the line's is the one)
+    if (on && near) on.bolt = false;
     if (line) { const n = 2000 + mod(Math.round(a.beatPos), 997); this.hitBy(Object.assign(strikeOnLine(story, line, n), { sky: this.line!.sky }), n); }
     else if (on) this.hitBy(on, this.heard % 997 + 1000);
-    // (round a line the storm's own keep back: the clouds light up, no bolt comes down, so that the line's is the one)
     else if (a.onBeat && this.struck > 1.5 && this.flashes.room(story.toDrop, a.bpm / 60) && (story.chapter !== 'breakdown' || story.drops >= FINALE || this.without > 32)) {
       const s = strikeFor(story, a.beatIndex), k = falls(raw) ? c01(raw.p) : 0;   // (in a build that falls each comes nearer)
       if (s && k > 0) { s.near = lerp(s.near, 0.85, k); s.gain = lerp(s.gain, 0.62, k); s.bolt = s.bolt || k > 0.4; }
-      if (s && (this.lined < 8 || (this.lined > 24 && this.lined < 33))) { s.bolt = false; s.gain *= 0.7; }
+      if (s && near) { s.bolt = false; s.gain *= 0.7; }
       if (s) { this.hitBy(s, mod(a.beatIndex, 997) + 1); this.flashes.lit(); }
     }
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;

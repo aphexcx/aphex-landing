@@ -8,11 +8,12 @@ import { defaultRig, Fixture, Rig as RigFile } from '../src/rig/rig';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AudioFrame } from '../src/visualizer/audio';
-import { Accent, FIGURES, LASTS, pageAccent, pageShare, strikeOf, Strikes } from '../src/visualizer/accent';
+import { Accent, FIGURES, LASTS, pageAccent, Shares, strikeOf, Strikes } from '../src/visualizer/accent';
 import { Engine, RATE } from '../src/visualizer/lights/engine';
 import { countSharp, MOST } from '../src/visualizer/lights/guard';
 import { aim, Vec } from '../src/visualizer/lights/plot';
-import { Frame, Scene } from '../src/visualizer/scene';
+import { Director } from '../src/visualizer/director';
+import { Scene } from '../src/visualizer/scene';
 import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Decks } from '../src/visualizer/story/decks';
 import { between, LINE_BEATS, linesOf } from '../src/visualizer/story/lines';
@@ -226,7 +227,7 @@ test('told ahead, for the lamps: struck as long before the line as their light t
 
 test('the page\'s part of it is one change: up at once (a soft one in two beats), then only down, and nothing is left at its end', function () {
   for (const kind of ['crash', 'soft', 'lift'] as const) {
-    const look = function (since: number) { return pageAccent({ kind, much: 1, figure: 0, since }); };
+    const look = function (since: number) { return pageAccent({ kind, much: 1, figure: 0, since, n: 1 }); };
     let turns = 0, up = true;
     for (let s = 0; s < LASTS[kind] - 0.02; s += 0.02) {
       const a = look(s), b = look(s + 0.02);
@@ -237,8 +238,8 @@ test('the page\'s part of it is one change: up at once (a soft one in two beats)
     const end = look(LASTS[kind] - 1e-6);
     assert.ok(end.glow < 1.001 && end.zoom < 1.0005 && end.split < 1e-4 && end.bend < 1e-4, kind + ' ends with a step');
   }
-  assert.ok(pageAccent({ kind: 'crash', much: 1, figure: 0, since: 0 }).zoom > 1.03, 'a crash jolts');
-  assert.equal(pageAccent({ kind: 'soft', much: 1, figure: 0, since: 2 }).zoom, 1, 'a soft one does not');
+  assert.ok(pageAccent({ kind: 'crash', much: 1, figure: 0, since: 0, n: 1 }).zoom > 1.03, 'a crash jolts');
+  assert.equal(pageAccent({ kind: 'soft', much: 1, figure: 0, since: 2, n: 1 }).zoom, 1, 'a soft one does not');
   assert.deepEqual(pageAccent(null), { glow: 1, zoom: 1, split: 0, front: 0, bend: 0 });
 });
 
@@ -316,24 +317,168 @@ test('an accent never becomes a fourth sharp change: over every line, with a han
 
 /** The shows that draw the line's accent themselves (OwnStory.accent). */
 const THEIR_OWN = ['Rain Window'];
+const isOwn = function (s: { name: string }): boolean { return THEIR_OWN.includes(s.name); };
+const RAIN = SCENES[SCENES.length - 1], OTHERS = SCENES.filter(function (s) { return !isOwn(s); });
+/** What the page does with the accent once the director has moved, before it draws (main.ts): it gives back the page's share. */
+function sharing(): (a: Accent | null, d: Director) => Accent | null {
+  const s = new Shares();
+  return function (a, d) { return s.take(a, d.shown(), d.cur, d.prev); };
+}
+/** A show as the director sees it: its name, its exits and entrances, and what it says of its drops and its accents. */
+function told(s: Scene): Scene {
+  return { name: s.name, kind: 'both', scene: null as never, camera: null as never, bloom: 1, moves: s.moves, story: s.story, enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } };
+}
+/** A director with these shows, the first of them on the screen. */
+function stage(shows: Scene[]): Director {
+  const d = new Director(shows.map(told), 0, 5);
+  d.open = false; d.handOver(shows[0].name, heard(0, 1 / 30, 0)); d.open = true;
+  assert.equal(d.cur.scene.name, shows[0].name);
+  return d;
+}
 
 test('every show gets the page\'s accent on every line, the same as ever, but one that says it draws its own: over that one the page draws none of it, and hands it the accent', function () {
   assert.deepEqual(SCENES.filter(function (s) { return s.story && s.story.accent === 'own'; }).map(function (s) { return s.name; }), THEIR_OWN);
-  const slot = function (scene: Scene): { scene: Scene; frame: Frame } { return { scene, frame: {} as Frame }; }, nothing = pageAccent(null);
-  const kinds: Array<Accent | null> = [null, { kind: 'crash', much: 0.8, figure: 0, since: 0 }, { kind: 'crash', much: 1, figure: 2, since: 1.5 }, { kind: 'soft', much: 1, figure: 1, since: 4 }, { kind: 'lift', much: 0.9, figure: 0, since: 2 }];
-  for (const scene of SCENES) for (const a of kinds) for (const before of [null, SCENES[0], SCENES[SCENES.length - 1]]) {
-    const cur = slot(scene), prev = before && slot(before), what = scene.name + ', ' + (a ? a.kind : 'no accent') + (before ? ', ' + before.name + ' leaving' : '');
-    if (prev) prev.frame.accent = { kind: 'crash', much: 1, figure: 0, since: 0 };
-    const page = pageShare(a, cur, prev), own = THEIR_OWN.includes(scene.name);
+  const kinds: Array<Accent | null> = [null, { kind: 'crash', much: 0.8, figure: 0, since: 0, n: 1 }, { kind: 'crash', much: 1, figure: 2, since: 0.1, n: 1 }, { kind: 'soft', much: 1, figure: 1, since: 0.2, n: 1 }, { kind: 'lift', much: 0.9, figure: 0, since: 0, n: 1 }];
+  for (const scene of SCENES) for (const a of kinds) {
+    const d = stage([scene]), page = sharing()(a, d), own = isOwn(scene), what = scene.name + ', ' + (a ? a.kind : 'no accent');
     assert.equal(page, own ? null : a, what + ': the page draws');
-    assert.deepEqual(pageAccent(page), own ? nothing : pageAccent(a), what + ': the jolt, the split, the bloom');
-    assert.equal(cur.frame.accent, own ? a : null, what + ': in its Frame');
-    if (prev) assert.equal(prev.frame.accent, null, what + ': the one that leaves is asked for none');
+    assert.deepEqual(pageAccent(page), pageAccent(own ? null : a), what + ': the jolt, the split, the bloom');
+    assert.equal(d.cur.frame.accent, own ? a : null, what + ': in its Frame');
+  }
+});
+
+/** One accent as it was drawn: the beat of its line, by whom, and on how many frames. */
+interface Drawn { line: number; by: string; frames: number }
+interface Watch { all: Drawn[]; wrong: string[]; see: (a: Accent | null, page: Accent | null, d: Director, beat: number) => void }
+/**
+ * Looks at every frame as the page draws it: who draws the accent on it, and who should. The rule: the show with the larger share of the picture as the line falls (at
+ * the half the one that comes) has it, by the page or by itself, and has it to its end, or until it has left the screen itself; nobody else has any of it.
+ */
+function watch(what: string): Watch {
+  const all: Drawn[] = [], wrong: string[] = [];
+  let was: Accent | null = null, has: Director['cur'] | null = null;
+  return { all, wrong, see: function (a, page, d, beat) {
+    const share = function (s: Director['cur'] | null): number { return s === d.cur ? d.mix : s && s === d.prev ? 1 - d.mix : 0; }, slots = [d.cur].concat(d.prev || []);
+    if (a && (!was || a.since < was.since)) {
+      const on = d.prev && share(d.prev) > 0.5 ? d.prev : d.cur;
+      has = isOwn(on.scene) ? on : null;
+      all.push({ line: beat - a.since, by: has ? has.scene.name : 'the page', frames: 0 });
+    }
+    was = a;
+    const x = all[all.length - 1], here = what + ', ' + (a ? 'the ' + a.kind + ' ' + a.since.toFixed(2) + ' beats old, the new show at ' + d.mix.toFixed(2) : 'no accent') + ': ';
+    const by = slots.filter(function (s) { return !!s.frame.accent && share(s) > 0; }).map(function (s) { return s.scene.name; }).concat(page ? ['the page'] : []);
+    const want = !a ? [] : !has ? ['the page'] : share(has) > 0 ? [has.scene.name] : [];
+    if (by.join() !== want.join()) wrong.push(here + 'drawn by ' + (by.join(' and ') || 'nobody') + ', not by ' + (want.join() || 'nobody'));
+    if (page && page !== a) wrong.push(here + 'the page has another one than the line\'s');
+    slots.forEach(function (s) { if (s.frame.accent && (s.frame.accent !== a || !isOwn(s.scene))) wrong.push(here + s.scene.name + ' is handed what is not its own'); });
+    if (a && by.length === 1) x.frames++;
+  } };
+}
+
+/** `from` hands over to `to` on beat 40, with a line `at` beats into it, in this kind of chapter; `back`: after so many beats it is called off. */
+function handedOver(from: Scene, to: Scene, at: number, chapter: Chapter, back = 0): { all: Drawn[]; wrong: string[]; beats: number } {
+  const d = stage([from, to]), s = new Strikes(), share = sharing(), on = { chapter, first: false }, story = Object.assign({}, STORY_AT_REST, { chapter });
+  const w = watch(from.name + ' to ' + to.name + ', the line ' + at + ' beats in' + (back ? ', called off after ' + back : ''));
+  let beats = 0;
+  for (let i = 0, b = 34; b < 54 + at; b = 34 + ++i / 15) {
+    const a = heard(b / 2, 1 / 30, b), was = b - 1 / 15, since = b - 40 - at;
+    if (was < 40 && b >= 40) { d.handOver(to.name, a); beats = d.change!.plan.beats; }
+    if (back && was < 40 + back && b >= 40 + back) d.handOver(from.name, a);
+    d.update(a);
+    const x = s.step(b, since < 0 ? null : { nth: 1, since, left: 32 - since, on, next: on }, story, 1, 0, 1 / 15);
+    w.see(x, share(x, d), d, b);
+  }
+  return { all: w.all, wrong: w.wrong, beats };
+}
+
+test('a hand-over into a show that draws its own accents, and out of it, from and to every other show, with a line on any of its beats or just before it: at every moment it is drawn once, by the show that is on the screen as it falls, to its end', function () {
+  const wrong: string[] = [], by: { [who: string]: number } = {};
+  let n = 0;
+  for (const other of OTHERS) for (const [from, to] of [[other, RAIN], [RAIN, other]]) for (let at = -4, beats = 1; at < beats; at++, n++) {
+    const r = handedOver(from, to, at, n % 2 ? 'breakdown' : 'groove'), x = r.all[0], who = x && x.by + (from === RAIN ? ', out' : ', in');
+    beats = r.beats;
+    wrong.push(...r.wrong.slice(0, 1));
+    if (r.all.length !== 1 || !(x.frames > 3)) wrong.push(from.name + ' to ' + to.name + ', the line ' + at + ' beats in: ' + r.all.length + ' accents, drawn on ' + (x ? x.frames : 0) + ' frames');
+    if (who) by[who] = (by[who] || 0) + 1;
+  }
+  assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' wrong in ' + n + ' hand-overs');
+  assert.ok(n > 700 && by['the page, in'] > 150 && by['Rain Window, in'] > 100 && by['Rain Window, out'] > 150 && by['the page, out'] > 150, n + ' hand-overs: ' + JSON.stringify(by));
+});
+
+test('a hand-over that is called off, into and out of a show that draws its own accents: the same', function () {
+  const wrong: string[] = [];
+  for (const other of [OTHERS[0], OTHERS[2], OTHERS[7]]) for (const [from, to] of [[other, RAIN], [RAIN, other]]) for (const back of [3, 7.5, 8.6, 9.6, 13]) for (let at = -2; at < 18; at++) {
+    const r = handedOver(from, to, at, at % 2 ? 'breakdown' : 'groove', back);
+    wrong.push(...r.wrong.slice(0, 1));
+    if (r.all.length !== 1 || !(r.all[0].frames > 3)) wrong.push(from.name + ' to ' + to.name + ', called off after ' + back + ', the line ' + at + ' beats in: ' + r.all.length + ' accents');
+  }
+  assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' wrong');
+});
+
+test('all the other shows among themselves: the page draws every accent whole, whatever hand-over is under way, and none of them is handed any', function () {
+  OTHERS.forEach(function (from, i) {
+    for (const at of [0, 4, 7, 8, 9, 10, 14]) {
+      const to = OTHERS[(i + 1 + at) % OTHERS.length], r = handedOver(from, to, at, at % 2 ? 'breakdown' : 'groove');
+      assert.deepEqual(r.wrong, []);
+      assert.deepEqual(r.all.map(function (x) { return x.by; }), ['the page']);
+      assert.ok(r.all[0].frames > 85, from.name + ' to ' + to.name + ': ' + r.all[0].frames + ' frames');
+    }
+  });
+});
+
+/**
+ * As he mixes: two players and a mixer (test/cdj.ts), the old track on deck 1, the new one on deck 2, which stands on beat 64 of its track as the lead passes. By the
+ * faders the old one goes down some bars before; by the bass swap both stay up and the LOW knobs change places. `at`: the new track's line lies so many beats on.
+ */
+function mixed(from: string, to: string, how: 'faders' | 'bass', at: number): { all: Drawn[]; wrong: string[]; passed: number[]; beats: number } {
+  const r = new Rig({ 'old|nobody|167': from, 'new|nobody|167': to }, SCENES.map(function (s) { return s.name; })), s = new Strikes(), share = sharing(), w = watch(from + ' to ' + to + ', by the ' + how + ', the line ' + at + ' beats in');
+  r.director.scenes.forEach(function (x, i) { Object.assign(x, { moves: SCENES[i].moves, story: SCENES[i].story }); });
+  const one = new Cdj(1), two = new Cdj(2), passed: number[] = [], on2 = function (): number { return (two.ms - ms(0)) / BEAT; };
+  r.cdjs.push(one, two);
+  one.load(named('old'), 0, ms(312), true); two.load(named('new'), 0, ms(40), true);   // (the old one in its peak, its lines 16 beats from the new one's)
+  Object.assign(one, { onAir: true, master: true });
+  if (how === 'bass') { r.page.turned(1, 64); r.page.turned(2, 0); }
+  let was: Director['cur'] | null = null, beats = 0;
+  r.each = function () {
+    const d = r.director, m = r.page.between;
+    if (was && d.cur !== was) { passed.push(on2()); beats = d.change!.plan.beats; }
+    if (r.t > 1) was = d.cur;                              // (the first of them has come on)
+    // (a track's lines stand on its bar lines, and so does the lead: to have one on any beat the new one's are all moved by as much)
+    const since = m ? (m.since - (r.lead && r.lead.analysis.title === 'new' ? at : 0) + 32) % 32 : 0, x = s.step(r.a.beatPos, m && Object.assign({}, m, { since, left: 32 - since }), d.cur.clock.story, r.a.intensity, 0, r.a.dt * r.a.bpm / 60), page = share(x, d);
+    if (on2() > 62.5) w.see(x, page, d, on2());
+  };
+  const until = function (beat: number): void { r.run((beat - on2()) * BEAT / 1000); };
+  until(44);
+  two.onAir = true;
+  until(how === 'faders' ? 54 : 62.5);
+  if (how === 'faders') one.onAir = false; else { r.page.turned(2, 64); r.page.turned(1, 0); }
+  until(64 + at + 12);
+  return { all: w.all, wrong: w.wrong, passed, beats };
+}
+
+test('from the decks, by the faders and by the bass swap, into Rain Window and out of it: a line on the hand-over\'s first beat, in its middle, where the pictures mix, and on its last beat is drawn once', function () {
+  const wrong: string[] = [];
+  for (const how of ['faders', 'bass'] as const) for (const [from, to] of [['Chamber', 'Rain Window'], ['Rain Window', 'Chamber']]) for (const at of [0, 4, 7, 8, 9, 10, 12, 15]) {
+    const r = mixed(from, to, how, at), what = from + ' to ' + to + ', by the ' + how + ', the line ' + at + ' beats in: ', x = r.all[r.all.length - 1];
+    assert.ok(r.passed.length === 1 && Math.abs(r.passed[0] - 64) < 0.6 && r.beats === 16, what + 'the lead passes at ' + r.passed + ', for ' + r.beats + ' beats');
+    assert.ok(x && Math.abs(x.line - 64 - at) < 0.2, what + 'the line is at ' + (x && x.line));
+    wrong.push(...r.wrong.slice(0, 1));
+    const on = at < 9 ? from : to, who = on === 'Rain Window' ? on : 'the page'; // (8 beats of the old one's exit, two in which the pictures mix, 6 of the new one's entrance)
+    if (r.all.length !== 1 || (at !== 9 && x.by !== who) || !(x.frames > 3)) wrong.push(what + r.all.length + ' accents, by ' + x.by + ' on ' + x.frames + ' frames');
+  }
+  assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' wrong');
+});
+
+test('Rain Window for both tracks: nothing changes hands, and every line is its own', function () {
+  for (const how of ['faders', 'bass'] as const) for (const at of [0, 4, 9, 15]) {
+    const r = mixed('Rain Window', 'Rain Window', how, at);
+    assert.deepEqual([r.passed, r.wrong], [[], []], how);
+    assert.ok(r.all.length === 1 && r.all[0].by === 'Rain Window' && r.all[0].frames > 60, how + ', ' + at + ': ' + JSON.stringify(r.all));
   }
 });
 
 test('the page shares the accent out before the shows are drawn, and draws and grades with its own share only', function () {
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'main.ts'), 'utf8'), draw = main.slice(main.indexOf('draw: function (a: AudioFrame, now: number, dt: number, accent: Accent | null)'), main.indexOf('faults: function (): number'));
-  const share = draw.indexOf('pageShare(accent, cur, director.prev)'), drawn = draw.indexOf('director.drawSeen('), over = draw.indexOf('composite(a, now, dt, cur, director.prev, page)');
+  const share = draw.indexOf('shares.take(accent, director.shown(), cur, director.prev)'), drawn = draw.indexOf('director.drawSeen('), over = draw.indexOf('composite(a, now, dt, cur, director.prev, page)');
   assert.ok(share > 0 && drawn > share && over > drawn, [share, drawn, over].join(' '));
 });

@@ -47,8 +47,10 @@ export interface Frame {
   variant: number; // bumps every phrase; scenes use it to change camera etc.
   /** The chapter of the track's story this scene is in, how far through it, and what comes next (story.ts). */
   story: Story;
-  /** For a scene that draws the line's accent itself (OwnStory.accent): what the line the music has come over asks for (accent.ts); null between two of them. */
+  /** For a scene that draws the line's accent itself (OwnStory.accent): what the line the music has come over asks for (accent.ts); null between two of them, and for one that is another's to draw (a line that fell before this show had the larger share of the screen). */
   accent?: Accent | null;
+  /** Beats since that line while its accent is in the air, whoever draws it (null: none is): so that a show can keep back what would look like a second one beside it. */
+  line?: number | null;
   // ---- A change of show (the contract: artifacts/aphex-landing/briefs-20261128/transitions-interface.md) ----
   /** 0 while the show plays; 0 to 1 as it leaves. It can run back towards 0: a change that is called off. */
   exit: number;

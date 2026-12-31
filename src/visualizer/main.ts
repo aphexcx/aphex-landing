@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { Accent, AccentLayer, pageAccent, pageShare, Strikes } from './accent';
+import { Accent, AccentLayer, pageAccent, Shares, Strikes } from './accent';
 import { AudioEngine, AudioFrame } from './audio';
 import { Director, nameKey } from './director';
 import { rushSeen } from './plain';
@@ -456,7 +456,7 @@ function setUp(restored: () => void): Stage {
 
   const hints = new Hints();
   const hintLayer = new HintLayer(rtMix.texture);
-  const accents = new AccentLayer();
+  const accents = new AccentLayer(), shares = new Shares();
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -773,7 +773,7 @@ function setUp(restored: () => void): Stage {
         return 'warming';
       }
       if (!director.alive) return 'no scene';
-      const cur = director.cur, page = pageShare(accent, cur, director.prev);
+      const cur = director.cur, page = shares.take(accent, director.shown(), cur, director.prev);
       // Only the shows seen this frame are updated and drawn (the current one into rtA, the leaving one into rtB)
       const drew = director.drawSeen(a, function (s, which) {
         stageLights.take(which === 'cur' ? director.mix : 1 - director.mix); // what it has just said to the room's lights

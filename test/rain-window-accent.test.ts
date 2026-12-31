@@ -3,12 +3,15 @@
 // between. On every line of every kind of track, by the decks and by ear, wherever the scene comes in; and it takes nothing from a drop.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Accent, LASTS, Strikes } from '../src/visualizer/accent';
-import { Story } from '../src/visualizer/story';
+import { Accent, LASTS, Shares, Strikes } from '../src/visualizer/accent';
+import { Director } from '../src/visualizer/director';
+import { Scene } from '../src/visualizer/scene';
+import { Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Between, between, linesOf } from '../src/visualizer/story/lines';
 import { TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { answerFor, FINALE, flareAt, strikeOnLine, swellsAt } from '../src/visualizer/scenes/rain-window';
-import { at, begins, dry, heard, inside, length, ONE_ROUND, Part, Player, THREE_ROUNDS, TWO_ROUNDS, v4 } from './rain-window-player';
+import { heard as heardAt } from './booth';
+import { at, begins, dry, heard, inside, length, ONE_ROUND, Part, Player, Synth, THREE_ROUNDS, TWO_ROUNDS, v4 } from './rain-window-player';
 
 const SCENE = dry();
 interface Mine { line: { how: string; sky: number } | null; struck: number; strike: { line?: boolean; big?: boolean; sky?: number }; lens: { flare: number; uGlare: { value: { x: number; y: number; z: number; w: number } } }; reveal: number }
@@ -107,4 +110,62 @@ test('Rain Window, the accent: a cue that lands in the middle of one begins none
   assert.equal(answerFor(at(track, 400), { day: 0.7, rise: 0.5, sun: 0, morn: 1 }), 'dawn');
   for (let n = 0; n < 40; n++) for (const kind of ['crash', 'soft', 'lift'] as const) for (const s of [at(track, 64), at(track, 128), at(track, 288), at(track, 324), at(track, 628)]) { const x = strikeOnLine(s, { kind, much: 1 }, n); assert.ok(x.bolt && !x.big && x.gain < 1.3 && x.near < 0.95, 'in the clouds, and less than a drop\'s: ' + JSON.stringify(x)); }
   assert.ok(inside(SCENE).look.day > 0);
+});
+
+test('Rain Window, the accent: a slow stab of the synth within eight beats of a line lights the clouds up and brings no bolt down, so that the line\'s is the only one; further off it has its bolt', function () {
+  const track = NINE, l = lined(track), near: string[] = [], far: string[] = [], wrong: string[] = [];
+  for (const bpm of [124, 150, 174]) {
+    // (the lines of the first breakdown lie on 96, 128, 160, 192, 224 and 256: a stab 4 and 7 beats after each, one between two, and one 5 beats before the next)
+    const per = 60 / bpm, on = [96, 128, 160, 192, 224].flatMap(function (b) { return [4, 7, 14, 27].map(function (k) { return b + k; }); }), y = new Synth(on.map(function (b) { return (b - 90) * per; }));
+    const p = new Player(bpm, SCENE), k = new Strikes(), frame = p.frame.bind(p);
+    p.beat = 90;
+    p.frame = function (s, dt) { const f = frame(s, dt); Object.assign(f.audio, { mid: y.mid, high: y.high }); return f; };
+    let was = 99, light = 0, last: { bolt: boolean; what: string } | null = null;
+    while (p.beat < 256) {
+      const b = p.beat, s = at(track, b);
+      y.step(1 / 60); p.move = { accent: k.step(b, l.at(b), s, 0.9, 0, bpm / 3600) }; p.step(s);
+      const mine = S.strike as { line?: boolean; bolt?: boolean; rise?: number };
+      if (S.struck < was) {
+        if (last && !(light > 0.02)) wrong.push(last.what + ': no light in the clouds');
+        const off = Math.min(...l.lines.map(function (x) { return Math.abs(b - x); })), after = Math.min(...l.lines.filter(function (x) { return x <= b; }).map(function (x) { return b - x; }));
+        last = mine.line || b < 96.5 ? null : { bolt: !!mine.bolt, what: bpm + ', the stab at beat ' + b.toFixed(1) + ', ' + after.toFixed(1) + ' after a line' };
+        if (last) { const close = off < 7.5; (close ? near : far).push(last.what); if (last.bolt === close) wrong.push(last.what + (close ? ': a second bolt' : ': no bolt')); }
+        light = 0;
+      }
+      light = Math.max(light, v4(SCENE, 'uBolt').w); was = S.struck;
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
+  assert.ok(near.length > 20 && far.length > 9, near.length + ' near a line, ' + far.length + ' further off');
+});
+
+test('Rain Window, the accent: in a hand-over it strikes the line that falls while it is on the screen, once, and none that falls while the other show is; what it began it ends', function () {
+  const wrong: string[] = [], other = function (): Scene { return { name: 'Another', kind: 'both', scene: null as never, camera: null as never, bloom: 1, moves: { arrive: { phrase: { own: 6, under: 'fade' } }, exit: { phrase: { own: 8, under: 'fade' } } }, enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } }; };
+  SCENE.resize(1920, 1080);
+  for (const out of [false, true]) for (const kind of ['groove', 'breakdown'] as const) for (const line of [0, 4, 7, 8, 9, 10, 12, 15]) {
+    const from = out ? SCENE : other(), to = out ? other() : SCENE, d = new Director([from, to], 0, 5), k = new Strikes(), shares = new Shares(), what = (out ? 'out of it' : 'into it') + ', a ' + kind + '\'s line ' + line + ' beats in: ';
+    const on = { chapter: kind, first: false }, story = Object.assign({}, STORY_AT_REST, { chapter: kind });
+    d.open = false; d.handOver(from.name, heardAt(0, 1 / 60, 0)); d.open = true;
+    let begun = 0, page = 0, seen = 0, had: unknown = null, who = '', was = 99, beside = 0;
+    for (let i = 0, b = 20; b < 40 + line + 12; b = 20 + ++i / 24) {   // (150 beats a minute)
+      const a = Object.assign(heardAt(b / 2.5, 1 / 60, b), { bpm: 150 }), since = b - 40 - line;
+      if (b - 1 / 24 < 40 && b >= 40) d.handOver(to.name, a);
+      d.update(a);
+      const x = k.step(b, since < 0 ? null : { nth: 1, since, left: 32 - since, on, next: on }, story, 0.9, 0, 1 / 24), p = shares.take(x, d.shown(), d.cur, d.prev), mine = d.cur.scene === SCENE ? d.mix : d.prev ? 1 - d.mix : 0;
+      if (x && !who) who = d.shown().scene === SCENE ? 'its own' : 'the page\'s';
+      d.drawSeen(a, function () { /* no GPU */ });
+      if (p) page++;
+      if (mine > 0) {
+        if (S.line !== had && S.line) begun++;
+        had = S.line;
+        if (S.line && S.strike.line) seen = Math.max(seen, mine * v4(SCENE, 'uBolt').w);
+        if (S.struck < was && !S.strike.line && (S.strike as { bolt?: boolean }).bolt && x && x.since < 8) beside++;
+        was = S.struck;
+      }
+    }
+    if (who === 'its own' ? !(begun === 1 && page === 0 && seen > 0.1) : !(begun === 0 && page > 100)) wrong.push(what + who + '; struck ' + begun + ' times, seen ' + seen.toFixed(2) + ', ' + page + ' frames of the page\'s');
+    if (beside) wrong.push(what + who + '; ' + beside + ' of the storm\'s own bolts beside it');
+    if (line !== 9 && who !== ((line < 9) === out ? 'its own' : 'the page\'s')) wrong.push(what + who);
+  }
+  assert.deepEqual(wrong, [], wrong.length + ' wrong');
 });
