@@ -4,7 +4,7 @@
 
 import { Book } from './book';
 import { Ceiling, ceilingLine, fingerprint, parseCeiling, unplaced, zoneColours } from './ceiling';
-import { DARK, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
+import { DARK, follow, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { command } from './keys';
 import { Room, View } from './room';
 import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
@@ -327,24 +327,22 @@ async function watch(): Promise<void> {
       el('ceiling').textContent = line;
       hang();
     }
-  } catch (e) { /* the server is gone: follow() says so */ }
+  } catch (e) { /* the server is gone: missed() says so */ }
   setTimeout(watch, 2000);
 }
 const NO_CEILING = 'There is no ceiling map';
 /** The line has not been read for so long that the page says so. */
 function unheard(): boolean { return lost > 0 && Date.now() - lost > 2000; }
-/** Reads the line ten times a second, for as long as the page is open. */
-async function follow(): Promise<void> {
-  try {
-    const now = await store!.line!.read();
-    const back = lost > 0;
-    if (back) { lost = 0; el('line').hidden = true; }
-    if (back || JSON.stringify(now) !== JSON.stringify(values)) { values = now; shine(); }
-  } catch (e) {
-    lost = lost || Date.now();
-    if (unheard() && el('line').hidden) { el('line').replaceChildren(icon('unplug'), 'The lights are not shown live: ' + why(e)); el('line').hidden = false; shine(); }
-  }
-  setTimeout(follow, 100);
+/** The line has been read. */
+function heard(now: Values): void {
+  const back = lost > 0;
+  if (back) { lost = 0; el('line').hidden = true; }
+  if (back || JSON.stringify(now) !== JSON.stringify(values)) { values = now; shine(); }
+}
+/** It could not be read. */
+function missed(e: unknown): void {
+  lost = lost || Date.now();
+  if (unheard() && el('line').hidden) { el('line').replaceChildren(icon('unplug'), 'The lights are not shown live: ' + why(e)); el('line').hidden = false; shine(); }
 }
 function answer(): void {
   const f = light(), set = f && whiteOf(f, rig.profiles[f.profile]);
@@ -425,5 +423,5 @@ panel();
   if (!store.line) return;
   if (store.mayLight) identify = new Identify(store.line, 3000, function (e) { say(e === null ? '' : 'The light may still be lit (' + why(e) + '). Trying again until it is put back.'); });
   window.addEventListener('pagehide', function () { if (identify) identify.leave(values); });
-  follow();
+  follow(store.line, heard, missed);
 })();

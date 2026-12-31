@@ -87,6 +87,18 @@ export function whiteOf(f: Fixture, profile: Profile | undefined): Values | null
 /** The values on the line, wherever they are kept. `last`: the page is closing and will hear no answer. */
 export interface Line { read(): Promise<Values>; write(values: Values, last?: boolean): Promise<void> }
 
+/** The lamps get a new frame every 25 ms. The line is read twice in that time, so that none is missed, whatever moment it comes in; and no more than ten times a second while nobody answers. */
+const READ = 12, RETRY = 100;
+/** Reads the line for as long as the page is open, one question at a time: `heard` gets every answer, `missed` why there was none. */
+export async function follow(line: Pick<Line, 'read'>, heard: (now: Values) => void, missed: (e: unknown) => void): Promise<void> {
+  const wait = function (ms: number): Promise<void> { return new Promise(function (go) { setTimeout(go, ms); }); };
+  for (;;) {
+    const next = wait(READ); // from question to question, however long the answer takes
+    try { heard(await line.read()); } catch (e) { missed(e); await wait(RETRY); }
+    await next;
+  }
+}
+
 const BLINK = 400; // ms dark before it is lit: also one that is white already answers
 /** Lights one real light for a while and then puts back what stood there: only its own channels, and only those nobody else has set meanwhile. One at a time: the next one ends the one before. A light that cannot be put back is tried again every second until it is; `failed` hears why, and null once it is back. */
 export class Identify {
