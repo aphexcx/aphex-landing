@@ -68,6 +68,7 @@ const LONG_BARS = 16;       // an opening this long without drive ends in a drop
 const GROOVE_BARS = 12;     // a shorter groove cannot break down: what follows is a dip, unless it is LONG_BARS itself
 const HISS = 0.3;           // so much hiss between the beats is plainly there, and so much less of it is plainly less
 const RISER = 1.75;         // a riser's last 2 bars have this many times the groove's hiss (both and HISS: many a groove has none)
+const STANDS = 1.15;        // and at the least so many times all the way, two bars at a time: under that it has not begun, or is over
 const HALF_BARS = 16;       // how long the kick may be back at half weight before the drop
 const OUTRO_BARS = 16;      // an outro nobody can see
 const DRIVE = 0.61;         // the middle between a groove and a breakdown
@@ -358,22 +359,26 @@ function breakStart(s: Bars, gap: number, since: number, to: number, labels: Lab
  * leaves; `to`: where the next groove begins. Null: there is none, and the breakdown begins at `gap`.
  */
 function fallAt(s: Bars, since: number, gap: number, to: number, labels: Labels): { build: number; gap: number; rise: number } | null {
-  // The kick has gone and the riser may go on: up to the line of 4 bars, or of a phrase, where most of it falls away. What
-  // has died away by then was a crash, and what does not fall is the air of the breakdown itself
+  const usual = function (b: number): number { return part(s.hiss.slice(Math.max(since, b - 24), Math.max(since, b - 8)), 0.5); }; // the groove's own, up to 8 bars before b
+  const over = function (from: number, to: number, b: number): number { return (mean(s.hiss, from, to) + HISS) / (usual(b) + HISS); };
   const top = function (b: number): number { return mean(s.hiss, b - 2, b); };
+  // A riser that ends at b: its last 2 bars stand far over the groove, each of them, up to the last
+  const riser = function (b: number): boolean { return over(b - 2, b, b) >= RISER && over(b - 2, b - 1, b) >= STANDS && s.hiss[b - 1] >= 0.75 * top(b); };
+  // The kick has gone at `gap`, and the riser may go on from there without a break: up to the line of 4 bars, or of a phrase,
+  // where most of it falls away. (A calm bar or two, and what comes is a sound of the breakdown's own; what sinks from there on is a crash)
   const falls = function (b: number): number { return top(b) - mean(s.hiss, b, b + 2); };
-  const whole = function (b: number): boolean { return s.hiss[b - 1] >= 0.75 * top(b); }; // up to its last bar
+  const goesOn = function (b: number): boolean { for (let i = gap; i < b; i += 2) if (over(i, i + 2, b) < STANDS) return false; return top(b) >= mean(s.hiss, gap, gap + 2); };
   let end = gap;
-  for (let b = gap + 1; b <= gap + BREAK_BARS; b++) {
-    if (((b - since) % 4 === 0 || labels.at[b]) && whole(b) && falls(b) > Math.max(HISS, falls(end)) && top(b) >= mean(s.hiss, gap, gap + 2)) end = b;
-  }
+  for (let b = gap + 1; b <= gap + BREAK_BARS; b++) if (((b - since) % 4 === 0 || labels.at[b]) && falls(b) > Math.max(HISS, falls(end)) && riser(b) && goesOn(b)) end = b;
   // (a shorter break goes straight up to its drop, a shorter groove says nothing of what is usual)
-  if (to - end < LONG_BARS || end - since < LONG_BARS) return null;
-  const usual = part(s.hiss.slice(Math.max(since, end - 24), end - 8), 0.5), rise = (top(end) + HISS) / (usual + HISS);
-  if (rise < RISER || !whole(end)) return null;
+  if (to - end < LONG_BARS || end - since < LONG_BARS || !riser(end)) return null;
+  // and the hiss is gone soon after: at once, or under the crash that the breakdown begins with. One that stays is the track's air
+  let least = Infinity;
+  for (let i = end; i < end + BREAK_BARS - 1; i++) least = Math.min(least, mean(s.hiss, i, i + 2));
+  if (top(end) - least < HISS) return null;
   // 8 bars, where the first 4 of them rise already or rekordbox hears another part begin there; else 4
-  const early = mean(s.hiss, end - 8, end - 4) - usual >= HISS, other = labels.at[end - 8] && labels.kind[end - 8] !== labels.kind[end - 9];
-  return { build: end - (early || other ? 8 : 4), gap: end, rise };
+  const early = mean(s.hiss, end - 8, end - 4) - usual(end) >= HISS, other = labels.at[end - 8] && labels.kind[end - 8] !== labels.kind[end - 9];
+  return { build: end - (early || other ? 8 : 4), gap: end, rise: over(end - 2, end, end) };
 }
 
 /** Where the last groove loses its weight for good, a whole number of 4 bars after it began. -1: it does not. */
@@ -547,6 +552,8 @@ export function readCorrection(typed: unknown, bars = Infinity): Correction & { 
   starts.sort(function (x, y) { return x.bar - y.bar; });
   starts.forEach(function (s, i) {
     const next = starts[i + 1];
+    // every build leads to a drop or falls into a breakdown. One right after a drop that does neither: that drop was moved, or its own taken away (said there)
+    if (s.chapter === 'build' && !leads(s.bar, starts.slice(i).filter(function (q) { return q.chapter !== 'build'; })[0]) && !(i > 0 && starts[i - 1].chapter === 'drop')) slips.push(`the build at bar ${s.bar} leads to no drop and falls into no breakdown`);
     if (s.chapter !== 'drop' || !next) return;
     if (next.bar === s.bar) slips.push(`the drop at bar ${s.bar} is lost: the ${next.chapter} begins in the same bar`);
     else if (next.bar < s.bar + DROP_BEATS / 4) slips.push(`the drop at bar ${s.bar} is cut: the ${next.chapter} begins at bar ${next.bar}`);

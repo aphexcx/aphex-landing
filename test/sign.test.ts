@@ -360,6 +360,17 @@ test('Sign: a build that falls into a breakdown shows its word whole at its end,
   }
 });
 
+test('Sign: a build that falls counts down to no drop, also where one comes 16 beats after it', function () {
+  const s = new Sign(), own = s as unknown as { counted: number };
+  let numbers = 0, counted = 0;
+  play(s, 31.9 * 60 / 126, { track: [['groove', 16], ['build', 16], ['breakdown', 16], ['drop', 16], ['peak', 1e9]], each: function (sign, _, story) {
+    if (story.chapter !== 'build') return;
+    if (numberOn(sign)) numbers++;
+    counted = Math.max(counted, own.counted);
+  } });
+  assert.ok(numbers === 0 && counted < 0.01, numbers + ' frames with a number, ' + counted.toFixed(2) + ' of the way to it');
+});
+
 test('Sign: with the drop\'s beat known a build counts down to it from ten, two beats a number, and goes dark for the last half beat; unknown, it shows a rise and no number', function () {
   // (beats to the drop, how far into the beat; the clocks a little apart in the last three: it still turns on the kick)
   assert.deepEqual(([[null, 0], [0, 0], [0.1, 0.9], [2, 0], [2.1, 0.9], [19, 0], [20, 0], [20.1, 0.9], [64, 0], [18.1, 0], [17.9, 0], [18.05, 0.99]] as Array<[number | null, number]>).map(function (x) { return countAt(x[0], x[1]); }), [0, 0, 1, 1, 2, 10, 10, 0, 0, 9, 9, 10]);

@@ -2835,7 +2835,7 @@ export class Sign extends Base {
     this.lastT = fin(f.t);
     const chapter = s.chapter, drops = Math.max(0, Math.floor(fin(s.drops)));
     const beatsIn = Math.max(0, fin(s.beatsIn));
-    const toDrop = s.toDrop === null ? null : Math.max(0, fin(s.toDrop));
+    const toDrop = s.toDrop === null || falls(s) ? null : Math.max(0, fin(s.toDrop));   // (a build that falls counts down to nothing, however soon a drop comes after it)
     const at: Place = placeIn(beatsIn, musicBeat, fin(a.beatInBar), phase);
     if (chapter === 'drop') { at.beat = beatsIn; at.phrase = Math.floor(beatsIn / 16); at.pb = beatsIn - at.phrase * 16; }
     const first = !this.entered;
@@ -3662,8 +3662,8 @@ export class Sign extends Base {
       case WAY.BOOT: this.drawBoot(word, phase); break;
       case WAY.WAVES: this.drawWaves(word, beatPos, phase, kf); break;
       case WAY.RISE: {
-        // with the drop's beat known the light is all the way in when the countdown begins; where the build falls into a breakdown there is none
-        const before = toDrop === null ? 0 : fin(s.beatsIn) + (falls(s) ? fin(s.toBreak!) : toDrop - COUNT_FROM * COUNT_BEATS);
+        // with the drop's beat known the light is all the way in when the countdown begins
+        const before = toDrop === null ? 0 : fin(s.beatsIn) + toDrop - COUNT_FROM * COUNT_BEATS;
         this.drawRise(word, toDrop === null ? this.farP : before > 1 ? clamp(this.farIn / before, 0, 1) : 1, beatPos, phase);
         break;
       }
