@@ -635,6 +635,53 @@ test('he mixes on a drop: the next track\'s, both on the air, has the lead and t
   }
 });
 
+/** Both decks drop on one beat, the second one's drop `behind` ms after the leading one's (below 0: before it): who strikes, each with how long after its own beat (ms), and if the old show ever told of its drop. */
+function double(o: { start: number; behind: number; phase: number; off: number; from?: number; mixer?: boolean; low?: number; more?: (r: Rig, a: Cdj, b: Cdj) => void }): { who: string[]; late: number[]; old: boolean } {
+  const drop = first('drop'), { r, decks: [a, b] } = rig(drop - (o.from || Math.max(20, o.start + 4)), drop - o.start), got = { who: [] as string[], late: [] as number[], old: false };
+  r.mixer = o.mixer !== false;
+  a.precisePhase = o.phase; b.precisePhase = (7 * o.phase + 0.011) % 0.03; b.statusPhase = 0.13; b.playing = false; a.ms -= o.off;
+  if (o.low) { r.page.turned(1, 80); r.page.turned(2, 0); }
+  r.each = function () {
+    if (r.director.cur.scene.name === 'Horizon' && r.director.cur.clock.story.chapter === 'drop') got.old = true;
+    if (!r.a.onDrop) return;
+    const x = r.lead!.analysis.title;
+    got.who.push(x); got.late.push(Math.round((x === 'A' ? a : b).ms - ms(drop)));
+  };
+  const to = function (beats: number): void { while (a.ms < ms(drop) - beats * BEAT + o.behind) r.step(); };
+  to(o.start); b.playing = true;
+  if (o.low) { to(o.low); r.page.turned(2, 80); r.page.turned(1, 0); }
+  if (o.more) { to(0.5); o.more(r, a, b); }
+  to(-2);
+  return got;
+}
+
+test('a double drop: both tracks drop on one beat, and it strikes once, the drop of the one that comes in', function () {
+  const wrong: string[] = [];
+  for (const [start, low] of [[2, 0], [4, 0], [5, 0], [24, 0], [24, 10], [24, 3], [36, 26]]) for (const behind of [-35, -10, 0, 5, 12, 20, 35]) for (const phase of PHASES) for (const off of [0, 6, 12]) {
+    const { who, late, old } = double({ start, behind, phase, off, low }), most = start < 5.5 ? 130 : FRAME + 2; // (that a deck was started is told up to half a beat late)
+    if (String(who) !== 'B' || !(late[0] >= -4 && late[0] <= most) || old) wrong.push('started ' + start + ' beats before' + (low ? ', the bass over ' + low + ' before' : '') + ', ' + behind + ' ms behind: ' + who + ' struck, ' + late + ' ms after the beat' + (old ? ', and the old show told of its own' : ''));
+  }
+  assert.deepEqual([wrong.length, wrong.slice(0, 12)], [0, []]);
+});
+
+test('the leading track\'s drop waits for no deck that does not take the lead on this beat', function () {
+  const rows: { what: string; most: number; from?: number; mixer?: boolean; more?: (r: Rig, a: Cdj, b: Cdj) => void }[] = [
+    { what: 'no mixer: nobody knows what is heard', most: FRAME + 2, mixer: false },
+    { what: 'the lead passed less than four bars ago', most: FRAME + 2, from: 12 },
+    { what: 'the other deck is off the air', most: FRAME + 2, more: function (r, a, b) { b.onAir = false; } },
+    { what: 'it is stopped, half a beat before', most: FRAME + 2, more: function (r, a, b) { b.playing = false; } },
+    { what: 'it is in a loop that ends on its drop', most: FRAME + 2, more: function (r, a, b) { b.loop = [ms(first('drop') - 4), ms(first('drop'))]; } },
+    { what: 'it is cued into the middle of its drop, just before', most: FRAME + 2, more: function (r, a, b) { while (a.ms < ms(first('drop')) - 50) r.step(); b.ms = ms(first('drop') + 6); } },
+    { what: 'its drop is a beat later', most: FRAME + 2, more: function (r, a, b) { b.ms -= BEAT; } },
+    { what: 'it is stopped a tenth of a second before it, and nobody knows yet: it was waited for', most: 200, more: function (r, a, b) { while (b.ms < ms(first('drop')) - 100) r.step(); b.playing = false; } },
+  ], wrong: string[] = [];
+  for (const row of rows) for (const start of row.from ? [4] : [4, 24]) for (const phase of PHASES) for (const off of [0, 6, 12]) {
+    const { who, late } = double({ start, behind: 0, phase, off, from: row.from, mixer: row.mixer, more: row.more });
+    if (who[0] !== 'A' || !(late[0] >= -4 && late[0] <= row.most)) wrong.push(row.what + ', started ' + start + ' before: ' + who + ' struck, ' + late + ' ms after the beat');
+  }
+  assert.deepEqual([wrong.length, wrong.slice(0, 12)], [0, []]);
+});
+
 /** What must not strike before the 70 ms are over, or at all: `strikes` is how often, `late` the least and the most a strike comes after the deck is on the drop. */
 const WAITS: { what: string; strikes: number; late?: [number, number]; run(r: Rig, c: Cdj, at: () => number[]): number[] }[] = [
   { what: 'CUE, its cue point on the drop: the deck is stopped there', strikes: 0, run: function (r, c, at) {
