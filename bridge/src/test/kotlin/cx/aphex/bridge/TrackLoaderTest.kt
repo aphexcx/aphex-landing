@@ -51,6 +51,14 @@ class TrackLoaderTest {
     }
 
     @Test
+    fun `the key and the cues are beat-link's, and go out with every part`() {
+        val cues = listOf(Cue(1000, 1, null, "#ff0000"), Cue(2000, 0, 4000, "#00ff00"))
+        loader().load(track("a").copy(key = "8A", cues = cues))
+        assertEquals(5, ended())
+        assertEquals(setOf("8A" to cues), sent.filterNotNull().map { it.key to it.cues }.toSet())
+    }
+
+    @Test
     fun `parts that fail or come late are asked for again, and vocals that never come stay null`() {
         val asked = AtomicInteger()
         val slow = object : Deck() {

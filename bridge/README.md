@@ -46,7 +46,7 @@ the decks connected the show looks right without it, and then has nothing to go 
 The terminal says what the decks do and how the lights are, one line per change. The details are in `~/.aphex-live/bridge.log`.
 
 **What it does on the decks' network.** It announces itself as one more player that never plays, and the players then
-report to it. It asks them for the loaded track's names, beat grid, phrases, waveform and vocal positions. It never tells a
+report to it. It asks them for the loaded track's names, key, cues, beat grid, phrases, waveform and vocal positions. It never tells a
 player to do anything: no load, sync, tempo, master or start. If the cable comes out it goes back on the network by itself,
 under the same number.
 

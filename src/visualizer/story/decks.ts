@@ -70,8 +70,13 @@ export interface DeckShown {
   /** null: no mixer says. */
   onAir: boolean | null;
   master: boolean;
-  /** Its tempo now, the pitch in it; 0: not known. */
+  synced: boolean;
+  /** The loop it plays; and its cue point, once it has stood there (ms; NaN: it has not). */
+  loop: Loop | null;
+  cue: number;
+  /** Its tempo now, the pitch in it; 0: not known. And the pitch, in percent; null: not told. */
   bpm: number;
+  pitch: number | null;
   /** Where it is in its track. */
   ms: number;
   /** Its track's name, '' when that is not known; and what is wrong where there is nothing more of it ('' when there is). */
@@ -133,7 +138,10 @@ export type DeckMessage =
   | { t: 'hello'; v: number; player: number }
   | { t: 'devices'; decks: { n: number; name: string }[]; mixer: boolean }
   | { t: 'track'; deck: number; ref: string | null; analysis: TrackAnalysis | null }
-  | { t: 'pos'; deck: number; ref: string | null; ms: number; bpm: number; playing: boolean; onAir: boolean | null; master: boolean; at: number };
+  | { t: 'pos'; deck: number; ref: string | null; ms: number; bpm: number; playing: boolean; onAir: boolean | null; master: boolean; at: number; synced?: boolean; cued?: boolean; loop?: Loop | null; pitch?: number | null };
+
+/** Where the loop that a deck plays begins and ends in its track (ms). */
+export interface Loop { from: number; to: number }
 
 /**
  * A deck not heard from for this long is not there (seconds, of frames that ran: a page that stood still has the
@@ -207,6 +215,11 @@ interface Deck {
   playing: boolean;
   onAir: boolean | null;
   master: boolean;
+  /** For the stats alone (DeckShown). */
+  synced: boolean;
+  loop: Loop | null;
+  cue: number;
+  pitch: number | null;
   got: number;
   /** How long nothing came from it (seconds of frames). */
   quiet: number;
@@ -229,7 +242,7 @@ interface Deck {
 
 /** All that is known of a deck when only its track's name is: at first, and again after every load. */
 function unheard(): Omit<Deck, 'n' | 'ref' | 'load'> {
-  return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false,
+  return { id: null, data: null, track: null, said: false, failed: false, paired: false, ms: 0, bpm: 0, playing: false, onAir: null, master: false, synced: false, loop: null, cue: NaN, pitch: null,
     got: -Infinity, quiet: Infinity, pos: NaN, told: NaN, from: NaN, held: false, missed: false, since: NaN, onAt: -Infinity, steady: NaN,
     voice: { air: NaN, airAt: -Infinity, aired: false, own: null } };
 }
@@ -248,7 +261,7 @@ export function decode(text: string): DeckMessage | null {
 // ---- The beat grid ----
 
 /** A grid that can be followed: two beats or more, each with its time. */
-function isGrid(beats: unknown): boolean { return Array.isArray(beats) && beats.length > 1 && beats.every(function (b) { return !!b && isFinite(b.ms); }); }
+function isGrid(beats: unknown): boolean { return Array.isArray(beats) && beats.length > 1 && beats.every(function (b) { return !!b && Number.isFinite(b.ms); }); }
 
 /** Where in the grid a position lies, in beats (3.25: a quarter past beat 3); it runs on before the first and after the last. */
 export function beatAt(beats: TrackAnalysis['beats'], ms: number): number {
@@ -272,11 +285,14 @@ function inBar(beats: TrackAnalysis['beats'], k: number): number {
   return mod(beats[j].bar - 1 + k - j, 4);
 }
 
-/** The beat a track's phrases are counted from at `beat`: its chapter's first. */
+/**
+ * The beat a track's phrases are counted from at `beat`: its chapter's first. The first chapter begins where the file does, often in the
+ * middle of a bar: there, and before the grid, they are counted back from the first groove or drop, as the lines of 32 beats are (lines.ts).
+ */
 function phraseFrom(t: Track, beat: number): number {
   const c = t.map.chapters;
-  for (let i = c.length - 1; i >= 0; i--) if (beat >= c[i].fromBeat) return c[i].fromBeat;
-  return mod(-inBar(t.data.beats, 0), 4);
+  for (let i = c.length - 1; i > 0; i--) if (beat >= c[i].fromBeat) return c[i].fromBeat;
+  return -mod(-t.lines[0], LINE_BEATS);
 }
 
 /** Beats at `ms` since the track's last line of `every` beats (a bar, or four). */
@@ -438,7 +454,8 @@ export class Decks {
         if (diff - this.offset < 5) this.offset = Math.min(diff, this.offset + 0.0001); // the quickest message is the true one; clocks drift
         else this.offset = diff; // the first, or the helper's clock is another one
       }
-      d.ms = m.ms; d.bpm = m.bpm; d.playing = m.playing; d.onAir = m.onAir; d.master = m.master;
+      if (m.cued && m.ms === d.ms) d.cue = m.ms; // (said twice: in the first moment of its start a deck is still called cued, and moves)
+      d.ms = m.ms; d.bpm = m.bpm; d.playing = m.playing; d.onAir = m.onAir; d.master = m.master; d.synced = !!m.synced; d.loop = m.loop || null; d.pitch = typeof m.pitch === 'number' ? m.pitch : null;
       d.got = m.at + this.offset;
       d.quiet = 0;
     }
@@ -802,7 +819,7 @@ export class Decks {
       .concat(this.decks.filter((d) => d.quiet < QUIET_SEC || this.linked.indexOf(d.n) >= 0)).sort(function (x, y) { return x.n - y.n; })
       .map((d) => {
         const loaded = typeof d.ref === 'string', text = function (x: unknown): string { return typeof x === 'string' ? x : ''; };
-        return { n: d.n, heard: d.quiet < QUIET_SEC, loaded, leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, bpm: d.bpm, ms: d.pos === d.pos ? d.pos : 0,
+        return { n: d.n, heard: d.quiet < QUIET_SEC, loaded, leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, synced: d.synced, loop: d.loop, cue: d.cue, bpm: d.bpm, pitch: d.pitch, ms: d.pos === d.pos ? d.pos : 0,
           title: text(d.data && d.data.title), artist: text(d.data && d.data.artist),
           lack: d.track ? '' : !loaded ? 'no track' : !d.data ? 'no data yet' : isGrid(d.data.beats) ? 'cannot be read' : 'no beat grid',
           data: d.track && d.track.data, map: d.track && d.track.map };

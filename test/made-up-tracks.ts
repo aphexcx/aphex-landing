@@ -17,7 +17,9 @@ import { TrackAnalysis } from '../src/visualizer/story/map';
  * roll   the kick is back without the bass, and the highs climb: the way up to a drop
  * lift   the groove goes on, and a riser climbs over it: its noise fills the gaps between the beats
  * surge  the kick and the bass thin out, and the riser goes on climbing
+ * swell  no kick, no bass: a riser that is not loud climbs a little over them
  * crash  no kick, no bass: a loud hiss that sinks to half and is cut off
+ * splash no kick, no bass: a crash softer than any riser
  * gust   no kick, no bass: pads, and in the third bar a loud hiss that has nearly gone in the fourth
  * puff   the groove goes on, with that same hiss over its first bar
  * windy  no kick, no bass: pads, and a hiss that wanders and never goes away
@@ -27,7 +29,7 @@ import { TrackAnalysis } from '../src/visualizer/story/map';
  * shine  the groove goes on, with a little more hiss than before
  * hush   next to nothing
  */
-export type Sound = 'drums' | 'full' | 'lean' | 'most' | 'half' | 'fade' | 'pads' | 'hum' | 'perc' | 'rise' | 'roll' | 'lift' | 'surge' | 'crash' | 'gust' | 'puff' | 'windy' | 'haze' | 'air' | 'breeze' | 'shine' | 'hush';
+export type Sound = 'drums' | 'full' | 'lean' | 'most' | 'half' | 'fade' | 'pads' | 'hum' | 'perc' | 'rise' | 'roll' | 'lift' | 'surge' | 'swell' | 'crash' | 'splash' | 'gust' | 'puff' | 'windy' | 'haze' | 'air' | 'breeze' | 'shine' | 'hush';
 export type Section = [sound: Sound, bars: number];
 
 export interface Options {
@@ -87,6 +89,8 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
     else if (s.sound === 'roll') { l = 55 * kick + 4; m = 30 + 25 * up + 20 * click; h = 15 + 45 * up * roll; }
     else if (s.sound === 'lift') { l = 38 + 55 * kick; m = 25 + 45 * click + wob; h = 10 + 50 * hat + 16 * up; }
     else if (s.sound === 'surge') { l = 14 + 18 * kick + wob; m = 40 + 20 * up + wob; h = 50 + 45 * up + 10 * hat; }
+    else if (s.sound === 'swell') { l = 14 + wob; m = 38 + 6 * up + wob; h = 18 + 5 * up; }
+    else if (s.sound === 'splash') { l = 14 + wob; m = 36 + wob; h = 18 - 9 * up; }
     else if (s.sound === 'crash') { l = 14 + wob; m = 36 + wob; h = 34 - 17 * up; }
     else if (s.sound === 'gust') { l = 14 + wob; m = 36 + wob; h = s.bar === 2 ? 80 : s.bar === 3 ? 16 : 6; }
     else if (s.sound === 'puff') { l = 38 + 55 * kick; m = 25 + 45 * click + wob; h = 10 + 50 * hat + (s.bar === 0 ? 60 : 6); }
@@ -123,7 +127,7 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
 
 /** What rekordbox would label these sections if it were perfect (its labels of the high mood, with their numbers). */
 export function phrasesOf(sections: Section[]): [string, number][] {
-  const name: Record<Sound, string> = { drums: 'Intro 1', full: 'Chorus 1', lean: 'Up 1', most: 'Up 1', half: 'Up 3', fade: 'Outro 2', pads: 'Down', hum: 'Down', perc: 'Down', rise: 'Up 1', roll: 'Up 3', lift: 'Chorus 1', surge: 'Down', crash: 'Down', gust: 'Down', puff: 'Chorus 1', windy: 'Down', haze: 'Chorus 1', air: 'Down', breeze: 'Down', shine: 'Chorus 1', hush: 'Down' };
+  const name: Record<Sound, string> = { drums: 'Intro 1', full: 'Chorus 1', lean: 'Up 1', most: 'Up 1', half: 'Up 3', fade: 'Outro 2', pads: 'Down', hum: 'Down', perc: 'Down', rise: 'Up 1', roll: 'Up 3', lift: 'Chorus 1', surge: 'Down', swell: 'Down', crash: 'Down', splash: 'Down', gust: 'Down', puff: 'Chorus 1', windy: 'Down', haze: 'Chorus 1', air: 'Down', breeze: 'Down', shine: 'Chorus 1', hush: 'Down' };
   const out: [string, number][] = [];
   sections.forEach(([sound, bars], i) => {
     if (bars < 4 && out.length) out[out.length - 1][1] += bars; // a fill has no phrase of its own
