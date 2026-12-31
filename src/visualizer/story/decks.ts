@@ -244,7 +244,7 @@ export function decode(text: string): DeckMessage | null {
 // ---- The beat grid ----
 
 /** A grid that can be followed: two beats or more, each with its time. */
-function isGrid(beats: unknown): boolean { return Array.isArray(beats) && beats.length > 1 && beats.every(function (b) { return !!b && isFinite(b.ms); }); }
+function isGrid(beats: unknown): boolean { return Array.isArray(beats) && beats.length > 1 && beats.every(function (b) { return !!b && Number.isFinite(b.ms); }); }
 
 /** Where in the grid a position lies, in beats (3.25: a quarter past beat 3); it runs on before the first and after the last. */
 export function beatAt(beats: TrackAnalysis['beats'], ms: number): number {

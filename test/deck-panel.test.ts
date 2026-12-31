@@ -354,7 +354,7 @@ function beside(sent: unknown, sec = 1): { bad: El; good: El; said: string[] } {
 }
 const NAMED = { id: 'x|y|167', title: 'A Title', artist: 'An Artist' };
 
-for (const [what, beats] of [['no beats', []], ['no word of beats', undefined], ['beats that are no list', 'none'], ['beats that are a number', 7], ['one beat', [{ ms: 0, bar: 1 }]], ['beats that are nothing', [null, null, null]], ['beats without a time', TRACK.beats.map(function () { return { bar: 1 }; })]] as [string, unknown][]) {
+for (const [what, beats] of [['no beats', []], ['no word of beats', undefined], ['beats that are no list', 'none'], ['beats that are a number', 7], ['one beat', [{ ms: 0, bar: 1 }]], ['beats that are nothing', [null, null, null]], ['beats without a time', TRACK.beats.map(function () { return { bar: 1 }; })], ['beats whose times are no numbers', TRACK.beats.map(function (b) { return { ms: b.ms % 2 ? null : { toString: null }, bar: b.bar }; })]] as [string, unknown][]) {
   test('a track with ' + what + ' is a card with its name, and the deck beside it goes on', function () {
     const { bad, said } = beside(Object.assign({}, TRACK, NAMED, { beats }));
     assert.deepEqual([bad.find('title').text, bad.find('artist').text, bad.attrs['data-holds']], ['A Title', 'no beat grid', 'none']);
