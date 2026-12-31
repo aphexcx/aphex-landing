@@ -12,9 +12,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Story } from '../src/visualizer/story';
 import { BAR, POST, WIN, WORD_W, WORD_Y } from '../src/visualizer/scenes/rain-window/contract';
-import { BREACH, breachAt, brightAt, DISC, hourAt, morning, NOTCH, RIDGE, riseFor, skyAt, sunHigh } from '../src/visualizer/scenes/rain-window/sunrise';
+import { bloomAt, BREACH, breachAt, brightAt, BY_THE_DROP, DISC, freeAt, hourAt, morning, NOTCH, RIDGE, riseFor, skyAt, sunHigh } from '../src/visualizer/scenes/rain-window/sunrise';
 import { gathers, PHOTO_AT, TEA_AT } from '../src/visualizer/scenes/rain-window/way';
-import { begins, dry, inside, length, ONE_ROUND, Part, Player, seen, show, standing, Thing, THREE_ROUNDS, v4 } from './rain-window-player';
+import { at as tell, begins, dry, inside, length, ONE_ROUND, Part, Player, seen, show, standing, Thing, THREE_ROUNDS, v4 } from './rain-window-player';
 
 const SCENE = dry();
 const PRIVATE = SCENE as unknown as { reveal: number; inn: number; eye: { now: number[] }; told: Story };
@@ -97,14 +97,14 @@ test('Rain Window, the sunrise: as the voice begins the cups and the pot are jus
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
 });
 
-test('Rain Window, the sunrise: the sun is under the hills through the breakdown while the sky lightens; it breaches the ridge as the build begins, and dazzles; it climbs all through the build; the drop has the whole of it; the photograph begins to catch the light a little before the breach', function () {
+test('Rain Window, the sunrise: the sun is under the hills through the breakdown while the sky lightens; it breaches the ridge as the build begins, as a spark; it climbs all through the build, and its bloom grows with it, by no burst; the drop has the whole of it; the photograph begins to catch the light a little before the breach', function () {
   assert.equal(BREACH, 0);
   assert.ok(top(sunHigh(1)) < 0 && top(sunHigh(1)) > -0.001, 'with 1 its upper edge is about to show: ' + top(sunHigh(1)).toFixed(4));
   const wrong: string[] = [];
   for (const [calm, build, peak] of [[16, 16, 32], [32, 16, 48], [64, 32, 64], [80, 64, 48], [128, 32, 80], [0, 32, 48]]) for (const ear of EARS) for (const bpm of [124, 150, 174]) {
     const what = 'a breakdown of ' + calm + ' and a build of ' + build + by(ear) + ', ' + bpm + ': ', say = function (ok: boolean, text: string): void { if (!ok) wrong.push(what + text); };
     const track = second(calm, build, peak), drop = begins(track, 'drop', 2), line = begins(track, 'build', 2);
-    let last = -9, back = 0, told = -1, shows = -1, early = 0, dim = 0, wasSun = 0, bright = 0, darker = 0, light = -1, found = 0, dazzle = 0, soon = 0, out = -9, clear = -9, on = 9, slowest = 9, beatsUp = 0, yAt = 0;
+    let last = -9, back = 0, told = -1, shows = -1, early = 0, dim = 0, wasSun = 0, bright = 0, darker = 0, light = -1, found = 0, spark = 0, soon = 0, falls = 0, burst = 0, wasBloom = 0, full = 0, out = -9, clear = -9, on = 9, slowest = 9, beatsUp = 0, yAt = 0;
     show(track, { ear, bpm, scene: SCENE, from: begins(track, 'peak'), until: length(track) }, function (_s, b) {
       const y = v4(SCENE, 'uSunAt').y, l = inside(SCENE).look, z = v4(SCENE, 'uMorn').z / (1 - 0.38 * l.stop);   // (as it is, not as the lens lets it in over the last beats)
       if (last > -9) back = Math.max(back, last - y);
@@ -114,7 +114,10 @@ test('Rain Window, the sunrise: the sun is under the hills through the breakdown
       if (light < 0 && l.find > 0.02) light = b;
       if (b < drop) {
         dim = Math.max(dim, wasSun - l.sun); wasSun = l.sun; darker = Math.max(darker, bright - z); bright = z; out = y;
-        if (told >= 0 && b < told + 4) { found = Math.max(found, l.find); dazzle = Math.max(dazzle, l.glint); }
+        // (his word of 12-31: the white hot globe blooms gradually, slower than slow, through all of the build: on the breach it is no flash)
+        if (told >= 0) { falls = Math.max(falls, wasBloom - l.glint); burst = Math.max(burst, l.glint - wasBloom); wasBloom = full = l.glint; }
+        if (told >= 0 && b < told + build / 16) spark = Math.max(spark, l.glint);
+        if (told >= 0 && b < told + 0.4 * build) found = Math.max(found, l.find);
         if (told >= 0 && b > told + 0.1 * build && b - beatsUp >= build / 8) { if (beatsUp > told) slowest = Math.min(slowest, (y - yAt) / (b - beatsUp) * build); beatsUp = b; yAt = y; }
       } else { if (b < drop + 1.5) clear = y; if (b < drop + 16) on = Math.min(on, l.sun); }
       last = y;
@@ -123,10 +126,12 @@ test('Rain Window, the sunrise: the sun is under the hills through the breakdown
     if (!ear && calm) say(Math.abs(told - line) < 0.1, 'the story is at the breach at beat ' + (told - line).toFixed(2) + ' of the build');
     say(shows >= told && shows < told + Math.max(1.6, 0.05 * build), 'its rim shows ' + (shows - told).toFixed(2) + ' beats after that');
     say(early === 0 && soon === 0, 'sun on the land or in the lens before it: ' + early.toFixed(3) + ', ' + soon.toFixed(3));
-    say(dazzle > 0.8, 'the first rim dazzles: ' + dazzle.toFixed(2));
+    say(spark > 0.03 && spark < 0.2, 'its first rim is a spark: ' + spark.toFixed(2));
+    say(falls < 1e-6 && burst < 1.2 / build, 'the bloom only grows, and in no frame by a burst: it falls by ' + falls.toFixed(4) + ', it jumps by ' + burst.toFixed(4));
+    if (!ear) say(full > 0.9, 'and as the drop comes nearly all of it is there: ' + full.toFixed(2));
     say(dim < 1e-6 && darker < 1e-6, 'it only gets lighter: the sun falls by ' + dim.toFixed(4) + ', the sky by ' + darker.toFixed(4));
     if (calm >= 32 && !ear) say(light < told - 1 && light > told - 9, 'the photograph begins to catch the light ' + (told - light).toFixed(1) + ' beats before the breach');
-    if (calm) say(found > (ear ? 0.45 : 0.55), 'and lies in it four beats after: ' + found.toFixed(2));
+    if (calm) say(found > 0.5, 'and lies in it before the build is half over: ' + found.toFixed(2));
     say(slowest > 0.012, 'it climbs on in every eighth of the build: ' + slowest.toFixed(4));
     say(foot(out) < 0 && foot(out) > -0.006, 'as the drop comes its lower edge is still at the ridge: ' + foot(out).toFixed(4));
     say(foot(clear) > 0.006, 'a beat and a half later it stands clear of it: ' + foot(clear).toFixed(4));
@@ -134,6 +139,60 @@ test('Rain Window, the sunrise: the sun is under the hills through the breakdown
     say(last > 0.25, 'by the track\'s end it is high: ' + last.toFixed(2));
   }
   assert.deepEqual(wrong.slice(0, 12), [], wrong.length + ' wrong');
+});
+
+test('Rain Window, the sunrise: the bloom is as even as an eye sees it: every eighth of the build adds the same share of what is there; and a cue into the middle of the build finds as much of the sun as whoever saw it rise', function () {
+  const track = second(80, 64), line = begins(track, 'build', 2), rose: number[][] = [];
+  show(track, { bpm: 150, scene: SCENE, from: line - 8, until: line + 64 }, function (_s, b) { if (b >= line) rose.push([b - line, inside(SCENE).look.glint, inside(SCENE).look.rise, inside(SCENE).look.find]); });
+  const at = function (b: number): number[] { return rose.find(function (q) { return q[0] >= b; })!; };
+  for (let k = 1; k < 7; k++) { const by_ = at(8 * k + 8)[1] / at(8 * k)[1]; assert.ok(by_ > 1.2 && by_ < 1.45, 'from beat ' + 8 * k + ' on, in eight beats, ' + by_.toFixed(2) + ' times as much'); }
+  for (let k = 0; k <= 64; k++) assert.ok(freeAt(1 + BY_THE_DROP * k / 64) <= 1 && (k === 0 || bloomAt(1 + BY_THE_DROP * k / 64) > bloomAt(1 + BY_THE_DROP * (k - 1) / 64)));
+  assert.ok(Math.abs(bloomAt(1 + BY_THE_DROP) - 1) < 1e-9 && Math.abs(bloomAt(2) - 1) < 1e-9, 'all of it with the drop, and no more after it');
+  // (from the first peak, in the storm, onto a beat of the build: a second later all is where it would have been; the sun does not jump there, it climbs)
+  for (const to of [12, 32, 52]) {
+    const p = new Player(150, SCENE), S0 = begins(track, 'peak');
+    const go = function (from: number, beats: number): void { const b0 = p.beat; while (p.beat - b0 < beats) p.step(tell(track, from + p.beat - b0)); };
+    p.beat = S0 + 8; go(S0 + 8, 12); p.beat = line + to; go(line + to, 2.5);
+    const l = inside(SCENE).look, want = at(to + 2.5);
+    assert.ok(Math.abs(l.glint - want[1]) < 0.05 && Math.abs(l.rise - want[2]) < 0.004 && Math.abs(l.find - want[3]) < 0.1, 'a cue onto beat ' + to + ': the bloom ' + l.glint.toFixed(3) + ' of ' + want[1].toFixed(3) + ', the sun ' + l.rise.toFixed(3) + ' of ' + want[2].toFixed(3) + ', the photograph\'s light ' + l.find.toFixed(2) + ' of ' + want[3].toFixed(2));
+  }
+});
+
+test('Rain Window, the sunrise: a hot cue back from the second drop or its peak into the build, or on from the build over the drop: the sun in the lens, its bloom, the sun and the photograph\'s light go where they belong in less than a second, in no frame at once, and none of them first goes out', function () {
+  const track = second(80, 64), line = begins(track, 'build', 2), drop = begins(track, 'drop', 2), peak = begins(track, 'peak', 2), SHUT = SCENE as unknown as { lens: { uGlare: { value: THREE.Vector4 } }; glass: { uCentre: { value: THREE.Vector2 } } };
+  /** What is watched, and how much of it may change in one frame (a sixtieth of a second): the lens's rest, its glare and its blinding, the disc's glow, the photograph's light. */
+  const NAMES = ['the sun in the lens', 'the glare', 'the blinding', 'the disc', 'the photograph\'s light', 'the sun\'s height'], MOST = [0.10, 0.09, 0.25, 0.115, 0.07, 0.03];
+  /** The sun is in the picture (a cue cuts to another view: where it has been high in the peak it comes down into that one from above). */
+  const seen_ = function (): boolean { const c = SHUT.glass.uCentre.value; return Math.min(c.x, 1 - c.x, c.y, 1 - c.y) > 0.045; };
+  const now = function (): number[] { const G = SHUT.lens.uGlare.value, l = inside(SCENE).look; return [G.z, G.y, G.x, v4(SCENE, 'uMorn2').z, l.find, l.rise]; };
+  const wrong: string[] = [], worst = MOST.map(function () { return 0; });
+  let cues = 0;
+  const cue = function (from: number, to: number, bpm: number, wait: number): void {
+    const p = new Player(bpm, SCENE), go = function (at: number, beats: number, each: () => void): void { const b0 = p.beat; while (p.beat - b0 < beats) { p.step(tell(track, at + p.beat - b0)); each(); } }, long = bpm / 60;
+    p.beat = from - wait; go(from - wait, wait, function () { /* there */ });
+    let was = now(), n = 0, saw = seen_(), out = !saw; const before = was, least = was.slice(), what = (from - line).toFixed(0) + ' to ' + (to - line).toFixed(0) + ' of the build, ' + bpm + ': ';
+    p.beat = to;
+    go(to, long, function () {
+      const x = now(), sees = seen_(); n++; out = out || !sees;
+      x.forEach(function (v, k) { const by_ = k || (saw && sees) ? Math.abs(v - was[k]) : 0; worst[k] = Math.max(worst[k], by_ / MOST[k]); least[k] = Math.min(least[k], v); if (by_ > MOST[k]) wrong.push(what + NAMES[k] + ' goes from ' + was[k].toFixed(3) + ' to ' + v.toFixed(3) + ' in frame ' + n); });
+      was = x; saw = sees;
+    });
+    // (the beat's swell takes a quarter of it, from its top to its foot, and the bloom goes on growing)
+    if (!out && least[0] < 0.68 * Math.min(before[0], was[0])) wrong.push(what + 'the sun goes out of the lens on the way: ' + before[0].toFixed(2) + ', ' + least[0].toFixed(2) + ', ' + was[0].toFixed(2));
+    // (and a second later it is where it would have been without a cue)
+    const there = was, q = new Player(bpm, SCENE), on = to + long; q.beat = on - 24; while (q.beat < on) q.step(tell(track, q.beat));
+    const want = now();
+    [0, 3, 4, 5].forEach(function (k) { if (Math.abs(there[k] - want[k]) > 0.12) wrong.push(what + NAMES[k] + ' is ' + there[k].toFixed(3) + ' a second later, and played there it is ' + want[k].toFixed(3)); });
+    cues++;
+  };
+  // (the reader's own: playlist number 9's beat 528, twelve into the peak, back to 448, twelve into the build)
+  cue(peak + 12, line + 12, 150, 40);
+  for (const bpm of [124, 150, 174]) {
+    for (const from of [drop + 0.4, drop + 1.5, drop + 6, drop + 14, peak + 3, peak + 30, peak + 44]) for (const to of [2, 12, 32, 52, 61]) cue(from, line + to + from % 1, bpm, 24);   // (on the beat, as the decks do it: the sun's swell is the beat's)
+    for (const from of [2, 12, 32, 52, 61]) for (const to of [peak + 2, peak + 12, peak + 40]) cue(line + from, to, bpm, 24);
+  }
+  assert.deepEqual(wrong.slice(0, 40), [], wrong.length + ' wrong; the largest steps, as shares of what is allowed: ' + worst.map(function (x) { return x.toFixed(2); }).join(', '));
+  assert.equal(cues, 1 + 3 * (35 + 15));
 });
 
 test('Rain Window, the sunrise: the breach is ONE number, in beats of playlist number 9: sixteen beats sooner it comes in the breakdown, sixteen later in the build; on every track the sun is up by the drop', function () {
