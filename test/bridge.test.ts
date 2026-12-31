@@ -216,19 +216,30 @@ test('the bridge\'s first message names its build; a page from before it was tol
 
 test('the stats say whether the bridge is up to date, or why there is none and what to click', function () {
   const link = function (o: Partial<Link>): Link { return Object.assign({ may: 'granted', open: true, build: OLD, ask: function () { /* */ } }, o) as Link; };
-  const table: [Link | null, Build | null, RegExp | string][] = [
-    [null, NEW, ''],
-    [link({}), OLD, 'bridge 1111aaaa: the same build as this page'],
-    [link({}), NEW, 'THE BRIDGE IS OLDER than this page: bridge 1111aaaa, page 2222bbbb. The show goes on; start it again from the newest main when there is time'],
-    [link({ build: NEW }), OLD, 'THIS PAGE IS OLDER than the bridge: page 1111aaaa, bridge 2222bbbb. Reload the page (for ten minutes a reload can still bring the old one)'],
-    [link({ build: null }), NEW, 'bridge of an unknown build, page 2222bbbb'],
-    [link({}), null, 'bridge 1111aaaa, page of an unknown build'],
-    [link({ open: false, build: null }), NEW, /^NO BRIDGE ON THIS MAC.*Start it/],
-    [link({ open: false, build: null, may: 'prompt' }), NEW, /^NO DECKS YET: Chrome is asking.*click Allow\..*aphex\.cx\/live\/\?hud/],
-    [link({ open: false, build: null, may: 'denied' }), NEW, /^NO DECKS: Chrome blocks.*Site settings.*Apps on device.*Allow/],
-    [link({ open: false, build: null, may: 'unknown' }), NEW, /^NO DECKS: only Chrome/],
+  const table: [Link | null, Build | null, string, RegExp | string][] = [
+    [link({}), OLD, 'good', 'BRIDGE CONNECTED: it and the page at aphex.cx are the same version, 1111aaaa'],
+    [link({}), NEW, 'wait', 'BRIDGE CONNECTED, BUT OLDER than the page at aphex.cx: bridge 1111aaaa, page 2222bbbb. The show goes on; start it again from the newest main when there is time'],
+    [link({ build: NEW }), OLD, 'wait', 'BRIDGE CONNECTED, BUT NEWER than the page at aphex.cx: bridge 2222bbbb, page 1111aaaa. Reload the page (for ten minutes a reload can still bring the old one)'],
+    [link({ build: null }), NEW, 'wait', 'BRIDGE CONNECTED: it is of an unknown build, the page at aphex.cx 2222bbbb'],
+    [link({}), null, 'wait', 'BRIDGE CONNECTED: it is 1111aaaa, the page at aphex.cx of an unknown build'],
+    [link({ open: false, build: null }), NEW, 'bad', /^NO BRIDGE ON THIS MAC.*Start it/],
+    [link({ open: false, build: null, may: 'prompt' }), NEW, 'wait', /^NO DECKS YET: Chrome is asking.*click Allow\..*aphex\.cx\/live\/\?hud/],
+    [link({ open: false, build: null, may: 'denied' }), NEW, 'bad', /^NO DECKS: Chrome blocks.*Site settings.*Apps on device.*Allow/],
+    [link({ open: false, build: null, may: 'unknown' }), NEW, 'bad', /^NO DECKS: only Chrome/],
   ];
-  for (const [l, page, says] of table) if (typeof says === 'string') assert.equal(linkText(l, page), says); else assert.match(linkText(l, page), says);
+  assert.equal(linkText(null, NEW, 'aphex.cx'), null);
+  for (const [l, page, state, says] of table) {
+    const got = linkText(l, page, 'aphex.cx')!;
+    assert.equal(got.state, state);
+    if (typeof says === 'string') assert.equal(got.text, says); else assert.match(got.text, says);
+  }
+  assert.match(linkText(link({}), OLD, '127.0.0.1:17352')!.text, /the page at 127\.0\.0\.1:17352 are/, 'and which page it is: in full screen nothing else says it');
+});
+
+test('the stats have a bar for it, between the decks and the small lines, with a colour for each of its three states', function () {
+  const page = readFileSync('live/index.html', 'utf8');
+  assert.match(page, /<div id="decks"><\/div><div id="hud-bridge"><\/div><div id="hud">/);
+  for (const rule of ['#hud-bridge:empty { display: none; }', '#hud-bridge.good {', '#hud-bridge.wait {']) assert.ok(page.includes(rule), rule);
 });
 
 test('the socket tells the page the bridge\'s build, and a socket that closes takes it back', async function () {
