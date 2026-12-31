@@ -64,6 +64,7 @@ const ROWS: Row[] = [
   // The mixer's LOW knobs are known: the bass swap (the new one's up, the old one's cut) says which track is the first one now
   { name: 'the bass swap, both on the air: at the new track\'s next bar line', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))]], watch: 60, want: [[24, /peak/, 'line']] },
   { name: 'the new one\'s LOW comes up first, the old one\'s goes down two bars later: with that one', old: DROP + 34, new: 0, then: [MIXING, [13, up(2)], [21, cut(1)]], watch: 60, want: [[24, /peak/, 'line']] },
+  { name: 'the old one\'s LOW was never touched, and goes to nothing within one frame, as a hand does it on a real mixer; then the new one\'s comes up: the bass swap', old: DROP + 34, new: 0, then: [[0, cut(2)], [20, both(turn(1, 63), turn(1, 41), turn(1, 18), cut(1))], [21.5, both(turn(2, 2), turn(2, 30), up(2))]], watch: 60, want: [[24, /peak/, 'line']] },
   { name: 'the bass swap in the old one\'s build: the same', old: DROP2 - 30, new: 0, then: [MIXING, [9, both(up(2), cut(1))]], watch: 40, want: [[12, /build/, 'line']] },
   { name: 'LOW up on both: none', old: OUTRO - 42, new: 0, then: [MIXING, [21, up(2)]], watch: 90, want: [] },
   { name: 'the old one\'s LOW cut while the new one\'s still is: none', old: OUTRO - 42, new: 0, then: [MIXING, [21, cut(1)]], watch: 90, want: [] },
