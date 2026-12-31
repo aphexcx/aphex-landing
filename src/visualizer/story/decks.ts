@@ -33,6 +33,7 @@ import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
 import { OwnTrack } from '../scene';
 import { Chapter, Story } from '../story';
+import { Between, between, LINE_BEATS, linesOf } from './lines';
 import { buildMap, Correction, readAnalysis, readCorrection, sameTrack, storyAt, TrackAnalysis, TrackMap } from './map';
 
 /** The track the story follows, and where in it the music is. */
@@ -131,8 +132,8 @@ export const MIXED_SEC = 1;
 /** How soon a closed socket is tried again (seconds). */
 const RETRY_SEC = 1;
 
-/** A track that can be followed: its data with a beat grid, and its map. */
-interface Track { data: TrackAnalysis; map: TrackMap; loud: Loud | null }
+/** A track that can be followed: its data with a beat grid, its map, and the lines its music changes on. */
+interface Track { data: TrackAnalysis; map: TrackMap; lines: number[]; loud: Loud | null }
 
 /** One load as its hint knows it: kept also when its deck holds another track by then. */
 interface Voice {
@@ -315,6 +316,8 @@ export class Decks {
   private lead: { deck: Deck; since: number } | null = null;
   /** The track that led last (nameOf), also while none does: one that comes back is known; and the one before the last hand-over. */
   private last: { deck: Deck; name: string; voice: Voice } | null = null;
+  /** Where the music is between its lines of 32 beats, as of this frame; null: none plays. */
+  between: Between | null = null;
   /** The next track, once it is mixed in and as long as it does not lead; and the one whose scene the last hand-over took off the screen. */
   coming: Tease | null = null;
   leaving: Tease | null = null;
@@ -420,7 +423,7 @@ export class Decks {
       if (!Array.isArray(all.beats) || all.beats.length < 2) throw new Error('it has no beat grid');
       const map = buildMap(all, this.corrections);
       if (!map.chapters.length) throw new Error('it has no map');
-      d.track = { data: all, map, loud: loudOf(all) };
+      d.track = { data: all, map, lines: linesOf(all, map), loud: loudOf(all) };
     } catch (e) { this.cannot(d, e); }
   }
 
@@ -657,6 +660,7 @@ export class Decks {
     if (d && d.track && s && b && b.track) {
       this.byTrack(a, b, b.track, s);
       lead = { map: d.track.map, analysis: d.track.data, positionMs: d.told };
+      this.between = b.playing ? between(b.track.lines, b.track.map, beatAt(b.track.data.beats, b.pos)) : null;
     } else this.byEar(a);
     if (next) show.handOver(next.scene, a, next.drop); // on the frame's own beat: only now does it have one
     this.tease(now);
@@ -755,6 +759,9 @@ export class Decks {
     this.broke = a.breakdown;
     this.drop = a.dropFlash;
     this.kick = a.kick;
+    // Its own count: from the last drop, where there was one
+    const since = mod(a.beatIndex + a.beatPhase, LINE_BEATS), on = { chapter: null, first: false };
+    this.between = a.hasSignal ? { nth: Math.floor(a.beatIndex / LINE_BEATS), since, left: LINE_BEATS - since, on, next: on } : null;
     if (this.beat !== this.beat) return; // no deck has ever led: untouched
     const own = a.beatPos;
     if (this.src === '' && this.off === Math.round(this.off)) this.beat = a.beatPos = own + this.off; // on its beats: all its own again

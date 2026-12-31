@@ -12,16 +12,23 @@
 //              colour, the heads draw together under the ceiling's middle; and when the drop is known, its last beat and a half is DARK
 //   drop       the hit: every lamp, the big bar over the DJ too; then the whole room on every beat, the heads wide, one side against the
 //              other; and the hit once more in the middle
-//   peak       a chase across the row of bars and the big bar, there and back; the heads fan out and in on the bar lines. Every eight
-//              bars it holds its breath for a beat, all but the bar over the DJ, and is hit again; and the heads take to the other side
+//   peak       a chase across the row of bars and the big bar, there and back; the heads fan out and in on the bar lines. Before every
+//              line it holds its breath for a beat, all but the bar over the DJ, and is hit again; and the heads take to the other side
 //   outro      the groove thins out, the outermost bars first, into the breath of the next track's intro. It can be held
+//
+// And on the lines, every 32 beats, where the music changes, the accent that the picture has (accent.ts), over whatever the chapter does:
+//
+//   crash      every lamp at once in the brightest colour, and down over three beats; over the crowd the picture's figure rolls on: a ring,
+//              shafts that turn, two curtains
+//   soft       a slow wave from the booth over the crowd, eight beats long, and the heads swell with it; nothing of it is sharp
+//   lift       a run from the outermost bars in to the booth, and from the walls to the middle of the ceiling
 //
 // Levels here are what the eye sees, 0 to 1; the light is their square. Every fall is a slow one, by the measure of the flash limit
 // (guard.ts): so the sharp changes it allows are all left for the hits.
 
 import { ceilingOf, REST } from './ceiling';
 import { add, Cell, Plot, Rgb, Vec } from './plot';
-import { bang, blend, clamp01, climb, DARK, DARK_FROM, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';
+import { bang, blend, clamp01, climb, crest, DARK, DARK_FROM, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';
 
 export interface Look {
   /** Red, green and blue of each cell. */
@@ -144,10 +151,10 @@ function build(n: Now, plot: Plot, put: Put, aim: Vec[]): number {
 const FANS = [[1, 0.55], [0.3, 0.45], [0.75, 0.9], [0.5, 0.4]], SWING = 2.5;
 /** And in every other eight bars of a peak, across: each to a spot on the other side of the ceiling (the share of the room's radius it lies out). */
 const CROSS = [-0.55, -0.2, -0.4, -0.05];
-/** The bars of it that a drop has before its peak. */
+/** The bars of it that a drop has before its peak. (They change on the lines, which are counted from the drop: four bars into the peak, and every eight from there.) */
 const BEFORE = 3;
 function swing(plot: Plot, c: Cell, bars: number): Vec {
-  const across = function (bar: number): boolean { return bar >= BEFORE && Math.floor((bar - BEFORE) / 8) % 2 === 1; };
+  const across = function (bar: number): boolean { return bar >= BEFORE && Math.floor((bar - BEFORE + 4) / 8) % 2 === 1; };
   const at = function (bar: number): Vec {
     if (across(bar)) return ceiling(plot, c, CROSS[bar % 4]);
     const f = FANS[mod(bar, 4)];
@@ -177,7 +184,7 @@ function chase(row: number, q: number, bar: number, steps: number): number {
 }
 
 function peak(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
-  const more = clamp01((n.drops - 1) / 2), full = lerp(0.4, 1, n.energy), { phrase, lift, breathes } = round(n); // (every eight bars)
+  const more = clamp01((n.drops - 1) / 2), full = lerp(0.4, 1, n.energy), { phrase, breathes } = round(n);
   const k = Math.floor(n.bar), x = n.bar - k, bar = Math.round((n.count - n.bar) / 4), kick = left(x, 2.4);
   const fresh = 1 - smooth((n.count - 8) / 16);                                                   // (it does not sag as the drop ends)
   // Eight phrases until all of it comes again: four ways across the row, each in two dresses, and then with the brightest colour as the one that runs
@@ -186,14 +193,13 @@ function peak(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
     if (c.kind === 'head') {
       aim[i] = swing(plot, c, n.count / 4 + BEFORE);                                              // (from where the drop has left them)
       if (breathes) { put(i, n.b, 0); return; }
-      put(i, blend(mod(Math.round(c.out * 3) + bar, 2) === 0 ? n.b : blend(n.c, n.a, 0.25), n.a, 0.8 * lift), Math.max(0.66 + 0.08 * more + 0.08 * fresh + 0.14 * kick * full, 1.08 * lift));
+      put(i, mod(Math.round(c.out * 3) + bar, 2) === 0 ? n.b : blend(n.c, n.a, 0.25), 0.66 + 0.08 * more + 0.08 * fresh + 0.14 * kick * full);
       return;
     }
     const big = c.kind === 'big', from = big ? 0 : 0.25 + 0.75 * c.out;                             // (the booth is where the outward ones begin)
     const run = chase(turn % 4 === 1 ? from : turn % 4 === 3 ? 1 - from : c.row, n.bar / 4, bar, 8) * full;
     if (breathes) { put(i, n.a, big ? 0.5 : 0); return; }
-    put(i, blend(blend(own, other, clamp01(1.5 * run)), n.a, Math.max(0.55 * run * run, 0.8 * lift)),
-      Math.max((big ? 0.32 : 0.38) + 0.10 * fresh + (0.22 + 0.06 * more) * kick * full + 0.44 * run, 1.18 * lift));
+    put(i, blend(blend(own, other, clamp01(1.5 * run)), n.a, 0.55 * run * run), (big ? 0.32 : 0.38) + 0.10 * fresh + (0.22 + 0.06 * more) * kick * full + 0.44 * run);
   });
 }
 
@@ -228,6 +234,26 @@ export function lookOf(n: Now, plot: Plot, to: Look): Look {
   ceilingOf(n, plot, put);
   stage(plot).forEach(function (c, i) { if (c.hung) aim[i] = [aim[i][0], plot.height - aim[i][1], aim[i][2]]; });
   return to;
+}
+
+/** The accent of the line, over the light that is there. A lamp is taken over as far as the accent is bright on it: light, not a mix with what was. */
+export function struck(n: Now, plot: Plot, light: Float32Array): void {
+  const h = n.hit;
+  if (!h) return;
+  const s = h.since, down = bang(s), slow = smooth(s / 2.5) * (1 - smooth((s - 3) / 7)), rises = 1 - smooth((s - 1) / 5), out = 1.5 * (1 - Math.exp(-0.9 * s)) - 0.1;
+  plot.cells.forEach(function (c, i) {
+    const zone = c.kind === 'zone';
+    let level: number, colour = n.a;
+    if (h.kind === 'crash') {
+      const way = !zone ? 1 : h.figure === 0 ? crest(c.rim - out, 0.45) : h.figure === 1 ? wave(3 * c.turn + s / 4) : crest(Math.abs(c.u) - out, 0.45);
+      level = down * (zone ? 0.65 + 0.28 * Math.max(way, 1 - smooth(s / 0.5)) : c.kind === 'head' ? 1.05 : 1.15);
+      colour = blend(n.b, n.a, smooth(1.6 * down));
+    } else if (h.kind === 'soft') level = slow * (zone ? 0.62 * crest(c.far - 0.16 * s + 0.1, 0.55) : c.kind === 'head' ? 0.5 : 0.36 * crest(c.out - 0.16 * s + 0.2, 0.6));
+    else level = rises * (zone ? 0.7 * crest(1 - c.rim - 0.5 * s, 0.5) : c.kind === 'bar' ? 0.95 * crest(1 - c.out - 0.5 * s, 0.5) : 0.45 * smooth(s));
+    level *= h.much;
+    const v = level * level, k = Math.min(1, v);
+    for (let j = 0; j < 3; j++) light[3 * i + j] = light[3 * i + j] * (1 - k) + colour[j] * v;
+  });
 }
 
 /** Nobody plays, or the page is gone: a warm low light at the bars, the heads on the floor before them, amber over the DJ, a last glow on the ceiling. */

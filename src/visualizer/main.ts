@@ -12,6 +12,7 @@
 
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { Accent, AccentLayer, pageAccent, Strikes } from './accent';
 import { AudioEngine, AudioFrame } from './audio';
 import { Director, nameKey } from './director';
 import { rushSeen } from './plain';
@@ -76,6 +77,7 @@ const FINAL_FS = /* glsl */ `
 uniform sampler2D tIn, tRush;
 uniform float uFilm, uAberr, uFlash, uGrain, uExposure, uZoom, uAspect, uRush, uClose;
 uniform vec2 uRoll; // its cosine and sine
+uniform vec2 uFront; // an accent's front (accent.ts): how far out it is, in frame heights, and by how much it bends the picture
 uniform vec3 uFlashCol;
 varying vec2 vUv;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -102,6 +104,11 @@ void main() {
   q = vec2(q.x * uRoll.x - q.y * uRoll.y, q.x * uRoll.y + q.y * uRoll.x) / uZoom;
   q.x /= uAspect;
   vec2 uv = 0.5 + q;
+  if (uFront.y > 0.0) {
+    vec2 w = c * vec2(uAspect, 1.0);
+    float r = length(w), x = (r - uFront.x) / 0.11;
+    uv -= w / max(r, 1e-4) / vec2(uAspect, 1.0) * uFront.y * exp(-x * x) * smoothstep(0.0, 0.12, r);
+  }
   vec3 col;
   col.r = texture2D(tIn, uv + off).r;
   col.g = texture2D(tIn, uv).g;
@@ -159,7 +166,8 @@ interface Stage {
   hints: Hints;
   /** Before drawing: the quality governor hears of the last frame, and the targets are resized if it says so. */
   pace(now: number, interval: number): void;
-  draw(a: AudioFrame, now: number, dt: number): Shown;
+  /** `accent`: what the line the music has come over does to the picture. */
+  draw(a: AudioFrame, now: number, dt: number, accent: Accent | null): Shown;
   /** Scenes that threw or whose shaders would not run. */
   faults(): number;
   /** How far the scenes are made ready; no picture is shown before they are. */
@@ -381,6 +389,7 @@ interface Stage {
   }
 
   let lastShown = false;
+  const strikes = new Strikes();
   function step(ts: number): void {
     requestAnimationFrame(step); // first, whatever happens below
     const nowAbs = performance.now() / 1000;
@@ -402,14 +411,14 @@ interface Stage {
         if (lastShown) stage.pace(now, interval); // before drawing: a resize clears the canvas
         stage.director.update(a, decks.step(a, stage.director)); // the deck that leads, or null: the microphone
         stage.hints.update(a, decks.coming, decks.leaving, stage.director, stage.director.cur.frame.colors);
-        shown = stage.draw(a, now, dt);
+        shown = stage.draw(a, now, dt, strikes.step(a.beatPos, decks.between, stage.director.cur.clock.story, a.intensity));
       }
     } catch (e) {
       errors++;
       console.error(e);
     }
     lastShown = shown === 'shown';
-    try { if (a && stage && stage.director.alive) lights.step(a, stage.director); } catch (e) { errors++; console.error(e); } // whatever becomes of the picture, and it of them
+    try { if (a && stage && stage.director.alive) lights.step(a, stage.director, decks.between); } catch (e) { errors++; console.error(e); } // whatever becomes of the picture, and it of them
     // No error escapes the loop: the stats say what happened, and a frame that showed nothing counts
     try { startShow(false); introFades(); } catch (e) { console.error(e); }
     try { if (a) report(a, now, dt, shown); } catch (e) { console.error(e); }
@@ -436,6 +445,7 @@ function setUp(restored: () => void): Stage {
 
   const hints = new Hints();
   const hintLayer = new HintLayer(rtMix.texture);
+  const accents = new AccentLayer();
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -445,7 +455,7 @@ function setUp(restored: () => void): Stage {
   const finalMat = new THREE.ShaderMaterial({
     uniforms: {
       tIn: { value: rtMix.texture }, tRush: { value: rtRush.texture }, uFilm: { value: 0 }, uAberr: { value: 0 }, uFlash: { value: 0 },
-      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 }, uRoll: { value: new THREE.Vector2(1, 0) }, uAspect: { value: 16 / 9 }, uRush: { value: 0 }, uClose: { value: 0 },
+      uFlashCol: { value: new THREE.Color(1, 1, 1) }, uGrain: { value: GRAIN }, uExposure: { value: 1 }, uZoom: { value: 1 }, uRoll: { value: new THREE.Vector2(1, 0) }, uAspect: { value: 16 / 9 }, uRush: { value: 0 }, uClose: { value: 0 }, uFront: { value: new THREE.Vector2() },
     },
     vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
   });
@@ -646,7 +656,7 @@ function setUp(restored: () => void): Stage {
   function runs(mat: THREE.Material): boolean { return programRuns(renderer.getContext(), renderer.properties, mat); }
 
   /** The page's own passes: the two scene pictures mixed, the bloom, the rush, the final pass to the screen. `all`: also one this frame has no use for, so that its program is ready before the show. */
-  function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev'], all = false): void {
+  function composite(a: AudioFrame, now: number, dt: number, cur: Director['cur'], prev: Director['prev'], accent: Accent | null, all = false): void {
     const v = director.view;
     mixer.set(v.style, prev || v.over ? v.p : 1, v.seed, v.beats, W, H, v.phase, v.over); // v.phase: where in its beat the MIX began (push steps on the music's beats)
     // The plain story over the picture (as it is, for a show with its own), and the sound as the shows on screen hear it
@@ -657,18 +667,23 @@ function setUp(restored: () => void): Stage {
     const tease = hints.now;
     if (tease) hints.run(tease.hint, tease.scene, function () { hintLayer.draw(renderer, rtMix, tease.hint, tease.seen); });
 
+    // The line's accent, over whatever is on the screen: its light blooms and is graded with the picture's
+    const hit = pageAccent(accent);
+    if (accent || all) accents.draw(renderer, rtMix, accent);
+
     // Bloom pumps a little with the beat
     const sceneBloom = prev ? THREE.MathUtils.lerp(prev.scene.bloom, cur.scene.bloom, director.mix) : cur.scene.bloom;
-    bloom.strength = sceneBloom * page.glow * (0.42 + 0.22 * h.beat * h.intensity + 0.5 * a.dropFlash);
+    bloom.strength = sceneBloom * page.glow * hit.glow * (0.42 + 0.22 * h.beat * h.intensity + 0.5 * a.dropFlash);
     bloom.render(renderer, rtMix, rtMix, dt, false);
 
     const fu = finalMat.uniforms;
     fu.uFilm.value = Math.floor(now * GRAIN_FPS) % 65536;
-    fu.uAberr.value = splitLevel(h.beat, h.intensity, a.dropFlash, page.split, director.split);
+    fu.uAberr.value = splitLevel(h.beat, h.intensity, a.dropFlash, page.split + hit.split, director.split);
     fu.uAspect.value = W / Math.max(1, H);
     fu.uRoll.value.set(Math.cos(page.roll), Math.sin(page.roll));
-    fu.uZoom.value = Math.max(page.zoom, 1 + Math.abs(page.roll) * Math.max(1, W / Math.max(1, H))); // rolled, its corners stay covered
+    fu.uZoom.value = hit.zoom * Math.max(page.zoom, 1 + Math.abs(page.roll) * Math.max(1, W / Math.max(1, H))); // rolled, its corners stay covered
     fu.uRush.value = rushSeen(page.rush);
+    fu.uFront.value.set(hit.front * (Math.hypot(W / Math.max(1, H), 1) / 2 + 0.3), hit.bend);
     fu.uClose.value = page.close;
     fu.uFlash.value = flashLevel(a.dropFlash, director.flash); // a drop's hand-over or own entrance may bring its own bang
     fu.uFlashCol.value.copy(cur.frame.colors.a);
@@ -726,7 +741,7 @@ function setUp(restored: () => void): Stage {
         });
         return ok;
       },
-      shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev, true); },
+      shared: function (): void { if (director.alive) composite(a, now, dt, director.cur, director.prev, null, true); },
       drop: function (s: Scene, why: string): void { faults++; director.markBroken(s, a, why); },
     });
   }
@@ -737,7 +752,7 @@ function setUp(restored: () => void): Stage {
       if (director.cur !== paced) { paced = director.cur; gov.sceneChanged(); } // a new scene, a new cost
       if (fixedQ === null && gov.frame(now, interval)) resize();
     },
-    draw: function (a: AudioFrame, now: number, dt: number): Shown {
+    draw: function (a: AudioFrame, now: number, dt: number, accent: Accent | null): Shown {
       if (lost || renderer.getContext().isContextLost()) return 'lost';
       if (!drawable) return 'no targets';
       if (rung !== warmRung) { warmRung = rung; warm.reset(); } // targets of another kind (samples, format): new pipelines
@@ -759,9 +774,9 @@ function setUp(restored: () => void): Stage {
       // What is composited must have been drawn this frame: a show that broke may have handed the screen to one
       // that was not (the next frame draws it)
       if (director.cur !== cur || !director.complete(drew)) return 'failed';
-      composite(a, now, dt, cur, director.prev);
+      composite(a, now, dt, cur, director.prev, accent);
       if (renderer.getContext().isContextLost()) return 'lost';
-      return runs(mixMat) && runs(rushMat) && runs(finalMat) ? 'shown' : 'broken pass';
+      return runs(mixMat) && runs(rushMat) && runs(accents.material) && runs(finalMat) ? 'shown' : 'broken pass';
     },
     faults: function (): number { return faults; },
     readiness: function (): Readiness { return warm; },

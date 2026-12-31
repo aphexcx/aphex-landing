@@ -3,19 +3,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultRig } from '../src/rig/rig';
+import { Strikes } from '../src/visualizer/accent';
 import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { ahead } from '../src/visualizer/lights/engine';
-import { lookOf, noLook } from '../src/visualizer/lights/language';
+import { lookOf, noLook, struck } from '../src/visualizer/lights/language';
 import { Cell, plotOf } from '../src/visualizer/lights/plot';
 import { mapped, moment } from './lights-player';
 
 const MAP = plotOf(defaultRig(), mapped()), ZONES = MAP.cells.slice(MAP.stage), BARS = MAP.cells.filter(function (c) { return c.kind === 'bar'; });
 
 function mean(xs: number[]): number { return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length; }
-/** The whole look `b` beats into a chapter of `length`; the music's clock stood at `clock` when that began. */
-function light(chapter: Chapter, b: number, length: number, clock = 64, more: Partial<Story> = {}, palette = 2): Float32Array {
+/** The whole look `b` beats into a chapter of `length`; the music's clock stood at `clock` when that began. `hit`: with the accent of its lines over it. */
+function light(chapter: Chapter, b: number, length: number, clock = 64, more: Partial<Story> = {}, palette = 2, hit = false): Float32Array {
   const s = Object.assign({}, STORY_AT_REST, { chapter, beatsIn: b, p: b / length, beatsLeft: length - b, drops: 1 }, more) as Story;
-  return lookOf(ahead(moment(s, clock + b, 140, palette), 0), MAP, noLook(MAP)).light;
+  const m = moment(s, clock + b, 140, palette), n = ahead(m, 0, false, new Strikes().step(m.beatPos, m.between, s, m.energy)), l = lookOf(n, MAP, noLook(MAP)).light;
+  if (hit) struck(n, MAP, l);
+  return l;
 }
 /** How bright each of these is, 0 to 1 as the eye sees it. */
 function levels(l: Float32Array, of: Cell[] = ZONES): number[] { return of.map(function (c) { const i = 3 * MAP.cells.indexOf(c); return Math.sqrt(Math.max(l[i], l[i + 1], l[i + 2])); }); }
@@ -55,9 +58,13 @@ test('the ceiling\'s lighthouse goes round the room once in two bars', function 
   assert.ok(mean(at.map(function (_, i) { const a = at[(i + 1) % 8] - at[i]; return (a % 1 + 1) % 1; })) > 0.115, 'all of the way');
 });
 
-test('the ceiling holds its breath with the stage every eight bars of a peak, and is hit after it', function () {
-  assert.ok(Math.max(...levels(light('peak', 31.5, 256))) === 0 && Math.min(...levels(light('peak', 30.5, 256))) > 0.3);
-  assert.ok(Math.min(...levels(light('peak', 32.05, 256))) > 0.7);
+test('the ceiling holds its breath with the stage before every line of a peak (the first is 32 beats after the drop), and is hit on it', function () {
+  const decks = { source: 'decks' as const };
+  for (const line of [16, 48, 80]) {
+    assert.equal(Math.max(...levels(light('peak', line - 0.5, 256, 64, decks))), 0, 'line ' + line);
+    assert.ok(Math.min(...levels(light('peak', line - 1.5, 256, 64, decks))) > 0.25, 'line ' + line);
+    assert.ok(Math.min(...levels(light('peak', line + 0.05, 256, 64, decks, 2, true))) > 0.7, 'line ' + line);
+  }
 });
 
 test('the breakdown has a few stars at a time and not a rash of them, and they come up all over the ceiling', function () {

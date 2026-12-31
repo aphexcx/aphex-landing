@@ -1,5 +1,6 @@
 // What the lights' looks are made of (language.ts, ceiling.ts): the moment they are looks of, and a few curves.
 
+import { Accent } from '../accent';
 import { Chapter } from '../story';
 import { Rgb } from './plot';
 
@@ -14,6 +15,9 @@ export interface Now {
   ends: number | null;
   toDrop: number | null;
   drops: number;
+  /** The line the music has come over (a line every 32 beats, on which it changes), while its strike lasts; and beats until the next one: null, nobody knows. */
+  hit: Accent | null;
+  toLine: number | null;
   /** The music's beats, whole on the beat; and how far into its bar it is, 0 to 4. */
   beat: number;
   bar: number;
@@ -55,8 +59,7 @@ export function climb(n: Now): { q: number; rate: number; one: Rgb } {
  * the first stretch, which has not begun (`into` is below 0 then), and never the end of one before it.
  */
 export function stretch(count: number, n: number): { nth: number; into: number } { const nth = Math.max(0, Math.floor(count / n)); return { nth, into: count - n * nth }; }
-/** Where a peak is: its phrase of four bars, the beats into its eight bars, the hit those begin with, and the beat for which it holds its breath before the next. */
-export function round(n: Now): { phrase: number; lift: number; breathes: boolean } {
-  const { nth, into } = stretch(n.count, 32);
-  return { phrase: stretch(n.count, 16).nth, lift: nth > 0 ? 0.85 * bang(into) : 0, breathes: into >= 31 && (n.ends === null || n.ends > 1.5) };
+/** Where a peak is: its phrase of four bars, and the beat for which it holds its breath before the hit on the next line. */
+export function round(n: Now): { phrase: number; breathes: boolean } {
+  return { phrase: stretch(n.count, 16).nth, breathes: n.toLine !== null && n.toLine <= 1 && (n.ends === null || n.ends > 1.5) };
 }

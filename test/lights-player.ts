@@ -6,6 +6,7 @@ import { lightOf, lightsOf, Values } from '../src/rig/dmx';
 import { Fixture } from '../src/rig/rig';
 import { PALETTES } from '../src/visualizer/scene';
 import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
+import { Between, LINE_BEATS } from '../src/visualizer/story/lines';
 import { Accents } from '../src/visualizer/lights/accents';
 import { Engine, Moment, RATE } from '../src/visualizer/lights/engine';
 import { changed } from '../src/visualizer/lights/guard';
@@ -35,7 +36,14 @@ export function told(track: Part[], b: number, ear = false): Story {
   return Object.assign({}, STORY_AT_REST, { chapter: track[i][0], p: Math.min(1, (b - from) / track[i][1]), beatsIn: b - from, beatsLeft: ear ? null : from + track[i][1] - b, toDrop: ear ? null : next, drops, source: ear ? 'microphone' : 'decks' });
 }
 export function colours(i: number): Moment['colors'] { const p = PALETTES[i % PALETTES.length]; return { a: new THREE.Color(p.a), b: new THREE.Color(p.b), c: new THREE.Color(p.c) }; }
-export function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette) }; }
+/** The lines of these tracks: every 32 beats of a chapter (a peak's from its drop), and each chapter's first beat but a peak's. By ear every 32 of the music's clock. */
+export function lined(s: Story, beat: number): Between {
+  if (s.source === 'microphone') { const x = beat % LINE_BEATS, on = { chapter: null, first: false }; return { nth: Math.floor(beat / LINE_BEATS), since: x, left: LINE_BEATS - x, on, next: on }; }
+  const into = s.beatsIn + (s.chapter === 'peak' ? 16 : 0), since = into % LINE_BEATS, ends = s.beatsLeft !== null && s.beatsLeft <= LINE_BEATS - since && s.chapter !== 'drop';
+  return { nth: Math.floor(into / LINE_BEATS), since, left: ends ? s.beatsLeft! : LINE_BEATS - since, on: { chapter: s.chapter, first: s.chapter !== 'peak' && into < LINE_BEATS },
+    next: ends ? { chapter: s.toDrop !== null && s.toDrop <= s.beatsLeft! ? 'drop' : null, first: true } : { chapter: s.chapter === 'drop' ? 'peak' : s.chapter, first: false } };
+}
+export function moment(story: Story, beat: number, bpm: number, palette = 2): Moment { return { story, beatPos: beat, bar: beat % 4, bpm, energy: story.chapter === 'breakdown' || story.chapter === 'build' ? 0.2 : 1, colors: colours(palette), between: lined(story, beat) }; }
 
 export interface Sent { t: number; beat: number; story: Story; bytes: Uint8Array; light: Float32Array }
 /** What the lamps show of a frame, by the rig room's reader. */
