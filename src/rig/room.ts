@@ -359,7 +359,7 @@ export class Room {
   private built = '';
   private stood = '';
 
-  constructor(private canvas: HTMLCanvasElement, private heard: Heard, private gl = new THREE.WebGLRenderer({ canvas, antialias: true })) {
+  constructor(private canvas: HTMLCanvasElement, private heard: Heard, private gl = new THREE.WebGLRenderer({ canvas, antialias: window.devicePixelRatio < 2 })) { // smoothed edges are half of what a draw costs, and hardly seen on a Retina screen
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.scene.background = new THREE.Color(0x08090c);
     this.boothName.write('DJ', false); this.crowdName.write('crowd', false);
