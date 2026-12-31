@@ -87,12 +87,13 @@ export class Strikes {
 
 // ---- What the page's own passes do with it (main.ts) ------------------------------------------------------------
 
-interface Shown { scene: Pick<Scene, 'story'>; frame: Pick<Frame, 'accent' | 'line'> }
+interface Shown { scene: Pick<Scene, 'story'>; frame: Pick<Frame, 'accent' | 'line' | 'own' | 'exit' | 'arrive' | 'moveBeats'> }
 /**
  * Who draws the accent: the page, over the finished picture, or a show that says it draws its own (OwnStory.accent): that one has it in its Frame. One of them, never both
  * and never nobody: it is the show's that is on the screen as the line falls. Where two are mixed that is the one with the larger share of the picture (Director.shown; at
  * the half the one that comes): the lead passes beats before the picture does, so whose track it is says nothing of what is seen; and what a show draws itself is seen no
- * brighter than its share, so the one with the larger share shows it best. Whoever begins it ends it, whatever hand-over goes on meanwhile: none is cut off, and none is
+ * brighter than its share, so the one with the larger share shows it best. But a show may have closed its own picture by then (its exit ends in the dark, beats before the next
+ * one comes up): it says so, and the page draws that one, over whatever there is. Whoever begins it ends it, whatever hand-over goes on meanwhile: none is cut off, and none is
  * struck again by the other. One that a show draws itself goes with that show's picture.
  */
 export class Shares {
@@ -100,7 +101,7 @@ export class Shares {
   private by: Shown | null = null;
   /** One frame: the page's share of the accent, all of it or none. `on`: the show that is most on the screen; `cur` and `prev`: those that may be seen. */
   take(a: Accent | null, on: Shown, cur: Shown, prev: Shown | null): Accent | null {
-    if (a && a.n !== this.n) { this.n = a.n; this.by = on.scene.story && on.scene.story.accent === 'own' ? on : null; }
+    if (a && a.n !== this.n) { const own = on.scene.story && on.scene.story.accent; this.n = a.n; this.by = own && own(on.frame) ? on : null; }
     for (const s of [cur, prev]) if (s) { s.frame.accent = s === this.by ? a : null; s.frame.line = a ? a.since : null; }
     return this.by ? null : a;
   }
