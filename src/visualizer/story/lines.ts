@@ -1,10 +1,11 @@
 // The lines of a track: the beats, one every 32, on which its music changes (a crash, a new part, an instrument more or less).
 // What the page does on them is accent.ts's.
 //
-// They are counted between the map's edges, for there the music changes for sure. A peak and a build have no edge of their own: a
-// peak's lines are counted from its drop, and a build's go on from the breakdown before it. Where two edges are no whole number of
-// 32 beats apart, one step between them is shorter or longer, and it stands where the sound itself turns: the waveform says where,
-// and rekordbox's phrases help. Nobody knows where the count of an intro begins: it is laid back from the intro's end.
+// They are counted from the map's edges, for there the music changes for sure. A peak and a build have no edge of their own: a
+// peak's lines are counted from its drop, and a build's go on from the breakdown before it. From one edge to the next every step is 32
+// beats, whatever the sound does in between. Only where the two are no whole number of 32 beats apart ONE step is shorter or longer, and
+// it stands where the sound itself turns: the waveform says where, and rekordbox's phrases help. Nobody knows where the count of an intro
+// begins: it is laid back from the intro's end.
 
 import { Chapter } from '../story';
 import { TrackAnalysis, TrackMap } from './map';
@@ -19,9 +20,7 @@ export interface Between { nth: number; since: number; left: number; on: Stand; 
 
 /** Bars from one line to the next; the shortest and the longest step where the track has an odd one. */
 const STEP = 8, SHORT = 4, LONG = 12;
-/** What an odd step costs, against a line on the greatest change of the track (0.5) or on the least (-0.5). */
-const ODD = 1.5;
-/** What it is worth that rekordbox has a phrase begin there. */
+/** What it is worth that rekordbox has a phrase begin on a line, against the greatest change of the track (0.5) or the least (-0.5) on it. */
 const PHRASE = 0.3;
 /** Bars on either side of a bar line whose sound is compared. */
 const SIDE = 2;
@@ -51,23 +50,17 @@ export function linesOf(a: TrackAnalysis, map: TrackMap): number[] {
   const phrases = new Set((a.phrases ? a.phrases.items : []).map(function (p) { return near(p.beat); })), out: number[] = [];
   const worth = changes(a, bars).map(function (v, i) { return v + (phrases.has(i) ? PHRASE : 0); });
   const edges = map.chapters.filter(function (c) { return c.chapter !== 'peak' && c.chapter !== 'build'; }).map(function (c) { return near(c.fromBeat); });
+  // The bar lines from `from` until `to`, one every STEP; but the step number `k` is `odd` bars
+  const laid = function (from: number, to: number, k = -1, odd = STEP): number[] { const on: number[] = []; for (let b = from, i = 0; b < to; b += i++ === k ? odd : STEP) on.push(b); return on; };
   edges.forEach(function (from, e) {
-    const last = e + 1 === edges.length, to = last ? bars.length : edges[e + 1], n = to - from;
-    // best[k]: the most that lines up to one on bar `from + k` are worth; came[k]: the line before that one (-1: it is the first)
-    const best = new Array<number>(n + 1).fill(-Infinity), came = new Array<number>(n + 1).fill(-1);
-    for (let k = 0; k <= n; k++) {
-      if (k === 0 || (e === 0 && k < STEP)) best[k] = 0;
-      for (let s = SHORT; s <= Math.min(LONG, k); s++) {
-        const v = best[k - s] - (s === STEP ? 0 : ODD) + (k < n ? worth[from + k] : 0);
-        if (v > best[k]) { best[k] = v; came[k] = k - s; }
-      }
+    const last = e + 1 === edges.length, to = last ? bars.length : edges[e + 1], over = (to - from) % STEP;
+    let on = laid(e === 0 && !last ? from + over : from, to), most = -Infinity;
+    // The odd step: of all places for it the one whose lines are worth the most (where nothing tells them apart, the last)
+    if (e > 0 && !last) for (const odd of [over, over + STEP]) if (odd >= SHORT && odd <= LONG && odd !== STEP) for (let k = Math.floor((to - from - odd) / STEP); k >= 0; k--) {
+      const way = laid(from, to, k, odd), v = way.reduce(function (sum, b) { return sum + worth[b]; }, 0);
+      if (v > most) { most = v; on = way; }
     }
-    let k = n;
-    if (last) for (let i = Math.max(0, n - STEP); i < n; i++) if (best[i] > best[k] || k === n) k = i; // (nothing stands at the track's end)
-    if (best[k] === -Infinity) { out.push(bars[from]); return; } // too short for a line of its own
-    const laid: number[] = [];
-    for (; k >= 0; k = came[k]) if (from + k < to) laid.push(bars[from + k]);
-    out.push(...laid.reverse());
+    on.forEach(function (b) { out.push(bars[b]); });
   });
   return out.filter(function (b, i) { return i === 0 || b > out[i - 1]; });
 }

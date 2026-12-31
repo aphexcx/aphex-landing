@@ -3,7 +3,8 @@
 // them) and by ear; none beside a drop's own; and what the page and the lamps make of it, under the flash limit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultRig } from '../src/rig/rig';
+import { lightOf, Values } from '../src/rig/dmx';
+import { defaultRig, Fixture, Rig as RigFile } from '../src/rig/rig';
 import { AudioFrame } from '../src/visualizer/audio';
 import { Accent, FIGURES, LASTS, pageAccent, strikeOf, Strikes } from '../src/visualizer/accent';
 import { Engine, RATE } from '../src/visualizer/lights/engine';
@@ -14,7 +15,7 @@ import { between, LINE_BEATS, linesOf } from '../src/visualizer/story/lines';
 import { TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { heard } from './booth';
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
-import { colours, given, mapped, partsOf, play, shows, TRACK } from './lights-player';
+import { colours, given, mapped, partsOf, play, Sent, shows, TRACK } from './lights-player';
 
 // ---- Which beats are lines ----
 
@@ -45,6 +46,25 @@ test('where two edges are no whole number of 32 beats apart, one step is another
     assert.ok(lines.indexOf(odd) >= 0, 'where the sound turns: ' + lines);
     lines.forEach(function (b, i) { if (i) assert.ok(b - lines[i - 1] === 32 || b === odd || lines[i - 1] === odd, 'only that step is another one: ' + lines); });
     assert.equal(lines.filter(function (b, i) { return i > 0 && b - lines[i - 1] !== 32; }).length, 1, String(lines));
+  }
+});
+
+test('between two edges a whole number of 32 beats apart every line is 32 from the one before, whatever the sound and the phrases say in between', function () {
+  // The sound turns, and rekordbox has a phrase begin, halfway between the lines all the way through: a drop at 32, an outro at 224
+  const half = [48, 80, 112, 144, 176, 208], { a, map } = track(300, 0, half, [['intro', 0], ['drop', 32], ['peak', 48], ['outro', 224]], half);
+  assert.deepEqual(linesOf(a, map), [0, 32, 64, 96, 128, 160, 192, 224, 256, 288]);
+});
+
+test('from edge to edge, however far they are apart: 32 all the way where that fits, else one odd step and no more; back from the first edge and on from the last there is none', function () {
+  for (const chapter of ['breakdown', 'drop'] as const) for (let bars = 4; bars <= 40; bars++) for (const off of [2, 4, 6]) {
+    // (the sound and the phrases call for lines `off` bars beside the right ones, from the track's first beat to its last)
+    const from = 52, to = from + 4 * bars, beats = to + 100, wrong = Array.from({ length: Math.ceil(beats / 32) }, function (_, i) { return from % 32 + 4 * off + 32 * i; }).filter(function (b) { return b < beats; });
+    const { a, map } = track(beats, 0, wrong, [['intro', 0], [chapter, from], ['outro', to]], wrong), lines = linesOf(a, map), said = chapter + ' of ' + bars + ' bars: ' + lines;
+    assert.deepEqual(lines.filter(function (b) { return b <= from; }), [20, 52], said);
+    assert.deepEqual(lines.filter(function (b) { return b >= to; }), [to, to + 32, to + 64, to + 96], said);
+    const odd = lines.slice(1).map(function (b, i) { return b - lines[i]; }).filter(function (d) { return d !== LINE_BEATS; });
+    assert.equal(odd.length, bars % 8 ? 1 : 0, said);
+    odd.forEach(function (d) { assert.ok(d >= 16 && d <= 48, said); });
   }
 });
 
@@ -253,6 +273,31 @@ for (const [what, zones] of [['the stage alone', []], ['with a ceiling', mapped(
   }
   const calm = of('breakdown'), soft = sent.filter(function (s) { return s.beat > calm + 8 && s.beat < calm + 31; });
   assert.equal(countSharp(soft, e.plot.shares).all, 0, 'a breakdown is calm');
+});
+
+test('a crash does not light a head that is still on its way: it stays as much dimmer than one that has arrived as it is without the crash', function () {
+  // Two rooms on the same line. A scene sends the heads to the DJ: in the one long before, in the other a moment before the line
+  const way = function (f: Fixture, rig: RigFile, v: Values): { pan: number; tilt: number } { const l = lightOf(f, rig.profiles[f.profile], v); return { pan: l.pan!, tilt: l.tilt! }; };
+  for (const [what, line] of [['a groove', 16 + 32], ['a breakdown\'s first beat', 16 + 36], ['a peak', 116 + 16]] as Array<[string, number]>) {
+    const room = function (from: number): { e: Engine; sent: Sent[] } { const e = new Engine(defaultRig()); return { e, sent: play(e, { from: line - 12, to: line + 2, each: function (beat, said) { if (beat >= from) said.look(0, 0.2, 0); } }) }; };
+    const there = room(0), late = room(line - 0.3), rig = there.e.plot.rig;
+    let seen = 0, brightest = 0;
+    there.sent.forEach(function (a, k) {
+      const b = late.sent[k], va: Values = {}, vb: Values = {};
+      if (a.beat < line) return;
+      a.bytes.forEach(function (x, i) { va[i + 1] = x; vb[i + 1] = b.bytes[i]; });
+      there.e.plot.cells.forEach(function (c, i) {
+        if (c.kind !== 'head') return;
+        const f = rig.fixtures[c.fixture], to = way(f, rig, va), now = way(f, rig, vb), off = Math.max(Math.abs(to.pan - now.pan) * Math.abs(Math.sin(now.tilt * Math.PI / 180)), Math.abs(to.tilt - now.tilt));
+        const of = function (s: Sent): number { return Math.max(s.light[3 * i], s.light[3 * i + 1], s.light[3 * i + 2]); };
+        brightest = Math.max(brightest, of(a));
+        if (off < 40) return; // (from 37 degrees on it is dimmed to 0.4; a lamp cannot show more than all it has)
+        seen++;
+        assert.ok(of(b) <= 0.5 * of(a), what + ', ' + (a.beat - line).toFixed(2) + ' beats after the line, ' + f.id + ' ' + off.toFixed(0) + ' degrees off: ' + of(b).toFixed(2) + ' against ' + of(a).toFixed(2));
+      });
+    });
+    assert.ok(seen > 10 && brightest > 0.6, what + ': ' + seen + ' moments of a head on its way, ' + brightest.toFixed(2));
+  }
 });
 
 test('the hold key on a line keeps the look, not the accent: the room does not stand at its brightest', function () {

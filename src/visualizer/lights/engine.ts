@@ -154,10 +154,10 @@ export class Engine {
     let lit = this.made; // (a held look is the look without a line's accent: that would stand in the room at its brightest)
     if (!this.hold) {
       if (m) this.speak(m, dt); else { restLook(this.plot, this.look); this.shown.set(this.look.light); this.chapter = null; }
-      const light = lit = this.made = Float32Array.from(this.shown);
-      const left = m ? this.listen(light, said, m.story) : 0;
-      this.turn(light, dt);
-      if (m) struck(this.now!, this.plot, lit = Float32Array.from(light), left);
+      const light = this.made = Float32Array.from(this.shown), left = m ? this.listen(light, said, m.story) : 0;
+      lit = Float32Array.from(light);
+      if (m) struck(this.now!, this.plot, lit, left);
+      this.turn(light, lit, dt);
     }
     const out = shown(this.plot, this.open(this.flashing ? this.made.map(function () { return 2; }) : lit, this.blackout ? 0 : this.master));
     const from = this.start, k = from ? smooth((t - from.t) / GLIDE) : 1;
@@ -211,8 +211,8 @@ export class Engine {
     return add(z, [g.right[0] * p[0] * g.radius, 0, g.right[2] * p[0] * g.radius]);
   }
 
-  /** Turns the heads towards where they are to look, no faster than they can; one that has far to go goes there dimmed. */
-  private turn(light: Float32Array, dt: number): void {
+  /** Turns the heads towards where they are to look, no faster than they can; one that has far to go goes there dimmed, in the look and with a line's accent on it (`lit`). */
+  private turn(light: Float32Array, lit: Float32Array, dt: number): void {
     const plot = this.plot, bright = this.chapter !== 'drop';
     this.seen.ticks++;
     plot.cells.forEach((c, i) => {
@@ -228,7 +228,7 @@ export class Engine {
       const off = Math.max(Math.abs(to.pan - now.pan) * Math.abs(Math.sin(now.tilt * Math.PI / 180)), Math.abs(to.tilt - now.tilt)); // (near its middle a head turns round itself: that moves no light)
       const m = Math.max(light[3 * i], light[3 * i + 1], light[3 * i + 2]);
       if (off > 20 && m > 0.02) this.seen.late++;
-      if (bright) { const dim = 1 - 0.6 * smooth((off - 12) / 25); for (let j = 0; j < 3; j++) light[3 * i + j] *= dim; }
+      if (bright) { const dim = 1 - 0.6 * smooth((off - 12) / 25); for (let j = 3 * i; j < 3 * i + 3; j++) { light[j] *= dim; lit[j] *= dim; } }
     });
   }
 }
