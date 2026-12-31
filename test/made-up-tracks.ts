@@ -15,9 +15,19 @@ import { TrackAnalysis } from '../src/visualizer/story/map';
  * perc   no kick, no bass, but hats and claps going on over the pads
  * rise   pads whose highs climb bar by bar
  * roll   the kick is back without the bass, and the highs climb: the way up to a drop
+ * lift   the groove goes on, and a riser climbs over it: its noise fills the gaps between the beats
+ * surge  the kick and the bass thin out, and the riser goes on climbing
+ * crash  no kick, no bass: a loud hiss that sinks to half and is cut off
+ * gust   no kick, no bass: pads, and in the third bar a loud hiss that has nearly gone in the fourth
+ * puff   the groove goes on, with that same hiss over its first bar
+ * windy  no kick, no bass: pads, and a hiss that wanders and never goes away
+ * haze   the groove goes on, under a hiss that stays as it is
+ * air    no kick, no bass: pads under that same hiss
+ * breeze no kick, no bass: pads, and a hiss that comes and goes for 10 bars and then sinks
+ * shine  the groove goes on, with a little more hiss than before
  * hush   next to nothing
  */
-export type Sound = 'drums' | 'full' | 'lean' | 'most' | 'half' | 'fade' | 'pads' | 'hum' | 'perc' | 'rise' | 'roll' | 'hush';
+export type Sound = 'drums' | 'full' | 'lean' | 'most' | 'half' | 'fade' | 'pads' | 'hum' | 'perc' | 'rise' | 'roll' | 'lift' | 'surge' | 'crash' | 'gust' | 'puff' | 'windy' | 'haze' | 'air' | 'breeze' | 'shine' | 'hush';
 export type Section = [sound: Sound, bars: number];
 
 export interface Options {
@@ -75,6 +85,16 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
     else if (s.sound === 'perc') { l = 16 + wob; m = 34 + 20 * (Math.floor(beat) % 2 ? click : 0) + wob; h = 8 + 50 * hat; }
     else if (s.sound === 'rise') { l = 16 + wob; m = 36 + 20 * up + wob; h = 5 + 24 * up; }
     else if (s.sound === 'roll') { l = 55 * kick + 4; m = 30 + 25 * up + 20 * click; h = 15 + 45 * up * roll; }
+    else if (s.sound === 'lift') { l = 38 + 55 * kick; m = 25 + 45 * click + wob; h = 10 + 50 * hat + 16 * up; }
+    else if (s.sound === 'surge') { l = 14 + 18 * kick + wob; m = 40 + 20 * up + wob; h = 50 + 45 * up + 10 * hat; }
+    else if (s.sound === 'crash') { l = 14 + wob; m = 36 + wob; h = 34 - 17 * up; }
+    else if (s.sound === 'gust') { l = 14 + wob; m = 36 + wob; h = s.bar === 2 ? 80 : s.bar === 3 ? 16 : 6; }
+    else if (s.sound === 'puff') { l = 38 + 55 * kick; m = 25 + 45 * click + wob; h = 10 + 50 * hat + (s.bar === 0 ? 60 : 6); }
+    else if (s.sound === 'windy') { l = 14 + wob; m = 36 + wob; h = 44 + 6 * Math.sin(2.1 * s.bar); }
+    else if (s.sound === 'haze') { l = 38 + 55 * kick; m = 25 + 45 * click + wob; h = 26 + 40 * hat; }
+    else if (s.sound === 'shine') { l = 38 + 55 * kick; m = 25 + 45 * click + wob; h = 15 + 47 * hat; }
+    else if (s.sound === 'breeze') { l = 14 + wob; m = 36 + wob; h = [30, 22, 26, 16, 24, 16, 30, 28, 30, 26][s.bar] || 12; }
+    else if (s.sound === 'air') { l = 18 + wob; m = 42 + wob * 1.5; h = 26; }
     else { l = 2; m = 4; h = 1; }
     low[i] = Math.max(0, Math.min(127, l)); mid[i] = Math.max(0, Math.min(127, m)); high[i] = Math.max(0, Math.min(127, h));
   }
@@ -103,7 +123,7 @@ export function madeUp(sections: Section[], o: Options = {}): TrackAnalysis {
 
 /** What rekordbox would label these sections if it were perfect (its labels of the high mood, with their numbers). */
 export function phrasesOf(sections: Section[]): [string, number][] {
-  const name: Record<Sound, string> = { drums: 'Intro 1', full: 'Chorus 1', lean: 'Up 1', most: 'Up 1', half: 'Up 3', fade: 'Outro 2', pads: 'Down', hum: 'Down', perc: 'Down', rise: 'Up 1', roll: 'Up 3', hush: 'Down' };
+  const name: Record<Sound, string> = { drums: 'Intro 1', full: 'Chorus 1', lean: 'Up 1', most: 'Up 1', half: 'Up 3', fade: 'Outro 2', pads: 'Down', hum: 'Down', perc: 'Down', rise: 'Up 1', roll: 'Up 3', lift: 'Chorus 1', surge: 'Down', crash: 'Down', gust: 'Down', puff: 'Chorus 1', windy: 'Down', haze: 'Chorus 1', air: 'Down', breeze: 'Down', shine: 'Chorus 1', hush: 'Down' };
   const out: [string, number][] = [];
   sections.forEach(([sound, bars], i) => {
     if (bars < 4 && out.length) out[out.length - 1][1] += bars; // a fill has no phrase of its own

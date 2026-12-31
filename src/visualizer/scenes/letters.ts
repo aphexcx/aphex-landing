@@ -25,7 +25,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { AudioFrame } from '../audio';
 import { Frame, Kind, Moves, U } from '../scene';
-import { Chapter, Story, STORY_AT_REST } from '../story';
+import { Chapter, falls, Story, STORY_AT_REST } from '../story';
 import { letterGeometries, LETTERS, LETTER_CENTERS, LOGO_WIDTH, logoPoints } from '../logo';
 import { LettersHint } from './letters-hint';
 import { Base, mod, persp } from './kit';
@@ -1404,6 +1404,8 @@ const LOCK_AT = [0.2, 0.42, 0.62, 0.82];
 export const HEARD_AT = [0.1, 0.25, 0.4, 0.55];
 /** When the drop is known to come, the X's strokes are on their way to it for this long, and land with it. */
 const X_BEATS = 1.5;
+/** The beats until the X has to be home: on the drop, or, where the build falls into a breakdown, a beat before it does: the word is whole once, and comes apart. Null: nobody knows. */
+function toWhole(s: Readonly<Story>): number | null { return falls(s) ? Math.max(0, s.toBreak! - 1) : s.toDrop; }
 
 /** The figures the bars make in the middle of a peak's phrase, one a phrase in turn. */
 export const FIGURES = ['tower', 'sun', 'levels', 'gate'] as const;
@@ -1554,7 +1556,7 @@ export class Bars {
     this.aligned = s.chapter === 'breakdown' ? this.straight() * smooth(4, 12, s.beatsIn) : 0;
     for (let l = 0; l < 5; l++) {
       this.placed[l] = s.chapter !== 'build' ? (s.chapter === 'intro' || s.chapter === 'breakdown' ? 0 : 1)
-        : l === X_LETTER ? 0 : slam(s.beatsIn - this.locks[l] || 0);
+        : l === X_LETTER ? (falls(s) && toWhole(s) === 0 ? 1 : 0) : slam(s.beatsIn - this.locks[l] || 0);
     }
   }
 
@@ -1611,7 +1613,8 @@ export class Bars {
           if (due ? s.beatsIn + 1.05 >= due[k] : s.p >= HEARD_AT[k]) { this.locks[k] = s.beatsIn - m.phase; this.held[k] = this.spin; }
         }
       }
-      if (s.toDrop !== null && s.toDrop < X_BEATS && this.held[X_LETTER] !== this.held[X_LETTER]) this.held[X_LETTER] = this.spin;
+      const whole = toWhole(s);
+      if (whole !== null && whole < X_BEATS && this.held[X_LETTER] !== this.held[X_LETTER]) this.held[X_LETTER] = this.spin;
     } else this.whirl = 0;
     if (s.chapter === 'breakdown') {
       // once round in about 96 beats; when its length is known, in whole rounds, so that it ends where the bars are the
@@ -1742,7 +1745,7 @@ export class Bars {
     this.ring(i, held === held ? held : this.spin, 1.25 + 0.75 * clamp01(s.p), out);   // (the fewer they are, the bigger)
     let u = 0;
     if (p.letter !== X_LETTER) u = clamp01(s.beatsIn - this.locks[p.letter] || 0);
-    else if (s.toDrop !== null) u = 0.97 * clamp01(1 - s.toDrop / X_BEATS);
+    else if (toWhole(s) !== null) u = (falls(s) ? 1 : 0.97) * clamp01(1 - toWhole(s)! / X_BEATS); // (the last of the way to a drop is the drop's own)
     if (u <= 0) return;
     this.b.p.copy(p.home); this.b.q.identity(); this.b.s = 1;
     const e = slam(u);

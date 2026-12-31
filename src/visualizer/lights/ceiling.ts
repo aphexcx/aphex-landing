@@ -58,8 +58,8 @@ function zone(n: Now, c: Cell, k: number): [Rgb, number] {
       return [blend(blend(n.c, n.b, sky), n.a, 0.75 * star), lerp(0.18, 0.21, way) + lerp(0.18, 0.30, way) * sky + 0.32 * star];
     }
     case 'build': {
-      const { q, rate, one } = climb(n), r = lerp(1.3, -0.3, q);                                     // (the ring is in the middle with a fifth of the way to go)
-      const at = n.toDrop === null ? n.beat / 2 : -n.toDrop * Math.min(2, rate) / 2;                         // (counted from the drop: so they go on evenly where they double)
+      const { q, top, rate, one } = climb(n), r = lerp(1.3, -0.3, q);                                     // (the ring is in the middle with a fifth of the way to go)
+      const at = top === null ? n.beat / 2 : -top * Math.min(2, rate) / 2;                                   // (counted from the top: so they go on evenly where they double)
       const past = smooth((c.rim - r) / 0.35), ring = crest(c.rim - r, 0.38), run = wave(1.2 * c.rim + at); // (and behind it wave after wave runs in, one in two beats, then one a beat)
       return [blend(blend(n.c, n.b, smooth(2 * q)), one, Math.max(past, 0.8 * ring)), Math.max(lerp(lerp(0.24, 0.18, q), 0.26 + 0.24 * q * q + (0.10 + 0.14 * q) * run, past), (0.52 + 0.14 * q) * ring)];
     }
