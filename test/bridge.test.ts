@@ -214,14 +214,35 @@ test('the bridge\'s first message names its build; a page from before it was tol
   assert.deepEqual(decode(JSON.stringify({ t: 'build', build: OLD.commit + ' 1000' })), { t: 'build', build: OLD.commit + ' 1000' });
 });
 
+test('that the decks are found and not heard is a message of its own, which a page from before it skips', function () {
+  assert.deepEqual(decode(JSON.stringify({ t: 'unheard', say: 'why' })), { t: 'unheard', say: 'why' });
+  assert.equal(decode(JSON.stringify({ t: 'something newer', say: 'why' })), null);
+});
+
+test('the page keeps the bridge\'s words on decks that are not heard until it takes them back or is gone', async function () {
+  await opens('https://aphex.cx/live/', new Permission('granted'), async function (h) {
+    const link = h.link!, deck = h.sockets.filter(function (s) { return s.url === WS + '/deck'; })[0];
+    const says = async function (say: string | null): Promise<string> { deck.onmessage({ data: JSON.stringify({ t: 'unheard', say }) }); await h.settle(); return link.unheard; };
+    assert.equal(link.unheard, '');
+    deck.onopen();
+    assert.equal(await says('NOT HEARD: do this'), 'NOT HEARD: do this');
+    assert.equal(await says(null), '');
+    await says('NOT HEARD: do this');
+    deck.onclose();
+    assert.equal(link.unheard, '');
+  });
+});
+
 test('the stats say whether the bridge is up to date, or why there is none and what to click', function () {
-  const link = function (o: Partial<Link>): Link { return Object.assign({ may: 'granted', open: true, build: OLD, ask: function () { /* */ } }, o) as Link; };
+  const link = function (o: Partial<Link>): Link { return Object.assign({ may: 'granted', open: true, build: OLD, unheard: '', ask: function () { /* */ } }, o) as Link; };
   const table: [Link | null, Build | null, string, RegExp | string][] = [
     [link({}), OLD, 'good', 'BRIDGE CONNECTED: it and the page at aphex.cx are the same version, 1111aaaa'],
     [link({}), NEW, 'wait', 'BRIDGE CONNECTED, BUT OLDER than the page at aphex.cx: bridge 1111aaaa, page 2222bbbb. The show goes on; start it again from the newest main when there is time'],
     [link({ build: NEW }), OLD, 'wait', 'BRIDGE CONNECTED, BUT NEWER than the page at aphex.cx: bridge 2222bbbb, page 1111aaaa. Reload the page (for ten minutes a reload can still bring the old one)'],
     [link({ build: null }), NEW, 'wait', 'BRIDGE CONNECTED: it is of an unknown build, the page at aphex.cx 2222bbbb'],
     [link({}), null, 'wait', 'BRIDGE CONNECTED: it is 1111aaaa, the page at aphex.cx of an unknown build'],
+    [link({ unheard: 'DECKS FOUND BUT NOT HEARD: do this' }), OLD, 'bad', 'DECKS FOUND BUT NOT HEARD: do this'],
+    [link({ unheard: 'DECKS FOUND BUT NOT HEARD: do this' }), NEW, 'bad', 'DECKS FOUND BUT NOT HEARD: do this'],
     [link({ open: false, build: null }), NEW, 'bad', /^NO BRIDGE ON THIS MAC.*Start it/],
     [link({ open: false, build: null, may: 'prompt' }), NEW, 'wait', /^NO DECKS YET: Chrome is asking.*click Allow\..*aphex\.cx\/live\/\?hud/],
     [link({ open: false, build: null, may: 'denied' }), NEW, 'bad', /^NO DECKS: Chrome blocks.*Site settings.*Apps on device.*Allow/],

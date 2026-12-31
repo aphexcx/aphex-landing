@@ -3,6 +3,7 @@ package cx.aphex.bridge
 /** Tells the person at the Mac what the decks do, one line per change, from the same frames the page gets. */
 class Reporter(private val say: (String) -> Unit) {
     private val last = HashMap<Int, Pos>()
+    private var decks = 0
 
     fun frame(frame: Frame) {
         when (frame) {
@@ -26,7 +27,9 @@ class Reporter(private val say: (String) -> Unit) {
                 )
                 if (changes.isNotEmpty()) say("Deck ${frame.deck}: ${changes.joinToString()}")
             }
-            is Hello, is Devices, is LightsSocket -> Unit
+            is Devices -> decks = frame.decks.size
+            is Unheard -> (frame.say ?: "The decks are heard again".takeIf { decks > 0 })?.let(say) // (that they left is said already)
+            is Hello, is LightsSocket -> Unit
         }
     }
 

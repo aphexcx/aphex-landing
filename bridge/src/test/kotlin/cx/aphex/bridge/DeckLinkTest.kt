@@ -103,6 +103,24 @@ class DeckLinkTest {
         assertEquals(listOf<Frame>(TrackFrame(2, "1/USB_SLOT/42/REKORDBOX", null), TrackFrame(2, "1/USB_SLOT/43/REKORDBOX", null)), said)
     }
 
+    @Test
+    fun `a player's status is its word, with a track or without, and its precise position is not, for it calls that out to everybody`() {
+        val said = mutableListOf<Frame>()
+        val link = DeckLink(5, Hub().also { it.tap(said::add) }) {}
+        val joined = System.nanoTime() - 10 * second
+        fun look(ago: Long = 0) { said.clear(); link.listen(System.nanoTime() - ago, mapOf(2 to 0L), joined) }
+        look(ago = 6 * second)
+        assertEquals(emptyList(), said.filterIsInstance<Unheard>(), "it is found only now")
+        look()
+        assertEquals(1, said.filterIsInstance<Unheard>().count { it.say != null }, "found for six seconds, and no word")
+        link.heard(packet(60_000, 0.0))
+        look()
+        assertEquals(emptyList(), said.filterIsInstance<Unheard>())
+        link.heard(status(slot = 0, type = 0, track = 0, playing = false))
+        look()
+        assertEquals(listOf(Unheard(null)), said.filterIsInstance<Unheard>())
+    }
+
     /**
      * A deck's precise packet says `at`, and in some rows a second one after it says `then`. What beat-link knows last is that
      * packet, or a beat that came `after` ms behind it: for a beat it puts the start of one, `guess`, in the packet's place.

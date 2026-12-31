@@ -53,8 +53,8 @@ export function buildOf(text: unknown): Build | null {
 declare const PAGE_BUILD: string; // put in by `npm run build`; the tests have none
 export const PAGE: Build | null = buildOf(typeof PAGE_BUILD === 'string' ? PAGE_BUILD : '');
 
-/** How the page stands with its bridge now: may it reach it, is it connected, and what build the bridge says it is. `ask`: the stats are opened: Chrome may put its question, if it has no answer yet. */
-export interface Link { may: May; open: boolean; build: Build | null; ask(): void }
+/** How the page stands with its bridge now: may it reach it, is it connected, and what build the bridge says it is. `unheard`: its words when it finds decks and hears nothing of what they play ('': all is well). `ask`: the stats are opened: Chrome may put its question, if it has no answer yet. */
+export interface Link { may: May; open: boolean; build: Build | null; unheard: string; ask(): void }
 
 /** The stats' bar on it: what it says, and whether that is good, can wait, or leaves the show without its decks. `host`: this page's address, which nothing shows in full screen. Null for a page that has no bridge. */
 export function linkText(l: Link | null, page: Build | null, host: string): { state: 'good' | 'wait' | 'bad'; text: string } | null {
@@ -64,6 +64,7 @@ export function linkText(l: Link | null, page: Build | null, host: string): { st
   if (l.may === 'denied') return bad('NO DECKS: Chrome blocks the bridge. Esc out of full screen, click the icon left of aphex.cx in the address bar, then Site settings, "Apps on device": Allow. The decks then come by themselves');
   if (l.may === 'unknown') return bad('NO DECKS: only Chrome can reach the bridge from this address');
   if (!l.open) return bad('NO BRIDGE ON THIS MAC, or one too old for this page. Start it from the newest main');
+  if (l.unheard) return bad(l.unheard);
   const name = function (b: Build | null): string { return b ? b.commit.slice(0, 8) : 'of an unknown build'; }, b = l.build, at = 'the page at ' + host;
   if (!b || !page) return wait('BRIDGE CONNECTED: it is ' + name(b) + ', ' + at + ' ' + name(page));
   if (b.commit === page.commit) return { state: 'good', text: 'BRIDGE CONNECTED: it and ' + at + ' are the same version, ' + name(b) };

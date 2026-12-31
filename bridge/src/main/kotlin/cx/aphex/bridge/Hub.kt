@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 class Hub {
     private var hello: Hello? = null
     private var devices: Devices? = null
+    private var unheard: Unheard? = null
     private val tracks = TreeMap<Int, TrackFrame>()
     private val positions = TreeMap<Int, Pos>()
 
@@ -22,6 +23,7 @@ class Hub {
         when (frame) {
             is Hello -> hello = frame
             is Devices -> devices = frame
+            is Unheard -> unheard = frame.takeIf { it.say != null }
             is TrackFrame -> {
                 // The same track without its data is no news: a page that comes now still gets the data we have
                 val had = tracks[frame.deck]
@@ -62,11 +64,12 @@ class Hub {
     @Synchronized
     fun forget() {
         tracks.values.filter { it.ref != null }.forEach { send(TrackFrame(it.deck, null, null)) }
+        if (unheard != null) send(Unheard(null))
         hello = null
         devices = null
         tracks.clear()
         positions.clear()
     }
 
-    private fun state(): List<Frame> = listOfNotNull(hello, devices) + tracks.values + positions.values
+    private fun state(): List<Frame> = listOfNotNull(hello, devices, unheard) + tracks.values + positions.values
 }
