@@ -422,7 +422,7 @@ test('a show that says nothing about the colour split has the page\'s to the bit
     const half = splitLevel(beat, intensity, drop, plain, 0.5), all = splitLevel(beat, intensity, drop, plain, 1);
     assert.ok(Math.abs(half - 0.004 - (all - 0.004) / 2) < 1e-12);
   }
-  assert.ok(/uAberr\.value = splitLevel\(h\.beat, h\.intensity, a\.dropFlash, page\.split, director\.split\);/.test(readFileSync('src/visualizer/main.ts', 'utf8')), 'the page draws with it, on the beat: a roll of kicks does not shake it');
+  assert.ok(/uAberr\.value = splitLevel\(h\.beat, h\.intensity, a\.dropFlash, page\.split \+ hit\.split, director\.split\);/.test(readFileSync('src/visualizer/main.ts', 'utf8')), 'the page draws with it, on the beat: a roll of kicks does not shake it');
 });
 
 test('the colour split through a hand-over: each show has its say by its share of the picture, and what it sets in a frame counts in that frame', function () {
