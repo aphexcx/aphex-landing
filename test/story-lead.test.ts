@@ -93,6 +93,7 @@ const ROWS: Row[] = [
   { name: 'LOW a little over half past nine on the old one: not cut yet, none', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), turn(1, 33))]], watch: 40, want: [] },
   { name: 'LOW at half past nine on the old one: the bass swap', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), turn(1, 32))]], watch: 40, want: [[24, /peak/, 'line']] },
   // No line to come to
+  { name: 'the bass swap to a track held in a loop without a bar line: after four bars, and back at once with the old one\'s LOW', old: DROP + 34, new: 5, then: ([[5, both(up(1), cut(2))], [6, both(up(2), cut(1))], [28, up(1)]] as [number, (b: Booth) => void][]).concat([7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30, 32.5].map(function (t): [number, (b: Booth) => void] { return [t, function (b) { b.cue(2, 5); }]; })).sort(function (x, y) { return x[0] - y[0]; }), watch: 28, want: [[NaN, /./, 'line'], [NaN, /./, 'line']] },
   { name: 'a track held in a loop without a line of its own: after four bars', old: OUTRO + 1, new: 4, then: [[4.5, off(1)] as [number, (b: Booth) => void]].concat([8, 12, 16, 20].map(function (t): [number, (b: Booth) => void] { return [t, function (b) { b.cue(2, 4); }]; })), watch: 30, want: [[NaN, /outro/, 'line']] },
 ];
 
@@ -158,6 +159,18 @@ test('the lead: the bass swap goes to the deck that has the bass, not to the new
   both(up(1), cut(2))(c); c.beats(12); assert.equal(c.scene, 'horizon');
   both(up(2), cut(1))(c); c.beats(1);
   assert.equal(c.scene, 'sign');
+});
+
+test('the lead: a third track\'s drop takes the lead at once, also while the bass swap waits for its own', function () {
+  const b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign', 'C|nobody|167': 'blackhole' });
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(DROP + 34) - 9000 }); b.run(9);
+  b.load(2, track('B'), { playing: true, onAir: true, ms: at(DROP - 40) }); b.beats(2);
+  b.load(3, track('C'), { playing: true, onAir: true, ms: at(DROP - 30) });
+  both(up(1), cut(2), cut(3))(b); b.beats(24);
+  both(up(2), cut(1))(b); b.beats(5);
+  assert.equal(b.scene, 'horizon', 'the swap waits: its track drops in a few beats');
+  b.beats(2);
+  assert.deepEqual([b.scene, b.calls[b.calls.length - 1].drop], ['blackhole', true]);
 });
 
 test('the lead: with every knob known and no LOW cut the table is the one without knobs, to the row', function () {

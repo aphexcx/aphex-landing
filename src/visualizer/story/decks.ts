@@ -619,7 +619,9 @@ export class Decks {
       const bass = mixed.filter((d) => this.swapped(d)).sort(newest)[0], back = this.lead.from;
       // The swap is taken back: the old deck has its bass again
       const undone = !free && back !== null && this.lows[back.n] >= LOW_UP ? others.filter(function (d) { return d === back; })[0] : undefined;
-      const next = undone || bass || others.filter(function (d) { return gone || d.since >= since; }).sort(newest)[0], swap = next === bass;
+      const last = others.filter(function (d) { return gone || d.since >= since; }).sort(newest)[0], told = last && this.storyOf(last);
+      const drops = !!told && told.chapter === 'drop' && told.beatsIn < 1; // it comes first, also while a swap to another deck waits for its line
+      const next = undone || (drops ? last : bass || last), swap = next === bass;
       if (!next) {
         if (gone) this.lead = null; // nothing off the air drives the screen
       } else if ((gone || next === undone) && !free && this.prior === this.nameOf(next)) {
@@ -637,7 +639,7 @@ export class Decks {
         // A track held in a loop may never come to its line: then after as long as one is away
         if (ask(true, true)) {
           this.waits = waited && waited.load === next.load ? waited : { load: next.load, from: this.now(a) };
-          if (this.now(a) - this.waits.from >= 17) return to(this.take(next, a, show));
+          if (this.now(a) - this.waits.from >= 17) return to(this.take(next, a, show, swap ? led : null));
         }
       }
       if (!led.paired && led.id !== null && free && !gone && this.lined(led, 0)) {
