@@ -2,18 +2,21 @@
 // booth, far out), where a head has to turn to for a point in the room, and the bytes on the DMX line that make it so.
 // All of it comes from the rig file (src/rig/rig.ts, its reader) and, where there is an LED ceiling, from its zones (src/rig/ceiling.ts); no
 // lamp, address or venue is known here.
+//
+// Sticks that have one address show the same, whatever anybody wants: they are one lamp here that stands in several places. And one that lies on the
+// channels of another light, or of the ceiling, is no lamp here at all: the channels are the other's.
 
 import { Zone } from '../../rig/ceiling';
-import { lightsOf, Values } from '../../rig/dmx';
-import { Fixture, Rig } from '../../rig/rig';
+import { alike, idle, lightsOf, Values } from '../../rig/dmx';
+import { Fixture, Rig, STICK, upStick } from '../../rig/rig';
 
 /** An amount of red, green and blue light: 1 is a colour's LEDs full on. Up to 2: then the white LEDs come on top of a full mix. */
 export type Rgb = [number, number, number];
 export type Vec = [number, number, number];
 
-/** One lamp of the language: a small bar, a head, one section of a big bar, or a zone of the ceiling. */
+/** One lamp of the language: a small bar, a head, one section of a big bar, one of a stick, or a zone of the ceiling. */
 export interface Cell {
-  kind: 'bar' | 'head' | 'big' | 'zone';
+  kind: 'bar' | 'head' | 'big' | 'stick' | 'zone';
   /** What it stays known by when a file is read again. */
   id: string;
   /** Which light of the rig file (-1: none, it is a zone), and which of its sections. */
@@ -21,10 +24,12 @@ export interface Cell {
   at: Vec;
   /** From the left (-1) to the right (1) of the rig, as the crowd sees it; and which side of the booth. */
   u: number; side: -1 | 1;
-  /** Its place among its kind on its side: 0 beside the booth, 1 the furthest out. */
+  /** Its place among its kind on its side: 0 beside the booth, 1 the furthest out. (Of sticks, both sides together.) */
   out: number;
   /** Its place in the row of bars and big bar, 0 the leftmost to 1. */
   row: number;
+  /** Of a stick's section: how high up in it, 0 its lower end to 1 its upper one, however it hangs. */
+  high: number;
   /** Of a zone: how far from the booth it is (0 over it, 1 the furthest), how far from the ceiling's middle (1 its edge), and which way from there (in turns, 0 towards the crowd). */
   far: number; rim: number; turn: number;
   /** The colours of LED it has. */
@@ -35,14 +40,20 @@ export interface Cell {
 
 /** What the language needs to know of the room, in metres. */
 export interface Plot {
+  /** (Of the sticks that share an address, only the first; and none that lies on another light.) */
   rig: Rig;
-  /** The stage's lamps, `stage` of them, and after them the ceiling's zones. */
+  /** How many lights that are: of the sticks every one. */
+  lights: number;
+  /** The bars, the heads and the big bar, `lamps` of them; after them the sticks' sections, up to `stage`; and after those the ceiling's zones. */
   cells: Cell[];
+  lamps: number;
   stage: number;
   /** The first channel of each zone, in the cells' order. */
   zones: number[];
-  /** How much of the stage's light each cell has, and (with a ceiling) how much of the ceiling's; and of each part of it that one person has over them: what the flash limit goes by (guard.ts). */
+  /** How much of the light of the bars, heads and big bar each cell has; (with a ceiling) how much of the ceiling's; and (with sticks) how much of theirs. And of each part of the ceiling that one person has over them. What the flash limit goes by (guard.ts). */
   shares: number[][]; parts: number[][];
+  /** What makes each of those but the stage what it is, in the guard's order (the ceiling, the sticks, the ceiling's parts): the same words in another plot mean the same lamps. */
+  areas: string[];
   /** The crowd's right, and the way from the booth to the crowd. */
   right: Vec; front: Vec;
   booth: Vec; crowd: Vec;
@@ -54,6 +65,8 @@ export interface Plot {
   /** The channels, from 0, that stay 0 whatever else lies on them: a strobe's, and any that nobody knows, of any light. And the lights that lie on one another, in words. */
   never: number[];
   overlaps: string[];
+  /** The sticks that are not played, and why, in words. */
+  aside: string[];
   /** The zones that are not played, because a light of the stage lies on their channels, in words. */
   clashes: string[];
 }
@@ -136,17 +149,29 @@ function clear(rig: Rig, zones: Zone[]): { zones: Zone[]; clashes: string[] } {
   }) };
 }
 
-export function plotOf(rig: Rig, all: Zone[] = [], level = LEVEL): Plot {
-  const { zones, clashes } = clear(rig, all);
+/** The rig with one stick for every address they have, after all the other lights; where each of those stands; and the ones that are not played, in words. */
+function lone(rig: Rig, zones: Zone[]): { rig: Rig; sticks: Fixture[][]; aside: string[] } {
+  const sticks: Fixture[][] = [], aside = (rig.odd || []).map(function (o) { return o.why; }), others = rig.fixtures.filter(function (f) { return f.kind !== 'stick'; });
+  rig.fixtures.forEach(function (f) {
+    if (f.kind !== 'stick') return;
+    const why = idle(rig, f, zones), same = sticks.filter(function (s) { return alike(s[0], f); })[0];
+    if (why) aside.push(why); else if (same) same.push(f); else sticks.push([f]);
+  });
+  return { sticks, aside, rig: others.length < rig.fixtures.length ? Object.assign({}, rig, { fixtures: others.concat(sticks.map(function (s) { return s[0]; })) }) : rig };
+}
+
+export function plotOf(file: Rig, all: Zone[] = [], level = LEVEL): Plot {
+  const { rig, sticks, aside } = lone(file, all), { zones, clashes } = clear(rig, all);
   const dx = rig.audience.x - rig.booth.x, dz = rig.audience.z - rig.booth.z, d = Math.hypot(dx, dz);
   const yaw = rig.booth.yaw * DEG, front: Vec = d > 0.01 ? [dx / d, 0, dz / d] : [Math.sin(yaw), 0, Math.cos(yaw)], right: Vec = [front[2], 0, -front[0]]; // (the crowd looks at the booth)
   const booth: Vec = [rig.booth.x, rig.booth.height, rig.booth.z], cells: Cell[] = [];
   rig.fixtures.forEach(function (f, fixture) {
+    if (f.kind === 'stick') return;
     const names = channelsOf(rig, f), of = sectionsOf(names), n = Math.max(-1, ...of) + 1; // (a light whose profile names no colour cannot be lit)
     for (let section = 0; section < n; section++) {
       const along = turned(f, [((section + 0.5) / n - 0.5) * (f.length || 0.45), 0, 0]);
       const at: Vec = f.kind === 'head' ? add([f.x, f.y, f.z], turned(f, [0, LENS, 0])) : add([f.x, f.y, f.z], along);
-      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, id: f.id + '/' + section, fixture, section, at, u: 0, side: 1, out: 0, row: 0, far: 0, rim: 0, turn: 0, has: names.filter(function (_, k) { return of[k] === section; }), hung: f.kind === 'head' && turned(f, [0, 1, 0])[1] < -0.3 });
+      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, id: f.id + '/' + section, fixture, section, at, u: 0, side: 1, out: 0, row: 0, high: 0, far: 0, rim: 0, turn: 0, has: names.filter(function (_, k) { return of[k] === section; }), hung: f.kind === 'head' && turned(f, [0, 1, 0])[1] < -0.3 });
     }
   });
   const across = function (c: Cell): number { return dot([c.at[0] - booth[0], 0, c.at[2] - booth[2]], right); };
@@ -159,6 +184,19 @@ export function plotOf(rig: Rig, all: Zone[] = [], level = LEVEL): Plot {
   const big = cells.filter(function (c) { return c.kind === 'big'; }), end = Math.max(0.01, ...big.map(function (c) { return Math.abs(c.u); }));
   big.forEach(function (c) { c.out = Math.abs(c.u) / end; }); // (its two ends together, its middle by itself)
   rank(cells.filter(function (c) { return c.kind !== 'head'; }), function (c) { return c.u; }, function (c, k) { c.row = k; });
+  const lamps = cells.length, bodies: number[] = [];
+  const away = sticks.map(function (s) { return s.reduce(function (sum, f) { return sum + Math.hypot(f.x - booth[0], f.z - booth[2]); }, 0) / s.length; });
+  sticks.forEach(function (s, k) {
+    const f = s[0], names = channelsOf(rig, f), of = sectionsOf(names), n = Math.max(-1, ...of) + 1, down = turned(f, [0, 1, 0])[1] < -0.3;
+    const out = away.filter(function (d, j) { return d < away[k] || (d === away[k] && j < k); }).length / Math.max(1, sticks.length - 1);
+    for (let section = 0; section < n; section++) {
+      const up = upStick(rig.profiles[f.profile].first, section, n), long = STICK.foot + up * (STICK.tall - STICK.foot), k0 = 1 / s.length;
+      const at = s.reduce(function (sum, g) { const p = add([g.x, g.y, g.z], turned(g, [0, long, 0])); return add(sum, [p[0] * k0, p[1] * k0, p[2] * k0]); }, [0, 0, 0] as Vec);
+      const u = clamp(dot([at[0] - booth[0], 0, at[2] - booth[2]], right) / wide, -1, 1), high = n > 1 ? (up * n - 0.5) / (n - 1) : 0.5;
+      cells.push({ kind: 'stick', id: f.address + ' ' + f.profile + '/' + section, fixture: rig.fixtures.indexOf(f), section, at, u, side: u < 0 ? -1 : 1, out, row: 0, high: down ? 1 - high : high, far: 0, rim: 0, turn: 0, has: names.filter(function (_, j) { return of[j] === section; }), hung: false });
+      bodies.push(s.length);
+    }
+  });
   const stage = cells.length, hung = hang(zones, rig.room.radius);
   if (zones.length) {
     // How far each is to the right and to the front. The zones may be long strips side by side (a cable each): then their middles lie apart one way and
@@ -172,23 +210,26 @@ export function plotOf(rig: Rig, all: Zone[] = [], level = LEVEL): Plot {
     const near = Math.min(...from), deep = Math.max(0.01, Math.max(...from) - near), edge = Math.max(0.01, ...rim), side = Math.max(0.01, ...r.v.map(Math.abs));
     zones.forEach(function (z, k) {
       const u = r.v[k] / side;
-      cells.push({ kind: 'zone', id: z.id, fixture: -1, section: 0, at: [hung[k][0], z.y, hung[k][1]], u, side: u < 0 ? -1 : 1, out: 0, row: 0, far: (from[k] - near) / deep, rim: rim[k] / edge, turn: Math.atan2(r.v[k], f.v[k]) / (2 * Math.PI), has: ['red', 'green', 'blue'], hung: false });
+      cells.push({ kind: 'zone', id: z.id, fixture: -1, section: 0, at: [hung[k][0], z.y, hung[k][1]], u, side: u < 0 ? -1 : 1, out: 0, row: 0, high: 0, far: (from[k] - near) / deep, rim: rim[k] / edge, turn: Math.atan2(r.v[k], f.v[k]) / (2 * Math.PI), has: ['red', 'green', 'blue'], hung: false });
     });
   }
-  const power = cells.slice(0, stage).reduce(function (s, c) { return s + POWER[c.kind as keyof typeof POWER]; }, 0);
-  const shares = [cells.map(function (c, i) { return i < stage ? POWER[c.kind as keyof typeof POWER] / power : 0; })];
+  const power = cells.slice(0, lamps).reduce(function (s, c) { return s + POWER[c.kind as keyof typeof POWER]; }, 0);
+  const shares = [cells.map(function (c, i) { return i < lamps ? POWER[c.kind as keyof typeof POWER] / power : 0; })];
   if (zones.length) shares.push(cells.map(function (_, i) { return i < stage ? 0 : 1 / zones.length; }));
+  const lit = bodies.reduce(function (s, b) { return s + b; }, 0);
+  if (lit) shares.push(cells.map(function (_, i) { return (bodies[i - lamps] || 0) / lit; }));
   // (The quarter of them around each: in a room of eleven metres that is what hangs within some three metres of a person)
   const quarters = zones.map(function (_, k) {
-    const away = zones.map(function (_z, j) { return { j, d: Math.hypot(hung[j][0] - hung[k][0], hung[j][1] - hung[k][1]) }; }).sort(function (a, b) { return a.d - b.d || a.j - b.j; });
-    return away.slice(0, Math.ceil(zones.length / 4)).map(function (x) { return x.j; }).sort(function (a, b) { return a - b; });
+    const apart = zones.map(function (_z, j) { return { j, d: Math.hypot(hung[j][0] - hung[k][0], hung[j][1] - hung[k][1]) }; }).sort(function (a, b) { return a.d - b.d || a.j - b.j; });
+    return apart.slice(0, Math.ceil(zones.length / 4)).map(function (x) { return x.j; }).sort(function (a, b) { return a - b; });
   });
   const parts = quarters.filter(function (q, k) { return quarters.findIndex(function (o) { return o.join() === q.join(); }) === k; }).map(function (q) { return cells.map(function (_, i) { return q.indexOf(i - stage) < 0 ? 0 : 1 / q.length; }); });
+  const roof = JSON.stringify(cells.slice(stage).map(function (c, k) { return [c.id, zones[k].address, c.at]; })), areas = (zones.length ? [roof] : []).concat(lit ? JSON.stringify([bodies, cells.slice(lamps, stage).map(function (c) { return c.id; })]) : [], parts.map(function (_, k) { return k + ' of ' + roof; }));
   const said = (rig as { latencyMs?: unknown }).latencyMs;
   return {
-    rig, cells, stage, zones: zones.map(function (z) { return z.address; }), shares, parts, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
+    rig, lights: rig.fixtures.length + sticks.reduce(function (n, s) { return n + s.length - 1; }, 0), cells, lamps, stage, zones: zones.map(function (z) { return z.address; }), shares, parts, areas, right, front, booth, crowd: [rig.audience.x, 1.6, rig.audience.z], radius: rig.room.radius, height: rig.room.height,
     latencyMs: typeof said === 'number' && said >= 0 && said <= 1000 ? said : LATENCY_MS,
-    level, never: neverOf(rig), overlaps: overlapsOf(rig), clashes,
+    level, never: neverOf(rig), overlaps: overlapsOf(rig), aside, clashes,
   };
 }
 export function add(a: Vec, b: Vec): Vec { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }

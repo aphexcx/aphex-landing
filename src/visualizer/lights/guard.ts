@@ -6,7 +6,8 @@
 //   the stage     by itself, as in a room without a ceiling: whatever hangs over the crowd, the stage's lamps do what they would do without it
 //   the ceiling   all of it. It is never sharp by itself: it goes along with a sharp change of the stage, and no further than the stage goes. So the two
 //                 together have no more sharp changes than the stage alone, and nobody has to know how bright the one is beside the other
-//   its parts     what one person has over them: the quarter of the ceiling around every zone. The looks light parts of it, a key or a scene comes on
+//   the sticks    by the ceiling's rule: sharp only along with the stage, and no further than it goes. The stage plays the same whether they are there or not
+//   the ceiling's parts   what one person has over them: the quarter of the ceiling around every zone. The looks light parts of it, a key or a scene comes on
 //                 top, and in one part that can be one too many. Then this part alone comes to it slower, and the others go on
 
 /** The share of the rig's light that may change within WINDOW without being called sharp. */
@@ -117,25 +118,27 @@ function go(cells: number[], last: Float32Array, light: Float32Array, k: number)
 
 export class Guard {
   private readonly stage: Area;
-  /** The ceiling: all of it, and then its parts. */
+  /** What goes along with it: the ceiling and the sticks, each of them whole (`wholes` of them), and then the ceiling's parts. */
   private readonly over: Area[];
+  private readonly wholes: number;
 
-  /** `shares`: how much of the stage's light each lamp has, and (with a ceiling) how much of the ceiling's; `parts`: how much of each of its parts'. */
+  /** `shares`: how much of the stage's light each lamp has, and then how much of the light of each area that goes along with it; `parts`: how much of each of the ceiling's parts'. */
   constructor(shares: number[][], parts: number[][] = []) {
     this.stage = new Area(shares[0]);
-    this.over = shares.length > 1 ? [shares[1], ...parts].map(function (s) { return new Area(s); }) : [];
+    this.wholes = shares.length - 1;
+    this.over = [...shares.slice(1), ...parts].map(function (s) { return new Area(s); });
   }
   /** When each of the stage's last sharp changes began. */
   get sharp(): number[] { return this.stage.sharp; }
 
   /**
-   * Goes on from another rig's guard; `as`: what that rig showed, on this one's lamps. `same`: its ceiling is this one. Of another one nobody knows what its
-   * lights did just before: for a second it only comes to its look.
+   * Goes on from another rig's guard; `as`: what that rig showed, on this one's lamps. `from`: for each area that goes along with the stage, which one of that rig's it
+   * is, -1 for none of them. Of a new one nobody knows what its lights did just before: for a second they only come to their look.
    */
-  follow(was: Guard, as: (light: Float32Array) => Float32Array, same: boolean): void {
+  follow(was: Guard, as: (light: Float32Array) => Float32Array, from: number[]): void {
     this.stage.follow(was.stage, as);
     const last = was.stage.past[was.stage.past.length - 1];
-    this.over.forEach(function (a, i) { if (same) a.follow(was.over[i], as); else if (last) a.begin(last.t, as(last.light)); });
+    this.over.forEach(function (a, i) { if (from[i] >= 0) a.follow(was.over[from[i]], as); else if (last) a.begin(last.t, as(last.light)); });
   }
   /** The lamps show `light` now, and nobody knows what they did just before. */
   begin(t: number, light: Float32Array): void { [this.stage, ...this.over].forEach(function (a) { a.begin(t, light); }); }
@@ -151,21 +154,21 @@ export class Guard {
     return out;
   }
 
-  /** The ceiling's lights of this frame, in `out`: softened as far as they must be. The stage's are settled; `sharp`: they change sharply. */
+  /** The ceiling's lights and the sticks' of this frame, in `out`: softened as far as they must be. The stage's are settled; `sharp`: they change sharply. */
   private along(t: number, dark: Float32Array, before: Shown[], last: Float32Array, out: Float32Array, sharp: boolean): void {
-    const over = this.over, whole = over[0], stage = this.stage, far = (sharp ? stage.under!.far : NEAR) + 1e-6, pace = sharp ? stage.apart(last, out) + 1e-6 : Infinity;
+    const over = this.over, wholes = over.slice(0, this.wholes), stage = this.stage, far = (sharp ? stage.under!.far : NEAR) + 1e-6, pace = sharp ? stage.apart(last, out) + 1e-6 : Infinity;
     const since = before.map(function (p) { return p.light; });
     if (sharp) since.push(stage.under!.from);
     over.forEach(function (a) { a.open(t, dark); });
     const rules = over.map(function (a) { return { cells: a.cells, ok: function (l: Float32Array): boolean { return a.judge(l) !== 'no'; } }; });
-    rules.push({ cells: whole.cells, ok: function (l) { return whole.apart(last, l) <= pace && since.every(function (p) { return whole.apart(p, l) <= far; }); } });
+    for (const whole of wholes) rules.push({ cells: whole.cells, ok: function (l) { return whole.apart(last, l) <= pace && since.every(function (p) { return whole.apart(p, l) <= far; }); } });
     // Where one of them is broken its own zones go only part of the way, and so do the parts they belong to as well: until all hold. (They do where nothing moves.)
     for (let round = 0; round < rules.length + 4; round++) {
       const broken = rules.filter(function (r) { return !r.ok(out); });
       if (!broken.length) break;
       const k = new Float32Array(out.length / 3).fill(1);
       for (const r of broken) { const w = round < 4 ? way(r.cells, last, out, r.ok) : 0; for (const i of r.cells) k[i] = Math.min(k[i], w); }
-      whole.cells.forEach(function (i) { if (k[i] < 1) go([i], last, out, k[i]); });
+      for (const whole of wholes) whole.cells.forEach(function (i) { if (k[i] < 1) go([i], last, out, k[i]); });
     }
     over.forEach(function (a) { a.close(t, out, a.judge(out)); });
   }
