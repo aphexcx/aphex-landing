@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 import { Chapter } from '../src/visualizer/story';
+import { SURE_MS } from '../src/visualizer/story/decks';
 
 const PAIRS = { 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' };
 function first(x: Chapter): number { return MAP.chapters.filter(function (c) { return c.chapter === x; })[0].fromBeat; }
@@ -592,4 +593,144 @@ test('a jump away in a chapter\'s first beats, a backspin, a build of one bar: t
       assert.equal(n.drop.length, 1);
     }
   }
+});
+
+// ---- The drop on its beat: a deck that has played steadily up to it strikes in the frame of its first beat. What a jump, a stop
+// or a loop has just moved is waited for (SURE_MS), and a loop that turned at this very line is known for one
+
+/** From now on: how far the deck was past the drop's first beat in the frame it struck (ms of the room's time), and the scene then. */
+function struck(r: Rig, c: Cdj, line = first('drop')): number[] {
+  const at: number[] = [];
+  r.each = function () { if (r.a.onDrop) at.push(Math.round((c.ms - ms(line)) / c.pitch)); };
+  return at;
+}
+const FRAME = 17; // (the booth's)
+
+test('a deck that plays up to a drop strikes it in the frame of its first beat, at any pitch, from any phase of its packets, on every drop', function () {
+  const drops = MAP.chapters.filter(function (c) { return c.chapter === 'drop'; }).map(function (c) { return c.fromBeat; }), got: number[] = [];
+  for (const line of drops) for (const before of [5, 12]) for (const packets of [false, true]) for (const pitch of [1, 1.06]) for (const phase of PHASES) for (const off of [0, 8]) {
+    const { r, decks: [c] } = rig(line - before);
+    c.beatPackets = packets; c.precisePhase = phase; c.pitch = pitch; c.ms -= off;
+    const at = struck(r, c, line);
+    r.run((before + 2) * BEAT / 1000 / pitch);
+    assert.equal(at.length, 1, 'from ' + before + ' beats before it, pitch ' + pitch + ': struck at ' + at);
+    got.push(at[0]);
+  }
+  got.sort(function (x, y) { return x - y; });
+  assert.ok(got[0] >= -4 && got[got.length - 1] <= FRAME + 2, 'after its beat by ' + got[0] + ' to ' + got[got.length - 1] + ' ms, in the middle ' + got[got.length >> 1]);
+});
+
+test('he mixes on a drop: the next track\'s, both on the air, has the lead and the screen in the frame of its first beat', function () {
+  const drop = first('drop');
+  for (const phase of PHASES) {
+    const { r, decks: [, b] } = rig(first('groove') + 8, drop - 20);
+    b.precisePhase = phase;
+    r.run(16 * BEAT / 1000);
+    assert.equal(r.director.cur.scene.name, 'Horizon');
+    const at = struck(r, b);
+    r.run(6 * BEAT / 1000);
+    assert.equal(at.length, 1);
+    assert.ok(at[0] >= -4 && at[0] <= FRAME + 2, 'after its beat by ' + at + ' ms');
+    assert.equal(r.lead!.analysis.title, 'B');
+  }
+});
+
+/** Both decks drop on one beat, the second one's drop `behind` ms after the leading one's (below 0: before it): who strikes, each with how long after its own beat (ms), and if the old show ever told of its drop. */
+function double(o: { start: number; behind: number; phase: number; off: number; from?: number; mixer?: boolean; low?: number; more?: (r: Rig, a: Cdj, b: Cdj) => void }): { who: string[]; late: number[]; old: boolean } {
+  const drop = first('drop'), { r, decks: [a, b] } = rig(drop - (o.from || Math.max(20, o.start + 4)), drop - o.start), got = { who: [] as string[], late: [] as number[], old: false };
+  r.mixer = o.mixer !== false;
+  a.precisePhase = o.phase; b.precisePhase = (7 * o.phase + 0.011) % 0.03; b.statusPhase = 0.13; b.playing = false; a.ms -= o.off;
+  if (o.low) { r.page.turned(1, 80); r.page.turned(2, 0); }
+  r.each = function () {
+    if (r.director.cur.scene.name === 'Horizon' && r.director.cur.clock.story.chapter === 'drop') got.old = true;
+    if (!r.a.onDrop) return;
+    const x = r.lead!.analysis.title;
+    got.who.push(x); got.late.push(Math.round((x === 'A' ? a : b).ms - ms(drop)));
+  };
+  const to = function (beats: number): void { while (a.ms < ms(drop) - beats * BEAT + o.behind) r.step(); };
+  to(o.start); b.playing = true;
+  if (o.low) { to(o.low); r.page.turned(2, 80); r.page.turned(1, 0); }
+  if (o.more) { to(0.5); o.more(r, a, b); }
+  to(-2);
+  return got;
+}
+
+test('a double drop: both tracks drop on one beat, and it strikes once, the drop of the one that comes in', function () {
+  const wrong: string[] = [];
+  for (const [start, low] of [[2, 0], [4, 0], [5, 0], [24, 0], [24, 10], [24, 3], [36, 26]]) for (const behind of [-35, -10, 0, 5, 12, 20, 35]) for (const phase of PHASES) for (const off of [0, 6, 12]) {
+    const { who, late, old } = double({ start, behind, phase, off, low }), most = start < 5.5 ? 130 : FRAME + 2; // (that a deck was started is told up to half a beat late)
+    if (String(who) !== 'B' || !(late[0] >= -4 && late[0] <= most) || old) wrong.push('started ' + start + ' beats before' + (low ? ', the bass over ' + low + ' before' : '') + ', ' + behind + ' ms behind: ' + who + ' struck, ' + late + ' ms after the beat' + (old ? ', and the old show told of its own' : ''));
+  }
+  assert.deepEqual([wrong.length, wrong.slice(0, 12)], [0, []]);
+});
+
+test('the leading track\'s drop waits for no deck that does not take the lead on this beat', function () {
+  const rows: { what: string; most: number; from?: number; mixer?: boolean; more?: (r: Rig, a: Cdj, b: Cdj) => void }[] = [
+    { what: 'no mixer: nobody knows what is heard', most: FRAME + 2, mixer: false },
+    { what: 'the lead passed less than four bars ago', most: FRAME + 2, from: 12 },
+    { what: 'the other deck is off the air', most: FRAME + 2, more: function (r, a, b) { b.onAir = false; } },
+    { what: 'it is stopped, half a beat before', most: FRAME + 2, more: function (r, a, b) { b.playing = false; } },
+    { what: 'it is in a loop that ends on its drop', most: FRAME + 2, more: function (r, a, b) { b.loop = [ms(first('drop') - 4), ms(first('drop'))]; } },
+    { what: 'it is cued into the middle of its drop, just before', most: FRAME + 2, more: function (r, a, b) { while (a.ms < ms(first('drop')) - 50) r.step(); b.ms = ms(first('drop') + 6); } },
+    { what: 'its drop is a beat later', most: FRAME + 2, more: function (r, a, b) { b.ms -= BEAT; } },
+    { what: 'it is stopped a tenth of a second before it, and nobody knows yet: it was waited for', most: 200, more: function (r, a, b) { while (b.ms < ms(first('drop')) - 100) r.step(); b.playing = false; } },
+  ], wrong: string[] = [];
+  for (const row of rows) for (const start of row.from ? [4] : [4, 24]) for (const phase of PHASES) for (const off of [0, 6, 12]) {
+    const { who, late } = double({ start, behind: 0, phase, off, from: row.from, mixer: row.mixer, more: row.more });
+    if (who[0] !== 'A' || !(late[0] >= -4 && late[0] <= row.most)) wrong.push(row.what + ', started ' + start + ' before: ' + who + ' struck, ' + late + ' ms after the beat');
+  }
+  assert.deepEqual([wrong.length, wrong.slice(0, 12)], [0, []]);
+});
+
+/** What must not strike before the 70 ms are over, or at all: `strikes` is how often, `late` the least and the most a strike comes after the deck is on the drop. */
+const WAITS: { what: string; strikes: number; late?: [number, number]; run(r: Rig, c: Cdj, at: () => number[]): number[] }[] = [
+  { what: 'CUE, its cue point on the drop: the deck is stopped there', strikes: 0, run: function (r, c, at) {
+    r.run(1); const n = at(); c.playing = false; c.ms = ms(first('drop')); r.run(1.9); return n;
+  } },
+  { what: 'and played from there', strikes: 1, late: [0, 420], run: function (r, c, at) { // (that it plays is told with its next status: a fifth of a second)
+    r.run(1); c.playing = false; c.ms = ms(first('drop')); r.run(1); const n = at(); c.playing = true; r.run(1); return n;
+  } },
+  { what: 'a cue point a hundredth of a second before the drop, stopped there', strikes: 0, run: function (r, c, at) {
+    r.run(1); const n = at(); c.playing = false; c.ms = ms(first('drop')) - 10; r.run(1.9); return n;
+  } },
+  { what: 'a hot cue onto the drop, playing', strikes: 1, late: [SURE_MS - 5, 142], run: function (r, c, at) {
+    r.run(1); const n = at(); c.ms = ms(first('drop')); r.run(1); return n;
+  } },
+  { what: 'a hot cue three beats before it', strikes: 1, late: [SURE_MS - 5, 130], run: function (r, c, at) {
+    r.run(1); const n = at(); c.ms = ms(first('drop') - 3); r.run(2); return n;
+  } },
+  { what: 'a needle search across it', strikes: 0, run: function (r, c, at) {
+    const n = at(); for (let b = -40; b < 40; b += 3) { r.run(0.04); c.ms = ms(first('drop') + b) + 200; } r.run(0.05); return n;
+  } },
+  { what: 'a loop of four beats that ends on it, turning', strikes: 0, run: function (r, c, at) {
+    c.loop = [ms(first('drop') - 4), ms(first('drop'))]; c.ms = ms(first('drop') - 4); const n = at(); r.run(40 * BEAT / 1000); return n;
+  } },
+  { what: 'a loop of eight beats that ends on it, from before its first end', strikes: 0, run: function (r, c, at) {
+    c.loop = [ms(first('drop') - 8), ms(first('drop'))]; const n = at(); r.run(57 * BEAT / 1000); return n;
+  } },
+  { what: 'the same, set by the button in the last half second before it', strikes: 0, run: function (r, c, at) {
+    const n = at(); while (c.ms < ms(first('drop')) - 260) r.run(0.001); c.loop = [ms(first('drop') - 8), ms(first('drop'))]; r.run(40 * BEAT / 1000); return n;
+  } },
+  { what: 'the same of a player that does not tell of its loops: its first end, for all anybody knows, is the drop; no other is', strikes: 1, run: function (r, c, at) {
+    c.tells = false; c.loop = [ms(first('drop') - 8), ms(first('drop'))]; const n = at(); r.run(57 * BEAT / 1000); return n;
+  } },
+  { what: 'and let go', strikes: 1, late: [SURE_MS - 5, 130], run: function (r, c, at) {
+    c.loop = [ms(first('drop') - 8), ms(first('drop'))]; r.run(26 * BEAT / 1000); c.loop = null; const n = at(); r.run(9 * BEAT / 1000); return n;
+  } },
+  { what: 'the deck is off the air', strikes: 0, run: function (r, c, at) {
+    c.onAir = false; const n = at(); r.run(18 * BEAT / 1000); return n;
+  } },
+  { what: 'it is stopped a tenth of a second before the drop', strikes: 0, run: function (r, c, at) {
+    const n = at(); while (c.ms < ms(first('drop')) - 100) r.run(0.001); c.playing = false; r.run(1.5); return n;
+  } },
+];
+test('what only touches a drop does not strike it, and a cue onto it strikes no later than before', function () {
+  const wrong: string[] = [];
+  for (const row of WAITS) for (const phase of [0, 0.006, 0.012, 0.024]) for (const status of [0, 0.07, 0.13]) { // (at 0.018 this booth loses a packet just as he presses CUE: that one drop does come, as it did)
+    const { r, decks: [c] } = rig(first('drop') - 16);
+    c.precisePhase = phase; c.statusPhase = status;
+    const got = row.run(r, c, function () { return struck(r, c); });
+    if (got.length !== row.strikes || (row.late && !(got[0] >= row.late[0] && got[0] <= row.late[1]))) wrong.push(row.what + ', phase ' + phase + ', status ' + status + ': struck ' + got.length + ' times for ' + row.strikes + ', ' + got + ' ms after its beat');
+  }
+  assert.deepEqual(wrong, []);
 });

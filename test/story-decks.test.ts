@@ -100,8 +100,27 @@ test('breakdown, drop and intensity are the map\'s; the drop is on its own first
     if (c === 'build') assert.ok(b.a.intensity < 0.3);
   });
   assert.deepEqual([broke, dropped], [1, 1]);
-  assert.ok(atDrop - first('drop') >= 0 && atDrop - first('drop') < 0.25, String(atDrop)); // sure of it within a tenth of a second
+  assert.ok(atDrop - first('drop') >= 0 && atDrop - first('drop') < 0.045, String(atDrop)); // in the frame of its beat (one is 0.038 beats)
   assert.ok(b.a.intensity > 0.9 && b.a.dropFlash < 0.2);
+});
+
+test('the drop strikes in the first frame that the deck is in it, at any frame rate and pitch; the breakdown waits until that is sure', function () {
+  for (const fps of [60, 50, 30]) for (const pitch of [0.94, 1, 1.08]) for (const off of [0, 3, 7, 12]) {
+    const b = new Booth(), late: { [chapter: string]: number } = {}, what = fps + ' frames a second, pitch ' + pitch + ', from ' + off + ' ms on';
+    const until = function (chapter: string): void {
+      const edge = at(first(chapter));
+      for (let i = 0; i < 9 * fps && late[chapter] === undefined; i++) {
+        b.frame(1 / fps);
+        if (chapter === 'drop' ? b.a.onDrop : b.a.onBreakdown) late[chapter] = (b.on[1].ms - edge) / pitch;
+      }
+    };
+    b.load(1, track('A'), { playing: true, onAir: true, pitch, ms: at(first('drop') - 8) + off });
+    until('drop');
+    assert.ok(late.drop >= -3 && late.drop < 1000 / fps + 3, what + ': the drop ' + late.drop + ' ms after its beat'); // (the page knows where the deck is to 3 ms)
+    b.cue(1, first('breakdown') - 8);
+    until('breakdown');
+    assert.ok(late.breakdown >= SURE_MS / pitch - 3 && late.breakdown < SURE_MS / pitch + 35 + 2000 / fps, what + ': the breakdown ' + late.breakdown + ' ms after its beat');
+  }
 });
 
 test('a build that falls into a breakdown is still the groove to the page: its kick, its level, no breakdown; and at its end no drop strikes, the breakdown begins', function () {

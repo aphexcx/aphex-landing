@@ -17,6 +17,8 @@ export function gridBeat(m: number): number { let i = 0; while (i + 1 < BASE.bea
 /** A real player: a position in ms, playing, one loop. */
 export class Cdj {
   ms = 0; playing = false; onAir = false; loop: [number, number] | null = null; master = false; link = true; pitch = 1;
+  /** It tells of its loop with its status, as a CDJ-3000 does; and what it last told. */
+  tells = true; statusLoop: { from: number; to: number } | null = null;
   statusPlaying = false; precisePhase = 0; statusPhase = 0;
   /** The track it holds, the one its last status named, when a status first did, and the one the bridge has told of. */
   ref: string; statusRef: string; namedAt = -9; told: string; data: TrackAnalysis | null = null; answer = 0;
@@ -36,6 +38,8 @@ export class Cdj {
     if (!this.link) return;
     if ((t - this.statusPhase) % 0.2 < dt) {                                              // status packets: 5 a second
       this.statusPlaying = this.playing;
+      const step = function (ms: number): number { return Math.floor(Math.floor(ms / 65.536) * 65.536) + 33; }; // (in steps, and the bridge says their middle)
+      this.statusLoop = this.loop && this.tells ? { from: step(this.loop[0]), to: step(this.loop[1]) } : null;
       if (this.statusRef !== this.ref) { this.statusRef = this.ref; this.namedAt = t; }
     }
     if (beat && this.beatPackets && this.pos) {                                           // TimeFinder.beatListener
@@ -76,7 +80,7 @@ export class Rig {
       const p = c.pos; if (!p || p.t < c.namedAt) continue;                                  // (one from before its name is the old track's)
       if (!p.playing && (this.k / 25) % 8 !== 0) continue;
       if (this.t - c.last > 1) continue;
-      this.send({ t: 'pos', deck: c.n, ref: c.statusRef, ms: p.playing ? p.ms + (this.t - p.t) * 1000 * c.pitch : p.ms, bpm: BASE.bpm * c.pitch, playing: p.playing, onAir: this.mixer ? c.onAir : null, master: c.master, at: this.t + 1000 });
+      this.send({ t: 'pos', deck: c.n, ref: c.statusRef, ms: p.playing ? p.ms + (this.t - p.t) * 1000 * c.pitch : p.ms, bpm: BASE.bpm * c.pitch, playing: p.playing, onAir: this.mixer ? c.onAir : null, master: c.master, at: this.t + 1000, loop: c.statusLoop });
     }
     if (this.k % 17 === 0) this.frame(0.017);
   }
