@@ -284,11 +284,14 @@ function inBar(beats: TrackAnalysis['beats'], k: number): number {
   return mod(beats[j].bar - 1 + k - j, 4);
 }
 
-/** The beat a track's phrases are counted from at `beat`: its chapter's first. */
+/**
+ * The beat a track's phrases are counted from at `beat`: its chapter's first. The first chapter begins where the file does, often in the
+ * middle of a bar: there, and before the grid, they are counted back from the first groove or drop, as the lines of 32 beats are (lines.ts).
+ */
 function phraseFrom(t: Track, beat: number): number {
   const c = t.map.chapters;
-  for (let i = c.length - 1; i >= 0; i--) if (beat >= c[i].fromBeat) return c[i].fromBeat;
-  return mod(-inBar(t.data.beats, 0), 4);
+  for (let i = c.length - 1; i > 0; i--) if (beat >= c[i].fromBeat) return c[i].fromBeat;
+  return -mod(-t.lines[0], LINE_BEATS);
 }
 
 /** Beats at `ms` since the track's last line of `every` beats (a bar, or four). */

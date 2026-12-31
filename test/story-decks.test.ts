@@ -61,6 +61,31 @@ test('the frame\'s beat clock is the track\'s: its beats, bars, phrases and temp
   assert.ok(Math.abs(beats - 63) <= 1 && Math.abs(bars - 16) <= 1 && phrases >= 3 && phrases <= 6, beats + ' ' + bars + ' ' + phrases);
 });
 
+// Many a file begins in the middle of a bar: its first chapter begins with that pickup, and its phrases do not. Some have lost the
+// first beat of their first bar (three beats, and the groove a bar before a whole number of phrases later).
+for (const pickup of [0, 1, 2, 3]) for (const bars of [16, 31]) test('an intro\'s phrases lie on bar lines and lead into the groove: ' + (pickup ? 'the grid begins on beat ' + (5 - pickup) + ' of a bar' : 'the grid begins on a bar line') + ', ' + bars + ' bars', function () {
+  const t = madeUp([['drums', bars], ['full', 32], ['pads', 16], ['rise', 8], ['full', 32], ['drums', 16]], { bpm: TRACK.bpm, pickup, firstMs: 1700 });
+  const c = buildMap(t).chapters, groove = c[1].fromBeat, b = new Booth();
+  assert.deepEqual([c[0].chapter, c[0].fromBeat, c[1].chapter, groove], ['intro', 0, 'groove', pickup + 4 * bars]);
+  b.load(1, t, { playing: true, onAir: true });
+  const phrases: number[] = [];
+  let was = NaN;
+  b.run((t.beats[groove].ms + 9000) / 1000, function () {
+    const k = Math.round(beatAt(t.beats, b.on[1].ms) - b.a.beatPhase) + 0; // (never -0)
+    if (b.a.onPhrase && k >= 0) phrases.push(k); // (the count runs on evenly before the grid)
+    if (!b.a.onBeat || b.frames.length < 30) return;
+    assert.equal(((b.a.beatIndex % 4) + 4) % 4, b.a.beatInBar, 'beat ' + k + ' is number ' + b.a.beatIndex);
+    if (k >= groove) assert.equal(b.a.beatIndex, k - groove);
+    else assert.ok(was !== was || b.a.beatIndex === was + 1, 'beat ' + k + ' is number ' + b.a.beatIndex + ' after ' + was);
+    if (pickup === 0 && bars === 16 && k < groove) assert.equal(b.a.beatIndex, k);
+    was = b.a.beatIndex;
+  });
+  const want: number[] = [];
+  for (let k = groove % 16; k < groove + 18; k += 16) want.push(k);
+  assert.deepEqual(phrases, want);
+  phrases.forEach(function (k) { assert.equal(t.beats[k].bar, 1); });
+});
+
 test('breakdown, drop and intensity are the map\'s; the drop is on its own first beat, once', function () {
   const b = new Booth();
   b.load(1, track('A'), { playing: true, onAir: true, ms: at(first('breakdown') - 8) });
