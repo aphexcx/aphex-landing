@@ -21,6 +21,7 @@ import { AudioFrame } from '../audio';
 import { Colors } from '../scene';
 import { Story } from '../story';
 import { bridgeUrl } from '../story/decks';
+import { Between } from '../story/lines';
 import { Accents, stageLights } from './accents';
 import { Engine, Key, Moment, RATE } from './engine';
 import { LEVEL } from './plot';
@@ -79,12 +80,12 @@ export class Lights {
     read();
   }
 
-  /** One frame of the page: what the lamps go by until the next. */
-  step(a: AudioFrame, show: Show): void {
+  /** One frame of the page: what the lamps go by until the next. `between`: where the music is between its lines. */
+  step(a: AudioFrame, show: Show, between: Between | null): void {
     if (!this.engine) return;
     // While only the leaving show is on the screen, the story is its own
     const slot = show.cur.unseen && show.prev ? show.prev : show.cur;
-    const m = show.open ? { story: slot.clock.story, beatPos: a.beatPos, bar: a.beatInBar + a.beatPhase, bpm: a.bpm, energy: a.intensity, colors: slot.frame.colors } : null;
+    const m = show.open ? { story: slot.clock.story, beatPos: a.beatPos, bar: a.beatInBar + a.beatPhase, bpm: a.bpm, energy: a.intensity, colors: slot.frame.colors, between } : null;
     this.told = { m, heard: stageLights.heard, at: this.clock() };
   }
 
