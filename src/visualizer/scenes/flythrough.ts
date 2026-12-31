@@ -26,7 +26,7 @@
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
-import { Chapter, Story, STORY_AT_REST } from '../story';
+import { Chapter, midway, Story, STORY_AT_REST } from '../story';
 import { logoGeometry } from '../logo';
 import { Base, persp } from './kit';
 import { Stock } from '../stock';
@@ -219,6 +219,7 @@ function underWay(ch: Chapter, b: number): boolean {
  */
 export function stateOf(s: Readonly<Story>): Look {
   const o = Object.assign({}, LOOK);
+  s = midway(s, ROAD_AT);   // (a build out of a groove: we are on the road already, and stay on it)
   const p = clamp(num(s.p, 0), 0, 1), b = Math.max(0, num(s.beatsIn, 0));
   const again = s.drops >= (s.chapter === 'drop' || s.chapter === 'peak' ? 2 : 1); // the second time round, bigger
   const late = 1 - Math.exp(-b / 64);

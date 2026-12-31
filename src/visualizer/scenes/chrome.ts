@@ -32,7 +32,7 @@
 
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, U } from '../scene';
-import { Chapter, Story } from '../story';
+import { Chapter, midway, Story } from '../story';
 import { logoGeometry } from '../logo';
 import { ChromeHint } from './chrome-hint';
 import { Base, ease, journey, pageRenderer, persp } from './kit';
@@ -2080,7 +2080,7 @@ export class Hero extends Base {
   }
 
   update(fr: Frame): void {
-    const a = fr.audio, s = fr.story, S = this.S;
+    const a = fr.audio, s = midway(fr.story, 0.45), S = this.S;   // (out of a groove: under the floor its lasers are on already)
     const dt = Math.min(Math.max(fr.dt, 0), 0.1);
     const bps = Math.max(a.bpm, 60) / 60;
     const db = dt * bps;                                       // beats since the last frame

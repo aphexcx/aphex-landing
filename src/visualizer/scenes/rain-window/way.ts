@@ -2,7 +2,7 @@
 // the clouds that gather for the third drop, the way down out of the storm in the intro and the way up into it at that drop.
 // Pure functions of the story. What they make of the weather and the light is in rain-window.ts (lookFor), of the camera in camera.ts.
 
-import { Story } from '../../story';
+import { falls, Story } from '../../story';
 import { ease } from '../kit';
 import { c01, lerp } from './contract';
 
@@ -61,6 +61,17 @@ export function gathers(s: Readonly<Story>): boolean {
 
 /** How much of a journey the first breakdown has time for: 0 a short one, 1 a long one. */
 export function longOf(s: Readonly<Story>): number { return s.beatsLeft === null ? 1 : c01((s.beatsIn + s.beatsLeft - 24) / 40); }
+
+/**
+ * The build that falls into a breakdown belongs to the groove (or the peak) before it, of `long` beats: here a groove lasts until its
+ * breakdown begins, and the way in, the word and the reveal wait for that. A build of its own would write the word before the finger comes.
+ */
+export function grooveOn(s: Readonly<Story>, long: number): Readonly<Story> {
+  const fell = falls(s), groove = (s.chapter === 'groove' || s.chapter === 'peak') && s.toBreak !== s.beatsLeft;   // (one with such a build at its end)
+  if (s.toBreak === null || !(fell || groove)) return s;
+  const b = fell ? long + s.beatsIn : s.beatsIn;
+  return Object.assign({}, s, { chapter: fell ? (s.drops > 0 ? 'peak' : 'groove') : s.chapter, beatsIn: b, beatsLeft: s.toBreak, p: c01(b / Math.max(1, b + s.toBreak)) });
+}
 
 /**
  * THE WAY IN: we come down out of the storm's clouds, backwards, so that they go away from us and up; the lake and the land open
