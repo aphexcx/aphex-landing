@@ -27,6 +27,23 @@ function sectionsOf(channels: string[]): number[] {
   });
 }
 
+/** Whether two sticks are one lamp that stands in two places: they hear the same channels and understand the same by them. */
+export function alike(a: Fixture, b: Fixture): boolean { return a.kind === 'stick' && b.kind === 'stick' && a.address === b.address && a.profile === b.profile; }
+/**
+ * Why this stick is not played, in words; '' when it is. Its profile must name colours, and its channels must be nobody else's: another light's, the ceiling's
+ * (`zones`: three channels each), or those of a stick before it in the rig that is played and shows something else. An address typed wrong at a stick must not
+ * cost any other light its values.
+ */
+export function idle(rig: Rig, f: Fixture, zones: Array<{ address: number }> = []): string {
+  if (f.kind !== 'stick') return '';
+  const names = function (g: Fixture): string[] { const p = rig.profiles[g.profile]; return p ? p.channels : []; }, last = function (g: Fixture): number { return g.address + Math.max(1, names(g).length) - 1; };
+  if (!names(f).some(function (n) { return !!COLOUR[n]; })) return f.id + ': profile ' + f.profile + ' names no colours';
+  const me = rig.fixtures.indexOf(f), on = rig.fixtures.filter(function (g, i) {
+    return g !== f && g.address <= last(f) && last(g) >= f.address && (g.kind !== 'stick' || (i < me && !alike(f, g) && !idle(rig, g, zones)));
+  }).map(function (g) { return g.id; }).concat(zones.some(function (z) { return z.address <= last(f) && z.address + 2 >= f.address; }) ? 'the ceiling' : []);
+  return on.length ? f.id + ' lies on ' + on.join(', ') : '';
+}
+
 export function lightOf(f: Pick<Fixture, 'address'>, profile: Profile | undefined, values: Values): Light {
   const names = profile ? profile.channels : [], section = sectionsOf(names);
   const at = function (i: number): number { return i < 0 ? 0 : Math.min(255, Math.max(0, Number(values[f.address + i]) || 0)); };

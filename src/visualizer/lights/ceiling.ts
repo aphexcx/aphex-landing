@@ -21,7 +21,7 @@
 // for the hits, where the stage's are.
 
 import { Cell, Plot, Rgb } from './plot';
-import { bang, blend, clamp01, climb, crest, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';
+import { bang, blend, clamp01, climb, crest, deep, left, lerp, mod, Now, Put, round, smooth, stretch, wave } from './shapes';
 
 /** A number of its own for each zone, 0 to 1. */
 function own(k: number): number { const x = Math.sin(k * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); }
@@ -81,9 +81,6 @@ function zone(n: Now, c: Cell, k: number): [Rgb, number] {
     }
   }
 }
-
-/** A colour with most of its white taken out, and its hue kept: these lights have no white of their own, and small bright dots over one's head look paler than a lit wall. */
-function deep(c: Rgb): Rgb { const w = 0.7 * Math.min(c[0], c[1], c[2]), top = Math.max(c[0], c[1], c[2]) - w; return top > 1e-3 ? [(c[0] - w) / top, (c[1] - w) / top, (c[2] - w) / top] : c; }
 
 /** The ceiling's look of this moment. (The brightest colour stays as it is: it is the hits' and the stars'.) */
 export function ceilingOf(now: Now, plot: Plot, put: Put): void {

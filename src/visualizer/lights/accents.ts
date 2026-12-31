@@ -14,6 +14,7 @@
 
 import { Rgb } from './plot';
 
+/** (The sticks go with the bars: a colour from the floor up.) */
 export type Where = 'all' | 'bars' | 'heads' | 'big' | 'ceiling';
 
 /** A colour as a scene has it. */

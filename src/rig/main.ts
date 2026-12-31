@@ -4,7 +4,7 @@
 
 import { Book } from './book';
 import { Ceiling, ceilingLine, fingerprint, parseCeiling, unplaced, zoneColours } from './ceiling';
-import { DARK, follow, Identify, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
+import { alike, DARK, follow, Identify, idle, lampColour, lightsOf, mean, screenColour, Values, whiteOf } from './dmx';
 import { command } from './keys';
 import { Room, View } from './room';
 import { another, Booth, bringIn, defaultRig, Fixture, isAddress, Kind, merge, outside, parseRig, Rig, rigText } from './rig';
@@ -21,7 +21,7 @@ function icon(name: string): SVGSVGElement {
 }
 /** What stands in the room beside the lights. */
 const NAMES: { [id: string]: string } = { booth: 'DJ Booth', audience: 'Crowd', room: 'Room' };
-const ICONS: { [what: string]: string } = { bar: 'rectangle-horizontal', bigbar: 'rectangle-horizontal', head: 'spotlight', booth: 'disc-3', audience: 'users', room: 'circle-dashed' };
+const ICONS: { [what: string]: string } = { bar: 'rectangle-horizontal', bigbar: 'rectangle-horizontal', head: 'spotlight', stick: 'rectangle-vertical', booth: 'disc-3', audience: 'users', room: 'circle-dashed' };
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLElementTagNameMap[K] { const e = document.createElement(tag); e.textContent = text; return e; }
 
 let rig: Rig = defaultRig();
@@ -204,6 +204,9 @@ function panel(): void {
   if (f) el<HTMLSelectElement>('profile').replaceChildren(...Object.keys(rig.profiles).concat(f.profile in rig.profiles ? [] : f.profile).map(function (p) { return new Option(p, p, false, p === f.profile); }));
   const floor = one.querySelector<HTMLButtonElement>('.floor');
   if (f && floor) floor.disabled = f.y === 0;
+  const says = one.querySelector<HTMLElement>('.says');
+  if (f && says) says.textContent = about(f);
+  aside();
   shine();
   numbers.forEach(function (n) { const v = String(n.now()); if (n.box.value !== v) n.box.value = v; });
   state();
@@ -224,6 +227,20 @@ function place(id: string): HTMLElement[] {
   return [head(id, NAMES[id]), set(number('Radius', function () { return rig.room; }, 'radius', { unit: 'm', step: 0.1, min: 1, max: 50 }), number('Ceiling Height', function () { return rig.room; }, 'height', { unit: 'm', step: 0.1, min: 1, max: 30 })),
     note('Drag a light, or its number, to where it stands. The green arrow lifts it; Turn (T) turns it.'), note('Drag beside it to look around, with Shift to slide, and scroll to come closer.')];
 }
+/** Why this one is a stick that the show does not play; '' for all others. */
+function resting(f: Fixture): string { return idle(rig, f, ceiling ? ceiling.zones : []); }
+/** The sticks that are not played, below the list. */
+function aside(): void {
+  const all = (rig.odd || []).map(function (o) { return o.why; }).concat(rig.fixtures.map(resting).filter(Boolean));
+  el('aside').textContent = 'Not played: ' + all.join('; ') + '.';
+  el('aside').hidden = !all.length;
+}
+/** What there is to say of a light beside its button. */
+function about(f: Fixture): string {
+  const same = rig.fixtures.filter(function (g) { return g !== f && alike(f, g); }).map(function (g) { return g.id; });
+  return resting(f) ? 'Not played: see below the list.' : same.length ? 'Shows the same as ' + same.join(' and ') + '.' : !store || !store.line ? ''
+    : !store.mayLight ? 'The show is running the lights.' : whiteOf(f, rig.profiles[f.profile]) === null ? 'Profile ' + f.profile + ' names no colours.' : 'White for 3 seconds (I)';
+}
 /** What can be typed about the light that is picked, and done with it. */
 function fields(id: string): HTMLElement[] {
   // Of this light, whichever one is picked by the time a number is taken in.
@@ -237,14 +254,16 @@ function fields(id: string): HTMLElement[] {
   out.push(set(number('Left / Right', own, 'x', METRES), number('Height', own, 'y', { unit: 'm', step: 0.05, min: 0 }), number('Back / Front', own, 'z', METRES),
     number('Turned', own, 'yaw', DEGREES), number('Tipped Up', own, 'pitch', DEGREES), number('Rolled', own, 'roll', DEGREES),
     number('DMX Address', own, 'address', { step: 1, min: 1, max: 512 }), ...(big ? [number('Length', own as () => { length: number }, 'length', { unit: 'm', step: 0.1, min: 0.1, max: 20 })] : []), which));
+  const says = note(about(f));
+  says.classList.add('says');
   if (store && store.line) {
     const known = whiteOf(f, rig.profiles[f.profile]) !== null, ask = button('Light the Real One', answer, { icon: 'lightbulb', words: true });
     ask.setAttribute('aria-keyshortcuts', 'I');
     ask.disabled = !known || !store.mayLight;
     const act = make('div'); act.className = 'act';
-    act.append(ask, note(!store.mayLight ? 'The show is running the lights.' : !known ? 'Profile ' + f.profile + ' names no colours.' : 'White for 3 seconds (I)'));
+    act.append(ask, says);
     out.push(act);
-  }
+  } else if (f.kind === 'stick') out.push(says);
   return out;
 }
 
@@ -327,6 +346,7 @@ async function watch(): Promise<void> {
       if (text !== null) try { ceiling = parseCeiling(text); line = ceilingLine(ceiling); } catch (e) { line = NO_CEILING + ', its file is refused: ' + why(e) + '.'; }
       el('ceiling').textContent = line;
       hang();
+      aside();
     }
   } catch (e) { /* the server is gone: missed() says so */ }
   setTimeout(watch, 2000);
@@ -347,7 +367,7 @@ function missed(e: unknown): void {
 }
 function answer(): void {
   const f = light(), set = f && whiteOf(f, rig.profiles[f.profile]);
-  if (!identify || !set) return;
+  if (!identify || !set || resting(f!)) return;
   identify.start(set).then(function () { say(''); }, function (e) { say('The light was not lit: ' + why(e)); });
 }
 
@@ -389,6 +409,7 @@ el('file').addEventListener('change', function () { const i = el<HTMLInputElemen
 el('add-bar').addEventListener('click', function () { add('bar'); });
 el('add-head').addEventListener('click', function () { add('head'); });
 el('add-bigbar').addEventListener('click', function () { add('bigbar'); });
+el('add-stick').addEventListener('click', function () { add('stick'); });
 /** Escape: a drag that is going on is given up, and the rig is what it was when it began; else what is picked is let go. */
 function leave(): void {
   const was = book.giveUp();

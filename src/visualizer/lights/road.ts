@@ -139,7 +139,7 @@ export class Lights {
   /** The lights in a line, for the stats; empty where there are none. */
   line(): string {
     const e = this.engine;
-    return !e ? '' : 'lights ' + e.plot.rig.fixtures.length + (e.plot.zones.length ? ' and ' + e.plot.zones.length + ' ceiling zones' : '') + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
+    return !e ? '' : 'lights ' + e.plot.lights + (e.plot.zones.length ? ' and ' + e.plot.zones.length + ' ceiling zones' : '') + ' · ' + (this.ws && this.ws.readyState === 1 ? Math.round(this.second.rate) + ' a second' : 'NOT SENT: no bridge') + ' · master ' + Math.round(e.master * 100) + '%' +
       (e.blackout ? ' · BLACKOUT' : '') + (e.hold ? ' · HELD' : '');
   }
 
@@ -182,6 +182,7 @@ export class Lights {
     this.engine = e;
     this.rested = false;
     if (e.plot.overlaps.length) console.warn('rig.json: lights that lie on one another: ' + e.plot.overlaps.join(', ') + '. A strobe or an unknown channel stays 0 all the same.');
+    if (e.plot.aside.length) console.warn('rig.json: sticks that are not played: ' + e.plot.aside.join('; ') + '.');
     if (e.plot.clashes.length) console.warn('ceiling.json: zones that lie on a light of rig.json are not played, the channels are the light\'s: ' + e.plot.clashes.join(', ') + '.');
     if (!this.ws) this.connect();
   }
