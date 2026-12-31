@@ -7,8 +7,8 @@ import { test } from 'node:test';
 import { Bridge, bridgeOf, Build, buildOf, Link, linkText, May } from '../src/bridge';
 import { defaultRig, rigText } from '../src/rig/rig';
 import { findStore } from '../src/rig/store';
-import { AudioEngine } from '../src/visualizer/audio';
-import { openLights } from '../src/visualizer/lights/road';
+import { AudioEngine, AudioFrame } from '../src/visualizer/audio';
+import { Lights, openLights } from '../src/visualizer/lights/road';
 import { openDecks } from '../src/visualizer/story/rehearse';
 import { decode } from '../src/visualizer/story/decks';
 
@@ -54,9 +54,9 @@ class Permission {
 }
 
 /** Opens the page's decks, its lights and the rig room at an address, with the bridge's answers, and writes down all that is asked, in order. */
-async function opens(href: string, permission: Permission, run: (h: { asked: string[]; sockets: Any[]; link: Link | null; settle: () => Promise<void>; second: () => Promise<void> }) => Promise<void>, room = false, stats = false): Promise<void> {
+async function opens(href: string, permission: Permission, run: (h: { asked: string[]; sockets: Any[]; link: Link | null; settle: () => Promise<void>; second: () => Promise<void>; lamps: () => Promise<void> }) => Promise<void>, room = false, stats = false): Promise<void> {
   const g = globalThis as Any, had = ['location', 'navigator', 'window', 'fetch', 'WebSocket', 'setTimeout', 'setInterval', 'sessionStorage', 'localStorage'].map(function (k) { return [k, Object.getOwnPropertyDescriptor(g, k)] as const; });
-  const asked: string[] = [], sockets: Any[] = [], waits: (() => void)[] = [];
+  const asked: string[] = [], sockets: Any[] = [], waits: (() => void)[] = [], beats: (() => void)[] = [];
   const settle = async function (): Promise<void> { for (let i = 0; i < 30; i++) await Promise.resolve(); };
   const put = function (k: string, value: unknown): void { Object.defineProperty(g, k, { value, configurable: true, writable: true }); };
   put('location', new URL(href));
@@ -73,19 +73,28 @@ async function opens(href: string, permission: Permission, run: (h: { asked: str
   });
   put('WebSocket', class { readyState = 0; constructor(public url: string) { asked.push(url); sockets.push(this); } send(): void { /* */ } });
   put('setTimeout', function (fn: () => void) { waits.push(fn); return 0; });
-  put('setInterval', function () { return 0; });
+  put('setInterval', function (fn: () => void) { beats.push(fn); return 0; });
   put('sessionStorage', { getItem: function () { return null; }, setItem: function () { /* */ } });
   put('localStorage', { getItem: function () { return null; }, setItem: function () { /* */ } });
   try {
-    let link: Link | null = null;
+    let link: Link | null = null, lights: Lights | null = null;
     if (room) await findStore(function () { return false; }, bridgeOf(g.location));
     else {
       link = openDecks(new URL(href).searchParams, { useSource: function () { /* */ } } as unknown as AudioEngine).link;
       if (stats && link) link.ask(); // before Chrome's word is here
-      openLights(g.location, { hidden: false, addEventListener: function () { /* */ } } as unknown as Document);
+      lights = openLights(g.location, { hidden: false, addEventListener: function () { /* */ } } as unknown as Document);
     }
     await settle();
-    await run({ asked, sockets, link, settle, second: async function () { for (const w of waits.splice(0)) w(); await settle(); } });
+    await run({
+      asked, sockets, link, settle, second: async function () { for (const w of waits.splice(0)) w(); await settle(); },
+      /** The lights' socket opens, the page draws a frame, and the first one for the lamps is due. */
+      lamps: async function () {
+        for (const s of sockets) if (s.url.endsWith('/lights')) s.readyState = 1;
+        lights!.step({} as AudioFrame, { open: false, cur: { unseen: false }, prev: null } as never, null);
+        for (const b of beats) b();
+        await settle();
+      },
+    });
   } finally { for (const [k, d] of had) if (d) Object.defineProperty(g, k, d); else delete g[k]; }
 }
 const HERE = 'http://127.0.0.1:17352', WS = 'ws://127.0.0.1:17352';
@@ -97,6 +106,9 @@ test('the bridge\'s own page asks for what it always has, in the same words and 
     h.sockets[0].onopen();
     await h.settle();
     assert.deepEqual(h.asked, ['GET /local/pairing.json no-store', 'GET /local/corrections.json no-store']);
+    h.asked.length = 0;
+    await h.lamps();
+    assert.deepEqual(h.asked, ['GET /local/dmx.json no-store']);
     h.asked.length = 0;
     h.sockets[0].onclose();
     await h.second(); // the lights' files are read again every two seconds, and a socket that closed is opened again
@@ -113,6 +125,9 @@ test('https://aphex.cx, allowed: the same seven, on this Mac', async function ()
     h.sockets.filter(function (s) { return s.url === WS + '/deck'; })[0].onopen();
     await h.settle();
     assert.deepEqual(h.asked, [at('GET /local/pairing.json no-store'), at('GET /local/corrections.json no-store')]);
+    h.asked.length = 0;
+    await h.lamps();
+    assert.deepEqual(h.asked, [at('GET /local/dmx.json no-store')]);
   });
   await opens('https://aphex.cx/live/rig/', new Permission('granted'), async function (h) { assert.deepEqual(h.asked, ['may loopback-network', at('GET /local/rig.json no-store'), at('PUT /local/dmx.json')]); }, true);
 });
@@ -168,9 +183,22 @@ test('https://aphex.cx, blocked, or in a browser that knows no such permission: 
   }
 });
 
-test('a page anywhere else, and the drum loop, ask for nothing', async function () {
+test('a page anywhere else asks for nothing', async function () {
   for (const href of ['http://aphex.cx/live/', 'https://preview.example/live/']) await opens(href, new Permission('granted'), async function (h) { assert.deepEqual(h.asked, []); assert.equal(h.link, null); });
-  await opens('https://aphex.cx/live/?demo', new Permission('granted'), async function (h) { assert.ok(h.asked.indexOf(WS + '/deck') < 0); assert.equal(h.link, null); });
+});
+
+// The drum loop is the show without a deck, and so without the decks' three addresses. The lamps play to it: on the bridge's own page they always have
+test('the drum loop has the lights and no deck, on both pages alike; on aphex.cx only once the page may reach the bridge, and it never raises the question', async function () {
+  for (const [href, http] of [[HERE + '/live/?demo', ''], ['https://aphex.cx/live/?demo', HERE]]) await opens(href, new Permission('granted'), async function (h) {
+    await h.lamps();
+    assert.deepEqual(h.asked.filter(function (x) { return !/^may/.test(x); }), ['GET ' + http + '/local/rig.json no-store', 'GET ' + http + '/local/ceiling.json no-store', WS + '/lights', 'GET ' + http + '/local/dmx.json no-store']);
+    assert.equal(h.link, null);
+  });
+  for (const state of ['prompt', 'denied', null] as const) await opens('https://aphex.cx/live/?demo', new Permission(state), async function (h) {
+    await h.lamps(); await h.second();
+    assert.deepEqual([h.asked.filter(function (x) { return !/^may/.test(x); }), h.link], [[], null]);
+  });
+  assert.match(readFileSync('src/visualizer/main.ts', 'utf8'), /\n  const lights = openLights\(location, document\);\n/, 'whatever the options say');
 });
 
 // ---- Is it up to date ----

@@ -237,7 +237,7 @@ If the GPU resets, the picture comes back in the same page, with the sound and t
 
 | URL option | Does |
 | --- | --- |
-| `?demo` | Feeds a silent built-in drum loop in place of the microphone, for a preview without music. The loop is one whole track of 64 bars (two minutes): 16 bars of groove, 8 of breakdown that build up, the drop and 40 bars after it, so a scene tells its whole story in it |
+| `?demo` | Feeds a silent built-in drum loop in place of the microphone, for a preview without music. The loop is one whole track of 64 bars (two minutes): 16 bars of groove, 8 of breakdown that build up, the drop and 40 bars after it, so a scene tells its whole story in it. It looks for no deck, but where the page has a bridge that it may reach ("The show at the decks"), **the room's real lights play to it**, on aphex.cx as on the bridge's own page. So does a rehearsal (`?rehearse`) |
 | `?rehearse` | Plays a made-up track of 96 bars (under three minutes, with sound) as if a deck played it, with its map: every chapter of a story, with two breakdowns and two drops, round and round. `[` and `]` step back and on by a chapter |
 | `?rehearse=<analysis>&audio=<sound>` | The same with a real track: its analysis as the bridge's `library` writes it, and its sound (anything Chrome plays, and AIFF), both by their path on the page's own server, and only on a page served by this Mac. Without `audio` it runs in silence |
 | `&from=<chapter>` | Starts a rehearsal eight beats before that chapter first begins |

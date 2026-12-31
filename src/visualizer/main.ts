@@ -252,7 +252,8 @@ interface Stage {
   // The mixer's LOW knobs, for a page that has a deck bridge: the bass swap moves the lead
   const knobs = !sounds && !demo && bridgeOf(location) ? openKnobs(navigator, decks) : null;
 
-  const lights = openLights(location, document); // the room's, when this page has a bridge that knows a rig
+  // The room's, when this page has a bridge that knows a rig. Also under the drum loop (?demo) and a rehearsal (?rehearse): so the lamps are tried without a deck
+  const lights = openLights(location, document);
 
   // ---- Keep the screen awake ----
   const nav = navigator as Navigator & { wakeLock?: WakeLockApi };
