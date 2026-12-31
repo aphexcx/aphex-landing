@@ -34,7 +34,7 @@
 // The files they are made of are in live/rain-window/ and come through stock.ts; load() ends when every one is in.
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
-import { Chapter, CHAPTERS, Story, STORY_AT_REST } from '../story';
+import { Chapter, CHAPTERS, falls, Story, STORY_AT_REST } from '../story';
 import { Base, ease, mod, pageRenderer, persp } from './kit';
 import { BEFORE_THE_GLASS, CameraWay, metresAt, poseFor } from './rain-window/camera';
 import { ADD, BAR, BLOW, c01, groundSeen, hash, Kit, lerp, mat, mesh, Now, Part, POST, quads, SHEET, TAU, WIN, WORD_W, WORD_Y } from './rain-window/contract';
@@ -54,7 +54,7 @@ import { Room } from './rain-window/room';
 import { Sky } from './rain-window/sky';
 import { Stock } from './rain-window/stock';
 import { Tree } from './rain-window/tree';
-import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, headingAt, heightAt, highAt, INTO, lateFor, NOTCH, onceIn, PHOTO_AT, revealFor, riseAt, riseFor, scudFor, sinkAt, speedFor, sunHigh, TEASE, UNIT, wayIn } from './rain-window/way';
+import { bendAt, climbAt, cloudFor, Come, FASTEST, fewBeats, FINALE, fromTheLake, gathering, gathers, grooveOn, headingAt, heightAt, highAt, INTO, lateFor, NOTCH, onceIn, PHOTO_AT, revealFor, riseAt, riseFor, scudFor, sinkAt, speedFor, sunHigh, TEASE, UNIT, wayIn } from './rain-window/way';
 import { STROKES } from './rain-window/writing';
 
 
@@ -216,6 +216,13 @@ export function penMost(s: Readonly<Story>): number {
   if (s.chapter === 'build') return Math.max(least, STROKES * (len ? c01((c01(s.p) - 0.15) / 0.4) : c01(s.beatsIn / 8)));
   if (s.chapter !== 'breakdown') return least;
   return Math.max(least, STROKES * (len ? c01((s.beatsIn - Math.min(16, 0.1 * len)) / Math.min(24, 0.5 * len)) : c01((s.beatsIn - 1) / 12)));
+}
+
+/** The storm rises through a build that falls into a breakdown (grooveOn: all else in it is the groove's); in a day that has cleared up only the wind does. */
+export function risen(o: Look, s: Readonly<Story>): Look {
+  const k = falls(s) ? ease(c01(s.p)) : 0, storm = s.drops < FINALE - 1 ? k : 0;
+  if (k > 0) { o.wind = lerp(o.wind, 1, k); o.rain = lerp(o.rain, 1, storm); o.heavy = lerp(o.heavy, 1, storm); }
+  return o;
 }
 
 /** Seconds in which each number of the look goes most of its way to a new chapter's (crack: only as it heals, with the sky). */
@@ -495,6 +502,7 @@ export class RainWindow extends Base {
   private stood = new THREE.Vector3();   // where the camera stood on the frame before
   private at = new THREE.Vector3(0, 0, 12);
   private told: Story = Object.assign({}, STORY_AT_REST);
+  private long = 64;                     // beats of the groove, or the peak, before a build that falls into a breakdown
   private was: Chapter | null = null;
   private snap = true;
   private lastFrame = -Infinity;
@@ -644,7 +652,7 @@ export class RainWindow extends Base {
     const back = story.drops < this.toldDrops || (cued && by < 0) || (decks && this.byDecks && ((story.chapter === 'breakdown' && this.was === 'build') || (story.chapter === this.was && story.beatsIn < this.into - LOOP)));
     if (first || cued || story.drops !== this.toldDrops) this.from = undefined; else if (story.chapter !== this.was) this.from = this.reveal;
     const r = this.reveal = back || story.drops !== this.toldDrops ? revealFor(story, this.from) : Math.max(this.reveal, revealFor(story, this.from)), few = fewBeats(story, this.from), inn = this.wayThere(story, first || cued, back, beats);
-    const L = this.look, rose = L.aloft, want = lookFor(story, this.want, r, few, inn, first || (back && decks) ? NOT_YET : this.want), finale = story.drops >= FINALE && story.chapter !== 'intro';
+    const L = this.look, rose = L.aloft, want = risen(lookFor(story, this.want, r, few, inn, first || (back && decks) ? NOT_YET : this.want), f.story), finale = story.drops >= FINALE && story.chapter !== 'intro';
     if (story.chapter === 'intro' || finale || want.crack > 0 || gathering(story) > 0 || back) this.best = 0;
     this.into = story.beatsIn; this.byDecks = decks; this.ahead = story.toDrop; this.left = story.beatsLeft;
     this.toldDrops = story.drops;
@@ -703,7 +711,7 @@ export class RainWindow extends Base {
     this.clock += dt;
     this.drift += dt * (0.004 + 0.02 * L.wind);
     if (cut && story.chapter === 'drop' && (story.drops === 1 || bang) && (this.struck > 0.9 || !this.strike.big) && story.beatsIn < 1) this.hitBy(Object.assign({}, bang ? THIRD_STRIKE : FIRST_STRIKE, { sky: this.flashes.drop() }), bang ? 11 : 7);   // the first drop and the third come in a flash of lightning (whatever struck just before does not stand in its way; but a DJ who cues back to it again and again gets no strobe)
-    this.lightning(story, a, stab, dt);
+    this.lightning(story, f.story, a, stab, dt);
     const day = c01(L.day), W = this.w;
     W.uEye.value.copy(cam.position);
     W.uCamR.value.setFromMatrixColumn(cam.matrixWorld, 0);
@@ -974,7 +982,9 @@ export class RainWindow extends Base {
   private crackAt = 0;
 
   /** Frame.story as it is told here: a DJ's loop of a few beats does not turn the picture back. */
-  private tell(s: Readonly<Story>): Story {
+  private tell(as: Readonly<Story>): Story {
+    if ((as.chapter === 'groove' || as.chapter === 'peak') && as.beatsLeft !== null) this.long = as.beatsIn + as.beatsLeft;
+    const s = grooveOn(as, this.long);
     const o = this.told, back = !this.snap && this.was === s.chapter && s.drops === o.drops && s.beatsIn < o.beatsIn && o.beatsIn - s.beatsIn < LOOP;
     const p = back ? Math.max(o.p, s.p) : s.p, b = back ? o.beatsIn : s.beatsIn;
     Object.assign(o, s);
@@ -1035,12 +1045,13 @@ export class RainWindow extends Base {
    * Strikes on the synth's stabs (strikeOn) and, where there are none, on the music's beat (strikeFor), those never within a
    * second and a half of the last; and what is left of it.
    */
-  private lightning(story: Readonly<Story>, a: Frame['audio'], stab: number, dt: number): void {
+  private lightning(story: Readonly<Story>, raw: Readonly<Story>, a: Frame['audio'], stab: number, dt: number): void {
     this.struck = Math.min(99, this.struck + dt); this.flashes.tick(dt, dt * a.bpm / 60);
     const on = stab > 0 && this.struck > 0.6 ? strikeOn(story, this.gap, this.heard) : null;
     if (on) this.hitBy(on, this.heard % 997 + 1000);
     else if (a.onBeat && this.struck > 1.5 && this.flashes.room(story.toDrop, a.bpm / 60) && (story.chapter !== 'breakdown' || story.drops >= FINALE || this.without > 32)) {
-      const s = strikeFor(story, a.beatIndex);
+      const s = strikeFor(story, a.beatIndex), k = falls(raw) ? c01(raw.p) : 0;   // (in a build that falls each comes nearer)
+      if (s && k > 0) { s.near = lerp(s.near, 0.85, k); s.gain = lerp(s.gain, 0.62, k); s.bolt = s.bolt || k > 0.4; }
       if (s) { this.hitBy(s, mod(a.beatIndex, 997) + 1); this.flashes.lit(); }
     }
     const s = this.strike, r = this.boltSeed, high = this.look.aloft, soft = lerp(s.rise ?? 0.07, 0.20, high), T = this.struck, B = this.w.uBolt.value;

@@ -73,7 +73,7 @@ import * as THREE from 'three';
 import { AudioFrame } from '../audio';
 import { LETTERS } from '../logo';
 import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
-import { Chapter, Story } from '../story';
+import { Chapter, falls, Story } from '../story';
 import { Stock } from '../stock';
 import { Base } from './kit';
 import { Moment } from './logo-away';
@@ -2835,7 +2835,7 @@ export class Sign extends Base {
     this.lastT = fin(f.t);
     const chapter = s.chapter, drops = Math.max(0, Math.floor(fin(s.drops)));
     const beatsIn = Math.max(0, fin(s.beatsIn));
-    const toDrop = s.toDrop === null ? null : Math.max(0, fin(s.toDrop));
+    const toDrop = s.toDrop === null || falls(s) ? null : Math.max(0, fin(s.toDrop));   // (a build that falls counts down to nothing, however soon a drop comes after it)
     const at: Place = placeIn(beatsIn, musicBeat, fin(a.beatInBar), phase);
     if (chapter === 'drop') { at.beat = beatsIn; at.phrase = Math.floor(beatsIn / 16); at.pb = beatsIn - at.phrase * 16; }
     const first = !this.entered;

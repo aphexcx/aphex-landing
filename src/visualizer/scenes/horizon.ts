@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
-import { Chapter, Story } from '../story';
+import { Chapter, falls, midway, Story } from '../story';
 import { HorizonHint } from './horizon-hint';
 
 /** World units travelled per beat. */
@@ -202,7 +202,7 @@ function aim(s: Readonly<Story>, v: number, t: number, shove: number, phrase: nu
     o.bank = 0.46 * ease((u - 0.34) / 0.12) * (1 - ease((u - 0.60) / 0.18));
     o.shake = Math.max(0, p - 0.6) * 0.012;                              // its last bars shake
     // it holds its breath: in the last beat before a drop that is known only the last bead of the sun is left
-    const near = s.toDrop !== null ? s.toDrop : s.beatsLeft;
+    const near = falls(s) ? null : s.toDrop !== null ? s.toDrop : s.beatsLeft;
     o.light = near !== null ? 1 - 0.8 * (1 - ease((near - 0.15) / 1.35)) : 1;
   } else if (s.chapter === 'outro') {
     // sun and moon part over the first bars; then the moon hangs, and drifts for as long as this is held
@@ -1400,7 +1400,7 @@ class Horizon implements Scene {
   }
 
   update(f: Frame): void {
-    const a = f.audio, s = f.story, t = f.t;
+    const a = f.audio, s = midway(f.story, 0.35), t = f.t;   // (out of a groove: the moon is on its way over the sun already)
     const dt = Math.max(0, f.dt || 0);
     const bpm = a && a.bpm > 0 ? a.bpm : 120;
     // the loudness the page reads takes some beats to rise after a breakdown: the drop does not wait for it

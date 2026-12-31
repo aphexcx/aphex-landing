@@ -194,6 +194,17 @@ test('Letters: seen from EYE the bars of the breakdown are the word, though they
   assert.ok(Math.max(...sizes) / Math.min(...sizes) > 5, 'some are giants');
 });
 
+test('Letters: where a build falls into a breakdown the X comes home too, a beat before: the word is whole once, and comes apart', () => {
+  const off = function (fell: boolean): number { // how far from home its bars are at the end of a build whose drop is still far
+    const bars = new Bars(SHAPES), far: Track = [['build', 32], ['breakdown', 64], ['build', 32], ['drop', 16]];
+    let last: Story | null = null;
+    for (let b = 0; b < 31.98; b += 1 / 24) { const s = Object.assign(storyAt(far, b, last), { toBreak: fell ? 32 - b : null }); bars.step(s, music(b), last ? 1 / 24 : 0, 0); last = s; }
+    return Math.max(...SHAPES.map((p, i) => bars.shown[i].p.distanceTo(p.home)));
+  };
+  assert.ok(off(true) < 0.05, 'a bar is still ' + off(true).toFixed(2) + ' away');
+  assert.ok(off(false) > 1.2, 'without it the X would hang in the ring: ' + off(false).toFixed(2));
+});
+
 test('Letters: the build locks A, P, H, E in turn, on the beat, with room left for the X; the X only with the drop', () => {
   for (const L of [2, 4, 8, 12, 16, 24, 32, 36, 64]) {
     const at = lockBeats(L);

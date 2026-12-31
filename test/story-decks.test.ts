@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { beatAt, bridgeUrl, connectDecks, decode, Decks, SURE_MS } from '../src/visualizer/story/decks';
 import { buildMap, storyAt } from '../src/visualizer/story/map';
 import { at, Booth, heard, TRACK, track } from './booth';
+import { madeUp } from './made-up-tracks';
 
 const MAP = buildMap(TRACK);
 /** The deck has just played into another chapter: the story stands at its edge until that is sure. */
@@ -76,6 +77,32 @@ test('breakdown, drop and intensity are the map\'s; the drop is on its own first
   assert.deepEqual([broke, dropped], [1, 1]);
   assert.ok(atDrop - first('drop') >= 0 && atDrop - first('drop') < 0.25, String(atDrop)); // sure of it within a tenth of a second
   assert.ok(b.a.intensity > 0.9 && b.a.dropFlash < 0.2);
+});
+
+test('a build that falls into a breakdown is still the groove to the page: its kick, its level, no breakdown; and at its end no drop strikes, the breakdown begins', function () {
+  // bars: groove from 9, the riser from 33 (the kick is out from 37), the breakdown from 41, its own build from 57 to the drop at 65
+  const a = madeUp([['drums', 8], ['full', 24], ['lift', 4], ['surge', 4], ['pads', 16], ['rise', 8], ['full', 24], ['drums', 8]]), m = buildMap(a), b = new Booth();
+  assert.deepEqual(m.chapters.map(function (c) { return c.chapter + ' ' + (c.fromBeat / 4 + 1); }), ['intro 1', 'groove 9', 'build 33', 'breakdown 41', 'build 57', 'drop 65', 'peak 69', 'outro 89']);
+  const beat = function (): number { return beatAt(a.beats, b.on[1].ms); };
+  b.load(1, a, { playing: true, onAir: true, ms: a.beats[4 * 28].ms });
+  b.run(0.5);
+  const kicks: number[] = [], began: number[] = [], drops: number[] = [], told: string[] = [];
+  let least = 9, flash = 0;
+  b.beats(4 * 42, function () {
+    const c = b.chapter(), at = beat();
+    if (told[told.length - 1] !== c) told.push(c);
+    if (b.a.onKick) kicks.push(Math.floor(at + 0.02) - 128);
+    if (b.a.onBreakdown) began.push(Math.floor(at) - 160);
+    if (b.a.onDrop) drops.push(Math.floor(at) - 256);
+    if (at < 256) flash = Math.max(flash, b.a.dropFlash);
+    if (at > 128 && at < 144) least = Math.min(least, b.a.intensity);
+    if (at < 160) assert.equal(b.a.breakdown, false, 'at beat ' + at);
+    else if (at > 160.3 && at < 256) assert.equal(b.a.breakdown, true, 'at beat ' + at);
+  });
+  assert.deepEqual(told, ['groove', 'build', 'breakdown', 'build', 'drop', 'peak']);
+  assert.deepEqual(kicks.filter(function (k) { return k >= 0 && k < 128; }), Array.from({ length: 16 }, function (_, i) { return i; }), 'a kick on every beat of the build that the track has one on, and none after');
+  assert.deepEqual([began, drops], [[0], [0]], 'the breakdown begins with its own first beat; the one drop is the one after it');
+  assert.ok(flash < 0.01 && least > 0.9, 'flash ' + flash + ', level ' + least);
 });
 
 /** What the microphone hears in every frame: the room's levels, and a kick of its own where the track has none, the whole time. */
