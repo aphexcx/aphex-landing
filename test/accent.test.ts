@@ -174,6 +174,19 @@ test('a drop ends what is still in the air of the line before it, and is never s
   assert.equal(strikeOf({ chapter: 'drop', first: true }, say('build', 60), 0.2), null, 'the decks\' line is the drop\'s before the story has turned');
 });
 
+test('what each chapter is struck with, on its first beat and later, by the decks\' word and by the story\'s', function () {
+  const rows: Array<[Chapter, boolean, number, string]> = [
+    ['intro', false, 1, 'crash'], ['intro', false, 0.2, 'soft'], ['groove', true, 1, 'crash'], ['groove', false, 1, 'crash'], ['breakdown', true, 0.9, 'crash'], ['breakdown', false, 0.2, 'soft'],
+    ['build', true, 0.2, 'lift'], ['build', false, 0.2, 'lift'], ['peak', false, 1, 'crash'], ['outro', true, 1, 'crash'], ['outro', false, 1, 'crash'],
+  ];
+  const s = { p: 0.5, drops: 2 }, much = function (c: Chapter): number { return strikeOf({ chapter: c, first: false }, { chapter: c, p: 0.5, drops: 2 }, 1)!.much; };
+  for (const [chapter, first, energy, kind] of rows) {
+    assert.equal(strikeOf({ chapter, first }, Object.assign({ chapter: 'groove' as Chapter }, s), energy)!.kind, kind, chapter + ' by the decks: the story turns a moment later');
+    assert.equal(strikeOf({ chapter: null, first: false }, Object.assign({ chapter }, s), energy)!.kind, chapter === 'breakdown' ? 'soft' : kind, chapter + ' by ear');
+  }
+  assert.ok(much('peak') > much('groove') && much('groove') > much('outro'), 'the peak is the strongest');
+});
+
 test('told ahead, for the lamps: struck as long before the line as their light takes, on the same line, once', function () {
   const s = new Strikes(), at: number[] = [], ahead = 0.14;
   let was: Accent | null = null;

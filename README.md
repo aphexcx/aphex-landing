@@ -27,6 +27,21 @@ From the microphone a show hands over to the next one on the phrase line its out
 
 Every show gets the story each frame as `Frame.story` and in the shaders as `uChapter`, `uChapterP`, `uBuild`, `uToDrop`, `uDrops` and `uVocal` (the clock: `src/visualizer/story.ts`; the contract: `src/visualizer/scene.ts`). A show with a story of its own declares `story` and says what plays on its drop: one of the shared drop effects (`flash-cut`, `white-out`, `zoom-punch`, `shockwave`, `glitch-burst`), the page's pick of them, or its own bang. A show without one gets the plain story (`src/visualizer/plain.ts`): it floats in the breakdown, the pace and the picture close in through the build, a drop effect plays over it with new colours, and the peak pumps harder than the groove. The first show's story begins with the first picture, not while the page is still getting its scenes ready.
 
+### The accent on the line
+
+In trance the music changes every 32 beats, and whichever show is on the screen answers it (`src/visualizer/accent.ts`): the page draws the accent over the finished picture, so no show has to know of it, and the room's lights strike with it.
+
+| Chapter | On the screen | In the room |
+| --- | --- | --- |
+| groove, peak, outro, an intro with its kick, and the first beat of a breakdown | a crash: light bursts out of the middle in the show's colours, lights the picture up, jolts and bends it, throws sparks, and dies away in four beats. Three figures in turn: a ring, shafts of light, two curtains. The strongest in a peak | every lamp at once in the brightest colour, down over three beats; over the crowd the same figure rolls on |
+| the rest of a breakdown, an intro without a kick | a slow wide wave of light, eight beats long, no jolt | a slow wave from the booth over the crowd, the heads swell with it; nothing sharp |
+| build | light rises through the picture from the floor | a run from the outermost bars in to the booth, and from the walls to the middle of the ceiling |
+| drop | nothing: the drop is the accent | nothing: the hit is there already |
+
+From the decks the lines are the track's own (`src/visualizer/story/lines.ts`), worked out as it is loaded: every 32 beats between the places where its map says that the music changes, a peak's counted from its drop, a build's on from the breakdown before it, an intro's back from its end. Where two such places are no whole number of 32 beats apart, one step between them is another one, and it stands where the sound itself turns. From the microphone the lines are every 32 beats of the page's own count, which begins anew at a drop, and there are none while nothing is heard. A line is struck once: a loop held over one strikes once a bar at the most. It is no change of show, and `Frame.audio.onPhrase` stays what it was, every 16 beats of the chapter.
+
+### A change of show
+
 A change of show is one of two moments, which set how long it is. The hand-over between the two pictures is one a show asks for, or one of the shared set (`src/visualizer/transitions.ts`), never the same twice in a row; or the shows play their own exit and entrance (`Frame.exit`, `Frame.arrive` and `moves` in `src/visualizer/scene.ts`).
 
 | Moment | When | Length | The shared set |
@@ -110,7 +125,7 @@ The lights follow the same story as the picture, from the decks or from the micr
 | breakdown | long low waves from colour to colour, no beat | sweep slowly under the ceiling, wider and brighter as it goes on | a breath |
 | build | the light runs in from the outermost to the booth, a step a beat, two over the last sixteen beats before the drop, four over the last eight | draw together under the middle of the ceiling | rises in the second half |
 | drop | everything on; then the whole room on every beat, its two sides in two colours that change places; everything on once more in its middle | wide, over the crowd, one side against the other | with every beat |
-| peak | a chase across the bars and the big bar, there and back, other ways every four bars; every eight bars one beat of dark, and a hit | fan out and in on the bar lines, and for every other eight bars on the other side of the ceiling | part of the chase, and alone in that dark beat |
+| peak | a chase across the bars and the big bar, there and back, other ways every four bars; before each line one beat of dark, and the hit on it | fan out and in on the bar lines, and for every other eight bars on the other side of the ceiling | part of the chase, and alone in that dark beat |
 | outro | the beat thins out, the outermost first, into the next intro's swell; it can be held | back to the wall | barely lit |
 
 The ceiling does not beat with the bars. It is the one light that can carry a shape over the whole crowd, so it carries what they do, in the same direction and over the heads of the people (`ceiling.ts`):
@@ -126,6 +141,8 @@ The ceiling does not beat with the bars. It is the one light that can carry a sh
 | outro | it goes out from the back to the booth |
 
 A look goes by where the zones hang. Where they are strips side by side, a cable each, the waves go across the strips, to the sides or out from the middle, and the lighthouse is one side and then the other: a way in which the zones' middles lie close together, beside the other way, does not count. Zones that all have the same place in the file (nobody has mapped them yet) are laid out over the ceiling in their order.
+
+On the lines, every 32 beats, the accent goes over all of it ("The accent on the line").
 
 How bright the ceiling is beside the stage is one number in its file, `"level"`, from 0 to 1 and 0.9 when it is not given: over everything the ceiling does, a flash and the calm look too, and taken over within two seconds while the show runs.
 
