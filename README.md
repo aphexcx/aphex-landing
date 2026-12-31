@@ -67,7 +67,7 @@ Chrome keeps the answers for aphex.cx, and what was allowed for `http://127.0.0.
 
 | The bar begins | What it means |
 | --- | --- |
-| green: `BRIDGE CONNECTED: it and the page at aphex.cx are the same version` | all is well (`of an unknown build`, amber: that one was built without git). On the bridge's own page it is always green, also when `main` is newer |
+| green: `BRIDGE CONNECTED: it and the page at aphex.cx are the same version` | all is well (`of an unknown build`, amber: that one was built without git). The bridge's own page, freshly loaded, is green also when `main` is newer |
 | amber: `BRIDGE CONNECTED, BUT OLDER` | something was merged since the bridge was built, be it only a text; both builds are named. The show goes on: what an old bridge does not tell yet, the page does without. Start it again from the newest `main` when there is time |
 | amber: `BRIDGE CONNECTED, BUT NEWER` | reload the page. A browser may keep what it has of aphex.cx for ten minutes, so for that long a reload can bring the old one |
 | red: `NO BRIDGE ON THIS MAC, or one too old for this page` | it is not running, or it is from before it let aphex.cx in. The page looks for it every second |
