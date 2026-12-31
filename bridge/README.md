@@ -76,12 +76,16 @@ terminal says `The decks are heard again`.
 
 1. **Take the decks' network adapter out of the Mac, count to ten, and put it back in.** Not only the cable: the adapter. The
    bridge joins again by itself.
-2. **Another cable, and another port on the decks' switch.**
+2. **Pull the ceiling's cable, if it is in the decks' switch.** The show can do without the ceiling, not without the decks.
+3. **Another cable, and another port on that switch.**
 
 Seen with four real CDJ-3000s and a mixer on 2026-12-30, for over an hour. All of them fell silent at the same moment, and went on
 calling. They did not count this Mac among the devices they see, and the ceiling's boxes on the same adapter did not answer
-either: what the Mac sent by that adapter seems to have reached nobody. The cable's link went down and came back four times, and that did not help; the
-adapter was not pulled. NOT KNOWN: whether it was the adapter, the cable or the switch. NOT VERIFIED: that 1 or 2 ends it.
+either: what the Mac sent by that adapter seems to have reached nobody. The cable's link went down and came back four times, and
+that did not help; the adapter itself was not pulled. It began 48 seconds after the ceiling's packets did, 960 a second by the same
+adapter, and it went on long after nothing got out to the boxes any more. NOT KNOWN: whether it was the adapter, the cable, the
+switch or the ceiling's traffic. NOT VERIFIED: that 1, 2 or 3 ends it. Best is an adapter and a switch for the decks alone, and no
+cable between that switch and the ceiling's (NOT TRIED).
 
 One deck that is silent while another is heard gets no such line: the page's stats have `NOT HEARD` on that deck. Decks that are
 switched off do not get it either.

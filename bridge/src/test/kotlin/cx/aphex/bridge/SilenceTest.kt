@@ -56,7 +56,7 @@ class SilenceTest {
 
     @Test
     fun `the words name the decks, their adapter, what to try, and where the Mac's route to them goes`() {
-        val tries = "Try: 1. take the decks' network adapter out of the Mac, count to ten, put it back in. 2. another cable, and another port on the decks' switch."
+        val tries = "Try: 1. take the decks' network adapter out of the Mac, count to ten, put it back in. 2. pull the ceiling's cable, if it is in the decks' switch. 3. another cable, and another port on that switch."
         assertEquals(
             "DECKS FOUND BUT NOT HEARD: decks 1, 2, 3 and 4 are on en7 (USB LAN), and none says what it plays. What this Mac sends does not seem to reach them. $tries" +
                 " The Mac's route to deck 1 is right (en7).",
@@ -64,10 +64,10 @@ class SilenceTest {
         )
         assertEquals(
             "DECKS FOUND BUT NOT HEARD: deck 2 is on en7 (USB LAN), and does not say what it plays. What this Mac sends does not seem to reach it. $tries" +
-                " The Mac's route to deck 2 goes by en9 (Phone), not by en7. That alone silences no deck: do 1 and 2 first (bridge/README.md, \"The network on the night\").",
+                " The Mac's route to deck 2 goes by en9 (Phone), not by en7. That alone silences no deck: do 1 to 3 first (bridge/README.md, \"The network on the night\").",
             Silence.words(listOf(2), "en7", 2 to "en9") { mapOf("en7" to "en7 (USB LAN)", "en9" to "en9 (Phone)").getValue(it) },
         )
-        assertContains(Silence.words(listOf(2, 3), "en7", null) { it }, Regex("^DECKS FOUND BUT NOT HEARD: decks 2 and 3 are on en7,.*decks' switch\\.$"))
+        assertContains(Silence.words(listOf(2, 3), "en7", null) { it }, Regex("^DECKS FOUND BUT NOT HEARD: decks 2 and 3 are on en7,.*that switch\\.$"))
         assertEquals(
             "DECKS FOUND BUT NOT HEARD: decks 2 and 3 are there, and the bridge could not join their network. Its terminal says why.",
             Silence.words(listOf(2, 3), null, null) { it },

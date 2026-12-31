@@ -58,10 +58,10 @@ class Silence(private val words: (List<Int>) -> String, private val tell: (Strin
             if (on == null) return fault + (if (one) "is there, and the bridge could not join its" else "are there, and the bridge could not join their") + " network. Its terminal says why."
             return fault + (if (one) "is on ${named(on)}, and does not say what it plays" else "are on ${named(on)}, and none says what it plays") +
                 ". What this Mac sends does not seem to reach ${if (one) "it" else "them"}. Try: 1. take the decks' network adapter out of the Mac, count to ten, " +
-                "put it back in. 2. another cable, and another port on the decks' switch." + when (route?.second) {
+                "put it back in. 2. pull the ceiling's cable, if it is in the decks' switch. 3. another cable, and another port on that switch." + when (route?.second) {
                     null -> ""
                     on -> " The Mac's route to deck ${route.first} is right ($on)."
-                    else -> " The Mac's route to deck ${route.first} goes by ${named(route.second)}, not by $on. That alone silences no deck: do 1 and 2 first " +
+                    else -> " The Mac's route to deck ${route.first} goes by ${named(route.second)}, not by $on. That alone silences no deck: do 1 to 3 first " +
                         "(bridge/README.md, \"The network on the night\")."
                 }
         }
