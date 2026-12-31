@@ -13,7 +13,9 @@ interface TrackData<R> {
 }
 
 /** A track on a deck: `ref` is how the deck is asked about it. */
-data class LoadedTrack<R>(val ref: R, val title: String, val artist: String, val durationSec: Int, val bpm: Double)
+data class LoadedTrack<R>(
+    val ref: R, val title: String, val artist: String, val durationSec: Int, val bpm: Double, val key: String? = null, val cues: List<Cue>? = null,
+)
 
 /**
  * Turns what is known of the decks into `track` frames. Two sources, in any order: the deck's own status names the track it
@@ -94,7 +96,7 @@ class TrackLoader<R>(
 
     private fun gather(number: Int, track: LoadedTrack<R>) {
         var analysis = TrackAnalysis.of(
-            track.title, track.artist, track.durationSec.toDouble(), track.bpm, emptyList(), null, null, null,
+            track.title, track.artist, track.durationSec.toDouble(), track.bpm, emptyList(), null, null, null, track.key, track.cues,
         )
         class Part(val name: String, val attempts: Int, val ask: () -> TrackAnalysis?) { var here = false }
         val parts = listOf(

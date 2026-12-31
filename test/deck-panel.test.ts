@@ -2,7 +2,7 @@
 // card writes, what is drawn into the waveform, and how seldom.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barOf, clock, COLORS, DeckPanel, INK, paintWave, pieces, pitch, told } from '../src/visualizer/deck-panel';
+import { barOf, clock, COLORS, DeckPanel, INK, loopText, paintWave, pieces, pitch, told } from '../src/visualizer/deck-panel';
 import { CHAPTERS } from '../src/visualizer/story';
 import { DeckShown, timeOf } from '../src/visualizer/story/decks';
 import { linesOf } from '../src/visualizer/story/lines';
@@ -38,6 +38,29 @@ test('a deck that falls silent is marked while the bridge has it on the network,
   assert.deepEqual(b.decks.shown(), []);
 });
 
+/** What the bridge says of deck 1, at `ms`; the page's next frame, and what the stats have of it then. */
+function told1(b: Booth, more: object): DeckShown {
+  b.decks.receive(Object.assign({ t: 'pos' as const, deck: 1, ref: b.on[1].ref, ms: 0, bpm: TRACK.bpm, playing: false, onAir: false, master: false, at: b.t + b.helper }, more));
+  return b.decks.shown()[0];
+}
+
+test('sync, the loop and the cue point are the deck\'s, and go with its track', function () {
+  const b = new Booth();
+  b.load(1, track('A'));
+  const plain = told1(b, { ms: 500 });
+  assert.deepEqual([plain.synced, plain.loop, plain.cue, plain.pitch], [false, null, NaN, null]);
+  assert.equal(told1(b, { ms: 500, pitch: -1.25 }).pitch, -1.25, 'the fader\'s own, whatever the tempo is there');
+  const loop = told1(b, { ms: 900, playing: true, synced: true, cued: false, loop: { from: 800, to: 1600 } });
+  assert.deepEqual([loop.synced, loop.loop], [true, { from: 800, to: 1600 }]);
+  assert.deepEqual(told1(b, { ms: 1700, playing: true, loop: null }).loop, null, 'he has left it');
+  told1(b, { ms: 4000, cued: true });
+  assert.equal(told1(b, { ms: 4000, cued: true }).cue, 4000, 'it stands there');
+  told1(b, { ms: 4120, cued: true });
+  assert.equal(told1(b, { ms: 9000, playing: true }).cue, 4000, 'it has begun to play, and was still called cued');
+  b.load(1, track('B'), { ms: 0 });
+  assert.deepEqual([b.decks.shown()[0].cue, b.decks.shown()[0].loop], [NaN, null]);
+});
+
 test('to be looked at changes nothing: the page tells the same story with the stats up', function () {
   const run = function (look: boolean): string {
     const b = new Booth();
@@ -51,7 +74,7 @@ test('to be looked at changes nothing: the page tells the same story with the st
 
 // ---- What a card says
 
-const DECK: DeckShown = { n: 1, heard: true, loaded: true, leads: true, playing: true, onAir: true, master: true, bpm: TRACK.bpm, ms: 0, data: TRACK, map: MAP, title: TRACK.title, artist: TRACK.artist, lack: '' };
+const DECK: DeckShown = { n: 1, heard: true, loaded: true, leads: true, playing: true, onAir: true, master: true, synced: false, loop: null, cue: NaN, bpm: TRACK.bpm, pitch: 0, ms: 0, data: TRACK, map: MAP, title: TRACK.title, artist: TRACK.artist, lack: '' };
 const LINES = linesOf(TRACK, MAP);
 /** A deck as Decks.shown() has it: its name is its track's. */
 function deck(more: Partial<DeckShown>): DeckShown {
@@ -63,9 +86,15 @@ test('times are minutes and seconds', function () {
   assert.deepEqual([-20, 0, 999, 61000, 599999, 3661000].map(clock), ['0:00', '0:00', '0:00', '1:01', '9:59', '61:01']);
 });
 
-test('the pitch is how far the tempo is from the track\'s own', function () {
-  assert.deepEqual([[140, 140], [142.8, 140], [137.2, 140], [140.001, 140], [139.999, 140], [0, 140], [140, 0]].map(function (x) { return pitch(x[0], x[1]); }),
-    ['±0.00%', '+2.00%', '−2.00%', '±0.00%', '±0.00%', '', '']);
+test('the pitch is written as a player writes it, and not at all when it is not told', function () {
+  assert.deepEqual([0, 2, -2.004, 0.001, -0.001, null].map(pitch), ['±0.00%', '+2.00%', '−2.00%', '±0.00%', '±0.00%', '']);
+});
+
+test('a loop is as many beats as a player says, though its edges are told only roughly', function () {
+  for (const [n, want] of [[4, 'LOOP 4'], [16, 'LOOP 16'], [1, 'LOOP 1'], [0.5, 'LOOP 1/2'], [0.25, 'LOOP'], [1 / 32, 'LOOP']] as [number, string][]) {
+    for (const [a, b] of [[0, 0], [26, -26], [-26, 26], [30, 30]]) assert.equal(loopText(TRACK.beats, { from: at(40) + a, to: timeOf(TRACK.beats, 40 + n) + b }), want, n + ' beats, ' + a + ' and ' + b + ' ms off');
+  }
+  assert.equal(loopText([], { from: 0, to: 1000 }), 'LOOP');
 });
 
 test('bars are counted from the first downbeat, as corrections.json counts them, with a pickup before it', function () {
@@ -80,7 +109,7 @@ test('at every beat of a track the card has the map\'s chapter, the beats to the
     assert.equal(s.chapter, c.chapter, 'beat ' + k);
     assert.equal(s.next, (n ? n.chapter : 'end') + ' in ' + (c.toBeat - k), 'beat ' + k);
     const l = LINES.filter(function (b) { return b > k; })[0];
-    if (l !== undefined) assert.equal(s.accent, 'accent in ' + (l - k), 'beat ' + k);
+    assert.equal(s.accent, l === undefined ? '' : 'accent in ' + (l - k), 'beat ' + k); // (after the last line none falls any more)
   }
 });
 
@@ -127,13 +156,15 @@ test('the pieces in view and the one that comes next are asked for, the one unde
     const p = pieces(x);
     assert.equal(p[0], Math.floor(x / 2048));
     assert.equal(new Set(p.map(function (i) { return ((i % 3) + 3) % 3; })).size, 3, 'at ' + x);
-    for (const px of [x - 555, x + 1297]) assert.ok(p.indexOf(Math.floor(px / 2048)) >= 0, 'a gap at ' + px + ' with the playhead at ' + x);
+    for (const px of [x - 573, x + 1339]) assert.ok(p.indexOf(Math.floor(px / 2048)) >= 0, 'a gap at ' + px + ' with the playhead at ' + x);
   }
 });
 
 // ---- The page: a stand-in that counts what is done to it
 
 class El {
+  /** Called with everything that is drawn, and its colour, while a test looks. */
+  static drawn: ((what: string, args: unknown[], color: string) => void) | null = null;
   children: El[] = []; style: { [k: string]: string } = {}; className = ''; attrs: { [k: string]: string } = {}; text = ''; writes = 0; width = 0; height = 0;
   constructor(public tag: string, private log: string[]) {}
   appendChild(e: El): void { this.children = this.children.filter(function (x) { return x !== e; }); this.children.push(e); }
@@ -147,7 +178,7 @@ class El {
       get: function (o, k: string) {
         if (k in o) return o[k];
         if (k === 'createImageData') return function (w: number, h: number) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; };
-        return function () { if (k === 'clearRect') log.push('draw'); };
+        return function (...args: unknown[]) { if (k === 'clearRect') log.push('draw'); if (El.drawn) El.drawn(k, args, o.fillStyle as string); };
       },
       set: function (o, k: string, v) { o[k] = v; return true; },
     });
@@ -165,11 +196,47 @@ const FRAME = 1 / 60;
 
 test('a card says what its player\'s display says', function () {
   const p = page(), title = Object.assign({}, TRACK, { title: 'A Title', artist: 'An Artist' }), k = MAP.chapters[1].fromBeat;
-  p.panel.step([deck({ data: title, ms: at(k + 5) + 1, bpm: TRACK.bpm * 1.02 }), deck({ n: 3, data: null, map: null, loaded: false, leads: false, playing: false, onAir: null, master: false })], FRAME);
+  p.panel.step([deck({ data: title, ms: at(k + 5) + 1, bpm: TRACK.bpm * 1.02, pitch: 2 }), deck({ n: 3, data: null, map: null, loaded: false, leads: false, playing: false, onAir: null, master: false })], FRAME);
   const [one, three] = p.el.children, said = function (e: El, name: string): string { return e.find(name).text; };
   assert.deepEqual(['n', 'title', 'artist', 'leads', 'air', 'master', 'time', 'bpm', 'pitch', 'bar', 'beat', 'chapter'].map(function (x) { return said(one, x); }),
     ['1', 'A Title', 'An Artist', 'LEADS', 'ON AIR', 'MASTER', clock(at(k + 5)), (TRACK.bpm * 1.02).toFixed(2), '+2.00%', (k / 4 + 2) + '.2', '○●○○', MAP.chapters[1].chapter.toUpperCase()]);
   assert.deepEqual([said(three, 'n'), said(three, 'title'), said(three, 'leads'), said(three, 'air'), said(three, 'master'), three.attrs['data-holds']], ['3', 'no track', '', '', '', 'none']);
+});
+
+test('the key, sync and the loop are on the card when there are any, and gone when there are none', function () {
+  const p = page(), has = Object.assign({}, TRACK, { key: '8A' });
+  const said = function (): string[] { return ['key', 'sync', 'loops'].map(function (x) { return p.el.children[0].find(x).text; }); };
+  p.panel.step([deck({ data: has, synced: true, loop: { from: at(16), to: at(20) } })], 1);
+  assert.deepEqual(said(), ['8A', 'SYNC', 'LOOP 4']);
+  p.panel.step([deck({})], 1);
+  assert.deepEqual(said(), ['', '', '']);
+});
+
+test('the loop and the cue point lie on both waveforms at their time, and are moved only when they are others', function () {
+  const p = page(), long = TRACK.durationSec * 1000, d = deck({ loop: { from: 10000, to: 12000 }, cue: 4000 });
+  p.panel.step([d], 1);
+  const [large, small] = [p.el.children[0].find('strip'), p.el.children[0].find('whole')], unit = parseFloat(large.children[0].style.width) / 2048 * 0.15; // vh for a millisecond
+  const near = function (a: string, b: number): void { assert.ok(Math.abs(parseFloat(a) - b) < 1e-6, a + ' for ' + b); };
+  near(large.find('loop').style.left, 10000 * unit); near(large.find('loop').style.width, 2000 * unit); near(large.find('cue').style.left, 4000 * unit);
+  near(small.find('loop').style.left, 1000000 / long); near(small.find('loop').style.width, 200000 / long); near(small.find('cue').style.left, 400000 / long);
+  large.find('loop').style.left = 'mine';
+  p.panel.step([Object.assign({}, d, { ms: 500 })], 1);
+  assert.equal(large.find('loop').style.left, 'mine', 'written again, and it had not moved');
+  p.panel.step([deck({})], 1);
+  for (const on of [large, small]) assert.deepEqual([on.find('loop').style.display, on.find('cue').style.display], ['none', 'none']);
+});
+
+test('the places he marked are drawn in their colours, each at its time: letters for the hot cues, none for a memory point', function () {
+  const cues = [{ ms: at(8), hot: 1, loopMs: null, color: '#ff1a00' }, { ms: at(16), hot: 8, loopMs: at(20), color: '#00e0ff' }, { ms: at(24), hot: 0, loopMs: null, color: '#ffc800' }];
+  const p = page(), ink: { [k: string]: number[] } = {}, letters: string[] = [];
+  El.drawn = function (k, args, color) { if (k === 'fillRect') (ink[color] = ink[color] || []).push(args[0] as number); if (k === 'moveTo') (ink[color] = ink[color] || []).push(args[0] as number + 17); if (k === 'fillText') letters.push(args[0] as string); };
+  for (let i = 0; i < 6; i++) p.panel.step([deck({ data: Object.assign({}, TRACK, { cues }) })], FRAME);
+  El.drawn = null;
+  for (const c of cues) {
+    const x = ink[c.color], large = c.ms * 0.15, small = c.ms / (TRACK.durationSec * 1000) * 1200;
+    for (const want of [large, small]) assert.ok(x.some(function (v) { return Math.abs(v - want) <= 3; }), c.color + ' at ' + want + ' in ' + x);
+  }
+  assert.deepEqual(letters.filter(function (l) { return l.length === 1; }).sort(), ['A', 'H']);
 });
 
 test('off the air, no mixer, and not heard any more are three things', function () {
@@ -228,8 +295,6 @@ test('another track on the deck: nothing of the old waveform stays, and the new 
   assert.ok(strip.children.every(function (c) { return c.style.display === 'none'; }), 'an old piece is still there');
   for (let i = 0; i < 6; i++) p.panel.step([next], FRAME);
   assert.equal(p.log.filter(function (x) { return x === 'draw'; }).length, 3, 'the whole one and two pieces');
-  p.panel.step([deck({ data: null, map: null, loaded: true })], 1);
-  assert.equal(p.el.children[0].attrs['data-holds'], 'none');
 });
 
 test('another track on the deck is named in that very frame', function () {
@@ -239,6 +304,34 @@ test('another track on the deck is named in that very frame', function () {
   assert.equal(p.el.children[0].find('title').text, 'B');
   p.panel.step([deck({ data: null, map: null, loaded: false })], FRAME);
   assert.equal(p.el.children[0].find('title').text, 'no track');
+});
+
+test('while he loads another track the card keeps its place, without a word or a picture of the old one, and then the new one is there', function () {
+  const p = page(), none = deck({ data: null, map: null, loaded: false }), named = deck({ data: null, map: null }), holds = function (): string { return p.el.children[0].attrs['data-holds']; };
+  const title = function (): string { return p.el.children[0].find('title').text; };
+  p.panel.step([none], FRAME);
+  assert.equal(holds(), 'none', 'it has had no track yet');
+  p.panel.step([deck({ ms: at(100) })], FRAME);
+  assert.equal(holds(), 'track');
+  for (let i = 0; i < 60; i++) { p.panel.step([i < 12 ? none : named], FRAME); assert.equal(holds(), 'soon', 'frame ' + i); }
+  assert.equal(title(), 'no data yet');
+  p.panel.step([deck({ data: track('B'), map: Object.assign({}, MAP), ms: 0 })], FRAME);
+  assert.deepEqual([holds(), title()], ['track', 'B']);
+  for (let i = 0; i < 7 * 60; i++) p.panel.step([none], FRAME);
+  assert.deepEqual([holds(), title()], ['none', 'no track'], 'he has taken it out for good');
+});
+
+test('a track whose beat grid never comes is said to have none', function () {
+  const p = page();
+  for (let i = 0; i < 20 * 60; i++) p.panel.step([deck({ data: null, map: null })], FRAME);
+  assert.equal(p.el.children[0].find('title').text, 'no beat grid');
+});
+
+test('a deck that was empty for an hour and is loaded now has its data on the way, not none', function () {
+  const p = page();
+  for (let i = 0; i < 3600; i++) p.panel.step([deck({ data: null, map: null, loaded: false })], 1);
+  for (let i = 0; i < 60; i++) p.panel.step([deck({ data: null, map: null })], FRAME);
+  assert.equal(p.el.children[0].find('title').text, 'no data yet');
 });
 
 // ---- Nothing that a deck sends stops the panel
@@ -261,7 +354,7 @@ function beside(sent: unknown, sec = 1): { bad: El; good: El; said: string[] } {
 }
 const NAMED = { id: 'x|y|167', title: 'A Title', artist: 'An Artist' };
 
-for (const [what, beats] of [['no beats', []], ['no word of beats', undefined], ['beats that are no list', 'none'], ['beats that are a number', 7], ['one beat', [{ ms: 0, bar: 1 }]], ['beats that are nothing', [null, null, null]], ['beats without a time', TRACK.beats.map(function () { return { bar: 1 }; })]] as [string, unknown][]) {
+for (const [what, beats] of [['no beats', []], ['no word of beats', undefined], ['beats that are no list', 'none'], ['beats that are a number', 7], ['one beat', [{ ms: 0, bar: 1 }]], ['beats that are nothing', [null, null, null]], ['beats without a time', TRACK.beats.map(function () { return { bar: 1 }; })], ['beats whose times are no numbers', TRACK.beats.map(function (b) { return { ms: b.ms % 2 ? null : { toString: null }, bar: b.bar }; })]] as [string, unknown][]) {
   test('a track with ' + what + ' is a card with its name, and the deck beside it goes on', function () {
     const { bad, said } = beside(Object.assign({}, TRACK, NAMED, { beats }));
     assert.deepEqual([bad.find('title').text, bad.find('artist').text, bad.attrs['data-holds']], ['A Title', 'no beat grid', 'none']);
@@ -276,6 +369,7 @@ for (const [what, more] of [
   ['a waveform with no word of its pace', { wave: Object.assign({}, TRACK.wave, { perSecond: undefined }) }], ['a waveform that is no waveform', { wave: 'x' }],
   ['phrases past the end', { phrases: { mood: 'high', endBeat: 99999, items: [{ beat: 0, kind: 'Intro', fill: false }, { beat: 50000, kind: 'Chorus', fill: false }] } }], ['phrases that are no list', { phrases: { mood: 'high', endBeat: 1, items: 7 } }],
   ['a length of 0', { durationSec: 0 }], ['no length', { durationSec: undefined }], ['no name', { title: undefined, artist: undefined }], ['a name that is no text', { title: 7, artist: {} }], ['no tempo', { bpm: undefined }],
+  ['cues that are no list', { cues: 7 }], ['a cue without a colour', { cues: [{ ms: at(41), hot: 1, loopMs: null }] }], ['a cue without a time', { cues: [{ hot: 1, loopMs: null, color: '#ff0000' }] }], ['no key', { key: null, cues: null }],
   ['beats that all come at once', { beats: TRACK.beats.map(function () { return { ms: 0, bar: 1 }; }) }],
 ] as [string, object][]) {
   test('a track with ' + what + ' stops nothing: no fault is said more than once, and no word is NaN or undefined', function () {
@@ -286,9 +380,9 @@ for (const [what, more] of [
   });
 }
 
-test('a card whose drawing fails is the only one that stops: it keeps its name, the fault is said once, and its next track is drawn', function () {
+for (const part of ['wave', 'cues']) test('a card whose drawing fails (its ' + part + ') is the only one that stops: it keeps its name, the fault is said once, and its next track is drawn', function () {
   const p = page(), said: string[] = [], real = console.error, trap = Object.assign({}, TRACK, { title: 'A Title' });
-  Object.defineProperty(trap, 'wave', { get: function () { throw new Error('a fault nobody thought of'); } });
+  Object.defineProperty(trap, part, { get: function () { throw new Error('a fault nobody thought of'); } });
   console.error = function (...a: unknown[]) { said.push(a.map(String).join(' ')); };
   try {
     for (let i = 0; i < 120; i++) p.panel.step([deck({ data: trap, title: 'A Title', ms: at(40) + i * 16 }), deck({ n: 2, ms: at(40) + i * 16 })], FRAME);

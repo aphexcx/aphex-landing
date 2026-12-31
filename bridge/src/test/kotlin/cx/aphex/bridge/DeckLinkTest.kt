@@ -1,5 +1,6 @@
 package cx.aphex.bridge
 
+import java.awt.Color
 import java.io.File
 import java.net.DatagramPacket
 import java.net.InetAddress
@@ -10,6 +11,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import org.deepsymmetry.beatlink.CdjStatus
 import org.deepsymmetry.beatlink.PrecisePosition
+import org.deepsymmetry.beatlink.data.CueList
 import org.deepsymmetry.beatlink.data.DataReference
 import org.deepsymmetry.beatlink.data.TrackPositionUpdate
 
@@ -26,13 +28,16 @@ class DeckLinkTest {
     /** A player's status packet, laid out as https://djl-analysis.deepsymmetry.org/djl-analysis/vcdj.html describes it. */
     private fun status(
         slot: Int = 3, type: Int = 1, track: Int = 42, bpm: Int = 14000, pitch: Double = 1.0, playing: Boolean = true, reverse: Boolean = false,
+        cued: Boolean = false, synced: Boolean = false, loop: IntRange? = null,
     ): CdjStatus {
         val b = ByteBuffer.allocate(0x200)
         b.put(byteArrayOf(0x51, 0x73, 0x70, 0x74, 0x31, 0x57, 0x6d, 0x4a, 0x4f, 0x4c, 0x0a)).put("CDJ-3000".toByteArray())
         b.put(0x21, 2).put(0x24, 2) // from player 2
         b.put(0x28, 1).put(0x29, slot.toByte()).put(0x2a, type.toByte()).putInt(0x2c, track) // a track on player 1's stick
         b.putInt(0x8c, (0x100000 * pitch).toInt()).putShort(0x92, bpm.toShort())
-        b.put(0x7b, if (playing) 3 else 5).put(0x89, if (playing) 0x40 else 0).put(0x9d, if (reverse) 1 else 0x0d)
+        b.put(0x7b, if (cued) 6 else if (playing) 3 else 5).put(0x9d, if (reverse) 1 else 0x0d)
+        b.put(0x89, ((if (playing) 0x40 else 0) or (if (synced) 0x10 else 0)).toByte())
+        if (loop != null) b.putInt(0x1b6, loop.first).putInt(0x1be, loop.last) // in steps of 65.536 ms
         return CdjStatus(DatagramPacket(b.array(), b.capacity(), InetAddress.getLoopbackAddress(), 50002))
     }
 
@@ -149,6 +154,37 @@ class DeckLinkTest {
             if (right) null else "${row.what}: ${row.sent}, but the page is told ${pos?.ms}, playing ${pos?.playing}"
         }
         assertEquals("", wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun `a position says whether the deck is in sync, stands at its cue point, the loop it plays, and the fader's own pitch`() {
+        val link = DeckLink(5, Hub()) {}
+        fun sent(status: CdjStatus): Pos {
+            link.heard(status)
+            return assertNotNull(link.posOf(position(playing = status.isPlaying, at = status.timestamp), status, status.timestamp, null, status.timestamp))
+        }
+        val plain = sent(status())
+        assertEquals(listOf(false, false, null), listOf(plain.synced, plain.cued, plain.loop))
+        assertEquals(listOf(true, false), sent(status(synced = true)).let { listOf(it.synced, it.cued) })
+        assertEquals(listOf(false, true), sent(status(playing = false, cued = true)).let { listOf(it.playing, it.cued) })
+        assertEquals(Loop(65_568, 67_206), sent(status(loop = 1000..1025)).loop)
+        assertEquals(listOf(0.0, 1.55, -3.2), listOf(1.0, 1.0155, 0.968).map { sent(status(pitch = it, bpm = 14493)).pitch }, "whatever the track's tempo is there")
+        assertEquals(Loop(32, 1_670), sent(status(loop = 0..25)).loop, "a loop from the track's first moment")
+    }
+
+    @Test
+    fun `cues are told as the players show them, hot cues by their number, memory points as 0, loops with their end, each in its colour`() {
+        val cues = listOf(
+            CueList.Entry(1, 150, "", null, Color(255, 26, 0)), CueList.Entry(8, 300, 450, "", Color(16, 177, 118), null), CueList.Entry(2, 600, "", null, null),
+            CueList.Entry(750, "", 0), CueList.Entry(900, 1050, "", 0),
+        )
+        assertEquals(
+            listOf(
+                Cue(1000, 1, null, "#ff1a00"), Cue(2000, 8, 3000, "#10b176"), Cue(4000, 2, null, "#00ff00"),
+                Cue(5000, 0, null, "#ff0000"), Cue(6000, 0, 7000, "#ffc800"),
+            ),
+            cues.map(DeckLink::cueOf),
+        )
     }
 
     @Test

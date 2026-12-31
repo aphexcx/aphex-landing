@@ -94,7 +94,7 @@ class LibraryTest {
         )
         assertEquals(
             """{"id":"T|A|12","title":"T","artist":"A","durationSec":12.4,"bpm":140.0,"beats":[{"ms":30,"bar":1}],""" +
-                """"wave":{"low":"/w==","mid":"AQ==","high":"Ag==","perSecond":150.0},"phrases":null,"vocal":null}""",
+                """"wave":{"low":"/w==","mid":"AQ==","high":"Ag==","perSecond":150.0},"phrases":null,"vocal":null,"key":null,"cues":null}""",
             text,
         )
     }
