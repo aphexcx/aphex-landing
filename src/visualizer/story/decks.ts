@@ -11,6 +11,9 @@
 //                     track's next four-bar line. While both are on the air he is mixing: the old scene stays, whatever chapter
 //                     its track is in (and the new one teases itself, tease()). Sooner only on a drop: when the new track's drop
 //                     begins with both on the air, the lead passes on its first beat, with a hard cut
+//   its LOW knobs     when they are known (knobs.ts): the bass swap says which track is the first one now. The deck whose LOW is
+//                     up takes the lead from one whose LOW was cut while it led, at its own next bar line, in any chapter and with
+//                     both on the air. All the rest is as above and below
 //   no mixer          nobody knows what is heard: to a deck that plays when the leading one stops, or that has played 128 beats
 //                     while the leading track is in its outro
 //   nobody            the leading deck is off the air, stopped, or has loaded another track, and no other is on: the
@@ -70,20 +73,26 @@ export interface Blend {
   mixer: boolean;
   /** Four bars have gone by since the last hand-over. */
   free: boolean;
+  /** The bass swap is made: the new one's LOW is up, the leading one's cut. */
+  swap: boolean;
   /** The leading track: its chapter (null: nobody knows it); `gone`: its deck is off the air or stopped. */
   out: { chapter: Chapter | null; gone: boolean };
-  /** The new one: its chapter, the beats since that began, the beats it has played, and whether it stands at a four-bar line. */
-  in: { chapter: Chapter | null; beatsIn: number; played: number; line: boolean };
+  /** The new one: its chapter, the beats since that began, the beats it has played, and whether it stands at a four-bar line, and at a bar line. */
+  in: { chapter: Chapter | null; beatsIn: number; played: number; line: boolean; bar: boolean };
 }
 
 /**
- * The rule of the hand-over between two decks: 'line' (on the new track's four-bar line), 'drop' (on its drop's first
- * beat, whatever chapter the leading track is in: he mixes on the drop), or null: the leading track keeps its story. So a
- * build or a drop of the leading track is never cut, but by another drop or by its own deck. Its table: test/story-lead.test.ts.
+ * The rule of the hand-over between two decks: 'line' (on the new track's four-bar line; after the bass swap on its next bar
+ * line), 'drop' (on its drop's first beat, whatever chapter the leading track is in: he mixes on the drop), or null: the leading
+ * track keeps its story. So a build or a drop of the leading track is never cut, but by another drop, by its own deck, or by the
+ * bass swap. That one waits for a bar line and no longer: a change of shows is whole bars long and is drawn from the bar line it
+ * begins on (director.ts), so on any other beat the new show's entrance would end off the bar; and four bars would be late, for
+ * the swap itself is made on the line. Its table: test/story-lead.test.ts.
  */
 export function passes(b: Blend): 'line' | 'drop' | null {
   if (!b.free) return null;
-  if (b.in.chapter === 'drop' && b.in.beatsIn < 1 && (b.mixer || b.out.gone)) return 'drop';
+  if (b.in.chapter === 'drop' && b.in.beatsIn < 1 && (b.mixer || b.out.gone || b.swap)) return 'drop';
+  if (b.swap && b.in.bar) return 'line';
   const told = b.out.chapter === null || b.out.chapter === 'outro';
   return b.in.line && (b.out.gone || (told && !b.mixer && b.in.played >= BLEND_BEATS)) ? 'line' : null;
 }
@@ -128,6 +137,9 @@ const JUMP_MS = 60;
 const FOUND_SEC = 1;
 /** A deck is mixed in once it has been on the air this long: a flick of the fader is no mix (seconds). */
 export const MIXED_SEC = 1;
+/** A LOW knob (0 all the way down, 64 the middle: as recorded, 127) counts as up from about eleven o'clock on, and as cut below about half past nine. */
+export const LOW_UP = 48;
+export const LOW_CUT = 32;
 /** How soon a closed socket is tried again (seconds). */
 const RETRY_SEC = 1;
 
@@ -311,8 +323,11 @@ export class Decks {
   private silent = true;
   private heardAt = -Infinity;
 
-  /** The deck that leads (its track is the one it took the lead with), and since when it was on then: decks that came on after that may follow it. */
-  private lead: { deck: Deck; since: number } | null = null;
+  /** The deck that leads (its track is the one it took the lead with), and since when it was on then: decks that came on after that may follow it. `bass`: its LOW was up while it led (a deck that
+   *  takes the lead on its drop with its LOW still cut has not lost it by a swap). */
+  private lead: { deck: Deck; since: number; bass: boolean } | null = null;
+  /** Where the LOW knob of each mixer channel stands, of those that were turned: channel n is deck n's. */
+  private lows: { [channel: number]: number } = {};
   /** The track that led last (nameOf), also while none does: one that comes back is known; and the one before the last hand-over. */
   private last: { deck: Deck; name: string; voice: Voice } | null = null;
   /** The next track, once it is mixed in and as long as it does not lead; and the one whose scene the last hand-over took off the screen. */
@@ -389,6 +404,20 @@ export class Decks {
       d.got = m.at + this.offset;
       d.quiet = 0;
     }
+  }
+
+  /** The mixer says where a channel's LOW knob stands (0 to 127). It says so only when the knob is turned. */
+  turned(channel: number, low: number): void {
+    this.lows[channel] = low;
+    if (this.lead && this.lead.deck.n === channel && low > LOW_CUT) this.lead.bass = true;
+  }
+  /** The mixer's knobs are not heard any more: what they said is nothing now. */
+  unplugged(): void { this.lows = {}; }
+
+  /** The bass went over from the leading deck to d. Of a knob nobody has heard of nothing is known: that is no swap. */
+  private swapped(d: Deck): boolean {
+    const l = this.lead;
+    return l !== null && l.bass && this.lows[l.deck.n] <= LOW_CUT && this.lows[d.n] >= LOW_UP;
   }
 
   private deck(n: number): Deck {
@@ -500,7 +529,7 @@ export class Decks {
   /** The lead passes to d. With another track the scene does too: the scene to hand over to (null: any), undefined for none. */
   private take(d: Deck, a: AudioFrame, show: Show): string | null | undefined {
     const l = this.last, name = this.nameOf(d), wanted = this.wants(d); // asked now, and not again for this load
-    this.lead = { deck: d, since: d.since };
+    this.lead = { deck: d, since: d.since, bass: this.lows[d.n] > LOW_CUT };
     this.last = { deck: d, name, voice: d.voice };
     if (l && l.name === name) return undefined; // it came back, or it is on two decks
     this.left = l && show.cur.scene ? { key: 'left ' + ++this.hands, deck: l.deck, voice: l.voice, scene: show.cur.scene.name } : null;
@@ -549,10 +578,11 @@ export class Decks {
     if (this.lead) {
       const led = this.lead.deck, since = this.lead.since, gone = led.since !== led.since;
       if (l) l.name = this.nameOf(led); // its data may have come
-      const next = on.filter(function (d) { return d !== led && (gone || d.since >= since); }).sort(newest)[0];
+      const others = on.filter(function (d) { return d !== led; }), bass = others.filter((d) => this.swapped(d)).sort(newest)[0];
+      const next = bass || others.filter(function (d) { return gone || d.since >= since; }).sort(newest)[0], swap = next === bass;
       if (!next) {
         if (gone) this.lead = null; // nothing off the air drives the screen
-      } else if (gone && !free && this.prior === this.nameOf(next)) {
+      } else if ((gone || swap) && !free && this.prior === this.nameOf(next)) {
         // A hand-over called off in its first four bars is taken back at once (and once: then the four bars count again)
         const scene = this.take(next, a, show);
         this.prior = null;
@@ -560,12 +590,12 @@ export class Decks {
       } else {
         const s = this.storyOf(next), l0 = this.storyOf(led, led.held ? led.pos : led.told); // where the decks are
         const played = (now - next.since) * next.bpm / 60;
-        const ask = (line: boolean): 'line' | 'drop' | null => passes({ mixer, free, out: { chapter: this.ends(led) ? 'outro' : l0 && l0.chapter, gone },
-          in: { chapter: s && s.chapter, beatsIn: s ? s.beatsIn : 0, played, line } });
-        const how = ask(this.lined(next, gone ? now - led.onAt : 0));
+        const ask = (line: boolean, bar: boolean): 'line' | 'drop' | null => passes({ mixer, free, swap, out: { chapter: this.ends(led) ? 'outro' : l0 && l0.chapter, gone },
+          in: { chapter: s && s.chapter, beatsIn: s ? s.beatsIn : 0, played, line, bar } });
+        const how = ask(this.lined(next, gone ? now - led.onAt : 0), this.barred(next));
         if (how) return to(this.take(next, a, show), how === 'drop');
         // A track held in a loop may never come to its line: then after as long as one is away
-        if (ask(true)) {
+        if (ask(true, true)) {
           this.waits = waited && waited.load === next.load ? waited : { load: next.load, from: this.now(a) };
           if (this.now(a) - this.waits.from >= 17) return to(this.take(next, a, show));
         }
@@ -600,6 +630,14 @@ export class Decks {
     if (!d.track) return true; // no beat grid: no line to wait for
     const since = sinceLine(d.track, d.pos, 16);
     return since < AT_LINE || (since < ago * d.bpm / 60 + AT_LINE && sinceLine(d.track, d.pos, 4) < AT_LINE);
+  }
+
+  /** The deck stands at a bar line of its track. One that begins a drop is none until its story is sure of the drop: the lead passes on that. */
+  private barred(d: Deck): boolean {
+    const t = d.track;
+    if (!t) return true;
+    const c = chapterAt(t, d.pos);
+    return sinceLine(t, d.pos, 4) < AT_LINE && (t.map.chapters[c].chapter !== 'drop' || c === chapterAt(t, d.told));
   }
 
   /** Where the deck's track is in its story; null: nobody knows. */
@@ -714,10 +752,13 @@ export class Decks {
     return d && d.track ? d.track.map.chapters : [];
   }
 
-  /** For the stats: which deck leads and at what tempo; empty when none does. */
+  /** For the stats, in a word: what a hand-over goes by. The bass, once the LOW knobs of two channels are known; else the faders. */
+  rule(): 'bass' | 'faders' { return Object.keys(this.lows).length > 1 ? 'bass' : 'faders'; }
+
+  /** For the stats: which deck leads, at what tempo, and what the lead goes by; empty when none does. */
   line(): string {
     const d = this.lead ? this.lead.deck : null;
-    return d ? 'deck ' + d.n + (d.track ? '' : ' (no map)') + (d.bpm > 0 ? ' at ' + d.bpm.toFixed(2) : '') : '';
+    return d ? 'deck ' + d.n + (d.track ? '' : ' (no map)') + (d.bpm > 0 ? ' at ' + d.bpm.toFixed(2) : '') + ' · lead: ' + this.rule() : '';
   }
 
   /**

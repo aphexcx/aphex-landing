@@ -25,6 +25,12 @@ interface Row {
 }
 const off = function (n: number) { return function (b: Booth): void { b.set(n, { onAir: false }); }; };
 const stop = function (n: number) { return function (b: Booth): void { b.set(n, { playing: false }); }; };
+/** The mixer's LOW knob of a deck's channel: all the way down, and in the middle, where the bass is as recorded. */
+const cut = function (n: number) { return function (b: Booth): void { b.decks.turned(n, 0); }; };
+const up = function (n: number) { return function (b: Booth): void { b.decks.turned(n, 64); }; };
+const both = function (...all: ((b: Booth) => void)[]) { return function (b: Booth): void { all.forEach(function (x) { x(b); }); }; };
+/** He mixes as one does: the new track comes in with its bass cut, over one that has it. */
+const MIXING: [number, (b: Booth) => void] = [0, both(up(1), cut(2))];
 
 const ROWS: Row[] = [
   // While both are on the air he is mixing, and the old scene stays: the scene is the new track's when only that is heard
@@ -54,6 +60,25 @@ const ROWS: Row[] = [
   { name: 'no mixer: 128 beats of the new one, with the old one in its outro', mixer: false, old: OUTRO - 8, new: 0, watch: 150, want: [[128, /outro/, 'line']] },
   { name: 'no mixer: not on a drop nobody may hear', mixer: false, old: DROP + 40, new: DROP - 20, watch: 60, want: [] },
   { name: 'no mixer: the old deck stops', mixer: false, old: DROP + 40, new: 0, then: [[20, stop(1)]], watch: 40, want: [[32, /peak/, 'line']] },
+  // The mixer's LOW knobs are known: the bass swap (the new one's up, the old one's cut) says which track is the first one now
+  { name: 'the bass swap, both on the air: at the new track\'s next bar line', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))]], watch: 60, want: [[24, /peak/, 'line']] },
+  { name: 'the new one\'s LOW comes up first, the old one\'s goes down two bars later: with that one', old: DROP + 34, new: 0, then: [MIXING, [13, up(2)], [21, cut(1)]], watch: 60, want: [[24, /peak/, 'line']] },
+  { name: 'the bass swap in the old one\'s build: the same', old: DROP2 - 30, new: 0, then: [MIXING, [9, both(up(2), cut(1))]], watch: 40, want: [[12, /build/, 'line']] },
+  { name: 'LOW up on both: none', old: OUTRO - 42, new: 0, then: [MIXING, [21, up(2)]], watch: 90, want: [] },
+  { name: 'the old one\'s LOW cut while the new one\'s still is: none', old: OUTRO - 42, new: 0, then: [MIXING, [21, cut(1)]], watch: 90, want: [] },
+  { name: 'the old one\'s LOW cut, and nobody knows the new one\'s: none', old: OUTRO - 42, new: 0, then: [[0, up(1)], [21, cut(1)]], watch: 90, want: [] },
+  { name: 'the bass swap and back before the bar line: none', old: DROP + 34, new: 0, then: [MIXING, [20.7, both(up(2), cut(1))], [23, both(up(1), cut(2))]], watch: 40, want: [] },
+  { name: 'the bass swap and a swap back within four bars: back at once', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))], [30.5, both(up(1), cut(2))]], watch: 60, want: [[24, /peak/, 'line'], [30.5, /breakdown/, 'line']] },
+  { name: 'the bass swap and a swap back later: at the old track\'s next bar line', old: DROP + 36, new: 0, then: [MIXING, [21, both(up(2), cut(1))], [45, both(up(1), cut(2))]], watch: 60, want: [[24, /peak/, 'line'], [48, /peak|breakdown|build/, 'line']] },
+  { name: 'the new track\'s drop with the swap not yet made: on the drop, and it stays, also once the swap is made', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP + 22, both(up(2), cut(1))]], watch: 60, want: [[DROP, /peak/, 'drop']] },
+  { name: 'the same, and the old one\'s LOW is heard of only after the drop', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, cut(2)], [DROP + 3, up(1)]], watch: 60, want: [[DROP, /peak/, 'drop']] },
+  { name: 'the same, and the new one\'s LOW is heard of only after the drop, on its way up', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, up(1)], [DROP + 3, function (b) { b.decks.turned(2, 2); }], [DROP + 4, both(up(2), cut(1))]], watch: 60, want: [[DROP, /peak/, 'drop']] },
+  { name: 'the new track is in his headphones only, its LOW up, and the old one\'s is cut: none', old: DROP + 34, new: 0, then: [[0, both(off(2), up(1), up(2))], [21, cut(1)]], watch: 40, want: [] },
+  { name: 'the bass swap, and the mixer\'s cable is pulled before the bar line: none', old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))], [22, function (b) { b.decks.unplugged(); }]], watch: 40, want: [] },
+  { name: 'no mixer on the network, but its knobs are known: the bass swap', mixer: false, old: DROP + 34, new: 0, then: [MIXING, [21, both(up(2), cut(1))]], watch: 60, want: [[24, /peak/, 'line']] },
+  { name: 'no mixer on the network, and the bass swap right before the new track\'s drop: on the drop', mixer: false, old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP - 0.3, both(up(2), cut(1))]], watch: 40, want: [[DROP, /peak/, 'drop']] },
+  { name: 'the bass swap in the last bar before the new track\'s drop: on the drop, and not before it', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP - 2.5, both(up(2), cut(1))]], watch: 40, want: [[DROP, /peak/, 'drop']] },
+  { name: 'the bass swap in the drop\'s first beats: the drop has the lead already, and it stays', old: DROP + 40, new: DROP - 20, then: [[DROP - 20, both(up(1), cut(2))], [DROP + 1.5, both(up(2), cut(1))]], watch: 60, want: [[DROP, /peak/, 'drop']] },
   // No line to come to
   { name: 'a track held in a loop without a line of its own: after four bars', old: OUTRO + 1, new: 4, then: [[4.5, off(1)] as [number, (b: Booth) => void]].concat([8, 12, 16, 20].map(function (t): [number, (b: Booth) => void] { return [t, function (b) { b.cue(2, 4); }]; })), watch: 30, want: [[NaN, /outro/, 'line']] },
 ];
@@ -68,7 +93,7 @@ test('the lead: three decks on the air: when the leading one goes, to the newest
   assert.equal(b.scene, 'blackhole');
 });
 
-for (const r of ROWS) test('the lead: ' + r.name, function () {
+function play(r: Row): void {
   const mixer = r.mixer !== false, b = new Booth({ 'A|nobody|167': 'horizon', 'B|nobody|167': 'sign' });
   b.load(1, track('A'), { playing: true, onAir: mixer || null, master: true, ms: at(r.old) - 9000 });
   b.run(9);
@@ -92,4 +117,20 @@ for (const r of ROWS) test('the lead: ' + r.name, function () {
   });
   if (r.want.length === 1) assert.equal(b.scene, 'sign');
   if (r.want.length === 2) assert.equal(b.scene, 'horizon');
+}
+for (const r of ROWS) test('the lead: ' + r.name, function () { play(r); });
+
+test('the lead: with every knob known and no LOW cut the table is the one without knobs, to the row', function () {
+  const known = both(up(1), up(2)), plain = ROWS.filter(function (r) { return !/LOW|bass|swap/.test(r.name); });
+  assert.equal(plain.length, 23);
+  for (const r of plain) play(Object.assign({}, r, { then: ([[r.new, known]] as [number, (b: Booth) => void][]).concat(r.then || []) }));
+});
+
+test('the lead: the stats say in a word what decides: the bass, once two channels\' LOW knobs are known, else the faders', function () {
+  const b = new Booth();
+  b.load(1, track('A'), { playing: true, onAir: true, ms: at(8) }); b.run(1);
+  assert.match(b.decks.line(), /^deck 1 at [0-9.]+ · lead: faders$/);
+  b.decks.turned(1, 64); assert.match(b.decks.line(), /faders$/);
+  b.decks.turned(2, 0); assert.match(b.decks.line(), /lead: bass$/);
+  b.decks.unplugged(); assert.match(b.decks.line(), /faders$/);
 });

@@ -49,6 +49,8 @@ import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, FLASH_KEY, Input, keyCode, Mode, Stats } from './controls';
 import { Quality } from './quality';
+import { bridgeUrl } from './story/decks';
+import { openKnobs } from './story/knobs';
 import { openDecks } from './story/rehearse';
 import { stageLights } from './lights/accents';
 import { openLights } from './lights/road';
@@ -237,6 +239,9 @@ interface Stage {
   }
   setInterval(function () { if (!demo) audio.watchdog(performance.now() / 1000 - startT); }, 3000);
 
+  // The mixer's LOW knobs, for the page of the deck bridge: the bass swap moves the lead
+  const knobs = !sounds && !demo && bridgeUrl(location) ? openKnobs(navigator, decks) : null;
+
   const lights = openLights(location, document); // the room's, when the bridge serves this page and knows a rig
 
   // ---- Keep the screen awake ----
@@ -280,7 +285,7 @@ interface Stage {
   function input(inp: Input, ev: Event): void {
     const e = decide(mode, inp);
     if (e.cancel && ev.cancelable) ev.preventDefault();
-    if (e.mode === 'show' && mode === 'setup') { asked = true; startShow(!((ev as UIEvent).detail > 1)); }
+    if (e.mode === 'show' && mode === 'setup') { asked = true; if (knobs) knobs.ask(); startShow(!((ev as UIEvent).detail > 1)); }
     if (e.poke) {
       audio.poke();
       if (demo) demo.resume();
