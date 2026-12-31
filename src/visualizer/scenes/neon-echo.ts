@@ -2166,7 +2166,7 @@ export class WireEcho extends Base {
   /** Its hint over another scene (hints.ts). */
   hint!: NeonEchoHint;
 
-  private look: Look = lookFor({ chapter: 'groove', p: 0, beatsIn: 0, beatsLeft: null, toDrop: null, drops: 0, vocal: 0, source: 'microphone', entered: false, from: null }, {} as Look);
+  private look: Look = lookFor({ chapter: 'groove', p: 0, beatsIn: 0, beatsLeft: null, toDrop: null, toBreak: null, drops: 0, vocal: 0, source: 'microphone', entered: false, from: null }, {} as Look);
   private want: Look = Object.assign({}, this.look);
   private rig: Rig = Object.assign({}, STILL);
   private was: Chapter | null = null;

@@ -24,7 +24,7 @@ import * as THREE from 'three';
 import { logoGeometry } from '../logo';
 import { Frame, GLSL_COMMON, Kind, Moves, Scene, U } from '../scene';
 import { Stock } from '../stock';
-import { Chapter } from '../story';
+import { Chapter, midway } from '../story';
 import { stageLights } from '../lights/accents';
 import { ChamberHint } from './chamber-hint';
 
@@ -1966,7 +1966,7 @@ export class Chamber implements Scene {
   }
 
   update(f: Frame): void {
-    const a = f.audio, s = f.story, u = this.u;
+    const a = f.audio, s = midway(f.story, 0.5), u = this.u;   // (out of a groove into the hall: half its windows are lit already, not none)
     const dt = clamp(num(f.dt, 0), 0, 0.1), t = num(f.t, 0);
     const inten = clamp(num(a.intensity, 0), 0, 1);
     const phase = clamp(num(a.beatPhase, 0), 0, 1), beat = Math.floor(num(a.beatIndex, 0)), raw = num(a.beatPos, 0), bar = clamp(num(a.barPhase, 0), 0, 1);

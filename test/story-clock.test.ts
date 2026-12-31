@@ -1,7 +1,7 @@
 // The story clock from the microphone (src/visualizer/story.ts): rows of what the detector says, and the chapters it must give.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Chapter, INTRO_BEATS, MAX_SCENE_SEC, Story, StoryClock } from '../src/visualizer/story';
+import { Chapter, INTRO_BEATS, MAX_SCENE_SEC, Story, STORY_AT_REST, StoryClock, storyText } from '../src/visualizer/story';
 
 /** The detector says: a breakdown, the kick back (no event), a drop, a build, no build after all, the drop was a lone hit, nothing arrives. */
 type Ev = [number, 'bd' | 'kick' | 'drop' | 'build' | 'nobuild' | 'false' | 'dead'];
@@ -29,6 +29,7 @@ function run(script: Ev[], beats: number, o: { bpm?: number; start?: number; fps
     const s = c.update(a);
     const at = 'beat ' + beat.toFixed(2) + ' ' + s.chapter;
     assert.ok(s.p >= 0 && s.p <= 1 && s.beatsIn >= 0 && (s.beatsLeft === null || s.beatsLeft >= 0), at + ': p ' + s.p + ' in ' + s.beatsIn + ' left ' + s.beatsLeft);
+    assert.ok(s.toDrop === null && s.toBreak === null, at + ': by ear nobody knows what comes');
     assert.equal(s.entered, !was || was.chapter !== s.chapter, at + ': entered on the frame the chapter changes, and only then');
     if (!was) assert.equal(s.from, null, 'nothing before the first chapter');
     else if (s.entered) assert.equal(s.from, was.chapter, at + ': from');
@@ -182,7 +183,7 @@ const MAP: Array<[Chapter, number, number]> = [['intro', 0, 64], ['groove', 64, 
 function toldAt(pos: number): Told {
   const m = MAP.filter(function (c) { return pos >= c[1] && pos < c[2]; })[0] || MAP[MAP.length - 1];
   const drop = MAP.filter(function (c) { return c[0] === 'drop' && c[1] > pos; })[0];
-  return { chapter: m[0], p: Math.min(1, (pos - m[1]) / (m[2] - m[1])), beatsIn: pos - m[1], beatsLeft: Math.max(0, m[2] - pos), toDrop: drop ? drop[1] - pos : null,
+  return { chapter: m[0], p: Math.min(1, (pos - m[1]) / (m[2] - m[1])), beatsIn: pos - m[1], beatsLeft: Math.max(0, m[2] - pos), toDrop: drop ? drop[1] - pos : null, toBreak: null,
     drops: MAP.filter(function (c) { return c[0] === 'drop' && c[1] <= pos; }).length, vocal: 0 };
 }
 /** A clock fed by hand, one frame of 1/30 beat at a time, with the claims that hold on every frame. */
@@ -383,6 +384,28 @@ test('the decks fall silent in any chapter: the microphone goes on in it, forwar
     d.beats(15, false, function (n, w) { if (n.chapter === w.chapter) assert.ok(n.p >= w.p, where); assert.ok(!d.c.over, where + ': taken for told'); });
     if (at === 560) { d.beats(20, false); assert.ok(d.c.over, 'an outro of the microphone\'s length later it hands over'); }
   }
+});
+
+test('the decks fall silent in a build that falls into a breakdown: to the ear that is a groove, and its kick is no drop', function () {
+  for (const drops of [0, 1]) {
+    const c = new StoryClock(), heard: string[] = [];
+    for (let i = 0; i < 30 * 40; i++) {
+      const b = i / 30, on = i % 30 === 0;
+      const s = c.update({ time: b * 60 / 128, beatPos: b, bpm: 128, hasSignal: true, breakdown: false, onDrop: false, onBar: on && b % 4 === 0, onPhrase: on && b % 16 === 0 },
+        b < 20 ? { chapter: b < 8 ? 'groove' : 'build', p: b < 8 ? 0.9 : (b - 8) / 32, beatsIn: b < 8 ? 60 + b : b - 8, beatsLeft: b < 8 ? 8 - b : 40 - b, toDrop: 200 - b, toBreak: 40 - b, drops, vocal: 0 } : null);
+      if (heard[heard.length - 1] !== s.chapter) heard.push(s.chapter);
+      assert.equal(s.drops, drops, 'at beat ' + b);
+    }
+    assert.deepEqual(heard, ['intro', 'build', drops ? 'peak' : 'groove']);
+  }
+});
+
+test('the stats say what comes at the end of a build: a drop, or the breakdown it falls into', function () {
+  const s = Object.assign({}, STORY_AT_REST, { chapter: 'build', p: 0.5, beatsIn: 16, beatsLeft: 15.5, toDrop: 15.5, source: 'decks' }) as Story;
+  assert.match(storyText(s), /^BUILD 50% .* · drop in 16 · /);
+  const falls = storyText(Object.assign({}, s, { toBreak: 15.5, toDrop: 211.5 }));
+  assert.match(falls, /^BUILD 50% .* · breakdown in 16 · /);
+  assert.doesNotMatch(falls, /drop in/);
 });
 
 test('a cable that comes and goes every two seconds: chapters do not flicker', function () {

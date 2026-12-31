@@ -10,7 +10,7 @@ import { Zone } from '../../rig/ceiling';
 import { Rig } from '../../rig/rig';
 import { Strikes } from '../accent';
 import { Colors } from '../scene';
-import { Chapter, Story } from '../story';
+import { Chapter, falls, Story } from '../story';
 import { Between, LINE_BEATS } from '../story/lines';
 import { Accents, full, Where } from './accents';
 import { Guard } from './guard';
@@ -24,6 +24,8 @@ export const RATE = 40;
 export const PACE = 90;
 /** Beats over which a chapter's look takes over from the one before (0: with its first beat, which is the one that counts). */
 const COME: { [c in Chapter]: number } = { intro: 8, groove: 0, breakdown: 6, build: 4, drop: 0, peak: 0, outro: 8 };
+/** And that of the breakdown a build has fallen into. */
+const FALL = 2;
 /** Seconds the lamps take from where the bridge has them to the look, whenever the sending begins (begin()). */
 export const GLIDE = 1;
 /** The master level goes in steps of this. */
@@ -46,7 +48,7 @@ export function ahead(m: Moment, beats: number, called = false, hit: Now['hit'] 
   const began = drops ? m.beatPos + s.toDrop! : m.beatPos - s.beatsIn, line = m.beatPos - m.bar, first = line + 4 * Math.round((began - line) / 4);
   return {
     chapter: drops ? 'drop' : s.chapter, p: drops ? 0 : s.p, beatsIn: drops ? beats - s.toDrop! : s.beatsIn + on, count: m.beatPos + (drops ? beats : on) - first,
-    ends: s.beatsLeft === null || drops ? null : Math.max(0, s.beatsLeft - beats), toDrop: s.toDrop === null || drops ? null : Math.max(0, s.toDrop - beats), drops: s.drops + (drops ? 1 : 0), hit: drops ? null : hit, toLine: w && (w.left > beats ? w.left - beats : LINE_BEATS),
+    ends: s.beatsLeft === null || drops ? null : Math.max(0, s.beatsLeft - beats), toDrop: s.toDrop === null || drops ? null : Math.max(0, s.toDrop - beats), falls: falls(s), drops: s.drops + (drops ? 1 : 0), hit: drops ? null : hit, toLine: w && (w.left > beats ? w.left - beats : LINE_BEATS),
     beat: m.beatPos + beats, bar: (m.bar + beats) % 4, energy: Math.min(1, Math.max(0, m.energy)), a: full(m.colors.a), b: tint(m.colors.b), c: tint(m.colors.c),
   };
 }
@@ -81,6 +83,7 @@ export class Engine {
   private chapter: Chapter | null = null;
   private since = 0;               // beats since that chapter's look began to come in
   private over = 0;                // and how many it takes
+  private falls = false;           // that chapter is a build that falls into a breakdown
   private lastBeat = NaN;
   private foretold = 0;            // seconds since a drop was told ahead of the story (0: none is)
   private called = false;          // and it did not come: a loop held before it
@@ -112,7 +115,7 @@ export class Engine {
   follow(was: Engine): void {
     const mine = this.plot, its = was.plot, same = function (c: Cell): number { return its.cells.findIndex(function (d) { return d.kind === c.kind && d.id === c.id; }); };
     this.master = was.master; this.blackout = was.blackout; this.hold = was.hold; this.flashing = was.flashing;
-    this.chapter = was.chapter; this.since = was.since; this.over = was.over; this.lastBeat = was.lastBeat; this.foretold = was.foretold; this.called = was.called; this.strikes = was.strikes;
+    this.chapter = was.chapter; this.falls = was.falls; this.since = was.since; this.over = was.over; this.lastBeat = was.lastBeat; this.foretold = was.foretold; this.called = was.called; this.strikes = was.strikes;
     const from = mine.cells.map(same), take = function (a: Float32Array, b: Float32Array): void { from.forEach(function (k, i) { if (k >= 0) a.set(b.subarray(3 * k, 3 * k + 3), 3 * i); }); };
     take(this.from, was.from); take(this.shown, was.shown); take(this.made, was.made);
     mine.rig.fixtures.forEach((f, n) => {
@@ -176,9 +179,10 @@ export class Engine {
     const n = this.now = ahead(m, lead, this.called, this.strikes.step(m.beatPos, m.between, s, m.energy, lead, dt * m.bpm / 60)), step = this.lastBeat === this.lastBeat ? Math.min(1, Math.max(0, n.beat - this.lastBeat)) : 0;
     this.lastBeat = n.beat;
     if (n.chapter !== this.chapter) {
-      this.over = this.chapter === 'drop' && n.chapter === 'build' ? 0.5 : COME[n.chapter]; // (a drop that did not come leaves nothing behind)
+      this.over = this.chapter === 'drop' && n.chapter === 'build' ? 0.5 : this.falls && n.chapter === 'breakdown' ? FALL : COME[n.chapter]; // (a drop that did not come leaves nothing behind)
       this.chapter = n.chapter; this.from.set(this.shown); this.since = 0;
     } else this.since += step;
+    this.falls = n.falls;
     lookOf(n, this.plot, L);
     const k = this.over > 0 ? smooth(this.since / this.over) : 1;
     for (let j = 0; j < this.shown.length; j++) this.shown[j] = this.from[j] + (L.light[j] - this.from[j]) * k;

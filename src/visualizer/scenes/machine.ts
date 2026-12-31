@@ -48,7 +48,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Frame, GLSL_COMMON, Kind, Moves, OwnStory, Scene, U } from '../scene';
-import { Chapter, Story } from '../story';
+import { Chapter, falls, midway, Story } from '../story';
 import { logoGeometry } from '../logo';
 import { MachineHint } from './machine-hint';
 
@@ -2019,7 +2019,7 @@ export class Machine implements Scene {
   update(f: Frame): void {
     const a = f.audio;
     if (!a) return; // a slot the director has not filled yet
-    const st = f.story, ch = st.chapter;
+    const st = midway(f.story, 0.35), ch = st.chapter;   // (out of a groove it is hot already)
     const dt = Math.max(0, Math.min(f.dt, 0.25));
     const bps = Math.max(0, a.bpm) / 60;
     const fb = a.beatPhase;
@@ -2055,7 +2055,7 @@ export class Machine implements Scene {
     else if (Math.floor(a.beatPos) !== Math.floor(this.lastBeat)) this.stepP = far > this.stepP - 0.6 ? Math.max(this.stepP, far) : far;
     const run = (now: number, to: number, step: number): number => (snap ? to : now < to ? Math.min(to, now + step) : Math.max(to, now - step));
     const gridBefore = this.grid;
-    this.grid = run(this.grid, ch === 'build' ? 0.04 + 0.96 * this.stepP : T.grid, db / GRID_BEATS[ch]);
+    this.grid = run(this.grid, ch === 'build' ? (falls(st) ? 1 : 0.04 + 0.96 * this.stepP) : T.grid, db / GRID_BEATS[ch]);
     this.lamps = run(this.lamps, ch === 'intro' ? lampDepth(this.stepP) : T.lampTo, db / (ch === 'intro' ? 3 : 2));
     const moving = snap || db <= 0 ? 0 : clamp01(Math.abs(this.grid - gridBefore) / db * 8);
 
