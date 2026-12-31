@@ -55,6 +55,30 @@ export interface Tease {
   own: OwnTrack;
 }
 
+/** A deck as its own player's display has it, for the stats overlay (deck-panel.ts). */
+export interface DeckShown {
+  n: number;
+  /** It says something now; it holds a track (whose data may still be on its way); its track is the one the show follows. */
+  heard: boolean;
+  loaded: boolean;
+  leads: boolean;
+  playing: boolean;
+  /** null: no mixer says. */
+  onAir: boolean | null;
+  master: boolean;
+  /** Its tempo now, the pitch in it; 0: not known. */
+  bpm: number;
+  /** Where it is in its track. */
+  ms: number;
+  /** Its track's name, '' when that is not known; and what is wrong where there is nothing more of it ('' when there is). */
+  title: string;
+  artist: string;
+  lack: string;
+  /** The track and its map: only what the decks themselves could read and can follow, else null, both. */
+  data: TrackAnalysis | null;
+  map: TrackMap | null;
+}
+
 /** What the decks need of the director. */
 export interface Show {
   readonly cur: { scene: { name: string } };
@@ -206,6 +230,9 @@ export function decode(text: string): DeckMessage | null {
 
 // ---- The beat grid ----
 
+/** A grid that can be followed: two beats or more, each with its time. */
+function isGrid(beats: unknown): boolean { return Array.isArray(beats) && beats.length > 1 && beats.every(function (b) { return !!b && isFinite(b.ms); }); }
+
 /** Where in the grid a position lies, in beats (3.25: a quarter past beat 3); it runs on before the first and after the last. */
 export function beatAt(beats: TrackAnalysis['beats'], ms: number): number {
   const n = beats.length;
@@ -215,7 +242,7 @@ export function beatAt(beats: TrackAnalysis['beats'], ms: number): number {
 }
 
 /** When beat k is (ms), also outside the grid. */
-function timeOf(beats: TrackAnalysis['beats'], k: number): number {
+export function timeOf(beats: TrackAnalysis['beats'], k: number): number {
   const i = Math.max(0, Math.min(beats.length - 2, Math.floor(k)));
   return beats[i].ms + (k - i) * (beats[i + 1].ms - beats[i].ms);
 }
@@ -299,6 +326,8 @@ function newest(x: Deck, y: Deck): number { return y.since - x.since || Number(y
 
 export class Decks {
   private decks: Deck[] = [];
+  /** The decks that are on the network, by the bridge's word. */
+  private linked: number[] = [];
   private pairing: { [id: string]: string } = {};
   private corrections: Correction[] = [];
   private wrong: string[] = [];
@@ -375,8 +404,9 @@ export class Decks {
 
   receive(m: DeckMessage): void {
     const now = this.clock();
-    // ('devices' needs no rule: a deck that left the network is not heard any more, and every pos says if a mixer reports)
-    if (m.t === 'track') {
+    // ('devices' is for the stats alone: a deck that left the network is not heard any more, and every pos says if a mixer reports)
+    if (m.t === 'devices') this.linked = m.decks.map(function (d) { return d.n; });
+    else if (m.t === 'track') {
       const d = this.deck(m.deck);
       if (m.ref !== d.ref) this.loaded(d, m.ref);
       if (m.analysis && !d.failed) this.read(d, m.analysis); // without data it says nothing: what is here stays
@@ -420,7 +450,7 @@ export class Decks {
       const k = d.data && d.data.id === a.id ? d.data : null; // it may begin again with the first part: what was here stays
       const all = d.data = k ? Object.assign({}, a, { wave: a.wave || k.wave, phrases: a.phrases || k.phrases, vocal: a.vocal || k.vocal }) : a;
       d.id = String(a.id);
-      if (!Array.isArray(all.beats) || all.beats.length < 2) throw new Error('it has no beat grid');
+      if (!isGrid(all.beats)) throw new Error('it has no beat grid');
       const map = buildMap(all, this.corrections);
       if (!map.chapters.length) throw new Error('it has no map');
       d.track = { data: all, map, lines: linesOf(all, map), loud: loudOf(all) };
@@ -716,6 +746,19 @@ export class Decks {
   chapters(n: number): TrackMap['chapters'] {
     const d = this.decks.filter(function (x) { return x.n === n; })[0];
     return d && d.track ? d.track.map.chapters : [];
+  }
+
+  /** For the stats: every deck that is on the network or heard, in their order. */
+  shown(): DeckShown[] {
+    return this.linked.filter((n) => !this.decks.some(function (d) { return d.n === n; })).map(function (n): Deck { return Object.assign({ n, ref: null, load: 0 }, unheard()); })
+      .concat(this.decks.filter((d) => d.quiet < QUIET_SEC || this.linked.indexOf(d.n) >= 0)).sort(function (x, y) { return x.n - y.n; })
+      .map((d) => {
+        const loaded = typeof d.ref === 'string', text = function (x: unknown): string { return typeof x === 'string' ? x : ''; };
+        return { n: d.n, heard: d.quiet < QUIET_SEC, loaded, leads: this.leads(d), playing: d.playing, onAir: d.onAir, master: d.master, bpm: d.bpm, ms: d.pos === d.pos ? d.pos : 0,
+          title: text(d.data && d.data.title), artist: text(d.data && d.data.artist),
+          lack: d.track ? '' : !loaded ? 'no track' : !d.data ? 'no data yet' : isGrid(d.data.beats) ? 'cannot be read' : 'no beat grid',
+          data: d.track && d.track.data, map: d.track && d.track.map };
+      });
   }
 
   /** For the stats: which deck leads and at what tempo; empty when none does. */

@@ -38,10 +38,67 @@
       font-size: clamp(11px, 1.5vh, 15px); letter-spacing: 0.12em; color: rgba(255,255,255,0.45);
       pointer-events: none; white-space: nowrap;
     }
+    /* The stats (Shift+H), along the upper edge: the decks as their players show them (deck-panel.ts), and the page's own lines
+       under them. In shares of the window's height: read from the booth, on whatever screen */
+    #overlay { display: none; position: fixed; inset: 0.8vh 0.8vh auto; z-index: 3; pointer-events: none; }
     #hud {
-      display: none; position: fixed; top: 12px; left: 12px; z-index: 3;
-      font: 12px/1.5 ui-monospace, Menlo, monospace; color: #9f9; white-space: pre;
-      background: rgba(0,0,0,0.6); padding: 8px 10px; border-radius: 4px; pointer-events: none;
+      width: max-content; max-width: 62vh; /* a long word on what is wrong goes on below: the middle of the picture stays free */
+      font: max(11px, 1.25vh)/1.4 ui-monospace, Menlo, monospace; color: #9f9; white-space: pre-wrap;
+      background: rgba(0,0,0,0.6); padding: 0.7vh 1vh; border-radius: 4px;
+    }
+    #decks { display: flex; gap: 0.8vh; }
+    .deck {
+      flex: 1 1 0; min-width: 0; max-width: 88vh; margin-bottom: 0.8vh; padding: 0.7vh 0; contain: content;
+      background: rgba(0,0,0,0.72); border-top: 0.5vh solid rgba(255,255,255,0.18);
+      font: 600 1.9vh/1.2 -apple-system, 'Helvetica Neue', sans-serif; font-variant-numeric: tabular-nums; color: rgba(255,255,255,0.72); white-space: nowrap;
+    }
+    .deck[data-leads=true] { border-top-color: #fff; }
+    .deck[data-holds=track] { container-type: inline-size; }
+    .deck[data-holds=none] { flex: 0 0 auto; align-self: flex-start; }
+    .deck[data-heard=false] > * { opacity: 0.45; }
+    .deck .head, .deck .row { display: flex; align-items: center; gap: 0.4vh 1vh; padding: 0 1vh; }
+    .deck .n { flex: none; width: 4.4vh; height: 4.4vh; line-height: 4.4vh; text-align: center; font-size: 3.4vh; font-weight: 700; color: #fff; background: rgba(255,255,255,0.14); border-radius: 0.5vh; }
+    .deck[data-leads=true] .n { color: #000; background: #fff; }
+    .deck .name { flex: 1 1 0; min-width: 0; }
+    .deck[data-holds=none] .name { flex-basis: auto; }
+    .deck[data-holds=none] .title { font-size: 1.7vh; color: inherit; }
+    .deck .name span { display: block; overflow: hidden; text-overflow: ellipsis; }
+    .deck .title { font-size: 2.5vh; font-weight: 700; color: #fff; }
+    .deck .flags { flex: none; display: flex; gap: 0.6vh; }
+    .deck .flags span { padding: 0.35vh 0.8vh; border-radius: 0.4vh; font-size: 1.6vh; font-weight: 800; letter-spacing: 0.04em; border: 0.2vh solid rgba(255,255,255,0.35); }
+    .deck .flags span:empty { display: none; }
+    .deck .flags .leads { color: #000; background: #fff; border-color: #fff; }
+    .deck[data-air=true] .flags .air { color: #fff; background: #d81f26; border-color: #d81f26; }
+    .deck .flags .master { color: #000; background: #ff9a1f; border-color: #ff9a1f; }
+    .deck .row { padding-top: 0.6vh; padding-bottom: 0.6vh; }
+    .deck[data-holds=none] .row, .deck[data-holds=none] .zoom, .deck[data-holds=none] .whole { display: none; }
+    .deck .row > span { flex: none; }
+    .deck .told { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 1vh; }
+    .deck .told .next { overflow: hidden; text-overflow: ellipsis; }
+    .deck .row span:empty { display: none; }
+    .deck .play { width: 2.4vh; color: #ff9a1f; }
+    .deck[data-plays=true] .play { color: #35e07a; }
+    .deck .time, .deck .bpm { font-size: 2.6vh; font-weight: 700; color: #fff; }
+    .deck .beat { font-size: 2.2vh; letter-spacing: 0.06em; color: #fff; }
+    .deck .chapter { padding: 0.3vh 0.9vh; border-radius: 0.4vh; font-weight: 800; color: #fff; }
+    .deck .accent { color: #fff; }
+    .deck .zoom { position: relative; height: 9.5vh; overflow: hidden; }
+    .deck .strip { position: absolute; top: 0; width: 0; height: 100%; will-change: transform; }
+    .deck .strip canvas { position: absolute; top: 0; height: 100%; display: none; }
+    .deck .now { position: absolute; top: 0; bottom: 0; width: 0.36vh; margin-left: -0.18vh; background: #ff2a2a; will-change: transform; }
+    .deck .whole { position: relative; height: 4.4vh; margin: 0.7vh 1vh 0; overflow: hidden; }
+    .deck .whole canvas { width: 100%; height: 100%; display: block; }
+    .deck .gone { position: absolute; inset: 0; background: rgba(0,0,0,0.5); transform-origin: 0 0; transform: scaleX(0); will-change: transform; }
+    .deck .at { position: absolute; inset: 0; border-left: 0.36vh solid #ff2a2a; will-change: transform; }
+    /* Narrower cards (three or four tracks side by side) have more lines. By the card's width alone, never by the words: the waveforms stand still */
+    @container (width < 84vh) {
+      .deck .row { flex-wrap: wrap; }
+      .deck .told { flex-basis: 100%; justify-content: flex-start; }
+    }
+    @container (width < 60vh) {
+      .deck .head { flex-wrap: wrap; }
+      .deck .name { flex-basis: calc(100% - 6vh); }
+      .deck .flags { flex-basis: 100%; min-height: 3vh; }
     }
   </style>
 </head>
@@ -74,7 +131,7 @@
     </svg>
   </div>
   <div id="mic-note"></div>
-  <div id="hud"></div>
+  <div id="overlay"><div id="decks"></div><div id="hud"></div></div>
   <script src="/dist/visualizer.js"></script>
 </body>
 </html>

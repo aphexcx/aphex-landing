@@ -49,6 +49,7 @@ import { Sign } from './scenes/sign';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
 import { Act, decide, FLASH_KEY, Input, keyCode, Mode, Stats } from './controls';
+import { DeckPanel } from './deck-panel';
 import { Quality } from './quality';
 import { openDecks } from './story/rehearse';
 import { stageLights } from './lights/accents';
@@ -179,6 +180,7 @@ interface Stage {
 
 (function main(): void {
   // A stand-in for any the page file lacks (pageElement): the frame loop never throws on one
+  const overlay = pageElement(document, 'overlay');
   const hud = pageElement(document, 'hud');
   const intro = pageElement(document, 'intro');
   const micNote = pageElement(document, 'mic-note');
@@ -274,6 +276,7 @@ interface Stage {
     } else fullscreen();
   }
   const stats = new Stats(params.has('hud')); // ?hud begins with them on
+  const panel = new DeckPanel(pageElement(document, 'decks'));
   function act(a: Act): void {
     if (a === 'hud') { stats.key(); return; }
     if (typeof a === 'object') { lights.key(a.lights); return; }
@@ -354,12 +357,12 @@ interface Stage {
     const d = stage ? stage.director : null;
     const cur = d && d.cur.scene ? d.cur.scene : null;
     if (stats.due(dt, a, d ? d.cur.clock.story : STORY_AT_REST, decks.line())) {
-      hud.style.display = 'block';
+      overlay.style.display = 'block';
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
-        (d ? '\n' + storyText(d.cur.clock.story) + (decks.line() ? ' · ' + decks.line() : '') + (stage && stage.hints.line() ? '\n' + stage.hints.line() : '') : '') +
+        (d ? '\n' + storyText(d.cur.clock.story) + (stage && stage.hints.line() ? '\n' + stage.hints.line() : '') : '') +
         (lights.line() ? '\n' + lights.line() : '') +
-        '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) +
+        '\n' + a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) + (decks.line() ? ' · ' + decks.line() : '') +
         '\nbeat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16' +
         '\nbass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2) +
         '\nintensity ' + a.intensity.toFixed(2) + (a.breakdown ? '  BREAKDOWN' : '') +
@@ -367,7 +370,7 @@ interface Stage {
         '\n' + (1000 / frameMs).toFixed(0) + ' fps · ' + (stage ? stage.lines() : 'NO PICTURE: it could not be set up') +
         '\npicture ' + shown + (still.hidden ? '' : ' · logo') + ' · wake lock ' + wake.state + ' · ' + mode +
         (errors + (stage ? stage.faults() : 0) ? ' · ' + (errors + (stage ? stage.faults() : 0)) + ' errors' : '');
-    } else if (!stats.on && hud.style.display !== 'none') hud.style.display = 'none';
+    } else if (!stats.on && overlay.style.display !== 'none') overlay.style.display = 'none';
 
     // Debug hook for testing / remote inspection
     window.__viz = Object.assign({
@@ -380,6 +383,7 @@ interface Stage {
       const w = window as unknown as { __drops?: number };
       w.__drops = (w.__drops || 0) + 1;
     }
+    if (stats.on) panel.step(decks.shown(), dt); // last: whatever it meets, the rest is said
   }
 
   let lastShown = false;
