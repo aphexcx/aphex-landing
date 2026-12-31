@@ -71,7 +71,7 @@ const STORM = [see(-1.3, 0.35, 8.0, -0.3, 0.45), see(1.6, 0.6, 8.8, 0.4, 0.55), 
  * front of the sill is still under its edge. The sun climbs to the left through this peak (Look.climb): we go to the right as it does (lastWay),
  * so that it stays clear between the window's post and the word, which is over us now, and never behind either.
  */
-const LOW: Array<[number, Pose]> = [[0, see(-4.2, -1.65, 10.8, -1.40, -1.90)], [0.5, see(-3.4, -1.45, 11.9, -1.45, -1.90)], [1, see(-2.25, -1.5, 11.7, -0.95, -1.80)]];
+const LOW: Array<[number, Pose]> = [[0, see(-4.2, -1.65, 10.8, -1.40, -1.90)], [0.5, see(-3.35, -1.52, 11.6, -1.35, -1.93)], [1, see(-2.2, -1.42, 11.9, -0.92, -1.75)]];
 /**
  * The way down there from the word that fills the picture, `b` beats after the second drop: to the side first, so that the sun does not pass behind
  * the word as that rises over it, and back; then down. It takes 32 beats: nobody jumps up from a window he has just looked out of.
