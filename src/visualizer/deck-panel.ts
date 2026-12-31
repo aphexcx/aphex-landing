@@ -93,7 +93,7 @@ export function paintWave(px: Uint32Array, w: number, h: number, wave: Wave, fro
 /** A piece of the large waveform, in its canvas's pixels: one to a sample across. */
 const PIECE = 2048, STRIP = 40, WAVE = 160, TALL = STRIP + WAVE;
 /** The large waveform's height on the screen (vh; index.html has it too), and what a pixel of a piece is there. */
-const ZOOM = 9.5, VH = ZOOM / TALL;
+const ZOOM = 9.2, VH = ZOOM / TALL;
 /** Where the playhead stands across it: what comes is worth more than what was. */
 const HEAD = 0.3;
 /** A card is no wider than this (vh; index.html has it too): so two pieces cover it, and the third is ready before it comes. */
@@ -250,7 +250,7 @@ class Card {
     const flags = add(under, 'flags');
     for (const f of ['leads', 'air', 'loops', 'master', 'sync']) this.word(flags, f);
     for (const f of ['play', 'time', 'left', 'bpm', 'pitch', 'key', 'bar', 'beat']) this.word(row, f);
-    const told = add(row, 'told');
+    const told = add(this.el, 'row told');
     for (const f of ['chapter', 'accent', 'next']) this.word(told, f);
     const zoom = add(this.el, 'zoom'), whole = add(this.el, 'whole');
     this.strip = add(zoom, 'strip');

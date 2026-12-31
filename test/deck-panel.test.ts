@@ -156,7 +156,7 @@ test('the pieces in view and the one that comes next are asked for, the one unde
     const p = pieces(x);
     assert.equal(p[0], Math.floor(x / 2048));
     assert.equal(new Set(p.map(function (i) { return ((i % 3) + 3) % 3; })).size, 3, 'at ' + x);
-    for (const px of [x - 555, x + 1297]) assert.ok(p.indexOf(Math.floor(px / 2048)) >= 0, 'a gap at ' + px + ' with the playhead at ' + x);
+    for (const px of [x - 573, x + 1339]) assert.ok(p.indexOf(Math.floor(px / 2048)) >= 0, 'a gap at ' + px + ' with the playhead at ' + x);
   }
 });
 
