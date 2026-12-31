@@ -174,6 +174,8 @@ The decks' socket sends one JSON object per message. A page that connects late f
 - `pos`: 40 times a second while a deck plays, 5 times a second while it stands. A deck that has been silent for a second
   has no `pos`, so a pulled cable does not play on. After a load the first one can come a fifth of a second after the new
   name, and after the data too: until then nobody knows where that track is, or whether it plays.
+  A deck that sends its precise position (a CDJ-3000, every 30 ms) is followed by that alone, and an older player by its beats
+  and its status, which was never tried with a real one.
 - `at` is the bridge's own clock in seconds. `onAir` is null until a mixer reports its channels.
 
 A recording is the same objects, one per line, with `at` in front. It also notes when a page comes to the lights' socket and

@@ -1,6 +1,7 @@
 package cx.aphex.bridge
 
 import java.net.BindException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -16,6 +17,9 @@ import org.deepsymmetry.beatlink.DeviceUpdateListener
 import org.deepsymmetry.beatlink.LifecycleListener
 import org.deepsymmetry.beatlink.LifecycleParticipant
 import org.deepsymmetry.beatlink.OnAirListener
+import org.deepsymmetry.beatlink.PrecisePosition
+import org.deepsymmetry.beatlink.PrecisePositionListener
+import org.deepsymmetry.beatlink.Util
 import org.deepsymmetry.beatlink.VirtualCdj
 import org.deepsymmetry.beatlink.data.AnalysisTagFinder
 import org.deepsymmetry.beatlink.data.BeatGridFinder
@@ -43,6 +47,9 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
     @Volatile private var onAir: Set<Int>? = null
     private var joinedAs = 0
 
+    /** What each deck that sends precise positions (a CDJ-3000 does, every 30 ms) last said itself of where it is. */
+    private val packets = ConcurrentHashMap<Int, PrecisePosition>()
+
     fun start() {
         virtualPlayer.useStandardPlayerNumber = false
         devices.addDeviceAnnouncementListener(object : DeviceAnnouncementListener {
@@ -63,6 +70,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             })
         })
         virtualPlayer.addUpdateListener(DeviceUpdateListener(::heard))
+        BeatFinder.getInstance().addPrecisePositionListener(PrecisePositionListener(::heard))
         BeatFinder.getInstance().addOnAirListener(OnAirListener { channels -> onAir = channels.toSet() })
 
         hub.send(Hello(1, player))
@@ -165,17 +173,25 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         lastDevices = now
     }
 
-    /** What a device says of itself, several times a second: a player's status names the track it holds. */
+    /** What a device says of itself, many times a second: a player's status names the track it holds. */
     internal fun heard(update: DeviceUpdate) {
         if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update), update.timestamp)
+        if (update is PrecisePosition) packets[update.deviceNumber] = update
     }
 
-    /** What the page is told of where a deck is, by the deck's latest status and when it last sent anything (`last`). */
+    /**
+     * What the page is told of where a deck is, by the deck's latest status, by where beat-link has it, and by when it last
+     * sent anything (`last`). A deck that sends precise positions is followed by those alone: at every beat packet beat-link
+     * puts the start of a beat, this one or the next, in place of the deck's own word, until the deck's next word.
+     */
     internal fun posOf(position: TrackPositionUpdate, status: CdjStatus, last: Long, master: Int?, now: Long): Pos? {
         val deck = status.deviceNumber
         val track = trackOn(status)
         val named = loader.since(deck, track) ?: return null // its status is here, but not at the loader yet
-        return pos(deck, track, named, position, last, tempo(status), onAir, master, now)
+        fun at(position: TrackPositionUpdate, heard: Long) = pos(deck, track, named, position, heard, tempo(status), onAir, master, now)
+        if (!position.precise) return at(position, last)
+        val packet = packets[deck] ?: return null
+        return at(positionIn(packet, status), packet.timestamp)
     }
 
     private var tick = 0
@@ -188,10 +204,10 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             val master = virtualPlayer.tempoMaster?.deviceNumber
             for ((deck, position) in time.latestPositions) {
                 val status = virtualPlayer.getLatestStatusFor(deck) as? CdjStatus ?: continue // it has not said yet what it holds
-                // A deck that stands still says so five times a second.
-                if (!position.playing && tick % (200 / TICK_MS).toInt() != 0) continue
                 val last = time.getLatestUpdateFor(deck) ?: continue
-                posOf(position, status, last.timestamp, master, System.nanoTime())?.let(hub::send)
+                val pos = posOf(position, status, last.timestamp, master, System.nanoTime()) ?: continue
+                // A deck that stands still says so five times a second.
+                if (pos.playing || tick % (200 / TICK_MS).toInt() == 0) hub.send(pos)
             }
         } catch (e: Exception) {
             log.warn("positions", e)
@@ -212,6 +228,12 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             if (now - heard > SILENCE_NANOS || position.timestamp < named) return null
             return Pos(deck, track?.let(::nameOf), millisAt(position, now), bpm, position.playing, onAir?.contains(deck), master == deck, Clock.seconds(now))
         }
+
+        /** A precise packet as a position. It has no word on whether the deck plays, or which way: its status does. */
+        private fun positionIn(packet: PrecisePosition, status: CdjStatus) = TrackPositionUpdate(
+            packet.timestamp, packet.playbackPosition.toLong(), 0, true, status.isPlaying, Util.pitchToMultiplier(packet.pitch.toLong()),
+            status.isPlayingBackwards, null, true, false,
+        )
 
         /** From the status packets: they carry the tempo in hundredths, the CDJ-3000's position packets only in tenths. */
         fun tempo(status: DeviceUpdate?): Double =

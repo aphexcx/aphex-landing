@@ -9,26 +9,39 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import org.deepsymmetry.beatlink.CdjStatus
+import org.deepsymmetry.beatlink.PrecisePosition
 import org.deepsymmetry.beatlink.data.DataReference
 import org.deepsymmetry.beatlink.data.TrackPositionUpdate
 
 class DeckLinkTest {
     private val second = 1_000_000_000L
 
+    /** From an older player: what beat-link makes of its beats and its status. */
     private fun position(playing: Boolean = true, pitch: Double = 1.02, reverse: Boolean = false, at: Long = 0) =
-        TrackPositionUpdate(at, 60_000, 141, true, playing, pitch, reverse, null, true, false)
+        TrackPositionUpdate(at, 60_000, 141, true, playing, pitch, reverse, null, false, false)
 
     private fun pos(deck: Int, position: TrackPositionUpdate, heard: Long, bpm: Double, onAir: Set<Int>?, master: Int?, now: Long) =
         DeckLink.pos(deck, null, 0, position, heard, bpm, onAir, master, now)
 
     /** A player's status packet, laid out as https://djl-analysis.deepsymmetry.org/djl-analysis/vcdj.html describes it. */
-    private fun status(slot: Int = 3, type: Int = 1, track: Int = 42, bpm: Int = 14000, pitch: Double = 1.0): CdjStatus {
+    private fun status(
+        slot: Int = 3, type: Int = 1, track: Int = 42, bpm: Int = 14000, pitch: Double = 1.0, playing: Boolean = true, reverse: Boolean = false,
+    ): CdjStatus {
         val b = ByteBuffer.allocate(0x200)
         b.put(byteArrayOf(0x51, 0x73, 0x70, 0x74, 0x31, 0x57, 0x6d, 0x4a, 0x4f, 0x4c, 0x0a)).put("CDJ-3000".toByteArray())
         b.put(0x21, 2).put(0x24, 2) // from player 2
         b.put(0x28, 1).put(0x29, slot.toByte()).put(0x2a, type.toByte()).putInt(0x2c, track) // a track on player 1's stick
         b.putInt(0x8c, (0x100000 * pitch).toInt()).putShort(0x92, bpm.toShort())
+        b.put(0x7b, if (playing) 3 else 5).put(0x89, if (playing) 0x40 else 0).put(0x9d, if (reverse) 1 else 0x0d)
         return CdjStatus(DatagramPacket(b.array(), b.capacity(), InetAddress.getLoopbackAddress(), 50002))
+    }
+
+    /** Player 2's precise position, laid out as https://djl-analysis.deepsymmetry.org/djl-analysis/beats.html describes it. */
+    private fun packet(ms: Int, percent: Double): PrecisePosition {
+        val b = ByteBuffer.allocate(0x3c)
+        b.put(byteArrayOf(0x51, 0x73, 0x70, 0x74, 0x31, 0x57, 0x6d, 0x4a, 0x4f, 0x4c, 0x0b)).put("CDJ-3000".toByteArray())
+        b.put(0x21, 2).putInt(0x24, 300).putInt(0x28, ms).putInt(0x2c, (percent * 100).toInt()).putInt(0x38, 1200)
+        return PrecisePosition(DatagramPacket(b.array(), b.capacity(), InetAddress.getLoopbackAddress(), 50001))
     }
 
     @Test
@@ -83,6 +96,59 @@ class DeckLinkTest {
         link.heard(loaded)
         assertEquals(listOf(null, "1/USB_SLOT/43/REKORDBOX"), listOf(sent(loaded, loaded.timestamp - 1), sent(loaded, loaded.timestamp)))
         assertEquals(listOf<Frame>(TrackFrame(2, "1/USB_SLOT/42/REKORDBOX", null), TrackFrame(2, "1/USB_SLOT/43/REKORDBOX", null)), said)
+    }
+
+    /**
+     * A deck's precise packet says `at`, and in some rows a second one after it says `then`. What beat-link knows last is that
+     * packet, or a beat that came `after` ms behind it: for a beat it puts the start of one, `guess`, in the packet's place.
+     * 5 ms later the page is told `sent`. The made-up track has a beat every 500 ms, one of them at 60,000.
+     */
+    private class Row(
+        val what: String, val sent: Double?, val at: Int = 60_250, val guess: Long? = null, val after: Long = 10, val then: Int? = null,
+        val percent: Double = 2.0, val playing: Boolean = true, val reverse: Boolean = false, val loaded: Boolean = false, val precise: Boolean = true,
+    )
+
+    @Test
+    fun `a deck that sends precise positions is followed by them alone, never by where a beat would be`() {
+        val rows = listOf(
+            Row("a packet", 60_255.1),
+            Row("a beat's guess ahead, at the next beat", 60_265.3, guess = 60_500),
+            Row("a beat's guess back, at the start of this beat", 60_065.3, at = 60_050, guess = 60_000),
+            Row("the next packet, after a guess", 60_285.1, guess = 60_500, then = 60_280),
+            Row("a real jump, by a packet", 91_005.1, then = 91_000),
+            Row("a real jump, with a beat right behind it", 91_056.12, at = 91_050, guess = 91_000, after = 1),
+            Row("a guess at another pitch", 60_263.5, guess = 60_500, percent = -10.0),
+            Row("a guess in reverse", 60_234.7, guess = 60_500, reverse = true),
+            Row("it stands", 60_250.0, playing = false),
+            Row("it was stopped, and the guess is still there", 60_250.0, guess = 60_500, playing = false),
+            Row("a new track, and only a guess since", null, guess = 60_500, loaded = true),
+            Row("a new track, and its first packet", 5.1, loaded = true, then = 0),
+            Row("beats, and no packet for a second", null, guess = 60_500, after = 1_000),
+            Row("an older player's beat", 60_505.1, guess = 60_500, precise = false),
+        )
+        val wrong = rows.mapNotNull { row ->
+            val link = DeckLink(5, Hub()) {}
+            fun status(track: Int) = status(track = track, playing = row.playing, reverse = row.reverse).also(link::heard)
+            fun heard(ms: Int) = packet(ms, row.percent).also { if (row.precise) link.heard(it) }
+            // As beat-link's TimeFinder makes them: a beat is always taken for one of a deck that plays forwards.
+            fun known(ms: Long, at: Long, beat: Boolean) = TrackPositionUpdate(
+                at, ms, 141, true, row.playing || beat, 1 + row.percent / 100, row.reverse && !beat, null, row.precise, beat,
+            )
+            val before = status(track = 42)
+            val first = heard(row.at)
+            val status = if (row.loaded) status(track = 43) else before
+            val second = row.then?.let(::heard)
+            val latest = when {
+                second != null -> known(row.then.toLong(), second.timestamp, beat = false)
+                row.guess != null -> known(row.guess, first.timestamp + row.after * 1_000_000, beat = true)
+                else -> known(row.at.toLong(), first.timestamp, beat = false)
+            }
+            val pos = link.posOf(latest, status, latest.timestamp, null, latest.timestamp + 5_000_000)
+            val right = if (row.sent == null) pos == null
+                else pos != null && Math.abs(pos.ms - row.sent) < 0.01 && pos.playing == row.playing && pos.ref == DeckLink.nameOf(DeckLink.trackOn(status)!!)
+            if (right) null else "${row.what}: ${row.sent}, but the page is told ${pos?.ms}, playing ${pos?.playing}"
+        }
+        assertEquals("", wrong.joinToString("\n"))
     }
 
     @Test
