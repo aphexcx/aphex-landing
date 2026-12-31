@@ -7,7 +7,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { Pose } from './book';
 import { Ceiling } from './ceiling';
 import { Colour, DARK, lampColour, Light, lightOf, mean, screenColour } from './dmx';
-import { Fixture, Kind, reach, Rig } from './rig';
+import { Booth, Fixture, Kind, reach, Rig } from './rig';
 
 export type View = 'above' | 'top' | 'crowd';
 /** What the page hears: another thing was picked (null: none), one is being moved, and it was let go. */
@@ -41,35 +41,85 @@ const TILT_AXIS = 0.2; // metres over the head's foot
 function empty(o: THREE.Object3D): void { o.traverse(function (x) { const m = x as THREE.Mesh; if (m.geometry && !(x instanceof THREE.Sprite)) m.geometry.dispose(); }); }
 function lens(r: number, m: THREE.Material): THREE.Mesh { return new THREE.Mesh(new THREE.CircleGeometry(r, 20), m); }
 
-/** A word that always faces the camera and is never hidden. */
-function sign(): { sprite: THREE.Sprite; write(text: string, on: boolean, edge?: string): void } {
+/** A picture that always faces the camera and is never hidden, painted on a canvas of 256 by 96. */
+function plate(): { sprite: THREE.Sprite; g: CanvasRenderingContext2D; map: THREE.CanvasTexture } {
   const c = document.createElement('canvas'), g = c.getContext('2d')!;
   c.width = 256; c.height = 96;
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, sizeAttenuation: false }));
   sprite.renderOrder = 10;
+  return { sprite, g, map };
+}
+/** A word on such a plate, and round it an edge in a light's colour ('': none). The colour changes with every frame of the lamps, so the edge is a white picture of its own, and only its tint changes. */
+function sign(): { sprite: THREE.Sprite; write(text: string, on: boolean): void; edge(colour: string): void; gone(): void } {
+  const { sprite, g, map } = plate(), rim = plate();
   let shown = '';
+  rim.sprite.center = sprite.center;
+  rim.sprite.visible = false;
+  rim.sprite.raycast = function () { /* the plate is what one presses */ };
+  sprite.add(rim.sprite);
   return {
     sprite,
-    write: function (text, on, edge = '') {
-      if (shown === text + on + edge) return;
-      shown = text + on + edge;
-      g.clearRect(0, 0, 256, 96);
+    edge: function (colour) { rim.sprite.visible = !!colour; if (colour) rim.sprite.material.color.set(colour); },
+    gone: function () { map.dispose(); rim.map.dispose(); },
+    write: function (text, on) {
+      if (shown === text + on) return;
+      shown = text + on;
+      g.clearRect(0, 0, 256, 96); rim.g.clearRect(0, 0, 256, 96);
       g.font = '600 60px -apple-system, "Helvetica Neue", sans-serif';
       const w = Math.min(244, g.measureText(text).width + 44);
       g.fillStyle = on ? '#ffd166' : 'rgba(14,16,20,0.82)';
       g.beginPath(); g.roundRect(128 - w / 2, 8, w, 80, 20); g.fill();
-      if (edge) { g.strokeStyle = edge; g.lineWidth = 10; g.stroke(); }
+      rim.g.strokeStyle = '#fff'; rim.g.lineWidth = 10;
+      rim.g.beginPath(); rim.g.roundRect(128 - w / 2, 8, w, 80, 20); rim.g.stroke();
       g.fillStyle = on ? '#111' : '#f2f4f8';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(text, 128, 50, 236);
       // Only what is drawn: a sign has no empty edge that could be pressed.
-      map.repeat.set((w + 10) / 256, 90 / 96); map.offset.set((246 - w) / 512, 3 / 96);
+      [map, rim.map].forEach(function (m) { m.repeat.set((w + 10) / 256, 90 / 96); m.offset.set((246 - w) / 512, 3 / 96); m.needsUpdate = true; });
       sprite.userData.size = [0.075 * (w + 10) / 256, 0.028 * 90 / 96];
-      map.needsUpdate = true;
     },
   };
+}
+
+/** The matt paint of the floor, the wall and the ceiling, which fill the picture: what every light gives them is worked out at the corners of their fine meshes and not at every pixel, where it would be half of what a draw costs. */
+function paint(color: number, side: THREE.Side = THREE.FrontSide): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), diffuse: { value: new THREE.Color(color) } },
+    lights: true, side,
+    vertexShader: `
+      #include <common>
+      #include <lights_pars_begin>
+      varying vec3 light;
+      void main() {
+        #include <beginnormal_vertex>
+        #include <defaultnormal_vertex>
+        vec3 n = normalize(transformedNormal);
+        vec4 e = modelViewMatrix * vec4(position, 1.0);
+        light = getAmbientLightIrradiance(ambientLightColor);
+        #if NUM_HEMI_LIGHTS > 0
+          for (int i = 0; i < NUM_HEMI_LIGHTS; i++) light += getHemisphereLightIrradiance(hemisphereLights[i], n);
+        #endif
+        #if NUM_SPOT_LIGHTS > 0
+          for (int i = 0; i < NUM_SPOT_LIGHTS; i++) {
+            IncidentLight l;
+            getSpotLightInfo(spotLights[i], e.xyz, l);
+            light += max(0.0, dot(n, l.direction)) * l.color;
+          }
+        #endif
+        gl_Position = projectionMatrix * e;
+      }`,
+    fragmentShader: `
+      uniform vec3 diffuse;
+      varying vec3 light;
+      #include <common>
+      void main() {
+        gl_FragColor = vec4(diffuse * light * RECIPROCAL_PI, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 /** Light in the air: as wide where it starts as what it comes out of, gone with the distance, soft at its edge, and only inside the room. */
@@ -94,10 +144,11 @@ function beam(wide: number, half: number, long: number, room: { value: THREE.Vec
       uniform vec3 color; uniform float reach; uniform vec2 room;
       varying vec3 at; varying float far; varying vec3 n; varying vec3 v;
       void main() {
-        if (length(at.xz) > room.x || at.y > room.y || at.y < 0.0) discard;
+        // Outside the room it adds nothing. (A discard would look the same and cost more.)
+        float inside = step(length(at.xz), room.x) * step(at.y, room.y) * step(0.0, at.y);
         float edge = abs(dot(normalize(n + vec3(1e-5)), normalize(v)));
         float fade = 1.0 - far / reach;
-        fade *= fade * smoothstep(0.0, 0.7, room.y - at.y) * smoothstep(0.0, 0.2, room.x - length(at.xz));
+        fade *= fade * inside * smoothstep(0.0, 0.7, room.y - at.y) * smoothstep(0.0, 0.2, room.x - length(at.xz));
         gl_FragColor = vec4(color * edge * edge * fade * 0.35, 1.0);
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
@@ -111,9 +162,6 @@ function beam(wide: number, half: number, long: number, room: { value: THREE.Vec
 class Lamp {
   readonly group = new THREE.Group();
   private name = sign();
-  private text = '';
-  private on = false;
-  private edge = '';
   private body = new THREE.Group();
   private pan = new THREE.Group();
   private tilt = new THREE.Group();
@@ -186,12 +234,11 @@ class Lamp {
     this.group.add(this.name.sprite);
   }
 
-  /** Its address, over it; `on`: it is the one that is picked. The edge has the colour it is lit in. */
-  call(text: string, on: boolean): void { this.text = text; this.on = on; this.name.write(text, on, this.edge); }
+  /** Its address, over it; `on`: it is the one that is picked. */
+  call(text: string, on: boolean): void { this.name.write(text, on); }
 
   shine(l: Light): void {
-    this.edge = screenColour(mean(l));
-    this.name.write(this.text, this.on, this.edge);
+    this.name.edge(screenColour(mean(l)));
     const parts = this.kind === 'head' ? [mean(l)] : l.sections, n = parts.length, full = this.kind === 'head' ? 110 : this.kind === 'bar' ? 26 : 45;
     if (this.outlets.length !== n) this.open(n);
     parts.forEach((p, i) => {
@@ -209,7 +256,7 @@ class Lamp {
 
   gone(): void {
     empty(this.group);
-    this.name.sprite.material.map!.dispose();
+    this.name.gone();
     this.outlets.forEach(function (o) { o.spot.dispose(); });
   }
 }
@@ -310,8 +357,9 @@ export class Room {
   private stale = true;
   private light: ReturnType<typeof setTimeout> | undefined;
   private built = '';
+  private stood = '';
 
-  constructor(private canvas: HTMLCanvasElement, private heard: Heard, private gl = new THREE.WebGLRenderer({ canvas, antialias: true })) {
+  constructor(private canvas: HTMLCanvasElement, private heard: Heard, private gl = new THREE.WebGLRenderer({ canvas, antialias: window.devicePixelRatio < 2 })) { // smoothed edges are half of what a draw costs, and hardly seen on a Retina screen
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.scene.background = new THREE.Color(0x08090c);
     this.boothName.write('DJ', false); this.crowdName.write('crowd', false);
@@ -365,7 +413,7 @@ export class Room {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     const k = Math.tan(this.camera.fov / 2 * DEG) / Math.tan(22.5 * DEG); // signs are the same size on the screen however wide one looks
-    this.scene.traverse(function (o) { if (o instanceof THREE.Sprite) o.scale.set(o.userData.size[0] * k, o.userData.size[1] * k, 1); });
+    this.scene.traverse(function (o) { if (o instanceof THREE.Sprite && o.userData.size) o.scale.set(o.userData.size[0] * k, o.userData.size[1] * k, 1); });
     this.gl.render(this.scene, this.camera);
   }
 
@@ -374,8 +422,9 @@ export class Room {
     this.rig = rig;
     this.size.value.set(rig.room.radius, rig.room.height);
     this.hand.maxY = rig.room.height;
-    const shape = JSON.stringify([rig.room, rig.booth]);
-    if (shape !== this.built) { this.built = shape; this.build(rig); }
+    const shape = JSON.stringify(rig.room), booth = JSON.stringify(rig.booth);
+    if (shape !== this.built) { this.built = shape; this.build(rig.room); }
+    if (booth !== this.stood) { this.stood = booth; this.stand(rig.booth); } // apart from the room, whose fine meshes are too much for every move of a drag
     this.crowd.position.set(rig.audience.x, 0, rig.audience.z);
     this.lamps.forEach((lamp, id) => {
       if (rig.fixtures.some(function (f) { return f.id === id && f.kind === lamp.kind && f.length === lamp.length; })) return;
@@ -396,21 +445,24 @@ export class Room {
     this.again();
   }
 
-  private build(rig: Rig): void {
-    const { radius: r, height: h } = rig.room, b = rig.booth;
-    [this.shell, this.booth].forEach(function (g) { empty(g); g.clear(); });
-    const paint = function (color: number, side: THREE.Side = THREE.FrontSide): THREE.Material { return new THREE.MeshStandardMaterial({ color, roughness: 0.95, side }); };
+  private build({ radius: r, height: h }: Rig['room']): void {
+    empty(this.shell); this.shell.clear();
     // One-sided, each seen from inside only: from outside and from above one looks into the room.
     this.shell.add(
-      new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(-Math.PI / 2), paint(0x4b4f58)),
-      new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 96, 1, true).translate(0, h / 2, 0), paint(0x8b8f9a, THREE.BackSide)),
-      new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(Math.PI / 2).translate(0, h, 0), paint(0x9a9ea8)),
+      new THREE.Mesh(new THREE.RingGeometry(0, r, 192, 96).rotateX(-Math.PI / 2), paint(0x4b4f58)),
+      new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 384, 80, true).translate(0, h / 2, 0), paint(0x8b8f9a, THREE.BackSide)),
+      new THREE.Mesh(new THREE.RingGeometry(0, r, 192, 96).rotateX(Math.PI / 2).translate(0, h, 0), paint(0x9a9ea8)),
     );
+    this.shell.children.forEach(function (o) { o.raycast = function () { /* nobody presses the room, and its meshes are fine */ }; });
     const grid = new THREE.PolarGridHelper(r, 12, Math.max(1, Math.round(r)), 96, 0x767c88, 0x666c78);
     grid.position.y = 0.006;
     const rim = new THREE.PolarGridHelper(r, 1, 1, 96, 0x767c88, 0x767c88).rotateY(0);
     rim.position.y = h;
     this.shell.add(grid, rim);
+  }
+
+  private stand(b: Booth): void {
+    empty(this.booth); this.booth.clear();
     const table = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.depth).translate(0, b.height / 2, 0), new THREE.MeshStandardMaterial({ color: 0x3a4660, roughness: 0.7 }));
     const front = new THREE.Mesh(new THREE.PlaneGeometry(b.width * 0.94, b.height * 0.86).translate(0, b.height / 2, b.depth / 2 + 0.004), new THREE.MeshStandardMaterial({ color: 0x5b7bb8, roughness: 0.7 }));
     this.boothName.sprite.position.y = b.height + 0.25;

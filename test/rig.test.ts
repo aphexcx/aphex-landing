@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { DARK, Identify, lightOf, lightsOf, mean, screenColour, Values, whiteOf } from '../src/rig/dmx';
+import { DARK, follow, Identify, lightOf, lightsOf, mean, screenColour, Values, whiteOf } from '../src/rig/dmx';
 import { anglesOf, turnOf } from '../src/rig/room';
 import { another, bringIn, defaultRig, Fixture, merge, outside, parseRig, Rig, rigText } from '../src/rig/rig';
 import { browser, findStore } from '../src/rig/store';
@@ -251,6 +251,52 @@ function timed(what: string, how: () => Promise<void>): void {
 }
 /** Asks for it and lets the dark moment before it pass. */
 async function ask(id: Identify, set: Values): Promise<void> { const p = id.start(set); p.catch(function () { /* the caller's */ }); await settle(); mock.timers.tick(400); await settle(); return p; }
+/** A server whose lamps get a new frame every 25 ms, the first `phase` ms after the page began, and that takes `answers` ms for an answer; and what the page hears in half a second. */
+async function heardFrom(phase: number, answers: number): Promise<{ asked: number; most: number; late: number[] }> {
+  let ms = 0, frame = -1, open = 0, asked = 0, most = 0;
+  const came: number[] = [], late: number[] = [];
+  follow({
+    read: async function () {
+      asked++; most = Math.max(most, ++open);
+      const now = { 1: frame + 1 };
+      await new Promise(function (go) { setTimeout(go, answers); });
+      open--;
+      return now;
+    },
+  }, function (now) { for (let i = late.length; i < now[1]; i++) late.push(i === now[1] - 1 ? ms - came[i] : Infinity); }, function (e) { throw e; });
+  for (; ms < 575; ms++) {
+    if (ms % 25 === phase) { frame++; came.push(ms); }
+    await settle();
+    mock.timers.tick(1);
+  }
+  await settle();
+  return { asked, most, late: late.slice(0, 20) };
+}
+for (const answers of [1, 3, 8]) timed('the line is read at the lamps\' own rate: each of their forty frames a second is heard, soon, whatever moment it comes in; an answer takes ' + answers + ' ms', async function () {
+  for (let phase = 0; phase < 25; phase++) {
+    const s = await heardFrom(phase, answers);
+    assert.equal(s.late.length, 20);
+    assert.ok(Math.max(...s.late) <= 17 + answers, 'phase ' + phase + ': heard after ' + Math.max(...s.late) + ' ms (Infinity: never)');
+  }
+});
+timed('a slow server is asked one thing at a time', async function () {
+  const s = await heardFrom(0, 60);
+  assert.equal(s.most, 1);
+  assert.ok(s.asked >= 9, 'and again as soon as it has answered: ' + s.asked);
+});
+timed('a server that is gone is asked ten times a second, and heard again when it is back', async function () {
+  const l = line({ 7: 7 }), heard: Values[] = [], why: unknown[] = [];
+  let asked = 0;
+  l.lost = true;
+  follow({ read: function () { asked++; return l.read(); } }, function (now) { heard.push(now); }, function (e) { why.push(e); });
+  for (let i = 0; i < 1000; i++) { await settle(); mock.timers.tick(1); }
+  assert.ok(asked >= 9 && asked <= 11, asked + ' times');
+  assert.deepEqual([why.length, heard.length], [asked, 0]);
+  l.lost = false;
+  for (let i = 0; i < 100; i++) { await settle(); mock.timers.tick(1); }
+  await settle();
+  assert.deepEqual(heard[0], { 7: 7 });
+});
 timed('Identify: a light that is white already goes dark first, so that it answers too', async function () {
   const l = line({ 4: 255 }), id = new Identify(l), p = id.start({ 1: 0, 4: 255 });
   await settle();

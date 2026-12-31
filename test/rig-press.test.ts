@@ -7,12 +7,15 @@ import * as THREE from 'three';
 import { Book } from '../src/rig/book';
 import { Ceiling } from '../src/rig/ceiling';
 import { Room, View } from '../src/rig/room';
+import { Light } from '../src/rig/dmx';
 import { defaultRig, Fixture, Rig, rigText } from '../src/rig/rig';
 
 const WIDE = 1100, HIGH = 805;
 const g = globalThis as unknown as { [name: string]: unknown };
+/** How many words have been painted on signs. */
+let words = 0;
 const paper = new Proxy({}, {
-  get: function (_, k) { return k === 'measureText' ? function (t: string) { return { width: t.length * 34 }; } : function () { /* drawn on nothing */ }; },
+  get: function (_, k) { return k === 'fillText' ? function () { words++; } : k === 'measureText' ? function (t: string) { return { width: t.length * 34 }; } : function () { /* drawn on nothing */ }; },
   set: function () { return true; },
 });
 const page = Object.assign(new EventTarget(), { createElement: function () { return { width: 0, height: 0, getContext: function () { return paper; } }; }, pointerLockElement: null });
@@ -64,6 +67,16 @@ class Trial {
   }
   /** How bright the room's own light is. */
   house(): number { return (this.scene.children.find(function (o) { return (o as THREE.HemisphereLight).isHemisphereLight; }) as THREE.HemisphereLight).intensity; }
+  /** The meshes of the room itself, as three.js numbers them; and how wide the booth stands there. */
+  shell(): number[] { const all: number[] = []; this.scene.traverse(function (o) { const m = o as THREE.Mesh; if (m.isMesh && /^(Ring|Cylinder)/.test(m.geometry.type) && (m.material as THREE.ShaderMaterial).lights) all.push(m.geometry.id); }); assert.equal(all.length, 3); return all; }
+  wide(): number { let w = 0; this.scene.traverse(function (o) { const g = (o as THREE.Mesh).geometry as THREE.BoxGeometry | undefined; if (g && g.type === 'BoxGeometry' && Math.abs(g.parameters.width) > 1) w = g.parameters.width; }); return w; }
+  /** The edges of the lights' numbers: each in its colour, '' for none. */
+  edges(): string[] {
+    return this.rig.fixtures.map((f) => {
+      const number = this.scene.getObjectByName(f.id)!.children.find(function (o) { return o instanceof THREE.Sprite; })!, edge = number.children[0] as THREE.Sprite;
+      return edge.visible ? edge.material.color.getStyle() : '';
+    });
+  }
   light(id: string): Fixture { return this.rig.fixtures.find(function (f) { return f.id === id; })!; }
   /** As it was at first, with this one picked. */
   again(pick: string | null = null): void {
@@ -231,6 +244,28 @@ for (const [what, roof, soon] of GONE_OUT) test('the room gets its own light aga
     t.room.shine(red, none); mock.timers.tick(5000); assert.equal(t.house(), 0.9);
     t.room.shine(none, none); t.room.hang(null); t.room.shine(none, none); assert.equal(t.house(), 2);
   } finally { mock.timers.reset(); }
+});
+
+test('a drag of the booth builds the booth again and not the room, whose fine meshes would make it stutter', function () {
+  const t = new Trial(defaultRig()), was = t.shell();
+  t.rig.booth.x += 0.4; t.rig.booth.width += 0.5; t.room.show(t.rig);
+  assert.deepEqual(t.shell(), was);
+  assert.ok(Math.abs(t.wide() - t.rig.booth.width) < 1e-6);
+  t.rig.room.radius += 1; t.room.show(t.rig);
+  assert.ok(t.shell().every(function (id) { return was.indexOf(id) < 0; }), 'another room is built');
+});
+
+test('a light\'s number has an edge in the light\'s colour, and no word is painted again for it, forty times a second', function () {
+  const t = new Trial(defaultRig()), all = function (r: number, b: number): Map<string, Light> { return new Map(t.rig.fixtures.map(function (f): [string, Light] { return [f.id, { sections: [{ r, g: 0, b }], pan: null, tilt: null }]; })); };
+  assert.ok(t.edges().every(function (e) { return e === ''; }), 'dark: no edge');
+  const before = words;
+  for (let i = 1; i <= 40; i++) t.room.shine(all(i / 40, 1), new Map());
+  assert.equal(words, before);
+  assert.deepEqual(new Set(t.edges()), new Set(['rgb(255,0,255)']));
+  t.room.shine(all(1, 0), new Map());
+  assert.deepEqual(new Set(t.edges()), new Set(['rgb(255,0,0)']), 'at once, and nothing in between');
+  t.room.shine(new Map(), new Map());
+  assert.ok(t.edges().every(function (e) { return e === ''; }));
 });
 
 /** Drags that are given up: what is dragged, from which view, how (by its number, its body or a handle), after what was dragged before it, and where to. */
