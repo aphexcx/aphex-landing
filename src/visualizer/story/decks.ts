@@ -32,7 +32,7 @@
 import { AudioFrame } from '../audio';
 import { nameKey } from '../director';
 import { OwnTrack } from '../scene';
-import { Chapter, Story } from '../story';
+import { Chapter, falls, Story } from '../story';
 import { buildMap, Correction, fallsAt, readAnalysis, readCorrection, sameTrack, storyAt, TrackAnalysis, TrackMap } from './map';
 
 /** The track the story follows, and where in it the music is. */
@@ -768,7 +768,7 @@ export class Decks {
   }
 
   /** A deck leads: the breakdown and the drops are its story's (s); the beat clock, the kick, and the levels where no microphone hears, those of the deck that is heard. */
-  private byTrack(a: AudioFrame, d: Deck, t: Track, s: Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'falls'>): void {
+  private byTrack(a: AudioFrame, d: Deck, t: Track, s: Pick<Story, 'chapter' | 'p' | 'beatsIn' | 'toBreak'>): void {
     const an = t.data;
     const bpm = d.bpm > 0 ? d.bpm : an.bpm;
     const was = this.beat === this.beat ? this.beat : a.beatPos;
@@ -785,7 +785,7 @@ export class Decks {
 
     // The chapters decide: a breakdown is one until its drop, and the drop is on its first beat. A build that falls into a
     // breakdown is still the groove, with its kick and its level: both go on the breakdown's first beat
-    const low = s.chapter === 'breakdown' || (s.chapter === 'build' && !s.falls);
+    const low = s.chapter === 'breakdown' || (s.chapter === 'build' && !falls(s));
     a.breakdown = low;
     a.onBreakdown = low && !this.broke;
     a.onFalseReturn = false;

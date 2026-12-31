@@ -2,6 +2,7 @@
 // phrases, on made-up tracks; the story at any position of the deck; and the corrections, which win.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { falls } from '../src/visualizer/story';
 import { buildMap, Correction, readAnalysis, storyAt, TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { correctionOf, unusable } from '../tools/map-drawing';
 import { madeUp, Options, phrasesOf, Section } from './made-up-tracks';
@@ -325,14 +326,13 @@ test('the story at a position: the chapter, how far, how long, and the way to th
 test('a build that falls into a breakdown says so, and every other build that a drop comes', function () {
   const a = madeUp([['drums', 16], ['full', 24], ['lift', 8], ['pads', 24], ['rise', 8], ['full', 32], ['drums', 16]]), m = buildMap(a), said: string[] = [];
   for (let k = 0; k < a.beats.length; k++) {
-    const s = storyAt(m, a, a.beats[k].ms + 1);
-    if (s.falls && !said.length) assert.ok(s.toDrop! > s.beatsLeft! + 60, 'the drop it knows of is the one after the breakdown');
-    if (s.falls) said.push(s.chapter);
+    const s = storyAt(m, a, a.beats[k].ms), left = 192 - k;
+    if (falls(s) && !said.length) assert.ok(s.toDrop! > s.beatsLeft! + 60, 'the drop it knows of is the one after the breakdown');
+    if (falls(s)) said.push(s.chapter);
+    // how far the breakdown is, every chapter before it knows; from its first beat on a drop comes first, and then none
+    if (left > 0) assert.ok(Math.abs(s.toBreak! - left) < 0.02, 'at beat ' + k + ': ' + s.toBreak); else assert.equal(s.toBreak, null, 'at beat ' + k);
   }
   assert.deepEqual(said, new Array(32).fill('build'), 'for its 32 beats, and in no other chapter');
-  // typed by hand, with nothing after it that is a drop; and the last chapter of all, which ends nowhere
-  const typed = buildMap(a, [{ id: a.id, starts: [{ chapter: 'groove', bar: 1 }, { chapter: 'build', bar: 41 }, { chapter: 'groove', bar: 49 }, { chapter: 'build', bar: 105 }] }]);
-  assert.deepEqual([42, 106].map(function (bar) { return storyAt(typed, a, a.beats[4 * (bar - 1)].ms).falls; }), [true, true]);
 });
 
 test('a jump, a loop, a needle search: the story is a function of the position and nothing else', function () {

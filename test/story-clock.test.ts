@@ -182,7 +182,7 @@ const MAP: Array<[Chapter, number, number]> = [['intro', 0, 64], ['groove', 64, 
 function toldAt(pos: number): Told {
   const m = MAP.filter(function (c) { return pos >= c[1] && pos < c[2]; })[0] || MAP[MAP.length - 1];
   const drop = MAP.filter(function (c) { return c[0] === 'drop' && c[1] > pos; })[0];
-  return { chapter: m[0], p: Math.min(1, (pos - m[1]) / (m[2] - m[1])), beatsIn: pos - m[1], beatsLeft: Math.max(0, m[2] - pos), toDrop: drop ? drop[1] - pos : null, falls: false,
+  return { chapter: m[0], p: Math.min(1, (pos - m[1]) / (m[2] - m[1])), beatsIn: pos - m[1], beatsLeft: Math.max(0, m[2] - pos), toDrop: drop ? drop[1] - pos : null, toBreak: null,
     drops: MAP.filter(function (c) { return c[0] === 'drop' && c[1] <= pos; }).length, vocal: 0 };
 }
 /** A clock fed by hand, one frame of 1/30 beat at a time, with the claims that hold on every frame. */
@@ -391,7 +391,7 @@ test('the decks fall silent in a build that falls into a breakdown: to the ear t
     for (let i = 0; i < 30 * 40; i++) {
       const b = i / 30, on = i % 30 === 0;
       const s = c.update({ time: b * 60 / 128, beatPos: b, bpm: 128, hasSignal: true, breakdown: false, onDrop: false, onBar: on && b % 4 === 0, onPhrase: on && b % 16 === 0 },
-        b < 20 ? { chapter: b < 8 ? 'groove' : 'build', p: b < 8 ? 0.9 : (b - 8) / 32, beatsIn: b < 8 ? 60 + b : b - 8, beatsLeft: b < 8 ? 8 - b : 40 - b, toDrop: 200 - b, falls: b >= 8, drops, vocal: 0 } : null);
+        b < 20 ? { chapter: b < 8 ? 'groove' : 'build', p: b < 8 ? 0.9 : (b - 8) / 32, beatsIn: b < 8 ? 60 + b : b - 8, beatsLeft: b < 8 ? 8 - b : 40 - b, toDrop: 200 - b, toBreak: 40 - b, drops, vocal: 0 } : null);
       if (heard[heard.length - 1] !== s.chapter) heard.push(s.chapter);
       assert.equal(s.drops, drops, 'at beat ' + b);
     }
@@ -402,7 +402,7 @@ test('the decks fall silent in a build that falls into a breakdown: to the ear t
 test('the stats say what comes at the end of a build: a drop, or the breakdown it falls into', function () {
   const s = Object.assign({}, STORY_AT_REST, { chapter: 'build', p: 0.5, beatsIn: 16, beatsLeft: 15.5, toDrop: 15.5, source: 'decks' }) as Story;
   assert.match(storyText(s), /^BUILD 50% .* · drop in 16 · /);
-  const falls = storyText(Object.assign({}, s, { falls: true, toDrop: 211.5 }));
+  const falls = storyText(Object.assign({}, s, { toBreak: 15.5, toDrop: 211.5 }));
   assert.match(falls, /^BUILD 50% .* · breakdown in 16 · /);
   assert.doesNotMatch(falls, /drop in/);
 });

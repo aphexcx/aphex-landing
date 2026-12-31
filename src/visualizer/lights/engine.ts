@@ -9,7 +9,7 @@
 import { Zone } from '../../rig/ceiling';
 import { Rig } from '../../rig/rig';
 import { Colors } from '../scene';
-import { Chapter, Story } from '../story';
+import { Chapter, falls, Story } from '../story';
 import { Accents, full, Where } from './accents';
 import { Guard } from './guard';
 import { Look, lookOf, noLook, restLook } from './language';
@@ -46,7 +46,7 @@ export function ahead(m: Moment, beats: number, called = false): Now {
   const began = drops ? m.beatPos + s.toDrop! : m.beatPos - s.beatsIn, line = m.beatPos - m.bar, first = line + 4 * Math.round((began - line) / 4);
   return {
     chapter: drops ? 'drop' : s.chapter, p: drops ? 0 : s.p, beatsIn: drops ? beats - s.toDrop! : s.beatsIn + on, count: m.beatPos + (drops ? beats : on) - first,
-    ends: s.beatsLeft === null || drops ? null : Math.max(0, s.beatsLeft - beats), toDrop: s.toDrop === null || drops ? null : Math.max(0, s.toDrop - beats), falls: s.falls, drops: s.drops + (drops ? 1 : 0),
+    ends: s.beatsLeft === null || drops ? null : Math.max(0, s.beatsLeft - beats), toDrop: s.toDrop === null || drops ? null : Math.max(0, s.toDrop - beats), falls: falls(s), drops: s.drops + (drops ? 1 : 0),
     beat: m.beatPos + beats, bar: (m.bar + beats) % 4, energy: Math.min(1, Math.max(0, m.energy)), a: full(m.colors.a), b: tint(m.colors.b), c: tint(m.colors.c),
   };
 }

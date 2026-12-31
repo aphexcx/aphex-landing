@@ -575,23 +575,24 @@ export function buildMap(a: TrackAnalysis, corrections: Correction[] = []): Trac
   return { id: a.id, chapters: chaptersOf(starts, g), source: 'computed' };
 }
 
-/** The i-th chapter is a build that leads to no drop (Story.falls). */
+/** The i-th chapter is a build that falls into a breakdown (story.ts, falls). */
 export function fallsAt(map: TrackMap, i: number): boolean {
   const next = map.chapters[i + 1];
-  return map.chapters[i].chapter === 'build' && !(next && next.chapter === 'drop');
+  return map.chapters[i].chapter === 'build' && !!next && next.chapter === 'breakdown';
 }
 
 export function storyAt(map: TrackMap, a: TrackAnalysis, positionMs: number): Told {
   const all = map.chapters, total = all[all.length - 1].toBeat, beat = beatAt(a, positionMs, total);
-  let at = 0, toDrop: number | null = null, drops = 0;
+  let at = 0, toDrop: number | null = null, toBreak: number | null = null, drops = 0;
   for (let i = 0; i < all.length; i++) {
     if (all[i].fromBeat <= beat) { at = i; if (all[i].chapter === 'drop') drops++; }
     else if (all[i].chapter === 'drop') { toDrop = all[i].fromBeat - beat; break; }
+    else if (all[i].chapter === 'breakdown' && toBreak === null) toBreak = all[i].fromBeat - beat;
   }
   const c = all[at];
   return {
     chapter: c.chapter, p: clamp01((beat - c.fromBeat) / (c.toBeat - c.fromBeat)),
-    beatsIn: beat - c.fromBeat, beatsLeft: Math.max(0, c.toBeat - beat), toDrop, falls: fallsAt(map, at), drops, vocal: vocalAt(a, positionMs),
+    beatsIn: beat - c.fromBeat, beatsLeft: Math.max(0, c.toBeat - beat), toDrop, toBreak, drops, vocal: vocalAt(a, positionMs),
   };
 }
 

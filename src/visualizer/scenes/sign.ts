@@ -73,7 +73,7 @@ import * as THREE from 'three';
 import { AudioFrame } from '../audio';
 import { LETTERS } from '../logo';
 import { Colors, Frame, GLSL_COMMON, Kind, Moves, U } from '../scene';
-import { Chapter, Story } from '../story';
+import { Chapter, falls, Story } from '../story';
 import { Stock } from '../stock';
 import { Base } from './kit';
 import { Moment } from './logo-away';
@@ -3662,8 +3662,8 @@ export class Sign extends Base {
       case WAY.BOOT: this.drawBoot(word, phase); break;
       case WAY.WAVES: this.drawWaves(word, beatPos, phase, kf); break;
       case WAY.RISE: {
-        // with the drop's beat known the light is all the way in when the countdown begins
-        const before = toDrop === null ? 0 : fin(s.beatsIn) + toDrop - COUNT_FROM * COUNT_BEATS;
+        // with the drop's beat known the light is all the way in when the countdown begins; where the build falls into a breakdown there is none
+        const before = toDrop === null ? 0 : fin(s.beatsIn) + (falls(s) ? fin(s.toBreak!) : toDrop - COUNT_FROM * COUNT_BEATS);
         this.drawRise(word, toDrop === null ? this.farP : before > 1 ? clamp(this.farIn / before, 0, 1) : 1, beatPos, phase);
         break;
       }
