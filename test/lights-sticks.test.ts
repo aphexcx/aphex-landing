@@ -114,18 +114,20 @@ for (const [what, change, on, at] of WRONG) test('a stick on channels that are a
   assert.ok(countSharp(sent, [p.shares[2]]).most <= MOST);
 });
 
-test('he puts the sticks into the file while the show runs, and takes them out again: no other light sees it, and theirs do not jump', function () {
-  const rig = four(), bare = without(rig), a = new Engine(bare, mapped()), out: Sent[] = [];
+test('he puts the sticks into the file just before a drop, and takes them out again: no other light sees it, and for a second theirs only come to their look', function () {
+  const rig = four(), bare = without(rig), a = new Engine(bare, mapped()), out: Sent[] = [], on = Math.round((99.8 - 40) * 60 / 140 * RATE), off = on + 400;
   let e = new Engine(bare, mapped());
-  for (let i = 0; i < 40 * RATE; i++) {
+  for (let i = 0; i < off + 100; i++) {
     const t = i / RATE, beat = 40 + t * 140 / 60, story = told(TRACK, beat), m = moment(story, beat, 140, 2, TRACK);
-    if (i === 400 || i === 1000) { const next = new Engine(i === 400 ? rig : bare, mapped()); next.follow(e); e = next; }
+    if (i === on || i === off) { const next = new Engine(i === on ? rig : bare, mapped()); next.follow(e); e = next; }
     const plain = a.step(t, 1 / RATE, m), bytes = Uint8Array.from(e.step(t, 1 / RATE, m));
     bytes.forEach(function (b, ch) { if (ch < 170 || ch >= 268) assert.equal(b, plain[ch], 'channel ' + (ch + 1) + ' at ' + t); });
-    if (i >= 400 && i < 1000) out.push({ t, beat, story, bytes, light: shows(e, bytes) });
+    if (i >= on && i < off) out.push({ t, beat, story, bytes, light: shows(e, bytes) });
   }
   const sticks = new Engine(rig, mapped()).plot.shares[2];
-  assert.equal(countSharp(out.filter(function (s) { return s.t < 11; }), [sticks]).all, 0, 'sharp as they come');
+  const dark = Object.assign({}, out[0], { t: (on - 1) / RATE, light: new Float32Array(out[0].light.length) });
+  assert.equal(countSharp([dark].concat(out.filter(function (s) { return s.t < on / RATE + 0.95; })), [sticks]).all, 0, 'sharp as they come');
+  assert.ok(countSharp(out, [sticks]).all > 0, 'and then they have the hits');
 });
 
 test('he moves a stick just before the drop: the ceiling has the hit as if he had not, and the stick too', function () {
