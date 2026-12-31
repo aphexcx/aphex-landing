@@ -5,11 +5,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lightOf, Values } from '../src/rig/dmx';
 import { defaultRig, Fixture, Rig as RigFile } from '../src/rig/rig';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { AudioFrame } from '../src/visualizer/audio';
-import { Accent, FIGURES, LASTS, pageAccent, strikeOf, Strikes } from '../src/visualizer/accent';
+import { Accent, FIGURES, LASTS, pageAccent, pageShare, strikeOf, Strikes } from '../src/visualizer/accent';
 import { Engine, RATE } from '../src/visualizer/lights/engine';
 import { countSharp, MOST } from '../src/visualizer/lights/guard';
 import { aim, Vec } from '../src/visualizer/lights/plot';
+import { Frame, Scene } from '../src/visualizer/scene';
 import { Chapter, Story, STORY_AT_REST } from '../src/visualizer/story';
 import { Decks } from '../src/visualizer/story/decks';
 import { between, LINE_BEATS, linesOf } from '../src/visualizer/story/lines';
@@ -17,6 +20,7 @@ import { TrackAnalysis, TrackMap } from '../src/visualizer/story/map';
 import { heard } from './booth';
 import { BASE, BEAT, Cdj, MAP, ms, named, Rig } from './cdj';
 import { colours, given, mapped, Part, partsOf, play, Sent, shows, TRACK } from './lights-player';
+import { SCENES } from './scenes';
 
 // ---- Which beats are lines ----
 
@@ -306,4 +310,30 @@ test('an accent never becomes a fourth sharp change: over every line, with a han
     assert.ok(sent.length > 100 * RATE / 4);
     for (const share of [[e.plot.shares[0]], [e.plot.shares[1]], ...partsOf(e).slice(0, 8).map(function (p) { return [p]; })]) assert.ok(countSharp(sent, share).most <= MOST, bpm + ' beats a minute, a tap every ' + every + ' s');
   }
+});
+
+// ---- Who draws it ----
+
+/** The shows that draw the line's accent themselves (OwnStory.accent). */
+const THEIR_OWN = ['Rain Window'];
+
+test('every show gets the page\'s accent on every line, the same as ever, but one that says it draws its own: over that one the page draws none of it, and hands it the accent', function () {
+  assert.deepEqual(SCENES.filter(function (s) { return s.story && s.story.accent === 'own'; }).map(function (s) { return s.name; }), THEIR_OWN);
+  const slot = function (scene: Scene): { scene: Scene; frame: Frame } { return { scene, frame: {} as Frame }; }, nothing = pageAccent(null);
+  const kinds: Array<Accent | null> = [null, { kind: 'crash', much: 0.8, figure: 0, since: 0 }, { kind: 'crash', much: 1, figure: 2, since: 1.5 }, { kind: 'soft', much: 1, figure: 1, since: 4 }, { kind: 'lift', much: 0.9, figure: 0, since: 2 }];
+  for (const scene of SCENES) for (const a of kinds) for (const before of [null, SCENES[0], SCENES[SCENES.length - 1]]) {
+    const cur = slot(scene), prev = before && slot(before), what = scene.name + ', ' + (a ? a.kind : 'no accent') + (before ? ', ' + before.name + ' leaving' : '');
+    if (prev) prev.frame.accent = { kind: 'crash', much: 1, figure: 0, since: 0 };
+    const page = pageShare(a, cur, prev), own = THEIR_OWN.includes(scene.name);
+    assert.equal(page, own ? null : a, what + ': the page draws');
+    assert.deepEqual(pageAccent(page), own ? nothing : pageAccent(a), what + ': the jolt, the split, the bloom');
+    assert.equal(cur.frame.accent, own ? a : null, what + ': in its Frame');
+    if (prev) assert.equal(prev.frame.accent, null, what + ': the one that leaves is asked for none');
+  }
+});
+
+test('the page shares the accent out before the shows are drawn, and draws and grades with its own share only', function () {
+  const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'visualizer', 'main.ts'), 'utf8'), draw = main.slice(main.indexOf('draw: function (a: AudioFrame, now: number, dt: number, accent: Accent | null)'), main.indexOf('faults: function (): number'));
+  const share = draw.indexOf('pageShare(accent, cur, director.prev)'), drawn = draw.indexOf('director.drawSeen('), over = draw.indexOf('composite(a, now, dt, cur, director.prev, page)');
+  assert.ok(share > 0 && drawn > share && over > drawn, [share, drawn, over].join(' '));
 });

@@ -472,8 +472,8 @@ export class RainWindow extends Base {
   bloom = 0.8;
   split = 0;                 // (a photograph has no colour split but the lens's own)
   camera = persp(40);
-  /** It tells its own story; the sun through the letters is its own bang. */
-  story = { drop: 'own' as const };
+  /** It tells its own story: its drops are its own bang, and the accents on the lines are its lightning and its sun (accent.ts). */
+  story = { drop: 'own' as const, accent: 'own' as const };
   /** It leaves behind mist that closes over the glass, and comes in as that mist lifts. */
   moves: Moves = {
     arrive: { break: { own: 6, under: 'fade' }, phrase: { own: 6, under: 'fade' }, return: { own: 3, under: 'fade' } },

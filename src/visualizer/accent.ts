@@ -1,5 +1,5 @@
 // The accent on the line: every 32 beats the music changes, and the picture answers it, whichever show is on the screen. The page draws it
-// over the finished picture of every scene, before the bloom; no scene has to know of it. The room's lights strike with it (lights/language.ts).
+// over the finished picture of every scene, before the bloom; no scene has to know of it. (One that says it draws its own gets it to draw: pageShare.) The room's lights strike with it (lights/language.ts).
 //
 //   crash  a groove, a peak, a track's outro, an intro that has its kick, and a line on a breakdown's first beat: light bursts out of the
 //          middle over the picture, which it lights up, and dies away over four beats. Three figures in turn: a ring, shafts, two
@@ -13,7 +13,7 @@
 // story/lines.ts, Decks.between.
 
 import * as THREE from 'three';
-import { U } from './scene';
+import { Frame, Scene, U } from './scene';
 import { Story } from './story';
 import { Between, Stand } from './story/lines';
 
@@ -83,6 +83,15 @@ export class Strikes {
 }
 
 // ---- What the page's own passes do with it (main.ts) ------------------------------------------------------------
+
+interface Shown { scene: Pick<Scene, 'story'>; frame: Pick<Frame, 'accent'> }
+/** The page's share of the accent: all of it, or none over a show that draws its own (OwnStory.accent): that one has it in its Frame. The show that leaves is asked for none. */
+export function pageShare(a: Accent | null, cur: Shown, prev: Shown | null): Accent | null {
+  const own = !!cur.scene.story && cur.scene.story.accent === 'own';
+  cur.frame.accent = own ? a : null;
+  if (prev) prev.frame.accent = null;
+  return own ? null : a;
+}
 
 export interface PageAccent {
   /** On the bloom's strength, and on the picture's size (1: nothing). */
