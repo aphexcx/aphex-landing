@@ -371,7 +371,7 @@ vec3 morningAt(vec2 q) {
   float r = length(to) / ${DISC.toFixed(4)}, disc = smoothstep(1.05, 0.93, r);
   vec3 face = uSunC * mix(vec3(1.10, 0.72, 0.42), vec3(1.0, 1.02, 1.05), smoothstep(-1.0, 1.0, to.y / ${DISC.toFixed(4)}));
   float near = length(q - vec2(uSunAt.x, max(uSunAt.y, ${(RIDGE - 0.004).toFixed(4)})));
-  col += face * disc * mix(4.0, 11.0, uMorn2.z) + uSunC * uMorn2.y * (1.1 * exp(-near * 30.0) + 0.24 * exp(-near * 9.0) + 2.6 * uMorn2.z * pow(1.0 + sq(near / 0.011), -1.4));
+  col += face * disc * mix(4.0, 11.0, uMorn2.z) + uSunC * uMorn2.y * (1.1 * exp(-near * 30.0) + 0.24 * exp(-near * 9.0) * smoothstep(3.0, -1.0, uMorn.w) + 2.6 * uMorn2.z * pow(1.0 + sq(near / 0.011), -1.4));
   return col;
 }
 vec3 skyAt(vec2 q) {

@@ -102,7 +102,7 @@ test('Rain Window, the sunrise: the sun is under the hills through the breakdown
     const track = second(calm, build, peak), drop = begins(track, 'drop', 2), line = begins(track, 'build', 2);
     let last = -9, back = 0, told = -1, shows = -1, early = 0, dim = 0, wasSun = 0, bright = 0, darker = 0, light = -1, found = 0, dazzle = 0, soon = 0, out = -9, clear = -9, on = 9, slowest = 9, beatsUp = 0, yAt = 0;
     show(track, { ear, bpm, scene: SCENE, from: begins(track, 'peak'), until: length(track) }, function (_s, b) {
-      const y = v4(SCENE, 'uSunAt').y, l = inside(SCENE).look, z = v4(SCENE, 'uMorn').z;
+      const y = v4(SCENE, 'uSunAt').y, l = inside(SCENE).look, z = v4(SCENE, 'uMorn').z / (1 - 0.38 * l.stop);   // (as it is, not as the lens lets it in over the last beats)
       if (last > -9) back = Math.max(back, last - y);
       if (told < 0 && PRIVATE.reveal >= 1) told = b;
       if (shows < 0 && top(y) > 0.0008) shows = b;

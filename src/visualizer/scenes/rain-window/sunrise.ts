@@ -71,7 +71,7 @@ function read(list: number[][], x: number): number {
 }
 /** Where the sun really would be for such a sky (degrees over the horizon): it breaches the ridge under a sky that still has all its red; and how bright all of it is to an eye that has got used to the dark. */
 export function degreesAt(rise: number): number { return read([[0, -9.5], [0.5, -6.8], [0.75, -5.3], [1, -3.5], [1.10, -1.7], [1 + BY_THE_DROP, 0.0], [1.26, 0.7], [1.38, 1.7], [1.7, 5], [2, 14]], rise); }
-export function brightAt(rise: number): number { return read([[0, 0.040], [0.3, 0.062], [0.6, 0.094], [0.85, 0.122], [1, 0.148], [1.10, 0.18], [1 + BY_THE_DROP, 0.215], [1.38, 0.245], [1.7, 0.29], [2, 0.34]], rise); }
+export function brightAt(rise: number): number { return read([[0, 0.040], [0.3, 0.062], [0.6, 0.094], [0.85, 0.122], [1, 0.148], [1.10, 0.168], [1 + BY_THE_DROP, 0.178], [1.38, 0.185], [1.7, 0.24], [2, 0.34]], rise); }
 /** How much more an eye that is used to the dark sees of what lies in it: on a projector the meadow and the room would drown before the sun is there. */
 export function eyesAt(rise: number): number { return read([[0, 2.9], [0.4, 3.0], [0.75, 3.4], [1, 3.0], [1.05, 1.9], [1 + BY_THE_DROP, 1.1], [1.38, 1]], rise); }
 
