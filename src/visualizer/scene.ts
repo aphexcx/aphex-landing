@@ -116,8 +116,11 @@ export interface OwnStory {
    * whole bang itself (the page then adds no flash; its bloom and colour split still swell with the drop).
    */
   drop: HardHandOver | 'any' | 'own';
-  /** 'own': on the lines, every 32 beats, the page draws none of its accent over this scene (accent.ts), and hands it to the scene in Frame.accent: it draws its own. */
-  accent?: 'own';
+  /**
+   * For a scene that draws the accents on the lines itself, every 32 beats (accent.ts): the page then draws none of its own over it, and hands it the accent in Frame.accent. It is
+   * asked on the line's frame, before update(), and says whether its picture can show one that begins now: false while its own exit has it in the dark, and that one the page draws.
+   */
+  accent?: (f: Pick<Frame, 'own' | 'exit' | 'arrive' | 'moveBeats'>) => boolean;
 }
 
 /** The track a hint belongs to, at this moment: what the hint moves to, whichever track leads. */

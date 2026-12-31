@@ -152,20 +152,63 @@ test('Rain Window, the accent: in a hand-over it strikes the line that falls whi
       if (b - 1 / 24 < 40 && b >= 40) d.handOver(to.name, a);
       d.update(a);
       const x = k.step(b, since < 0 ? null : { nth: 1, since, left: 32 - since, on, next: on }, story, 0.9, 0, 1 / 24), p = shares.take(x, d.shown(), d.cur, d.prev), mine = d.cur.scene === SCENE ? d.mix : d.prev ? 1 - d.mix : 0;
-      if (x && !who) who = d.shown().scene === SCENE ? 'its own' : 'the page\'s';
+      if (x && !who) who = p ? 'the page\'s' : 'its own';
       d.drawSeen(a, function () { /* no GPU */ });
       if (p) page++;
       if (mine > 0) {
         if (S.line !== had && S.line) begun++;
         had = S.line;
-        if (S.line && S.strike.line) seen = Math.max(seen, mine * v4(SCENE, 'uBolt').w);
+        if (S.line && S.strike.line) seen = Math.max(seen, mine * through('bolt') * v4(SCENE, 'uBolt').w);
         if (S.struck < was && !S.strike.line && (S.strike as { bolt?: boolean }).bolt && x && x.since < 8) beside++;
         was = S.struck;
       }
     }
     if (who === 'its own' ? !(begun === 1 && page === 0 && seen > 0.1) : !(begun === 0 && page > 100)) wrong.push(what + who + '; struck ' + begun + ' times, seen ' + seen.toFixed(2) + ', ' + page + ' frames of the page\'s');
     if (beside) wrong.push(what + who + '; ' + beside + ' of the storm\'s own bolts beside it');
-    if (line !== 9 && who !== ((line < 9) === out ? 'its own' : 'the page\'s')) wrong.push(what + who);
+    if (line !== 9 && who !== ((out ? line < 5 : line > 9) ? 'its own' : 'the page\'s')) wrong.push(what + who);   // (out of it the dark begins to fall on beat 4.8)
   }
   assert.deepEqual(wrong, [], wrong.length + ' wrong');
+});
+
+/**
+ * How much of an accent's light the screen shows through Rain Window's own exit and entrance (glass.ts, veiled): 1 all of it, 0 it is dark. The dark takes all; the mist blurs what is behind it and lets
+ * most of a bolt's light through, but little of what the sun does in the lens. (Measured on the page's own pictures, a line on every beat of the exit: within a tenth.)
+ */
+function through(what: string): number {
+  const veil = inside(SCENE).w.uVeil.value as { x: number; y: number };
+  return (1 - veil.y) * (1 - (what === 'sun' ? 0.8 : 0.3) * veil.x);
+}
+
+test('Rain Window, the accent: in a hand-over every line is seen once ON THE SCREEN, behind the mist and the dark of its own exit and entrance: its own while its picture can show it, the page\'s once it cannot, never both and never nothing', function () {
+  const wrong: string[] = [], other = function (): Scene { return { name: 'Another', kind: 'both', scene: null as never, camera: null as never, bloom: 1, moves: { arrive: { phrase: { own: 6, under: 'fade' } }, exit: { phrase: { own: 8, under: 'fade' } } }, enter: function () { /* */ }, update: function () { /* */ }, resize: function () { /* */ } }; };
+  const track = NINE, takes: { [how: string]: number } = {};
+  SCENE.resize(1920, 1080);
+  // (the storm, the dawn, the fair day and the last flight: where the leaving track, or the new one, is as the lead passes)
+  // (on its way in it is never dark: the mist is still closed as it takes the screen over, and lifts within two beats; a flare that begins just there is a faint one, and grows clear with the picture)
+  for (const out of [true, false]) for (const from of [48, 400, 536, 640]) for (const line of [0, 1, 2, 3, 4, 4.5, 5, 6, 7, 8, 8.9, 9.1, 10, 11, 12, 14, 15]) {
+    const show = other(), d = new Director(out ? [SCENE, show] : [show, SCENE], 0, 5), k = new Strikes(), shares = new Shares(), l = lined(track);
+    let begun = 0, page = 0, most = 0, bare = 0, had: unknown = null, how = '', owner = '';
+    d.open = false; d.handOver(out ? 'Rain Window' : 'Another', heardAt(0, 1 / 60, 0)); d.open = true;
+    for (let i = 0, b = -6; b < line + 8; b = -6 + ++i / 24) {          // (150 beats a minute; 0: the lead passes)
+      const beat = 100 + b, a = Object.assign(heardAt(beat / 2.5, 1 / 60, beat), { bpm: 150 }), s = at(track, from + b), since = b - line;
+      if (b - 1 / 24 < 0 && b >= 0) d.handOver(out ? 'Another' : 'Rain Window', a);
+      d.update(a);
+      const mine = d.cur.scene === SCENE ? d.cur : d.prev && d.prev.scene === SCENE ? d.prev : null, share = !mine ? 0 : mine === d.cur ? d.mix : 1 - d.mix;
+      if (mine) mine.frame.story = Object.assign({}, s, { entered: false, from: null });
+      const on = { chapter: s.chapter, first: false }, x = k.step(beat, since < 0 ? null : { nth: 1, since, left: 32 - since, on, next: on }, s, 0.9, 0, 1 / 24), p = shares.take(x, d.shown(), d.cur, d.prev);
+      if (x && !owner) owner = p ? 'the page' : 'its own';
+      d.drawSeen(a, function () { /* no GPU */ });
+      if (p) page++;
+      if (!mine || share <= 0) continue;
+      if (S.line !== had && S.line) { begun++; how = S.line.how; }
+      had = S.line;
+      const light = !S.line ? 0 : how === 'bolt' ? (S.strike.line ? v4(SCENE, 'uBolt').w : 0) : how === 'sun' ? S.lens.flare : S.line.how === 'dawn' ? swellsAt(x!.since) : 0;
+      most = Math.max(most, share * through(how) * light); bare = Math.max(bare, light);
+    }
+    const what = (out ? 'out of it' : 'into it') + ' at beat ' + from + ', the line ' + line + ' beats in: ' + owner + (how ? ' (' + how + ')' : '') + ', seen ' + most.toFixed(2) + ' of ' + bare.toFixed(2) + ', the page ' + page + ' frames';
+    if (owner === 'its own' ? !(begun === 1 && page === 0 && bare > 0.1 && most > (out ? 0.25 : 0.12) * bare) : !(begun === 0 && page > 100)) wrong.push(what);
+    takes[(out ? 'out, ' : 'in, ') + owner] = (takes[(out ? 'out, ' : 'in, ') + owner] || 0) + 1;
+  }
+  assert.deepEqual(wrong, [], wrong.length + ' wrong');
+  assert.ok(takes['out, its own'] >= 20 && takes['out, the page'] >= 20 && takes['in, its own'] >= 16 && takes['in, the page'] >= 20, JSON.stringify(takes));
 });

@@ -337,7 +337,7 @@ function stage(shows: Scene[]): Director {
 }
 
 test('every show gets the page\'s accent on every line, the same as ever, but one that says it draws its own: over that one the page draws none of it, and hands it the accent', function () {
-  assert.deepEqual(SCENES.filter(function (s) { return s.story && s.story.accent === 'own'; }).map(function (s) { return s.name; }), THEIR_OWN);
+  assert.deepEqual(SCENES.filter(function (s) { return s.story && s.story.accent; }).map(function (s) { return s.name; }), THEIR_OWN);
   const kinds: Array<Accent | null> = [null, { kind: 'crash', much: 0.8, figure: 0, since: 0, n: 1 }, { kind: 'crash', much: 1, figure: 2, since: 0.1, n: 1 }, { kind: 'soft', much: 1, figure: 1, since: 0.2, n: 1 }, { kind: 'lift', much: 0.9, figure: 0, since: 0, n: 1 }];
   for (const scene of SCENES) for (const a of kinds) {
     const d = stage([scene]), page = sharing()(a, d), own = isOwn(scene), what = scene.name + ', ' + (a ? a.kind : 'no accent');
@@ -349,10 +349,13 @@ test('every show gets the page\'s accent on every line, the same as ever, but on
 
 /** One accent as it was drawn: the beat of its line, by whom, and on how many frames. */
 interface Drawn { line: number; by: string; frames: number }
+/** Its own exit has begun to go dark (Rain Window's: from beat 4.8 of its eight on): it cannot show one that begins now. */
+const closed = function (s: Director['cur']): boolean { return s.frame.own && s.frame.exit > 0.6; };
 interface Watch { all: Drawn[]; wrong: string[]; see: (a: Accent | null, page: Accent | null, d: Director, beat: number) => void }
 /**
  * Looks at every frame as the page draws it: who draws the accent on it, and who should. The rule: the show with the larger share of the picture as the line falls (at
- * the half the one that comes) has it, by the page or by itself, and has it to its end, or until it has left the screen itself; nobody else has any of it.
+ * the half the one that comes) has it, by the page or by itself, and has it to its end, or until it has left the screen itself; nobody else has any of it. One whose own
+ * exit has already taken its picture into the dark does not get it: the page does.
  */
 function watch(what: string): Watch {
   const all: Drawn[] = [], wrong: string[] = [];
@@ -361,7 +364,7 @@ function watch(what: string): Watch {
     const share = function (s: Director['cur'] | null): number { return s === d.cur ? d.mix : s && s === d.prev ? 1 - d.mix : 0; }, slots = [d.cur].concat(d.prev || []);
     if (a && (!was || a.since < was.since)) {
       const on = d.prev && share(d.prev) > 0.5 ? d.prev : d.cur;
-      has = isOwn(on.scene) ? on : null;
+      has = isOwn(on.scene) && !closed(on) ? on : null;
       all.push({ line: beat - a.since, by: has ? has.scene.name : 'the page', frames: 0 });
     }
     was = a;
@@ -402,7 +405,7 @@ test('a hand-over into a show that draws its own accents, and out of it, from an
     if (who) by[who] = (by[who] || 0) + 1;
   }
   assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' wrong in ' + n + ' hand-overs');
-  assert.ok(n > 700 && by['the page, in'] > 150 && by['Rain Window, in'] > 100 && by['Rain Window, out'] > 150 && by['the page, out'] > 150, n + ' hand-overs: ' + JSON.stringify(by));
+  assert.ok(n > 700 && by['the page, in'] > 150 && by['Rain Window, in'] > 100 && by['Rain Window, out'] > 150 && by['the page, out'] > 250, n + ' hand-overs: ' + JSON.stringify(by));
 });
 
 test('a hand-over that is called off, into and out of a show that draws its own accents: the same', function () {
@@ -458,12 +461,12 @@ function mixed(from: string, to: string, how: 'faders' | 'bass', at: number): { 
 
 test('from the decks, by the faders and by the bass swap, into Rain Window and out of it: a line on the hand-over\'s first beat, in its middle, where the pictures mix, and on its last beat is drawn once', function () {
   const wrong: string[] = [];
-  for (const how of ['faders', 'bass'] as const) for (const [from, to] of [['Chamber', 'Rain Window'], ['Rain Window', 'Chamber']]) for (const at of [0, 4, 7, 8, 9, 10, 12, 15]) {
+  for (const how of ['faders', 'bass'] as const) for (const [from, to] of [['Chamber', 'Rain Window'], ['Rain Window', 'Chamber']]) for (const at of [0, 4, 5, 7, 8, 9, 10, 12, 15]) {
     const r = mixed(from, to, how, at), what = from + ' to ' + to + ', by the ' + how + ', the line ' + at + ' beats in: ', x = r.all[r.all.length - 1];
     assert.ok(r.passed.length === 1 && Math.abs(r.passed[0] - 64) < 0.6 && r.beats === 16, what + 'the lead passes at ' + r.passed + ', for ' + r.beats + ' beats');
     assert.ok(x && Math.abs(x.line - 64 - at) < 0.2, what + 'the line is at ' + (x && x.line));
     wrong.push(...r.wrong.slice(0, 1));
-    const on = at < 9 ? from : to, who = on === 'Rain Window' ? on : 'the page'; // (8 beats of the old one's exit, two in which the pictures mix, 6 of the new one's entrance)
+    const on = at < 9 ? from : to, who = on === 'Rain Window' && (to === on || at < 5) ? on : 'the page'; // (8 beats of the old one's exit, Rain Window's going dark from 4.8 on; two in which the pictures mix, 6 of the new one's entrance)
     if (r.all.length !== 1 || (at !== 9 && x.by !== who) || !(x.frames > 3)) wrong.push(what + r.all.length + ' accents, by ' + x.by + ' on ' + x.frames + ' frames');
   }
   assert.deepEqual(wrong.slice(0, 8), [], wrong.length + ' wrong');
