@@ -144,6 +144,7 @@ export function passes(b: Blend): 'line' | 'drop' | null {
  */
 export type DeckMessage =
   | { t: 'build'; build: string }
+  | { t: 'unheard'; say: string | null }
   | { t: 'hello'; v: number; player: number }
   | { t: 'devices'; decks: { n: number; name: string }[]; mixer: boolean }
   | { t: 'track'; deck: number; ref: string | null; analysis: TrackAnalysis | null }
@@ -277,7 +278,7 @@ export function decode(text: string): DeckMessage | null {
   try { m = JSON.parse(text); } catch (e) { return null; }
   if (!m || typeof m !== 'object') return null;
   if (m.t === 'track' && m.analysis) m.analysis = readAnalysis(m.analysis);
-  return m.t === 'build' || m.t === 'hello' || m.t === 'devices' || m.t === 'track' || m.t === 'pos' ? m as DeckMessage : null;
+  return m.t === 'build' || m.t === 'unheard' || m.t === 'hello' || m.t === 'devices' || m.t === 'track' || m.t === 'pos' ? m as DeckMessage : null;
 }
 
 // ---- The beat grid ----
@@ -1031,7 +1032,7 @@ export function readLocal(decks: Decks, bridge: Bridge): Promise<void> {
 export function connectDecks(bridge: Bridge): { decks: Decks; link: Link } {
   const decks = new Decks();
   let ws: WebSocket | null = null, wanted = false;
-  const link: Link = { may: 'unknown', open: false, build: null, ask: function () { wanted = true; if (link.may === 'prompt') open(); } };
+  const link: Link = { may: 'unknown', open: false, build: null, unheard: '', ask: function () { wanted = true; if (link.may === 'prompt') open(); } };
   const open = function (): void {
     if (ws) return;
     ws = new WebSocket(bridge.ws + '/deck');
@@ -1041,11 +1042,11 @@ export function connectDecks(bridge: Bridge): { decks: Decks; link: Link } {
     ws.onmessage = function (e) {
       ready.then(function () {
         const m = decode(String(e.data));
-        if (m && m.t === 'build') link.build = buildOf(m.build); else if (m) decks.receive(m);
+        if (m && m.t === 'build') link.build = buildOf(m.build); else if (m && m.t === 'unheard') link.unheard = m.say || ''; else if (m) decks.receive(m);
       }).catch(function (x) { console.error(x); });
     };
     ws.onclose = function () {
-      ws = null; link.open = false; link.build = null;
+      ws = null; link.open = false; link.build = null; link.unheard = '';
       if (link.may === 'granted') setTimeout(open, RETRY_SEC * 1000);
     };
   };

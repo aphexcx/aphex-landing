@@ -67,14 +67,36 @@ more that has it (a phone by USB, the house's by cable) whenever it is opened or
 
 macOS can leave a Wi-Fi without internet for another it knows: switch off Auto-Join for every other network in reach.
 
-Decks on a plain switch give themselves addresses that begin with `169.254`, and macOS sends what goes to such an address
-through one network only. It must be the decks' cable. NOT VERIFIED with real decks, so look once everything is plugged in:
+**`Found` is not heard.** A player calls out to everybody on its network, and `Found` means no more than that. What it plays it
+tells only the devices that it sees itself. When decks are found and none has said a word for 5 seconds, the terminal and the
+page's stats (Shift+H) say so, with what to try, and the terminal says `The decks are heard again` when it is over:
 
-1. In System Settings, Network, Set Service Order, the adapter of the decks' cable stands above the ceiling's and above Wi-Fi.
-2. `route -n get <a player's address>` names the decks' adapter as its `interface`, not the ceiling's and not the Wi-Fi
-   (usually `en0`).
+`DECKS FOUND BUT NOT HEARD: decks 1, 2, 3 and 4 are on en10 (USB 10/100/1000 LAN), and none says what it plays. ...`
 
-The wrong way would show as players that are `Found` and never name a track.
+1. **Take the decks' network adapter out of the Mac, count to ten, and put it back in.** Not only the cable: the adapter. The
+   bridge joins again by itself.
+2. **Another cable, and another port on the decks' switch.**
+
+Seen with four real CDJ-3000s and a mixer on 2026-12-30, for over an hour. All of them fell silent at the same moment, and went on
+calling. They did not count this Mac among the devices they see, and the ceiling's boxes on the same adapter did not answer
+either: what the Mac sent by that adapter seems to have reached nobody. The cable's link went down and came back four times, and that did not help; the
+adapter was not pulled. NOT KNOWN: whether it was the adapter, the cable or the switch. NOT VERIFIED: that 1 or 2 ends it.
+
+One deck that is silent while another is heard gets no such line: the page's stats have `NOT HEARD` on that deck. Decks that are
+switched off do not get it either.
+
+**A phone on USB, or the Wi-Fi, does not silence the decks.** Decks on a plain switch give themselves addresses that begin with
+`169.254`, and macOS sends what goes to an address of that kind it has not met yet by one network only, often the one with the
+internet. But the bridge's calls and the decks' answers go by a socket that is tied to the decks' adapter, and macOS sends from the
+adapter it is tied to, wherever its route points (measured on a Mac with two networks). On 2026-12-30 the decks were heard, and their
+tracks named, with the phone plugged in. Only the connections for the tracks' names and waveforms go by the route. So if decks are
+**heard and never name a track**, look at it:
+
+- `route -n get <that player's address>` names an `interface`: it must be the decks' adapter. Take the address of a real player (the
+  log, `~/.aphex-live/bridge.log`, has them): for another one the answer can be another.
+- Set Service Order in System Settings does not move it: macOS ranks a service without a router last, wherever it stands in the
+  list (read in Apple's source, not tried). This does, until a cable or a network changes (NOT TRIED), with the decks' adapter for
+  `en10`: `sudo route -n delete -net 169.254.0.0/16; sudo route -n add -net 169.254.0.0/16 -interface en10`
 
 ### The lights
 
@@ -165,18 +187,21 @@ name looks like. And Chrome itself lets aphex.cx through only once that was allo
 
 `/lights` and the last three are there with `--lights` only.
 
-The decks' socket sends one JSON object per message. A page that connects late first gets everything that still holds.
+The decks' socket sends one JSON object per message, and a page skips one it does not know. A page that connects late first gets everything that still holds.
 
 ```
 {"t":"build","build":"<commit, 40 characters> <its time, in seconds>"}
 {"t":"hello","v":1,"player":5}
 {"t":"devices","decks":[{"n":1,"name":"CDJ-3000"}],"mixer":true}
+{"t":"unheard","say":"DECKS FOUND BUT NOT HEARD: ..."}
 {"t":"track","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","analysis":{...}}
 {"t":"pos","deck":1,"ref":"1/USB_SLOT/42/REKORDBOX","ms":183042.5,"bpm":138.02,"playing":true,"onAir":true,"master":false,"at":5123.456}
 ```
 
 - `build` is what this bridge was built from. It comes first, once for each page. It is not in a recording, and a bridge built
   without git does not say it.
+- `unheard` comes when decks are found and none says what it plays ("The network on the night"): `say` is the line for the person at
+  the Mac, as the terminal has it. With `say` null that is over: a deck is heard, or none is there any more.
 - `ref` names the track a deck holds, as the deck's own status does: the player whose stick or disc it is on, which of the
   two, and its number there. It is null when the deck holds none, or one without a name. The same track keeps its name over
   a lost network and a restart of the bridge, so another `ref` is a load, and nothing else is: not a null `analysis`, not
@@ -213,8 +238,8 @@ No player on number 5.
 
 - [ ] `./show.sh` says `Found` for each player and the mixer, then `Joined the decks' network as player 5`.
 - [ ] The same with the Wi-Fi on the node, started with `--lights`: it joins the decks' network, names a loaded track, and says
-      `Lights: on one network with the node`. NOT VERIFIED: real decks and the node have never been on one Mac together. If
-      players are `Found` and no track is named, look at the service order first ("The network on the night").
+      `Lights: on one network with the node`. If it says `DECKS FOUND BUT NOT HEARD`, or no track is named: "The network on the
+      night".
 - [ ] Reload the page while it lights the stage: the lights hold for two seconds, go to the rest look, and are the page's again
       as soon as it sends.
 - [ ] With the ceiling's cable in and `ceiling.json` there: `Ceiling: its cable is there`, and the ceiling follows the page. Pull

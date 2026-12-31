@@ -35,6 +35,15 @@ class ReporterTest {
     }
 
     @Test
+    fun `decks that are found and not heard are a line, and so is their first word after it, but not that they left`() {
+        val said = mutableListOf<String>()
+        val reporter = Reporter(said::add)
+        val here = Devices(listOf(Deck(1, "CDJ-3000")), mixer = false)
+        for (frame in listOf(here, Unheard("NOT HEARD"), Unheard(null), Unheard("NOT HEARD"), here.copy(decks = emptyList()), Unheard(null))) reporter.frame(frame)
+        assertEquals(listOf("NOT HEARD", "The decks are heard again", "NOT HEARD"), said)
+    }
+
+    @Test
     fun nameWithControlCharactersIsHarmless() =
         assertEquals("A?[2Jb?c?d é", printable("A\u001b[2Jb\u009bc\nd é"))
 }

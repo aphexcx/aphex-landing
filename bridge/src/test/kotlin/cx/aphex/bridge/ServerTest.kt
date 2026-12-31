@@ -84,6 +84,8 @@ class ServerTest {
         assertEquals("""{"t":"devices","decks":[{"n":1,"name":"CDJ-3000"}],"mixer":true}""", Devices(listOf(Deck(1, "CDJ-3000")), true).text())
         assertEquals("""{"t":"track","deck":1,"ref":null,"analysis":null}""", TrackFrame(1, null, null).text())
         assertEquals("""{"t":"pos","deck":1,"ref":"a","ms":183042.5,"bpm":138.02,"playing":true,"onAir":null,"master":false,"at":5123.456,"synced":true,"cued":false,"loop":{"from":180000,"to":184000},"pitch":-1.25}""", pos.text())
+        assertEquals("""{"t":"unheard","say":"why"}""", Unheard("why").text())
+        assertEquals("""{"t":"unheard","say":null}""", Unheard(null).text())
     }
 
     @Test
@@ -104,6 +106,19 @@ class ServerTest {
         hub.send(pos.copy(ms = 2.0))
         assertEquals(pos.copy(ms = 2.0), page.next())
         page.leave()
+    }
+
+    @Test
+    fun `that the decks are not heard is told to a page that comes while it lasts, and to none after it`() {
+        hub.send(Hello(1, 5)); hub.send(Unheard("why"))
+        assertEquals(listOf(Hello(1, 5), Unheard("why")), state())
+        hub.send(Unheard(null))
+        assertEquals(listOf<Frame>(Hello(1, 5)), state())
+        hub.send(Unheard("why"))
+        val page = hub.connect()
+        hub.forget() // a replay from the top: a page that is still here must not go on saying it
+        assertEquals(listOf(Hello(1, 5), Unheard("why"), Unheard(null)).map { it.text() }, List(3) { page.tryReceive().getOrNull() })
+        assertEquals(emptyList(), state())
     }
 
     @Test

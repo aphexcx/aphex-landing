@@ -47,6 +47,9 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
     /** The channels the mixer last called audible. It says so only while one is here with the feature on. */
     @Volatile private var onAir: Set<Int>? = null
     private var joinedAs = 0
+    @Volatile private var joinedAt: Long? = null
+
+    private val silence = Silence(::whyUnheard) { hub.send(Unheard(it)) }
 
     /** What each deck that sends precise positions (a CDJ-3000 does, every 30 ms) last said itself of where it is. */
     private val packets = ConcurrentHashMap<Int, PrecisePosition>()
@@ -60,6 +63,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         virtualPlayer.addLifecycleListener(object : LifecycleListener {
             override fun started(sender: LifecycleParticipant) = Unit
             override fun stopped(sender: LifecycleParticipant) {
+                joinedAt = null
                 say("Off the decks' network")
                 loader.clear()
                 sendDevices()
@@ -87,6 +91,9 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         }
         Executors.newSingleThreadScheduledExecutor { Thread(it, "positions").apply { isDaemon = true } }
             .scheduleAtFixedRate(::sendPositions, 0, TICK_MS, TimeUnit.MILLISECONDS)
+        // On a thread of its own: once in a silence it asks the Mac for its route, which takes a moment.
+        Executors.newSingleThreadScheduledExecutor { Thread(it, "silence").apply { isDaemon = true } }
+            .scheduleAtFixedRate(::listen, 500, 500, TimeUnit.MILLISECONDS)
     }
 
     /** Joins, or joins again after the cable was out. Everything here does nothing when it already runs. */
@@ -105,6 +112,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
                 return
             }
             joinedAs = virtualPlayer.deviceNumber.toInt()
+            joinedAt = System.nanoTime()
             lastTrouble = ""
             rounds = 0
             say("Joined the decks' network as player $joinedAs")
@@ -177,9 +185,35 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         lastDevices = now
     }
 
+    private fun listen() {
+        try {
+            val now = System.currentTimeMillis()
+            val calls = if (devices.isRunning) devices.currentDevices.filter(::isDeck).associate { it.deviceNumber to now - it.timestamp } else emptyMap()
+            listen(System.nanoTime(), calls, joinedAt)
+        } catch (e: Exception) {
+            log.warn("listening", e)
+        }
+    }
+
+    /** `calls`: the decks that are found, each with how long ago it last called (ms). */
+    internal fun listen(now: Long, calls: Map<Int, Long>, joined: Long?) = silence.look(now, calls, joined)
+
+    /** Asked once, as a silence begins: where the decks were found, and where this Mac sends what goes to one of them. */
+    private fun whyUnheard(decks: List<Int>): String {
+        val on = if (virtualPlayer.isRunning) virtualPlayer.matchingInterfaces.firstOrNull()?.name else null
+        val route = decks.firstNotNullOfOrNull { deck ->
+            val address = (if (devices.isRunning) devices.getLatestAnnouncementFrom(deck) else null)?.address?.hostAddress
+            address?.let(Routes::to)?.let { deck to it }
+        }
+        return Silence.words(decks, on, route, Routes::named)
+    }
+
     /** What a device says of itself, many times a second: a player's status names the track it holds. */
     internal fun heard(update: DeviceUpdate) {
-        if (update is CdjStatus) loader.holds(update.deviceNumber, trackOn(update), update.timestamp)
+        if (update is CdjStatus) {
+            silence.heard(update.timestamp)
+            loader.holds(update.deviceNumber, trackOn(update), update.timestamp)
+        }
         if (update is PrecisePosition) packets[update.deviceNumber] = update
     }
 

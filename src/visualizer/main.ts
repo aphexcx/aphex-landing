@@ -369,7 +369,7 @@ interface Stage {
       overlay.style.display = 'block';
       const story = d ? storyText(d.cur.clock.story) : '', hint = stage ? stage.hints.line() : '', faults = errors + (stage ? stage.faults() : 0);
       const said = [
-        [(cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : ''), story, hint, lights.line(), linkText(link, PAGE)],
+        [link ? link.unheard : '', (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : ''), story, hint, lights.line(), linkText(link, PAGE)],
         [a.bpm.toFixed(1) + ' BPM ' + (a.locked ? '● locked' : '○ searching') + ' conf ' + a.confidence.toFixed(2) + (decks.line() ? ' · ' + decks.line() : ''),
           'beat ' + (a.beatInBar + 1) + '/4  phrase ' + (((a.beatIndex % 16) + 16) % 16 + 1) + '/16',
           'bass ' + a.bass.toFixed(2) + ' mid ' + a.mid.toFixed(2) + ' high ' + a.high.toFixed(2),

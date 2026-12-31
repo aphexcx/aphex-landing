@@ -70,6 +70,7 @@ Chrome keeps the answers for aphex.cx, and what was allowed for `http://127.0.0.
 | `bridge 1a2b3c4d: the same build as this page` | all is up to date (`of an unknown build`: that one was built without git) |
 | `THE BRIDGE IS OLDER than this page` | something was merged since the bridge was built, be it only a text; both builds are named. The show goes on: what an old bridge does not tell yet, the page does without. Start it again from the newest `main` when there is time |
 | `THIS PAGE IS OLDER than the bridge` | reload the page. A browser may keep what it has of aphex.cx for ten minutes, so for that long a reload can bring the old one |
+| `DECKS FOUND BUT NOT HEARD` | above all the other lines: the decks are on the network, and for 5 seconds none has said what it plays, so the show runs by the microphone. The line says what to try, in order: take the decks' network adapter out of the Mac for ten seconds; then another cable and another port on the switch (`bridge/README.md`, "The network on the night"). It goes by itself when a deck is heard |
 | `NO BRIDGE ON THIS MAC, or one too old for this page` | it is not running, or it is from before it let aphex.cx in. The page looks for it every second |
 | `NO DECKS YET: Chrome is asking` | click Allow; if no question is to be seen, open `https://aphex.cx/live/?hud` |
 | `NO DECKS: Chrome blocks the bridge` | it was answered with Block. The icon left of the address, Site settings, "Apps on device": Allow. The open page then connects by itself |

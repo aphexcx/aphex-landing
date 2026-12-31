@@ -56,6 +56,11 @@ data class Pos(
 @Serializable
 data class Loop(val from: Long, val to: Long)
 
+/** Decks are found and not heard (`Silence`): the words for the person at the Mac, for the terminal and the page's stats alike. Null: that is over. */
+@Serializable
+@SerialName("unheard")
+data class Unheard(val say: String?) : Frame
+
 /** The lights' page came or left. For the recording only: the decks' page is not told. */
 @Serializable
 @SerialName("lights")

@@ -53,8 +53,8 @@ export function buildOf(text: unknown): Build | null {
 declare const PAGE_BUILD: string; // put in by `npm run build`; the tests have none
 export const PAGE: Build | null = buildOf(typeof PAGE_BUILD === 'string' ? PAGE_BUILD : '');
 
-/** How the page stands with its bridge now: may it reach it, is it connected, and what build the bridge says it is. `ask`: the stats are opened: Chrome may put its question, if it has no answer yet. */
-export interface Link { may: May; open: boolean; build: Build | null; ask(): void }
+/** How the page stands with its bridge now: may it reach it, is it connected, and what build the bridge says it is. `unheard`: its words when it finds decks and hears nothing of what they play ('': all is well). `ask`: the stats are opened: Chrome may put its question, if it has no answer yet. */
+export interface Link { may: May; open: boolean; build: Build | null; unheard: string; ask(): void }
 
 /** The stats' line on it; '' for a page that has no bridge. */
 export function linkText(l: Link | null, page: Build | null): string {
