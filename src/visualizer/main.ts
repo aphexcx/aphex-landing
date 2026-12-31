@@ -20,7 +20,7 @@ import { flashLevel, Mixer, splitLevel } from './transitions';
 import { HintLayer, Hints } from './hints';
 import { logoSdfTexture, logoTexture } from './logo';
 import { Scene, U, updateShared } from './scene';
-import { storyText } from './story';
+import { STORY_AT_REST, storyText } from './story';
 import { horizon } from './scenes/horizon';
 import { infiniteZoom } from './scenes/zoom-through';
 import { lattice } from './scenes/lattice';
@@ -48,7 +48,7 @@ import { liquidMetal } from './scenes/liquid-metal';
 import { Sign } from './scenes/sign';
 import { DemoSource } from './demo';
 import { fixedQuality } from './options';
-import { Act, decide, FLASH_KEY, HUD_SEC, Input, keyCode, Mode } from './controls';
+import { Act, decide, FLASH_KEY, Input, keyCode, Mode, Stats } from './controls';
 import { Quality } from './quality';
 import { openDecks } from './story/rehearse';
 import { stageLights } from './lights/accents';
@@ -273,11 +273,9 @@ interface Stage {
       else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
     } else fullscreen();
   }
-  let hudOn = params.has('hud');
-  let hudUntil = hudOn ? Infinity : 0; // ?hud keeps it (a preview); Shift+H shows it for HUD_SEC
+  const stats = new Stats(params.has('hud')); // ?hud begins with them on
   function act(a: Act): void {
-    const t = performance.now() / 1000 - startT;
-    if (a === 'hud') { hudOn = !hudOn; hudUntil = t + HUD_SEC; return; }
+    if (a === 'hud') { stats.key(); return; }
     if (typeof a === 'object') { lights.key(a.lights); return; }
     if (!stage) return;
     const d = stage.director;
@@ -333,7 +331,6 @@ interface Stage {
   }
 
   // ---- Render loop ----
-  let hudT = 0;
   let errors = 0;
   let frames = 0;
   let lastTs = -1;
@@ -347,19 +344,16 @@ interface Stage {
       : '';
   }
 
-  function report(a: AudioFrame, now: number, dt: number, shown: Shown): void {
+  function report(a: AudioFrame, dt: number, shown: Shown): void {
     const note = [decks.trouble(), lights.trouble(), micText(a.micState)].filter(Boolean).join(' · ');
     const shownNote = mode === 'setup' ? note : '';
     if (micNote.textContent !== shownNote) micNote.textContent = shownNote;
     const readyNote = mode === 'setup' && stage ? readyText(stage.readiness(), asked, stage.hints.silent) : '';
     if (readyLine.textContent !== readyNote) readyLine.textContent = readyNote;
 
-    if (hudOn && now > hudUntil) hudOn = false; // what an operator turned on turns itself off
-    hudT += dt;
     const d = stage ? stage.director : null;
     const cur = d && d.cur.scene ? d.cur.scene : null;
-    if (hudOn && hudT > 0.25) {
-      hudT = 0;
+    if (stats.due(dt, a, d ? d.cur.clock.story : STORY_AT_REST, decks.line())) {
       hud.style.display = 'block';
       hud.textContent =
         (cur ? cur.name : 'no scene') + (d && d.locked ? ' (locked)' : '') + (d ? ' · ' + d.paletteName() : '') +
@@ -373,13 +367,13 @@ interface Stage {
         '\n' + (1000 / frameMs).toFixed(0) + ' fps · ' + (stage ? stage.lines() : 'NO PICTURE: it could not be set up') +
         '\npicture ' + shown + (still.hidden ? '' : ' · logo') + ' · wake lock ' + wake.state + ' · ' + mode +
         (errors + (stage ? stage.faults() : 0) ? ' · ' + (errors + (stage ? stage.faults() : 0)) + ' errors' : '');
-    } else if (!hudOn && hud.style.display !== 'none') hud.style.display = 'none';
+    } else if (!stats.on && hud.style.display !== 'none') hud.style.display = 'none';
 
     // Debug hook for testing / remote inspection
     window.__viz = Object.assign({
       scene: cur ? cur.name : null, bpm: a.bpm, locked: a.locked, conf: a.confidence, intensity: a.intensity,
       breakdown: a.breakdown, mic: a.micState, fps: 1000 / frameMs, errors: errors + (stage ? stage.faults() : 0), frames: frames, beatPos: a.beatPos,
-      mode: mode, hud: hudOn, lock: d && d.locked ? d.locked.name : null, still: !still.hidden, shown: shown,
+      mode: mode, hud: stats.on, lock: d && d.locked ? d.locked.name : null, still: !still.hidden, shown: shown,
       wake: wake.state, story: d ? d.cur.clock.story : null, change: d && d.change ? d.change.plan.moment : null,
     }, stage ? stage.info() : {});
     if (a.onDrop) {
@@ -421,7 +415,7 @@ interface Stage {
     try { if (a && stage && stage.director.alive) lights.step(a, stage.director, decks.between); } catch (e) { errors++; console.error(e); } // whatever becomes of the picture, and it of them
     // No error escapes the loop: the stats say what happened, and a frame that showed nothing counts
     try { startShow(false); introFades(); } catch (e) { console.error(e); }
-    try { if (a) report(a, now, dt, shown); } catch (e) { console.error(e); }
+    try { if (a) report(a, dt, shown); } catch (e) { console.error(e); }
     try { picture(shown, dt); } catch (e) { console.error(e); }
   }
   requestAnimationFrame(step);
