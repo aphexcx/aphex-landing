@@ -49,7 +49,19 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
     private var joinedAs = 0
     @Volatile private var joinedAt: Long? = null
 
-    private val silence = Silence(::whyUnheard) { hub.send(Unheard(it)) }
+    private val silence = Silence(::whyUnheard) { fault(0, it) }
+    private val hold = Hold { fault(1, it) }
+
+    /** What keeps the decks from being heard: they are found and say nothing, else their network is gone. One line for both, in the terminal and in the page's stats. */
+    private val faults = arrayOfNulls<String>(2)
+    private var told: String? = null
+
+    @Synchronized
+    private fun fault(which: Int, words: String?) {
+        faults[which] = words
+        val now = faults.firstNotNullOfOrNull { it }
+        if (now != told) { told = now; hub.send(Unheard(now)) }
+    }
 
     /** What each deck that sends precise positions (a CDJ-3000 does, every 30 ms) last said itself of where it is. */
     private val packets = ConcurrentHashMap<Int, PrecisePosition>()
@@ -210,8 +222,10 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
 
     /** What a device says of itself, many times a second: a player's status names the track it holds. */
     internal fun heard(update: DeviceUpdate) {
+        hold.heard(update.timestamp)
         if (update is CdjStatus) {
             silence.heard(update.timestamp)
+            hold.status(update.deviceNumber, trackOn(update)?.let(::nameOf), update.isPlaying)
             loader.holds(update.deviceNumber, trackOn(update), update.timestamp)
         }
         if (update is PrecisePosition) packets[update.deviceNumber] = update
@@ -238,19 +252,32 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
     private fun sendPositions() {
         try {
             tick++
-            val time = TimeFinder.getInstance()
-            if (!time.isRunning) return
-            val master = virtualPlayer.tempoMaster?.deviceNumber
-            for ((deck, position) in time.latestPositions) {
-                val status = virtualPlayer.getLatestStatusFor(deck) as? CdjStatus ?: continue // it has not said yet what it holds
-                val last = time.getLatestUpdateFor(deck) ?: continue
-                val pos = posOf(position, status, last.timestamp, master, System.nanoTime()) ?: continue
+            for (pos in report(System.nanoTime(), positions())) {
                 // A deck that stands still says so five times a second.
                 if (pos.playing || tick % (200 / TICK_MS).toInt() == 0) hub.send(pos)
             }
         } catch (e: Exception) {
             log.warn("positions", e)
         }
+    }
+
+    /** `spoken`: the decks that have a position. The answer: what the page is told, in a gap too. */
+    internal fun report(now: Long, spoken: List<Pos>): List<Pos> = hold.look(now, spoken)
+
+    /** Where the decks are that are heard. When beat-link stops under us there are none, and no more than that. */
+    private fun positions(): List<Pos> = try {
+        val time = TimeFinder.getInstance()
+        if (!time.isRunning) emptyList() else {
+            val master = virtualPlayer.tempoMaster?.deviceNumber
+            time.latestPositions.mapNotNull { (deck, position) ->
+                val status = virtualPlayer.getLatestStatusFor(deck) as? CdjStatus // null: it has not said yet what it holds
+                val last = time.getLatestUpdateFor(deck)
+                if (status == null || last == null) null else posOf(position, status, last.timestamp, master, System.nanoTime())
+            }
+        }
+    } catch (e: Exception) {
+        log.warn("positions", e)
+        emptyList()
     }
 
     companion object {

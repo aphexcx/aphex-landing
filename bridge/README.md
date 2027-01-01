@@ -103,6 +103,20 @@ tracks named, with the phone plugged in. Only the connections for the tracks' na
   list (read in Apple's source, not tried). This does, until a cable or a network changes (NOT TRIED), with the decks' adapter for
   `en10`: `sudo route -n delete -net 169.254.0.0/16; sudo route -n add -net 169.254.0.0/16 -interface en10`
 
+### When the decks' adapter is knocked out
+
+Seen on 2026-12-31: a hub that falls off the Mac's USB when it is touched, for 1 to 60 seconds at a time, and the decks' network
+with it. The players play on, so the bridge does too. When nothing at all is heard any more, of no player and no mixer, it goes on
+telling the page what each deck last said (its track, tempo, on air or not), run on at that tempo, for 90 seconds at most
+(`Hold.kt`). The page knows nothing of the gap: the story, the beat and the drops go on. As soon as a deck is heard again its own
+word counts. The terminal and the page's stats say `THE DECKS' NETWORK IS GONE`.
+
+- **What he does on a player in the gap the show cannot know:** a stop, a cue or a mix comes to it with the return. Until then it
+  follows the old track, and may strike a drop that was not played.
+- One deck that falls silent while another, or the mixer, is heard is gone at once, as it is without a gap. All decks switched off
+  together with the mixer look like a gap: the show plays on for 90 seconds.
+- The ceiling is on the same hub: it has nothing until the hub is back. The stage lights, by Wi-Fi, go on.
+
 ### The lights
 
 The page works out what every DMX channel should be and sends it to the bridge; the bridge sends it to the node, all 512
@@ -214,7 +228,7 @@ The decks' socket sends one JSON object per message, and a page skips one it doe
 - `track` comes when the name changes, or the deck is found again after a lost network, with `analysis` null; again when
   the track's beat grid is here, which can be a moment or half a minute later; and again with each part that arrives.
 - `pos`: 40 times a second while a deck plays, 5 times a second while it stands. A deck that has been silent for a second
-  has no `pos`, so a pulled cable does not play on. After a load the first one can come a fifth of a second after the new
+  has no `pos`, unless all of them and the mixer fell silent at once ("When the decks' adapter is knocked out"). After a load the first one can come a fifth of a second after the new
   name, and after the data too: until then nobody knows where that track is, or whether it plays.
   A deck that sends its precise position (a CDJ-3000, every 30 ms) is followed by that alone, and an older player by its beats
   and its status, which was never tried with a real one.
@@ -266,7 +280,8 @@ No player on number 5.
 - [ ] Load a track over the one that plays, so that it stands at its cue: the page goes to the other deck or to the microphone,
       and shows the new track's scene only when it is started. In the recording no `pos` under the new `ref` says
       `"playing":true` before that.
-- [ ] Pull the Mac's cable while a deck plays: the page goes on by the microphone within two seconds. Put it back: the bridge
+- [ ] Pull the Mac's cable for 20 seconds while a deck plays a build: the drop strikes on its beat all the same, and the stats' bar is
+      red, `THE DECKS' NETWORK IS GONE`. Pulled for longer than 90 seconds the page goes on by the microphone. Put it back: the bridge
       joins again as player 5 and the page returns to the decks.
 - [ ] Switch the mixer off and on again while a deck plays. Then a player that is not playing: its next track is named again.
 - [ ] Pull a stick whose track is loaded: the terminal says the deck is empty once the player drops the track.
