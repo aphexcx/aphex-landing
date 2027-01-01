@@ -110,7 +110,7 @@ function groove(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
       put(i, blend(n.c, blend(n.b, n.a, 0.25 * hit), clamp01(0.15 + 1.6 * hit)), 0.32 + 0.60 * hit);
     } else if (c.kind === 'big') put(i, blend(n.b, n.a, 0.6 * land), 0.24 + 0.34 * full * left(n.bar, 0.9) + 0.25 * land); // the bar's first beat, over the DJ, and more of it on the line
     else {
-      const even = Math.round(c.out * 3) % 2 === 0;
+      const even = c.nth % 2 === 0;
       aim[i] = between(hold(plot, c, phrase), hold(plot, c, phrase + 1), smooth(go));
       put(i, even === (phrase % 2 === 0) ? n.b : n.c, (0.54 + 0.06 * wave(n.beat / 8)) * dip + 0.18 * land);
     }
@@ -194,7 +194,7 @@ function peak(n: Now, plot: Plot, put: Put, aim: Vec[]): void {
     if (c.kind === 'head') {
       aim[i] = swing(plot, c, n.count / 4 + BEFORE);                                              // (from where the drop has left them)
       if (breathes) { put(i, n.b, 0); return; }
-      put(i, mod(Math.round(c.out * 3) + bar, 2) === 0 ? n.b : blend(n.c, n.a, 0.25), 0.66 + 0.08 * more + 0.08 * fresh + 0.14 * kick * full);
+      put(i, mod(c.nth + bar, 2) === 0 ? n.b : blend(n.c, n.a, 0.25), 0.66 + 0.08 * more + 0.08 * fresh + 0.14 * kick * full);
       return;
     }
     const big = c.kind === 'big', from = big ? 0 : 0.25 + 0.75 * c.out;                             // (the booth is where the outward ones begin)
