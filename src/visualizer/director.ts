@@ -332,7 +332,11 @@ export class Director {
     if (this.locked || this.look) return false;
     const named = sceneName === null ? undefined : this.named(sceneName);
     if (!this.open) { // nobody has seen a show yet (the decks are found while the scenes are made ready): it opens with the track's
-      if (named && named !== this.cur.scene && this.enter(named)) { this.settle(this.slot(named, a.time, a.beatPos)); this.shownNow(named); }
+      // A track without one keeps the one that is there, unless that is bound to the track before
+      const any = (): Scene => this.cur.scene.bound ? this.pick() : this.cur.scene;
+      let to = named || any();
+      while (to !== this.cur.scene && !this.enter(to)) to = any();
+      if (to !== this.cur.scene) { this.settle(this.slot(to, a.time, a.beatPos)); this.shownNow(to); }
       return true;
     }
     this.keyed = false;
@@ -475,11 +479,12 @@ export class Director {
   markBroken(s: Scene, a: AudioFrame, why = 'it would not run'): void {
     if (!this.broken.has(s)) this.broken.set(s, why);
     if (this.locked === s) this.locked = null;
-    if (this.next && this.next.scene === s) this.next = null; // a key's or a lock's change waiting to bring it in
+    if (this.next && this.next.scene === s && this.next.moment === 'manual') this.next = null; // a key's or a lock's change waiting to bring it in (the decks' goes on: begin() finds another)
     if (this.prev && this.prev.scene === s) this.settle(this.cur);
     if (this.cur.scene === s) {
-      // The show that was leaving takes the screen back at once; with none, a healthy pick does
-      if (this.prev && !this.broken.has(this.prev.scene)) this.settle(this.prev);
+      // The show that was leaving takes the screen back at once; with none, a healthy pick does (and when it was bound to its
+      // track, and that is over: a key has not taken it away from it)
+      if (this.prev && !this.broken.has(this.prev.scene) && (this.keyed || !this.prev.scene.bound)) this.settle(this.prev);
       else this.replace(a);
     }
   }

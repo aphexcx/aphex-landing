@@ -54,7 +54,31 @@ const WAYS: [string, () => string[]][] = [
     return out;
   }],
   ['a rehearsal of no scene in particular', function () { const out: string[] = []; for (let i = 0; i < 8; i++) { const p = fresh(); p.d.rehearse('phrase', []); p.run(1200); out.push(...p.shown); } return out; }],
+  // And where a bound one is there, rightly, and its track's time is over: every road on which the page keeps a scene, or takes one back
+  ['another track takes over while the page is still loading', function () {
+    return after(function (p) { p.d.open = false; p.run(1); p.d.handOver(BOUND[0], p.frame()); p.run(1); assert.equal(current(p).name, BOUND[0]); p.d.handOver(null, p.frame()); p.run(1); p.d.open = true; });
+  }],
+  ['the scene after it breaks while it comes in', function () {
+    return after(function (p) { p.d.handOver(BOUND[0], p.frame()); p.run(20); p.d.handOver(null, p.frame()); p.run(1); assert.equal(p.d.prev!.scene.name, BOUND[0]); p.d.markBroken(current(p), p.frame()); });
+  }],
+  ['the scene after it breaks while it waits for the change before', function () {
+    return after(function (p) {
+      p.d.handOver(BOUND[0], p.frame());
+      for (let i = 0; i < 400 && !(p.d.mix > 0.5 && p.d.mix < 1); i++) p.run(0.1); // (before its middle that change runs back)
+      p.d.handOver(null, p.frame());
+      const waits = (p.d as unknown as { next: { scene: Scene } | null }).next;
+      assert.ok(waits, 'it waits');
+      p.d.markBroken(waits.scene, p.frame());
+      p.run(4);
+    });
+  }],
 ];
+/** What is on the screen from then on, once the track of the bound scene is over in this way. */
+function after(way: (p: Page) => void): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < 400; i++) { const p = fresh(); way(p); p.shown = []; p.see(); p.run(8); out.push(...p.shown); }
+  return out;
+}
 for (const [what, roll] of WAYS) test('a bound scene never comes by chance: ' + what, function () {
   const seen = roll(), names = ALL.map(function (s) { return s.name; }).filter(function (n) { return seen.indexOf(n) >= 0; });
   assert.ok(seen.length > 100, what + ': ' + seen.length + ' rolls');
@@ -70,6 +94,21 @@ test('the operator\'s hand brings it: by its key, by a step to it, by a lock', f
     p.run(5);
     assert.equal(current(p).name, name, how);
   }
+});
+
+test('its own track keeps the bound scene: while the page is loading, and when the one a key brings breaks', function () {
+  const p = fresh();
+  p.d.open = false;
+  p.d.handOver(BOUND[0], p.frame()); p.run(1); p.d.open = true; p.run(20);
+  assert.equal(current(p).name, BOUND[0]);
+  p.d.jump(1, p.frame()); p.run(0.2);
+  assert.equal(p.d.prev!.scene.name, BOUND[0]);
+  p.d.markBroken(current(p), p.frame()); p.run(1);
+  assert.equal(current(p).name, BOUND[0]);
+  const q = fresh(), first = current(q);
+  q.d.open = false;
+  q.d.handOver(null, q.frame());
+  assert.equal(current(q), first, 'any other scene that is there already stays for a track without one');
 });
 
 test('there is always a picture: the other scene stays where only a bound one is left, and a bound one plays where nothing else can', function () {
@@ -129,6 +168,21 @@ test('from the decks: its own track always gets the bound scene, and no other tr
     ['any other scene is remembered as before', function (b) { b.plays(1, 'C'); b.key('Horizon'); b.plays(2, 'B'); b.plays(1, 'C'); }, /^Horizon$/],
   ];
   for (const [what, run, want] of rows) for (let i = 0; i < 4; i++) { const b = booth(); run(b); assert.match(b.on(), want, what + ': ' + b.r.log.join(' / ')); }
+});
+
+test('from the decks: the page opens in the bound scene\'s track, and another one takes over before it is ready', function () {
+  for (const loading of [14, 18, 30]) for (let i = 0; i < 4; i++) {
+    const b = booth();
+    b.r.director.open = false;
+    b.plays(1, 'B');
+    assert.equal(b.on(), 'Bound One');
+    for (const c of b.r.cdjs) c.playing = c.onAir = false;
+    b.plays(2, 'A');
+    b.r.run(loading - 14);
+    b.r.director.open = true;
+    b.r.run(30);
+    assert.match(b.on(), /^(Sign|Horizon|Lattice|Nixie)$/, loading + ' s');
+  }
 });
 
 test('nameKey: a pairing may write a bound scene\'s name in any way', function () { for (const n of BOUND) assert.equal(nameKey(n), nameKey(n.toUpperCase().replace(/ /g, ''))); });
