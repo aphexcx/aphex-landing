@@ -26,6 +26,8 @@ export interface Cell {
   u: number; side: -1 | 1;
   /** Its place among its kind on its side: 0 beside the booth, 1 the furthest out. (Of sticks, both sides together.) */
   out: number;
+  /** Which bar or head of its side it is, counted from the booth: 0, 1, 2. What every other one does goes by this, however many there are. (Of all others 0.) */
+  nth: number;
   /** Its place in the row of bars and big bar, 0 the leftmost to 1. */
   row: number;
   /** Of a stick's section: how high up in it, 0 its lower end to 1 its upper one, however it hangs. */
@@ -171,16 +173,16 @@ export function plotOf(file: Rig, all: Zone[] = [], level = LEVEL): Plot {
     for (let section = 0; section < n; section++) {
       const along = turned(f, [((section + 0.5) / n - 0.5) * (f.length || 0.45), 0, 0]);
       const at: Vec = f.kind === 'head' ? add([f.x, f.y, f.z], turned(f, [0, LENS, 0])) : add([f.x, f.y, f.z], along);
-      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, id: f.id + '/' + section, fixture, section, at, u: 0, side: 1, out: 0, row: 0, high: 0, far: 0, rim: 0, turn: 0, has: names.filter(function (_, k) { return of[k] === section; }), hung: f.kind === 'head' && turned(f, [0, 1, 0])[1] < -0.3 });
+      cells.push({ kind: f.kind === 'bigbar' ? 'big' : f.kind, id: f.id + '/' + section, fixture, section, at, u: 0, side: 1, out: 0, nth: 0, row: 0, high: 0, far: 0, rim: 0, turn: 0, has: names.filter(function (_, k) { return of[k] === section; }), hung: f.kind === 'head' && turned(f, [0, 1, 0])[1] < -0.3 });
     }
   });
   const across = function (c: Cell): number { return dot([c.at[0] - booth[0], 0, c.at[2] - booth[2]], right); };
   const wide = Math.max(0.01, ...cells.map(function (c) { return Math.abs(across(c)); }));
   cells.forEach(function (c) { c.u = across(c) / wide; c.side = c.u < 0 ? -1 : 1; });
-  const rank = function (of: Cell[], by: (c: Cell) => number, put: (c: Cell, k: number) => void): void {
-    of.sort(function (a, b) { return by(a) - by(b); }).forEach(function (c, i) { put(c, of.length > 1 ? i / (of.length - 1) : 0); });
+  const rank = function (of: Cell[], by: (c: Cell) => number, put: (c: Cell, k: number, nth: number) => void): void {
+    of.sort(function (a, b) { return by(a) - by(b); }).forEach(function (c, i) { put(c, of.length > 1 ? i / (of.length - 1) : 0, i); });
   };
-  for (const kind of ['bar', 'head']) for (const side of [-1, 1]) rank(cells.filter(function (c) { return c.kind === kind && c.side === side; }), function (c) { return Math.abs(c.u); }, function (c, k) { c.out = k; });
+  for (const kind of ['bar', 'head']) for (const side of [-1, 1]) rank(cells.filter(function (c) { return c.kind === kind && c.side === side; }), function (c) { return Math.abs(c.u); }, function (c, k, nth) { c.out = k; c.nth = nth; });
   const big = cells.filter(function (c) { return c.kind === 'big'; }), end = Math.max(0.01, ...big.map(function (c) { return Math.abs(c.u); }));
   big.forEach(function (c) { c.out = Math.abs(c.u) / end; }); // (its two ends together, its middle by itself)
   rank(cells.filter(function (c) { return c.kind !== 'head'; }), function (c) { return c.u; }, function (c, k) { c.row = k; });
@@ -193,7 +195,7 @@ export function plotOf(file: Rig, all: Zone[] = [], level = LEVEL): Plot {
       const up = upStick(rig.profiles[f.profile].first, section, n), long = STICK.foot + up * (STICK.tall - STICK.foot), k0 = 1 / s.length;
       const at = s.reduce(function (sum, g) { const p = add([g.x, g.y, g.z], turned(g, [0, long, 0])); return add(sum, [p[0] * k0, p[1] * k0, p[2] * k0]); }, [0, 0, 0] as Vec);
       const u = clamp(dot([at[0] - booth[0], 0, at[2] - booth[2]], right) / wide, -1, 1), high = n > 1 ? (up * n - 0.5) / (n - 1) : 0.5;
-      cells.push({ kind: 'stick', id: f.address + ' ' + f.profile + '/' + section, fixture: rig.fixtures.indexOf(f), section, at, u, side: u < 0 ? -1 : 1, out, row: 0, high: down ? 1 - high : high, far: 0, rim: 0, turn: 0, has: names.filter(function (_, j) { return of[j] === section; }), hung: false });
+      cells.push({ kind: 'stick', id: f.address + ' ' + f.profile + '/' + section, fixture: rig.fixtures.indexOf(f), section, at, u, side: u < 0 ? -1 : 1, out, nth: 0, row: 0, high: down ? 1 - high : high, far: 0, rim: 0, turn: 0, has: names.filter(function (_, j) { return of[j] === section; }), hung: false });
       bodies.push(s.length);
     }
   });
@@ -210,7 +212,7 @@ export function plotOf(file: Rig, all: Zone[] = [], level = LEVEL): Plot {
     const near = Math.min(...from), deep = Math.max(0.01, Math.max(...from) - near), edge = Math.max(0.01, ...rim), side = Math.max(0.01, ...r.v.map(Math.abs));
     zones.forEach(function (z, k) {
       const u = r.v[k] / side;
-      cells.push({ kind: 'zone', id: z.id, fixture: -1, section: 0, at: [hung[k][0], z.y, hung[k][1]], u, side: u < 0 ? -1 : 1, out: 0, row: 0, high: 0, far: (from[k] - near) / deep, rim: rim[k] / edge, turn: Math.atan2(r.v[k], f.v[k]) / (2 * Math.PI), has: ['red', 'green', 'blue'], hung: false });
+      cells.push({ kind: 'zone', id: z.id, fixture: -1, section: 0, at: [hung[k][0], z.y, hung[k][1]], u, side: u < 0 ? -1 : 1, out: 0, nth: 0, row: 0, high: 0, far: (from[k] - near) / deep, rim: rim[k] / edge, turn: Math.atan2(r.v[k], f.v[k]) / (2 * Math.PI), has: ['red', 'green', 'blue'], hung: false });
     });
   }
   const power = cells.slice(0, lamps).reduce(function (s, c) { return s + POWER[c.kind as keyof typeof POWER]; }, 0);

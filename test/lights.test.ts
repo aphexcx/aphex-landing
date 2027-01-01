@@ -221,6 +221,39 @@ test('left and right are the crowd\'s, by where the lights stand: not by their a
   assert.ok(b[0].u < 0 && b[1].u > 0 && b[2].u > b[1].u);
 });
 
+test('in a look of two colours the heads take turns from the booth outwards, each side by itself, however many stand there; and the two beside the booth are alike', function () {
+  const MOMENTS: Array<[string, number]> = [['the groove', 24], ['its next four bars', 40], ['the peak', 118.5], ['its next bar', 122.5]];
+  for (let left = 1; left <= 5; left++) for (let right = 1; right <= 5; right++) {
+    const rig = defaultRig(), add = function (side: string, i: number, x: number, address: number): void { rig.fixtures.push({ id: side + i, kind: 'head', address, profile: 'head-wash', x, y: 0, z: -3, yaw: 0, pitch: 0, roll: 0 }); };
+    rig.fixtures = rig.fixtures.filter(function (f) { return f.kind !== 'head'; });
+    for (let i = 4; i >= 0; i--) { if (i < left) add('left', i, -1.5 - 0.6 * i, 101 + 10 * i); if (i < right) add('right', i, 1.5 + 0.6 * i, 151 + 10 * i); } // (in the file the outermost first)
+    for (const [what, beat] of MOMENTS) {
+      const e = new Engine(rig), m = moment(told(TRACK, beat), beat, 140, 2, TRACK);
+      let light = new Float32Array(0);
+      for (let i = 0; i < 2 * RATE; i++) light = shows(e, e.step(i / RATE, 1 / RATE, m));
+      const hue = function (id: string): number[] {
+        const i = e.plot.cells.findIndex(function (c) { return c.id === id + '/0'; }), c = Array.from(light.subarray(3 * i, 3 * i + 3)), most = Math.max(...c);
+        assert.ok(most > 0.05, id + ' is dark');
+        return c.map(function (v) { return v / most; });
+      };
+      const row = function (side: string, n: number): string {
+        let all = '';
+        for (let i = 0; i < n; i++) {
+          const a = hue('left0'), b = hue(side + i), far = Math.max(...a.map(function (v, j) { return Math.abs(v - b[j]); }));
+          assert.ok(far < 0.05 || far > 0.3, side + i + ' has neither colour: ' + far);
+          all += far > 0.3 ? 'B' : 'A';
+        }
+        return all;
+      };
+      assert.deepEqual([row('left', left), row('right', right)], ['ABABA'.slice(0, left), 'ABABA'.slice(0, right)], what + ', ' + left + ' on the left, ' + right + ' on the right');
+    }
+  }
+  // With four on a side, which the looks were first made with, it is what it was then: one colour or the other by every third of the way out
+  const four = plotOf(defaultRig()).cells.filter(function (c) { return c.kind === 'head' && c.side < 0; });
+  assert.deepEqual(four.map(function (c) { return c.nth % 2; }), four.map(function (c) { return Math.round(c.out * 3) % 2; }));
+  assert.equal(four.length, 4);
+});
+
 test('a light is turned as the rig room draws it', function () {
   for (const [yaw, pitch, roll] of [[0, 0, 0], [30, 0, 0], [-75, 90, 0], [10, 40, 180], [200, -35, 25]]) for (const v of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.3, -0.4, 0.8]] as Vec[]) {
     const want = new THREE.Vector3(...v).applyQuaternion(turnOf({ yaw, pitch, roll })), is = turned({ yaw, pitch, roll }, v);
