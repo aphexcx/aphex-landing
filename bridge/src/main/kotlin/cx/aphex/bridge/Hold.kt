@@ -37,6 +37,12 @@ class Hold(private val tell: (String?) -> Unit) {
         if (word.pos.ref != ref || word.pos.playing != playing) held.remove(deck)
     }
 
+    /** The mixer's word, which comes when it has one: back from a gap it may be here before a deck's position, and he may have mixed meanwhile. */
+    @Synchronized
+    fun onAir(channels: Set<Int>) {
+        for (decks in listOf(words, held)) decks.replaceAll { deck, word -> Word(word.pos.copy(onAir = deck in channels), word.at) }
+    }
+
     /** `spoken`: where the decks are that have a position now. The answer: what the page is told. To be called many times a second. */
     @Synchronized
     fun look(now: Long, spoken: List<Pos>): List<Pos> {
@@ -67,8 +73,21 @@ class Hold(private val tell: (String?) -> Unit) {
         val pos = word.pos
         if (!pos.playing) return pos.copy(at = Clock.seconds(now))
         val ms = pos.ms + (now - word.at) / 1e6 * (1 + (pos.pitch ?: 0.0) / 100)
-        val loop = pos.loop?.takeIf { it.to > it.from && pos.ms < it.to && ms >= it.to }
-        return pos.copy(ms = if (loop == null) ms else loop.from + (ms - loop.from) % (loop.to - loop.from), at = Clock.seconds(now))
+        val loop = pos.loop?.takeIf { it.to > it.from && pos.ms < it.to + PAST_MS }
+        val into = ms - (loop?.from ?: 0)
+        return pos.copy(ms = if (loop == null || into < lengthOf(loop, pos)) ms else loop.from + into % lengthOf(loop, pos), at = Clock.seconds(now))
+    }
+
+    /**
+     * How long a loop is (ms). Its ends are told in steps of 65.536 ms, and that much too long or too short at every turn would
+     * soon be off the beat: so it is as long as the beats it is meant to have, when it can be a half or a whole number of them.
+     */
+    private fun lengthOf(loop: Loop, pos: Pos): Double {
+        val told = (loop.to - loop.from).toDouble()
+        if (pos.bpm <= 0) return told
+        val beat = 60_000 / pos.bpm * (1 + (pos.pitch ?: 0.0) / 100) // in the track, whose own tempo is the one that is heard less the pitch
+        val meant = beat * if (told < 0.75 * beat) 0.5 else Math.round(told / beat).toDouble()
+        return if (Math.abs(told - meant) <= STEP_MS) meant else told
     }
 
     companion object {
@@ -83,6 +102,10 @@ class Hold(private val tell: (String?) -> Unit) {
 
         private const val HOLD_NANOS = 90_000_000_000L
         private const val SAY_NANOS = 2_000_000_000L
+
+        /** The two ends of a loop together are told to this; and a position is run on past the end by up to this much, until the deck's next word. */
+        private const val STEP_MS = 66.0
+        private const val PAST_MS = 100
 
         private const val GONE = "THE DECKS' NETWORK IS GONE: look at the hub and the decks' cable. "
         private const val PLAYS_ON = "The show plays on with what the decks last said, for 90 seconds at most."

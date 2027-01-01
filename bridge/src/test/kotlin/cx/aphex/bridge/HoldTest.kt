@@ -1,6 +1,7 @@
 package cx.aphex.bridge
 
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -19,11 +20,12 @@ class HoldTest {
         var link = true
         var mute = 0L // no position before this moment, as long as beat-link still starts
         var heard = 0L
-        var loop: Loop? = null
-        fun pos() = Pos(n, ref, ms, 140.0, playing, onAir, n == 1, now / 1000.0, synced = true, loop = loop, pitch = pitch)
+        var loop: Pair<Double, Double>? = null
+        private fun step(ms: Double) = (floor(ms / 65.536) * 65.536).toLong() + 32
+        fun pos() = Pos(n, ref, ms, 140.0, playing, onAir, n == 1, now / 1000.0, synced = true, loop = loop?.let { Loop(step(it.first), step(it.second)) }, pitch = pitch)
         fun tick() {
             if (playing) ms += TICK * (1 + pitch / 100)
-            loop?.let { if (ms >= it.to) ms -= it.to - it.from }
+            loop?.let { if (ms >= it.second) ms -= it.second - it.first }
             if (!link) return
             heard = now
             hold.heard(now * MS)
@@ -167,15 +169,47 @@ class HoldTest {
     }
 
     @Test
-    fun `a deck in a loop stays in it, so that no drop behind it is played into`() {
-        decks += Deck(1, 60_000.0).also { it.loop = Loop(60_000, 61_714) }
-        run(3000)
-        cable(out = true)
-        run(20_000) {
-            assertTrue(quiet(1) <= 500)
-            assertTrue(told.getValue(1).ms in 60_000.0..61_714.0)
-            if (quiet(1) == 0L) assertTrue(abs(told.getValue(1).ms - decks[0].ms) < 1)
+    fun `a deck in a loop stays in it for as long as the gap lasts, on its beat, though its ends are told in steps of 65 ms`() {
+        val beat = 60_000 / (140.0 / 1.0125) // in the track: the deck plays it at +1.25%
+        for (beats in listOf(0.5, 1.0, 2.0, 4.0, 8.0, 32.0, 3.4)) for (from in listOf(60_000.0, 60_021.0, 60_050.0)) for (start in listOf(0.1, 0.99)) {
+            now += 200_000; decks.clear()
+            val long = beats * beat
+            val a = Deck(1, from + start * long).also { it.loop = from to from + long }
+            decks += a
+            run(200)
+            cable(out = true)
+            run(85_000) {
+                assertTrue(quiet(1) <= 500)
+                val off = told.getValue(1).ms - a.ms
+                assertTrue(told.getValue(1).ms in from - 70..from + long + 110, "$beats beats from $from: ${told.getValue(1).ms}")
+                // One made by hand, no whole number of beats long, has only the ends that were told
+                if (quiet(1) == 0L && beats != 3.4) assertTrue(abs(off - Math.round(off / long) * long) < 5, "$beats beats from $from: off by $off")
+            }
         }
+    }
+
+    @Test
+    fun `back from a gap the mixer's word on a held deck counts at once, and that the mixer is gone is no word`() {
+        val a = Deck(1, 60_000.0); val b = Deck(2, 0.0, onAir = false)
+        decks += listOf(a, b)
+        run(3000)
+        fun air() = listOf(1, 2).map { told.getValue(it).onAir }
+        cable(out = true)
+        run(8000)
+        assertEquals(listOf<Boolean?>(true, false), air())
+        a.onAir = false; b.onAir = true // he mixes in the gap
+        cable(out = false, joins = 6000)
+        run(1000)
+        assertEquals(listOf<Boolean?>(true, false), air(), "nobody has said so yet")
+        hold.onAir(setOf(2))
+        run(25)
+        assertEquals(listOf<Boolean?>(false, true), air())
+        assertEquals(listOf(0L, 0L), listOf(quiet(1), quiet(2)))
+        run(3000)
+        assertEquals(listOf<Boolean?>(false, true), air())
+        cable(out = true) // and knocked out again before they have a position
+        run(8000)
+        assertEquals(listOf<Boolean?>(false, true), air())
     }
 
     @Test

@@ -91,7 +91,7 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
         })
         virtualPlayer.addUpdateListener(DeviceUpdateListener(::heard))
         BeatFinder.getInstance().addPrecisePositionListener(PrecisePositionListener(::heard))
-        BeatFinder.getInstance().addOnAirListener(OnAirListener { channels -> onAir = channels.toSet() })
+        BeatFinder.getInstance().addOnAirListener(OnAirListener { channels -> mixer(channels.toSet()) })
 
         hub.send(Hello(1, player))
         sendDevices()
@@ -218,6 +218,12 @@ class DeckLink(private val player: Int, private val hub: Hub, private val say: (
             address?.let(Routes::to)?.let { deck to it }
         }
         return Silence.words(decks, on, route, Routes::named)
+    }
+
+    /** The mixer's word on which channels are audible. */
+    internal fun mixer(channels: Set<Int>) {
+        onAir = channels
+        hold.onAir(channels)
     }
 
     /** What a device says of itself, many times a second: a player's status names the track it holds. */

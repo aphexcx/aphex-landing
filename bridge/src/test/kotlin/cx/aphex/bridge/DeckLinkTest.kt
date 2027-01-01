@@ -139,6 +139,8 @@ class DeckLinkTest {
         // (its clock is the real one: for the link the ten seconds are still to come)
         assertEquals(1, link.report(again.timestamp, emptyList()).size, "held until it has a position")
         assertEquals(Unheard(null), said.filterIsInstance<Unheard>().last())
+        link.mixer(setOf(1))
+        assertEquals(false, link.report(again.timestamp, emptyList()).single().onAir, "the mixer's word is here before the deck's position")
         link.heard(status(track = 43))
         assertEquals(emptyList(), link.report(System.nanoTime(), emptyList()))
     }
