@@ -70,6 +70,11 @@ class Trial {
   /** The meshes of the room itself, as three.js numbers them; and how wide the booth stands there. */
   shell(): number[] { const all: number[] = []; this.scene.traverse(function (o) { const m = o as THREE.Mesh; if (m.isMesh && /^(Ring|Cylinder)/.test(m.geometry.type) && (m.material as THREE.ShaderMaterial).lights) all.push(m.geometry.id); }); assert.equal(all.length, 3); return all; }
   wide(): number { let w = 0; this.scene.traverse(function (o) { const g = (o as THREE.Mesh).geometry as THREE.BoxGeometry | undefined; if (g && g.type === 'BoxGeometry' && Math.abs(g.parameters.width) > 1) w = g.parameters.width; }); return w; }
+  /** The ceiling's first light: how strongly it glows, and its colour as it is seen from above. */
+  overhead(): { glow: number; hue: number[] } {
+    const g = (this.scene.children.find(function (o) { return o instanceof THREE.Points; }) as THREE.Points).geometry, hue = g.getAttribute('hue');
+    return { glow: g.getAttribute('light').getW(0), hue: [hue.getX(0), hue.getY(0), hue.getZ(0)].map(function (v) { return Math.round(v * 100) / 100; }) };
+  }
   /** The edges of the lights' numbers: each in its colour, '' for none. */
   edges(): string[] {
     return this.rig.fixtures.map((f) => {
@@ -244,6 +249,16 @@ for (const [what, roof, soon] of GONE_OUT) test('the room gets its own light aga
     t.room.shine(red, none); mock.timers.tick(5000); assert.equal(t.house(), 0.9);
     t.room.shine(none, none); t.room.hang(null); t.room.shine(none, none); assert.equal(t.house(), 2);
   } finally { mock.timers.reset(); }
+});
+
+test('seen from above, a weak light of the ceiling has the colour of a strong one, and an unlit one has none', function () {
+  const roof = roofOver(defaultRig()), t = new Trial(defaultRig(), roof), zone = roof.lights[0].zone!;
+  const at = function (k: number): { glow: number; hue: number[] } { t.room.shine(new Map(), new Map([[zone, { r: 0.25 * k, g: 0, b: k }]])); return t.overhead(); };
+  const strong = at(1), weak = at(10 / 255), off = at(0);
+  assert.deepEqual(strong, { glow: 1, hue: [0.53, 0, 1] });
+  assert.deepEqual(weak.hue, strong.hue);
+  assert.ok(weak.glow > 0.2 && weak.glow < 0.25, 'and glows less: ' + weak.glow);
+  assert.deepEqual(off, { glow: 0, hue: [0, 0, 0] });
 });
 
 test('a drag of the booth builds the booth again and not the room, whose fine meshes would make it stutter', function () {

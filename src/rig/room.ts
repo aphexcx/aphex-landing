@@ -347,7 +347,7 @@ class Overhead {
     this.points = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
       uniforms: { tall: this.tall, ratio: this.ratio },
       vertexShader: `
-        attribute vec4 light;
+        attribute vec4 light; attribute vec3 hue;
         uniform float tall; uniform float ratio;
         varying vec3 c; varying float glow; varying float over;
         void main() {
@@ -357,20 +357,24 @@ class Overhead {
           over = max(step(w.y, cameraPosition.y), step(0.5, down));
           w.y *= 1.0 - down;
           vec4 e = viewMatrix * w;
-          c = light.rgb; glow = light.a;
+          glow = light.a;
+          // Looked down on, a weak one too has its own colour and none of the grey of an unlit one, brighter than it is: in the dark room one sees it at once.
+          c = mix(light.rgb, hue * mix(0.45, 1.0, glow), over * smoothstep(0.0, 0.15, glow));
           gl_Position = projectionMatrix * e;
-          // Seen from the room, a lamp and its glow. Looked down on, only a dot, however near: what stands on the floor is what one looks for from there.
-          float size = mix(0.34, 0.08, over) * projectionMatrix[1][1] * tall * 0.5 / max(0.1, -e.z);
-          gl_PointSize = clamp(size, mix(4.0, 7.0, over) * ratio, mix(1e3, 8.0 * ratio, over));
+          // A lamp and its glow. Looked down on, never so small that its colour is lost, nor, however near, so large that it covers the floor.
+          float size = mix(0.34, 0.5, over) * projectionMatrix[1][1] * tall * 0.5 / max(0.1, -e.z);
+          gl_PointSize = clamp(size, mix(4.0, 26.0, over) * ratio, mix(1e3, 52.0 * ratio, over));
         }`,
       fragmentShader: `
         varying vec3 c; varying float glow; varying float over;
         void main() {
           float r = length(gl_PointCoord - 0.5) * 2.0;
           if (r > 1.0) discard;
-          float lamp = 1.0 - smoothstep(mix(0.16, 0.56, over), mix(0.24, 0.74, over), r);
-          float rim = over * 0.6 * (1.0 - smoothstep(0.8, 1.0, r)); // dark round the dot: it shows on a bright wall too
-          float shine = 0.55 * glow * (1.0 - over) * pow(1.0 - r, 2.5);
+          // Looked down on, one that is lit is a wide lamp, and one that is not a small dot: so they are told apart where all are white, too.
+          float lit = over * smoothstep(0.0, 0.3, glow), edge = mix(mix(0.16, 0.12, over), 0.3, lit);
+          float lamp = 1.0 - smoothstep(edge, edge + 0.08, r);
+          float rim = over * 0.6 * (1.0 - smoothstep(edge + 0.08, mix(0.3, 0.6, lit), r)); // dark round it, and not as far as the next one: it shows on a bright wall too
+          float shine = mix(0.55, 0.9, over) * glow * pow(1.0 - r, mix(2.5, 1.5, over));
           gl_FragColor = vec4(c * (lamp + shine * (1.0 - lamp)), max(lamp, rim));
         }`,
       // Drawn after the room and before everything that stands in it, whatever is nearer: no light of the ceiling ever hides a
@@ -386,6 +390,7 @@ class Overhead {
     const lights = c ? c.lights : [], g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(lights.reduce(function (all, l) { all.push(l.x, l.y, l.z); return all; }, [] as number[]), 3));
     g.setAttribute('light', new THREE.BufferAttribute(new Float32Array(lights.length * 4), 4)); // how it looks, and how strongly it glows
+    g.setAttribute('hue', new THREE.BufferAttribute(new Float32Array(lights.length * 3), 3)); // its colour as bright as it can be
     this.points.geometry.dispose();
     this.points.geometry = g;
     this.points.visible = lights.length > 0;
@@ -394,17 +399,21 @@ class Overhead {
 
   /** Gives every light its zone's colour; says whether any is lit. */
   shine(colours: Map<string, Colour>): boolean {
-    const a = this.points.geometry.getAttribute('light') as THREE.BufferAttribute, looks = new Map<string | null, [number, number, number, number]>();
-    const look = function (c: Colour): [number, number, number, number] { return [...lampColour(c), Math.pow(Math.min(1, Math.max(c.r, c.g, c.b)), 1 / 2.2)]; };
+    const a = this.points.geometry.getAttribute('light') as THREE.BufferAttribute, h = this.points.geometry.getAttribute('hue') as THREE.BufferAttribute;
+    type Look = { light: [number, number, number, number]; hue: [number, number, number] };
+    const looks = new Map<string | null, Look>(), look = function (c: Colour): Look {
+      const most = Math.max(c.r, c.g, c.b), eye = function (v: number): number { return Math.pow(Math.min(1, v), 1 / 2.2); }, k = most > 0 ? 1 / most : 0;
+      return { light: [...lampColour(c), eye(most)], hue: [eye(c.r * k), eye(c.g * k), eye(c.b * k)] };
+    };
     colours.forEach(function (c, id) { looks.set(id, look(c)); });
     const off = look(DARK.sections[0]);
     let lit = false;
     this.zones.forEach(function (id, i) {
       const l = looks.get(id) || off;
-      a.setXYZW(i, ...l);
-      lit = lit || l[3] > 0;
+      a.setXYZW(i, ...l.light); h.setXYZ(i, ...l.hue);
+      lit = lit || l.light[3] > 0;
     });
-    if (a) a.needsUpdate = true;
+    if (a) a.needsUpdate = h.needsUpdate = true;
     return lit;
   }
 }
