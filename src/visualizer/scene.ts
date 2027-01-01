@@ -193,6 +193,11 @@ export interface Scene {
   /** What it teases itself with over the scene before it and the one after it. Left out: nothing. */
   hint?: Hint;
   /**
+   * Made for one track: it comes with that track (the pairing says which one that is) and by the operator's hand, and is
+   * never picked by chance. So without decks it does not come by itself. Left out: it plays for any track without a scene.
+   */
+  bound?: boolean;
+  /**
    * Fetches the files the scene is made of (left out: it is made of none). The page calls it once, as soon as the scenes
    * are built, and draws no frame of the scene before it has ended; when it fails the scene is left out of the show, and
    * the opening page says so (warmup.ts). It ends by itself within LOAD_WAIT, whatever happens (the page waits for that),

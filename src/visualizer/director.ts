@@ -262,12 +262,15 @@ export class Director {
 
   private shownNow(s: Scene): void { this.recent = this.recent.filter(function (x) { return x !== s; }); this.recent.push(s); }
 
-  /** The healthy scene shown longest ago (any of those not shown yet, first); the current one only when no other is healthy. */
+  /**
+   * The healthy scene shown longest ago (any of those not shown yet, first); the current one only when no other is healthy.
+   * Never one that is bound to its track (Scene.bound), but where there would be no picture without it.
+   */
   private pick(): Scene {
     const cur = this.cur ? this.cur.scene : null; // none yet while constructing
     const prev = this.prev ? this.prev.scene : null;
-    const healthy = this.scenes.filter((s) => !this.broken.has(s) && s !== cur && s !== prev);
-    if (!healthy.length) return cur as Scene;
+    const others = this.scenes.filter((s) => !this.broken.has(s) && s !== cur && s !== prev), healthy = others.filter(function (s) { return !s.bound; });
+    if (!healthy.length) return cur && !this.broken.has(cur) ? cur : others[0] || cur as Scene;
     const fresh = healthy.filter((s) => this.recent.indexOf(s) < 0);
     if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
     return this.recent.filter(function (s) { return healthy.indexOf(s) >= 0; })[0];
@@ -321,7 +324,7 @@ export class Director {
   /**
    * The lead has passed to another track (the decks): its show comes in, the old one plays its exit. The show is the
    * one named (as the URL writes it, spaces and capitals do not matter), or with null, or a name no healthy show has,
-   * the one shown longest ago. `drop`: it comes in on its own track's drop, within one beat.
+   * the one shown longest ago (pick). `drop`: it comes in on its own track's drop, within one beat.
    * The name of the show that is leaving calls the change off: it runs back. A lock from the keys and a rehearsal win
    * over the decks. False when no other show could come in.
    */
@@ -329,7 +332,11 @@ export class Director {
     if (this.locked || this.look) return false;
     const named = sceneName === null ? undefined : this.named(sceneName);
     if (!this.open) { // nobody has seen a show yet (the decks are found while the scenes are made ready): it opens with the track's
-      if (named && named !== this.cur.scene && this.enter(named)) { this.settle(this.slot(named, a.time, a.beatPos)); this.shownNow(named); }
+      // A track without one keeps the one that is there, unless that is bound to the track before
+      const any = (): Scene => this.cur.scene.bound ? this.pick() : this.cur.scene;
+      let to = named || any();
+      while (to !== this.cur.scene && !this.enter(to)) to = any();
+      if (to !== this.cur.scene) { this.settle(this.slot(to, a.time, a.beatPos)); this.shownNow(to); }
       return true;
     }
     this.keyed = false;
@@ -472,11 +479,12 @@ export class Director {
   markBroken(s: Scene, a: AudioFrame, why = 'it would not run'): void {
     if (!this.broken.has(s)) this.broken.set(s, why);
     if (this.locked === s) this.locked = null;
-    if (this.next && this.next.scene === s) this.next = null; // a key's or a lock's change waiting to bring it in
+    if (this.next && this.next.scene === s && this.next.moment === 'manual') this.next = null; // a key's or a lock's change waiting to bring it in (the decks' goes on: begin() finds another)
     if (this.prev && this.prev.scene === s) this.settle(this.cur);
     if (this.cur.scene === s) {
-      // The show that was leaving takes the screen back at once; with none, a healthy pick does
-      if (this.prev && !this.broken.has(this.prev.scene)) this.settle(this.prev);
+      // The show that was leaving takes the screen back at once; with none, a healthy pick does (and when it was bound to its
+      // track, and that is over: a key has not taken it away from it)
+      if (this.prev && !this.broken.has(this.prev.scene) && (this.keyed || !this.prev.scene.bound)) this.settle(this.prev);
       else this.replace(a);
     }
   }
