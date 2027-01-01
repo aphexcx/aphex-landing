@@ -121,6 +121,30 @@ class DeckLinkTest {
         assertEquals(listOf(Unheard(null)), said.filterIsInstance<Unheard>())
     }
 
+    @Test
+    fun `in a gap the page is told of the decks by their last word, any packet ends the gap, and a status with another track ends that deck's`() {
+        val said = mutableListOf<Frame>()
+        val link = DeckLink(5, Hub().also { it.tap(said::add) }) {}
+        val first = status(track = 42)
+        link.heard(first)
+        val t = first.timestamp
+        val word = Pos(2, "1/USB_SLOT/42/REKORDBOX", 60_000.0, 140.0, true, true, true, Clock.seconds(t), pitch = 2.0)
+        assertEquals(listOf(word), link.report(t, listOf(word)))
+        assertEquals(emptyList(), link.report(t + second / 4, emptyList()), "nobody is missed yet")
+        val on = link.report(t + 10 * second, emptyList()).single()
+        assertEquals(word.copy(ms = 70_200.0, at = Clock.seconds(t + 10 * second)), on.copy(ms = Math.round(on.ms * 1000) / 1000.0))
+        assertEquals(1, said.filterIsInstance<Unheard>().count { it.say?.startsWith("THE DECKS' NETWORK IS GONE") == true })
+        val again = status(track = 42)
+        link.heard(again)
+        // (its clock is the real one: for the link the ten seconds are still to come)
+        assertEquals(1, link.report(again.timestamp, emptyList()).size, "held until it has a position")
+        assertEquals(Unheard(null), said.filterIsInstance<Unheard>().last())
+        link.mixer(setOf(1))
+        assertEquals(false, link.report(again.timestamp, emptyList()).single().onAir, "the mixer's word is here before the deck's position")
+        link.heard(status(track = 43))
+        assertEquals(emptyList(), link.report(System.nanoTime(), emptyList()))
+    }
+
     /**
      * A deck's precise packet says `at`, and in some rows a second one after it says `then`. What beat-link knows last is that
      * packet, or a beat that came `after` ms behind it: for a beat it puts the start of one, `guess`, in the packet's place.
