@@ -262,12 +262,15 @@ export class Director {
 
   private shownNow(s: Scene): void { this.recent = this.recent.filter(function (x) { return x !== s; }); this.recent.push(s); }
 
-  /** The healthy scene shown longest ago (any of those not shown yet, first); the current one only when no other is healthy. */
+  /**
+   * The healthy scene shown longest ago (any of those not shown yet, first); the current one only when no other is healthy.
+   * Never one that is bound to its track (Scene.bound), but where there would be no picture without it.
+   */
   private pick(): Scene {
     const cur = this.cur ? this.cur.scene : null; // none yet while constructing
     const prev = this.prev ? this.prev.scene : null;
-    const healthy = this.scenes.filter((s) => !this.broken.has(s) && s !== cur && s !== prev);
-    if (!healthy.length) return cur as Scene;
+    const others = this.scenes.filter((s) => !this.broken.has(s) && s !== cur && s !== prev), healthy = others.filter(function (s) { return !s.bound; });
+    if (!healthy.length) return cur && !this.broken.has(cur) ? cur : others[0] || cur as Scene;
     const fresh = healthy.filter((s) => this.recent.indexOf(s) < 0);
     if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
     return this.recent.filter(function (s) { return healthy.indexOf(s) >= 0; })[0];
@@ -321,7 +324,7 @@ export class Director {
   /**
    * The lead has passed to another track (the decks): its show comes in, the old one plays its exit. The show is the
    * one named (as the URL writes it, spaces and capitals do not matter), or with null, or a name no healthy show has,
-   * the one shown longest ago. `drop`: it comes in on its own track's drop, within one beat.
+   * the one shown longest ago (pick). `drop`: it comes in on its own track's drop, within one beat.
    * The name of the show that is leaving calls the change off: it runs back. A lock from the keys and a rehearsal win
    * over the decks. False when no other show could come in.
    */

@@ -99,7 +99,7 @@ export interface DeckShown {
 /** What the decks need of the director. */
 export interface Show {
   readonly cur: { scene: { name: string } };
-  readonly scenes: readonly { name: string }[];
+  readonly scenes: readonly { name: string; bound?: boolean }[];
   /** The scene on the screen was picked with a key since the last hand-over. */
   readonly keyed: boolean;
   /** The lead passed: on to the named scene, or with null to the one shown longest ago. `drop`: on the new track's drop, in one beat. */
@@ -416,6 +416,8 @@ export class Decks {
   private prior: string | null = null;
   /** The scene a track had when the lead left it: where a hand-over called off goes back to. */
   private had: { [name: string]: string } = {};
+  /** The scenes that are bound to their track (Scene.bound). */
+  private bound: string[] = [];
   /** The beat of the last hand-over, on the page's own beat clock. */
   private handedAt = -Infinity;
   /** The load that waits only for its line, and since which beat: asked anew every frame. */
@@ -618,6 +620,12 @@ export class Decks {
     return key.length ? this.pairing[key.indexOf(id) >= 0 ? id : key[0]] : null;
   }
 
+  /** The scene a deck's track comes with: the one it had before, else its own; null: any. A bound one is its own track's, always, and no other track gets it back. */
+  private sceneOf(d: Deck): string | null {
+    const had = this.had[this.nameOf(d)], own = this.pairs(d), bound = (s: string | null): boolean => s !== null && this.bound.indexOf(nameKey(s)) >= 0;
+    return had && !bound(had) && !bound(own) ? had : own;
+  }
+
   /** What a deck's track is known by: its id, or the load while nobody knows it. */
   private nameOf(d: Deck): string { return d.id !== null ? d.id : 'load ' + d.load; }
 
@@ -626,7 +634,8 @@ export class Decks {
 
   /** The lead passes to d. With another track the scene does too: the scene to hand over to (null: any), undefined for none. */
   private take(d: Deck, a: AudioFrame, show: Show, from: Deck | null = null): string | null | undefined {
-    const l = this.last, name = this.nameOf(d), wanted = this.wants(d); // asked now, and not again for this load
+    const l = this.last, name = this.nameOf(d);
+    this.wants(d); // asked now, and not again for this load
     this.lead = { deck: d, since: d.since, bass: this.lows[d.n] > LOW_CUT, from };
     this.last = { deck: d, name, voice: d.voice };
     if (l && l.name === name) return undefined; // it came back, or it is on two decks
@@ -636,7 +645,7 @@ export class Decks {
     this.broke = false;
     if (l && show.cur.scene) this.had[l.name] = show.cur.scene.name;
     this.prior = l ? l.name : null;
-    return this.hand(a, this.had[name] || wanted);
+    return this.hand(a, this.sceneOf(d));
   }
 
   private hand(a: AudioFrame, scene: string | null): string | null { this.handedAt = this.now(a); return scene; }
@@ -838,7 +847,7 @@ export class Decks {
     };
     const d = !l ? undefined : this.decks.filter((y) => y !== l.deck && this.hints(y.voice, 'coming', now) && y.since >= (l.deck.since === l.deck.since ? l.since : -Infinity) &&
       this.nameOf(y) !== this.nameOf(l.deck)).sort(newest)[0];
-    const scene = d ? this.had[this.nameOf(d)] || this.pairs(d) : null;
+    const scene = d ? this.sceneOf(d) : null;
     this.coming = d && scene ? { key: 'load ' + d.load, scene, heard: true, own: own(d, d.voice) } : null;
     if (this.left && !this.hints(this.left.voice, 'leaving', now)) this.left = null; // for good: it does not come up again when the mixer is back
     const x = this.left;
@@ -849,6 +858,7 @@ export class Decks {
   private check(show: Show): void {
     this.checked = true;
     const known = show.scenes.map(function (x) { return nameKey(x.name); });
+    this.bound = show.scenes.filter(function (x) { return x.bound; }).map(function (x) { return nameKey(x.name); });
     const none = Object.keys(this.pairing).map((id) => this.pairing[id]).filter(function (x) { return known.indexOf(nameKey(x)) < 0; });
     if (none.length) this.wrong.push('pairing.json names no scene of the show: ' + none.join(', '));
   }
